@@ -2,7 +2,7 @@ import CherryCore
 import Foundation
 
 let cloneUsage = """
-cherry-flow clone create --card <id> --repo <owner/repo> [--read <owner/repo> ...]
+cherry-flow clone create --card <id> --repo <owner/repo> [--run <id>] [--read <owner/repo> ...]
 cherry-flow clone remove --card <id>
 cherry-flow clone sweep [--keep <id> ...]
 """
@@ -12,7 +12,7 @@ private enum CloneAction: String {
 
     var options: Set<String> {
         switch self {
-        case .create: ["--card", "--repo", "--read", "--root"]
+        case .create: ["--card", "--repo", "--run", "--read", "--root"]
         case .remove: ["--card", "--root"]
         case .sweep: ["--keep", "--root"]
         }
@@ -58,7 +58,9 @@ public func runCloneCommand(_ args: [String], tools: ToolPaths = ToolPaths(), cl
         return cleanupTaskClones(root: root, card: card, keep: [], tools: cloneTools, runner: removalRunner)
     }
     guard let repo = options["--repo"]?.first else { return (2, cloneUsage) }
-    return createTaskClones(card: card, repo: repo, reads: options["--read"] ?? [], root: root, tools: cloneTools, runner: cloneRunner)
+    let run = options["--run"]?.first
+    if let run, !validCloneID(run) { return (2, cloneUsage) }
+    return createTaskClones(card: card, run: run, repo: repo, reads: options["--read"] ?? [], root: root, tools: cloneTools, runner: cloneRunner)
 }
 
 private func cloneOptions(_ args: ArraySlice<String>, allowed: Set<String>) -> [String: [String]]? {
@@ -72,7 +74,7 @@ private func cloneOptions(_ args: ArraySlice<String>, allowed: Set<String>) -> [
     return options
 }
 
-private func createTaskClones(card: String, repo: String, reads: [String], root: URL, tools: ToolPaths,
+private func createTaskClones(card: String, run: String?, repo: String, reads: [String], root: URL, tools: ToolPaths,
                               runner: CloneRunner) -> (code: Int32, output: String) {
     var issues: [String] = []
     func clone(_ kind: CloneKind, _ repo: String) -> CloneResult {
@@ -85,7 +87,7 @@ private func createTaskClones(card: String, repo: String, reads: [String], root:
 
     let status: String
     let path: String?
-    switch clone(.task(card: card), repo) {
+    switch clone(.task(card: card, run: run), repo) {
     case .created(let url): (status, path) = ("created", url.path)
     case .reused(let url): (status, path) = ("reused", url.path)
     case .failed(let issue):
