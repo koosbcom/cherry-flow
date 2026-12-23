@@ -2,6 +2,10 @@
 
 A origem da branch de desempenho é `7d6508fa1cdd161b3a7c2c8ca6c3d073daba7cca`. A [referência A/A coletada no Mac](reference.json) registra as latências, a CPU e o RSS das duas builds. As duas compilações usam esse código de origem e o diff de sondas de `f3177e4`. O commit `8de4a7f` acrescenta uma pausa de arranque ativada somente durante a gravação do perfil. Em uma comparação posterior, use o SHA da otimização para a segunda build.
 
+## Dispensa do CF-514
+
+Sergio dispensou a medição, a coleta D1 e a meta de 0,10 no quadro grande para o CF-514. O card é concluído com as mudanças já integradas e as regressões determinísticas existentes de arranque, seleção e projeção, detalhes do card e atualização do quadro. O protocolo D1 abaixo continua valendo para os demais cards que exigirem medição.
+
 ## Preparação
 
 Use um Mac com a sessão gráfica ativa, Xcode com Instruments e Python 3.10 ou superior. A ferramenta que inicia a coleta precisa ter acesso à Acessibilidade do macOS. Deixe o painel visível e use as mesmas condições de monitor, energia e carga nos dois lados.
