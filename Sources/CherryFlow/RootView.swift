@@ -28,11 +28,7 @@ struct RootView: View {
             Sidebar()
             ZStack(alignment: .trailing) {
                 screenArea
-                if let task = model.task(model.openTask) {
-                    TaskDetail(task: task)
-                        .padding(CGFloat(CardPanelLayout.inset))
-                        .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .trailing).combined(with: .opacity))
-                }
+                    .overlay(alignment: .trailing) { SelectedCardPanel() }
                 if model.chatOpen {
                     ChatPanel()
                         .padding(10)
@@ -50,7 +46,10 @@ struct RootView: View {
         .accessibilityHidden(open)
         .disabled(open)
         .allowsHitTesting(!open)
-        .onAppear { model.openMain = { openWindow(id: "main") } }
+        .onAppear {
+            model.openMain = { openWindow(id: "main") }
+            if BoardPerf.active { BoardPerf.showWindow() }
+        }
         .foregroundStyle(.white)
         .overlay {
             if model.addingProject {
@@ -65,7 +64,6 @@ struct RootView: View {
         }
         // One backdrop for the whole window; the flow has its own places for the spheres.
         .background { Backdrop(place: open ? .feature(review: model.addingProject ? (model.projectDraft?.locked ?? false) : (model.shownFeature?.locked ?? false)) : .screen(model.screen)) }
-        .animation(still ? nil : .cherrySpring, value: model.openTask)
         .animation(still ? nil : .cherrySpring, value: model.chatOpen)
         .animation(still ? nil : .cherrySpring, value: model.notice)
         .animation(still ? nil : .cherrySpring, value: model.repoBusy)
@@ -102,9 +100,10 @@ struct RootView: View {
     /// cannot move. No `scrollDisabled` here: it would reach the screens' own scroll views. The scroll view is always
     /// there, so opening the panel never rebuilds the screen.
     private var screenArea: some View {
-        let panelOpen = model.task(model.openTask) != nil
-        let docked = CardPanelLayout.docks(contentWidth: Double(zone), panelOpen: panelOpen)
-        let room = CGFloat(CardPanelLayout.room(contentWidth: Double(zone), panelOpen: panelOpen))
+        let widthBesideSidebar = Double(zone)
+        // Wide windows do not need to observe selection to lay out the board.
+        let docked = widthBesideSidebar < CardPanelLayout.docksBelow && model.panelTask != nil
+        let room = CGFloat(CardPanelLayout.room(contentWidth: widthBesideSidebar, panelOpen: docked))
         let width = zone > 0 ? CGFloat(CardPanelLayout.layoutWidth(room: Double(room), board: model.screen == .board)) : nil
         let fits = width.map { $0 <= room + 0.5 } ?? true
         return ScrollView(.horizontal) {
@@ -116,6 +115,7 @@ struct RootView: View {
         .scrollClipDisabled(fits)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.trailing, docked ? CGFloat(CardPanelLayout.reserved) : 0)
+        .animation(still ? nil : .cherrySpring, value: docked)
     }
 
     @ViewBuilder private var content: some View {
@@ -123,7 +123,7 @@ struct RootView: View {
             Waiting()
         } else {
             switch model.screen {
-            case .overview: OverviewView()
+            case .overview: OverviewView().boardPerfID("perf-overview")
             case .decisions: DecisionsView()
             case .board: BoardView()
             case .deliverables: DeliverablesView()
@@ -150,6 +150,34 @@ struct RootView: View {
             Text(text).padding(.horizontal, 22).padding(.vertical, 13)
                 .surfaceCapsule()
                 .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+private struct SelectedCardPanel: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let task = model.panelTask {
+            TaskDetail(task: task)
+                .frame(width: CardPanelLayout.width)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 20))
+                .pane()
+                .dismissOnOutsideClick(
+                    id: "task-detail",
+                    isPresented: { model.panelTask != nil && !model.featureOpen && !model.addingProject },
+                    kind: .overlay,
+                    zOrder: PanelLayer.taskDetail,
+                    canDismiss: {
+                        guard let card = model.openTask else { return false }
+                        return model.cardRelationsDraft(for: card)?.saving != true
+                    }
+                ) {
+                    model.openTask = nil
+                }
+                .transition(.identity)
+                .padding(CGFloat(CardPanelLayout.inset))
         }
     }
 }
@@ -199,17 +227,16 @@ private struct Sidebar: View {
         .padding(10)
         .ignoresSafeArea(edges: .top)
         .animation(still ? nil : .cherrySpring, value: model.screen)
-        .animation(still ? nil : .cherrySpring, value: model.project)
     }
 
     private func count(_ s: Screen) -> Int? {
         switch s {
         case .overview: nil
         case .decisions: model.decisions.count
-        case .board: model.snapshot.columns(project: model.project).map(\.tasks.count).reduce(0, +)
+        case .board: model.boardProjection.boardCount(project: model.project)
         case .deliverables: model.deliverables.filter { !$0.shipped }.count
-        case .backlog: model.snapshot.tasks(in: .backlog, project: model.project).count
-        case .discarded: model.snapshot.tasks(in: .discarded, project: model.project).count
+        case .backlog: model.boardProjection.otherCount(in: .backlog, project: model.project)
+        case .discarded: model.boardProjection.otherCount(in: .discarded, project: model.project)
         }
     }
 
@@ -228,22 +255,24 @@ private struct Sidebar: View {
             .padding(.horizontal, 10).frame(height: 36)
         }
         .buttonStyle(SoftButton(radius: 10))
+        .boardPerfID("perf-screen|\(s.rawValue)")
         .background { if model.screen == s { pill.matchedGeometryEffect(id: "screen", in: pills) } }
         .accessibilityAddTraits(model.screen == s ? .isSelected : [])
     }
 
     private func projectRow(_ name: String, _ value: String?) -> some View {
-        Button { model.project = value; model.topic = nil; model.openTask = nil } label: {
+        Button { model.selectProject(value) } label: {
             HStack {
                 Text(name).lineLimit(1)
                 Spacer()
-                let n = model.snapshot.running(project: value).count
+                let n = model.boardProjection.runningCount(project: value)
                 if value != nil, n > 0 { Text("\(n) running", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft) }
             }
             .padding(.horizontal, 10).frame(height: 34)
         }
         .buttonStyle(SoftButton(radius: 10))
-        .background { if model.project == value { pill.matchedGeometryEffect(id: "project", in: pills) } }
+        .boardPerfID("perf-project|\(value ?? "")")
+        .background { if model.project == value { pill } }
         .accessibilityAddTraits(model.project == value ? .isSelected : [])
         .contextMenu { if let value { GroupEditMenu(project: value) } }
         .projectHoverCard(value) // CF-413: mouse hover only; the keyboard way in is Rules… in the context menu

@@ -241,6 +241,30 @@ private func makeDecision(
         #expect((try? validate(emptyAfterPrefix, project: "Storefront", cards: [card], decisions: []).get()) == nil)
     }
 
+    @Test("editText keeps the card's project rules when the agent leaves them out, changes them or keeps them") func editTextKeepsRules() throws {
+        let block = try #require(projectRulesBlock(project: "Storefront", rules: ProjectRules(lint: true, lintSince: sampleTime, text: "Keep PRs small")))
+        let other = try #require(projectRulesBlock(project: "Storefront", rules: ProjectRules(text: "Anything goes")))
+        let current = standaloneContractDesc + projectRulesHeading + block
+        let wanted = validContractDesc + projectRulesHeading + block
+        let cards = [CardSnapshot(card: "CF-10", title: "[Storefront] A task", desc: current, list: .toDo),
+                     CardSnapshot(card: "CF-12", title: "[Storefront] Plain", desc: standaloneContractDesc, list: .backlog)]
+        func after(_ text: String, card: String = "CF-10") throws -> CheckedProposal {
+            try validate(ChatProposal(id: "p", kind: .editText, card: card, before: current, after: text, why: "Add dependency."),
+                         project: "Storefront", cards: cards, decisions: []).get()
+        }
+        #expect(try after(validContractDesc).proposal.after == wanted)
+        #expect(try after(validContractDesc + "\n").proposal.after == wanted)
+        #expect(try after(validContractDesc + projectRulesHeading + other).proposal.after == wanted)
+        #expect(try after(wanted).proposal.after == wanted)
+        // A card without the block gets the text as proposed.
+        #expect(try after(validContractDesc, card: "CF-12").proposal.after == validContractDesc)
+
+        // A proposal saved before this fix, or before the block changed, is put right when it is based on the card again.
+        var saved = try after(validContractDesc)
+        saved.proposal.after = validContractDesc
+        #expect(freshProposal(saved, current: cards[0])?.proposal.after == wanted)
+    }
+
     @Test("editText enforces 16,384 limit and To Do / Ready contract") func validateEditText() {
         let toDoCard = CardSnapshot(card: "CF-10", title: "[Storefront] Task", desc: standaloneContractDesc, list: .toDo)
         let readyCard = CardSnapshot(card: "CF-11", title: "[Storefront] Ready task", desc: standaloneContractDesc, list: .ready)

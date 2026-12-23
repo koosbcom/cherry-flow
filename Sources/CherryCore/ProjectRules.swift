@@ -193,6 +193,18 @@ public func withoutProjectRulesBlock(_ desc: String) -> String {
     return String(desc[..<start.lowerBound] + desc[end.upperBound...])
 }
 
+/// `text`, a new desc for a card whose desc is `current`, with the rules block `current` has. A chat agent often leaves the block
+/// out, or rewrites it, when it sends a card's whole text; the rules are the project owner's, so an edit never changes them.
+func keepingProjectRulesBlock(_ text: String, from current: String) -> String {
+    guard let start = current.range(of: projectRulesHeading + "<project-rules ", options: .backwards),
+          let end = current.range(of: "</project-rules>", range: start.upperBound..<current.endIndex) else { return text }
+    let block = String(current[start.lowerBound..<end.upperBound])
+    guard !text.contains(block) else { return text }
+    var own = withoutProjectRulesBlock(text)
+    while own.last?.isNewline == true { own.removeLast() }
+    return own + block
+}
+
 /// Short lines for the hover card: one per rule that is on, then up to three lines
 /// of free text and "+N more".
 public func projectRulesSummary(_ rules: ProjectRules?) -> [String] {

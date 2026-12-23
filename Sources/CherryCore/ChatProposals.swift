@@ -546,9 +546,10 @@ public func validate(
         case .success(let pair): (target, snapshot) = pair
         case .failure(let refusal): return .failure(refusal)
         }
-        guard let newText = proposal.after else {
+        guard let proposed = proposal.after else {
             return refuse("An editText proposal needs new text in \"after\".")
         }
+        let newText = keepingProjectRulesBlock(proposed, from: target.desc)
         // The rules block CherryAgent appended doesn't count, as in `toDoProblems`.
         if withoutProjectRulesBlock(newText).utf16.count > maxCardTextLength {
             return refuse("Card text takes at most 16,384 characters.")

@@ -4,9 +4,9 @@ import Testing
 
 @Suite @MainActor struct CardRelationsPanelTests {
     @Test("CF-506 switching repositories filters the picker and saves the selected repository")
-    func switchReposAndSave() throws {
+    func switchReposAndSave() async throws {
         let model = AppModel(sample: true)
-        model.start()
+        await model.start()?.value
         let task = try #require(model.task("sample-1"))
         model.openTask = task.id
         model.beginEditingCardRelations(for: task)

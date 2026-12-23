@@ -64,7 +64,7 @@ public struct Readiness: Equatable, Sendable {
     public init(askAt: Date, questions: Int) { self.askAt = askAt; self.questions = questions }
 }
 
-public struct DispatcherData: Sendable {
+public struct DispatcherData: Equatable, Sendable {
     /// Keyed by Trello card id.
     public var cards: [String: CardState]
     public var events: [PhaseEvent]

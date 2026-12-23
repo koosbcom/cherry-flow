@@ -62,7 +62,7 @@ public struct Column: Equatable, Sendable {
 }
 
 /// Everything the screens show, computed once so that counts cannot disagree.
-public struct BoardSnapshot: Sendable {
+public struct BoardSnapshot: Equatable, Sendable {
     public var tasks: [TaskItem] = []
     public var decisions: [Decision] = []
     /// Short link to project, for every card on the board, including Done cards too old to show.
@@ -71,6 +71,12 @@ public struct BoardSnapshot: Sendable {
     /// CF-414: also every Done prod stage card and Done promote card with a PR, which a delivery's release reads.
     public var releaseCandidates: [TaskItem] = []
     public init() {}
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.tasks == rhs.tasks && lhs.decisions == rhs.decisions && lhs.projectOf == rhs.projectOf
+            && lhs.releaseCandidates == rhs.releaseCandidates
+            && lhs.decisions.lazy.map { $0.ask?.id }.elementsEqual(rhs.decisions.lazy.map { $0.ask?.id })
+    }
 
     public var projects: [String] { Set(projectOf.values).sorted() }
     public func links(project: String) -> Set<String> { Set(projectOf.filter { $0.value == project }.keys) }
@@ -85,13 +91,98 @@ public struct BoardSnapshot: Sendable {
     public func decisions(project: String? = nil) -> [Decision] { decisions.filter { project == nil || $0.card?.project == project } }
 }
 
+/// The Board's read-only index for one snapshot. Cards are stored by list in the global and project views.
+public struct BoardProjection: Sendable {
+    public struct Topic: Hashable, Sendable {
+        public let project: String
+        public let name: String
+    }
+
+    public struct Selection: Sendable {
+        public let project: String?
+        public let topic: String?
+        public let topics: [Topic]
+        public let columns: [Column]
+    }
+
+    private struct Scope: Sendable {
+        var columns = ListKind.columns.map { Column(kind: $0, tasks: []) }
+        var topics: [Topic] = []
+        var boardCount = 0
+        var runningCount = 0
+        var otherCounts: [ListKind: Int] = [:]
+
+        mutating func append(_ task: TaskItem, column: Int?) {
+            if task.running { runningCount += 1 }
+            if let column {
+                columns[column].tasks.append(task)
+                boardCount += 1
+            } else {
+                otherCounts[task.list, default: 0] += 1
+            }
+        }
+    }
+
+    private static let columnIndex = Dictionary(uniqueKeysWithValues: ListKind.columns.enumerated().map { ($1, $0) })
+    private static let empty = Scope()
+    private let all: Scope
+    private let projects: [String: Scope]
+
+    public init(snapshot: BoardSnapshot) {
+        var all = Scope()
+        var projects: [String: Scope] = [:]
+        var topics: Set<Topic> = []
+        for task in snapshot.tasks {
+            let column = Self.columnIndex[task.list]
+            all.append(task, column: column)
+            projects[task.project, default: Scope()].append(task, column: column)
+            if column != nil, let name = task.topic { topics.insert(Topic(project: task.project, name: name)) }
+        }
+        all.topics = topics.sorted { ($0.project, $0.name) < ($1.project, $1.name) }
+        for topic in all.topics { projects[topic.project, default: Scope()].topics.append(topic) }
+        self.all = all
+        self.projects = projects
+    }
+
+    private func scope(for project: String?) -> Scope {
+        guard let project else { return all }
+        return projects[project] ?? Self.empty
+    }
+
+    public func boardCount(project: String?) -> Int { scope(for: project).boardCount }
+    public func runningCount(project: String?) -> Int { scope(for: project).runningCount }
+    public func otherCount(in list: ListKind, project: String?) -> Int { scope(for: project).otherCounts[list, default: 0] }
+
+    public func selection(project: String? = nil, topic: String? = nil) -> Selection {
+        let scope = scope(for: project)
+        let columns = topic.map { name in
+            scope.columns.map { Column(kind: $0.kind, tasks: $0.tasks.filter { $0.topic == name }) }
+        } ?? scope.columns
+        return Selection(project: project, topic: topic, topics: scope.topics, columns: columns)
+    }
+
+    /// Reapply the latest selection when the snapshot changes, dropping a topic that no longer has cards on the Board.
+    public func refreshing(_ selection: Selection) -> Selection {
+        let topics = scope(for: selection.project).topics
+        let topic = selection.topic.flatMap { name in topics.contains { $0.name == name } ? name : nil }
+        return self.selection(project: selection.project, topic: topic)
+    }
+}
+
 private let silenceLimit: TimeInterval = 30 * 60
-private let doneDays = 7.0
+private let doneWindow: TimeInterval = 7 * 86_400
 
 /// `unread` are cards whose newest comments could not be fetched, so what we have may be an old question.
 /// `features` were set by hand, by card id.
 /// `repos` are the ones the dispatcher serves, or nil when that is not known.
 public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]] = [:], unread: Set<String> = [], repos: Set<String>? = nil, features: [String: String] = [:], resolvedCards: Set<String> = [], now: Date) -> BoardSnapshot {
+    var clock = BoardRefreshClock(now: now)
+    return buildSnapshot(trello: trello, dispatcher: dispatcher, t3: t3, comments: comments, unread: unread,
+                         repos: repos, features: features, resolvedCards: resolvedCards, clock: &clock)
+}
+
+func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]],
+                   unread: Set<String>, repos: Set<String>?, features: [String: String], resolvedCards: Set<String>, clock: inout BoardRefreshClock) -> BoardSnapshot {
     var snapshot = BoardSnapshot()
     let lists = trello.compactMap { l in ListKind(listName: l.name).map { ($0, l.cards) } }
     // A finished dependency may be archived, so cards the dispatcher remembers or CherryAgent resolved count as known too.
@@ -118,9 +209,13 @@ public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: 
                 t.refactorOf = refactorOfLine(card.desc)
                 snapshot.releaseCandidates.append(t)
             }
-            if list == .done, now.timeIntervalSince(state?.doneAt ?? card.lastActivity) > doneDays * 86_400 { continue }
+            if list == .done {
+                let cutoff = (state?.doneAt ?? card.lastActivity).addingTimeInterval(doneWindow)
+                guard clock.now <= cutoff else { continue }
+                clock.changes(after: cutoff)
+            }
             if list != .done && list != .discarded { for d in Set(dependencies(card.desc)) { freedBy[d, default: 0] += 1 } }
-            let stuck = stuckReason(card, state, list: list, t3: t3, known: known, now: now)
+            let stuck = stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock)
             let active = state.map { isActive($0.phase) } ?? false
             let retryingReview = state?.head != nil && state?.head == state?.verifiedHead
             let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
@@ -164,14 +259,26 @@ private func currentThread(_ state: CardState) -> String? {
 
 /// Why agents cannot get on with a card, or nil. Waiting for the user is never stuck, and neither is unknown activity.
 public func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, now: Date) -> String? {
+    var clock = BoardRefreshClock(now: now)
+    return stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock)
+}
+
+private func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, clock: inout BoardRefreshClock) -> String? {
     if list == .toDo, dependencies(card.desc).contains(where: { !known.contains($0) }) { return coreText("Depends on a card that was not found", table: "Shell") }
     guard let state, ![.done, .discarded, .backlog].contains(list) else { return nil }
     if state.waitingForReviewer { return nil }
     if state.phase == .building, state.blocked >= 2 { return coreText("Blocked %@ times", table: "Shell", state.blocked.formatted()) }
     guard let thread = currentThread(state), let last = t3?.threads[thread]?.updatedAt else { return nil }
     // A card that just resumed has an old thread. Its silence starts when the phase did.
-    let silent = now.timeIntervalSince(max(last, state.phaseAt ?? .distantPast))
-    return silent > silenceLimit ? coreText("No activity for %@ min", table: "Shell", Int(silent / 60).formatted()) : nil
+    let started = max(last, state.phaseAt ?? .distantPast)
+    let cutoff = started.addingTimeInterval(silenceLimit)
+    guard clock.now > cutoff else {
+        clock.changes(after: cutoff)
+        return nil
+    }
+    let minutes = Int(clock.now.timeIntervalSince(started) / 60)
+    clock.changes(at: started.addingTimeInterval(Double(minutes + 1) * 60))
+    return coreText("No activity for %@ min", table: "Shell", minutes.formatted())
 }
 
 /// Shown on the Board when a card in the dispatcher's repos has no dispatcher state yet.

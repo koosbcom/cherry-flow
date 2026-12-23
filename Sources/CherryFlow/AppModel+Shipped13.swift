@@ -14,7 +14,7 @@ extension AppModel {
             }
             if d.isSinglePR, let prod = d.stages.last(where: { $0.kind == .prod && $0.decided != .skipped }), let card = prod.card {
                 let needsAsk = prod.decided == nil && d.cards[card]?.stage == .needsYou && pendingRollout(comments: cardComments(card)) == nil
-                if needsAsk, details[card] == nil, !shipped13.asked.contains(card) {
+                if needsAsk, details[card]?.hasReadComments != true, !shipped13.asked.contains(card) {
                     shipped13.asked.insert(card)
                     loadDetails(card) { ok in
                         if !ok { self.shipped13.asked.remove(card) }
@@ -48,7 +48,7 @@ extension AppModel {
             for card in d.stagesWithoutNote {
                 let rawNote = stageNote(card)
                 if rawNote.isEmpty {
-                    if details[card] == nil, !shipped13.asked.contains(card) {
+                    if details[card]?.hasReadComments != true, !shipped13.asked.contains(card) {
                         shipped13.asked.insert(card)
                         loadDetails(card) { ok in
                             if ok { self.keepStageNotes() }

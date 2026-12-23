@@ -348,7 +348,9 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         #expect(delivered.contains("if p.unknownOutcome { delivered16.unsure[key] = Date() }"))
         #expect(delivered.contains("var deliveryHolds: Set<String> { markedDelivered.union(onThisStore(delivered16.unsure.keys)) }"))
         let model = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
-        #expect(model.contains("snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder\n        reconcileDeliveries()"))
+        let published = try #require(model.range(of: "snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder"))
+        let reconciled = try #require(model.range(of: "if !initialReadsPending {\n            reconcileDeliveries()"))
+        #expect(published.upperBound < reconciled.lowerBound)
     }
 
     @Test("F1 F4 the action stays reachable for answered cards, waits for an answer in flight, and is pinned to one store") func appGlue() throws {

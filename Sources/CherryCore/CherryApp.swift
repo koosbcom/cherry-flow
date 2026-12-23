@@ -216,12 +216,16 @@ public func parseTaskDraft(_ reply: String) -> (title: String, desc: String)? {
     return desc.isEmpty ? nil : (title, desc)
 }
 
-/// What the card panel shows on Cherry Flow, where cards have no web page.
+/// The comment state shown alongside the description from the board.
 public struct CardDetails: Equatable, Sendable {
-    public var desc: String
     public var comments: [TrelloComment]
+    public var hasReadComments: Bool
     public var problem: String?
-    public init(desc: String, comments: [TrelloComment], problem: String? = nil) { self.desc = desc; self.comments = comments; self.problem = problem }
+    public init(comments: [TrelloComment], hasReadComments: Bool = true, problem: String? = nil) {
+        self.comments = comments
+        self.hasReadComments = hasReadComments
+        self.problem = problem
+    }
 }
 
 /// A new task a helper is drafting, or has drafted.

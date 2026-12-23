@@ -217,11 +217,12 @@ struct TopicTag: View {
 
 /// Marks a task an agent is working on right now.
 struct LiveDot: View {
+    var animated = true
     @Environment(\.accessibilityReduceMotion) private var still
     var body: some View {
         Circle().fill(Color.live).frame(width: 7, height: 7)
             .background {
-                if !still {
+                if animated && !still {
                     Circle().stroke(Color.live, lineWidth: 1.5)
                         .phaseAnimator([false, true]) { ring, grown in ring.scaleEffect(grown ? 2.6 : 1).opacity(grown ? 0 : 0.8) } animation: { grown in grown ? .easeOut(duration: 1.5) : .linear(duration: 0.01) }
                 }
