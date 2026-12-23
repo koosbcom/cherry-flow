@@ -13,6 +13,7 @@ public struct ProjectRulesScreen: Sendable {
     public let url: URL
     public var release = false
     public var autoMerge = false
+    public var autoMergeFeature = false
     public var refactor = false
     public var lint = false
     public var text = ""
@@ -26,7 +27,7 @@ public struct ProjectRulesScreen: Sendable {
         self.url = url
     }
 
-    /// Reads the project's rules. A project without rules opens with all four rules off and no text.
+    /// Reads the project's rules. A project without rules opens with all rules off and no text.
     /// An unreadable file opens empty with a problem; Save then refuses to overwrite it.
     public mutating func load() {
         do {
@@ -39,10 +40,11 @@ public struct ProjectRulesScreen: Sendable {
         show(saved)
     }
 
-    /// The draft takes what `rules` holds; nil means all four rules off and no text.
+    /// The draft takes what `rules` holds; nil means all rules off and no text.
     private mutating func show(_ rules: ProjectRules?) {
         release = rules?.release ?? false
         autoMerge = rules?.autoMerge ?? false
+        autoMergeFeature = rules?.autoMergeFeature ?? false
         refactor = rules?.refactor ?? false
         lint = rules?.lint ?? false
         text = rules?.text ?? ""
@@ -60,7 +62,7 @@ public struct ProjectRulesScreen: Sendable {
     public var canSave: Bool {
         let base = saved ?? ProjectRules()
         return blocking.isEmpty && (release != base.release || autoMerge != base.autoMerge || refactor != base.refactor
-            || lint != base.lint || text != base.text)
+            || autoMergeFeature != base.autoMergeFeature || lint != base.lint || text != base.text)
     }
 
     /// Writes this project's rules only; other projects in the file are read again and kept. A rule turned on stamps its
@@ -73,6 +75,7 @@ public struct ProjectRulesScreen: Sendable {
                 var rules = book[project] ?? ProjectRules()
                 rules.setRelease(release, now: now)
                 rules.setAutoMerge(autoMerge, now: now)
+                rules.setAutoMergeFeature(autoMergeFeature, now: now)
                 rules.setRefactor(refactor, now: now)
                 rules.setLint(lint, now: now)
                 rules.text = text
