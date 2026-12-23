@@ -2,12 +2,14 @@
 import { constants, copyFileSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const imports = `import { execFile as cloneExecFile } from "node:child_process";
+const legacyImports = `import { execFile as cloneExecFile } from "node:child_process";
 import { homedir as cloneHome } from "node:os";
 import { readFileSync as cloneReadFile } from "node:fs";
 import { join as cloneJoin, isAbsolute as cloneIsAbsolute } from "node:path";
 import { promisify as clonePromisify } from "node:util";
 `;
+
+const imports = 'import { randomUUID as cloneRunID } from "node:crypto";\n' + legacyImports;
 
 const readRepoHelper = String.raw`function readReposOf(desc = "", mainRepo) {
   const repos = [];
@@ -296,12 +298,47 @@ function replaceAnchors(source, anchors, installed) {
   return source;
 }
 
+// These anchors also upgrade engines that already have the task-clone kit.
+const runEdits = [
+  {
+    name: "clone per run",
+    before: `  async function createTaskClone(card, s) {
+    let result;
+    const reads = readReposOf(card.desc, s.repo).flatMap((repo) => ["--read", repo]);
+    try { result = await cloneCommand(["create", "--card", s.shortLink, "--repo", s.repo, ...reads]); }`,
+    after: `  async function createTaskClone(card, s, { correction = false } = {}) {
+    let result;
+    const reads = correction ? [] : readReposOf(card.desc, s.repo).flatMap((repo) => ["--read", repo]);
+    try { result = await cloneCommand(["create", "--card", s.shortLink, "--repo", s.repo, "--run", cloneRunID(), ...reads]); }`,
+  },
+  {
+    name: "send correction to the returned clone",
+    before: `    if (!dry && s.cloneBuilder && !s.clone && !(await createTaskClone(card, s))) {
+      s.cloneTurn = { action, template, vars };
+      return;
+    }
+    await act(action, () => t3.send(s.builder, fill(template, { ...vars, ...cloneVars(s.clone) })));`,
+    after: String.raw`    if (!dry && s.cloneBuilder && !s.clone && !(await createTaskClone(card, s, { correction: true }))) {
+      s.cloneTurn = { action, template, vars };
+      return;
+    }
+    const prompt = fill(template, { ...vars, ...cloneVars(s.clone) });
+    const checkout = s.cloneBuilder && s.clone ? "Use this checkout for the correction:\n" + s.clone.path + "\n\n" : "";
+    await act(action, () => t3.send(s.builder, checkout + prompt));`,
+  },
+];
+
 export function patchEngine(source) {
-  const installed = source.startsWith(imports);
-  const engine = installed ? source.slice(imports.length) : source;
-  const anchors = engine.startsWith("// Reduced from the dispatcher engine.") ? [...edits, fixtureEdit] : [...edits, ...fullEngineEdits];
-  const patched = replaceAnchors(engine, anchors, installed);
-  return installed ? source : imports + patched;
+  if (source.startsWith(imports)) {
+    replaceAnchors(source, runEdits, true);
+    return source;
+  }
+  if (source.startsWith(legacyImports)) {
+    return imports + replaceAnchors(source.slice(legacyImports.length), runEdits, false);
+  }
+  const anchors = source.startsWith("// Reduced from the dispatcher engine.") ? [...edits, fixtureEdit] : [...edits, ...fullEngineEdits];
+  const patched = replaceAnchors(source, anchors, false);
+  return imports + replaceAnchors(patched, runEdits, false);
 }
 
 function main([mode, engine, extra]) {
@@ -313,9 +350,11 @@ function main([mode, engine, extra]) {
   if (mode === "check" || source === patched) return;
 
   const backup = engine + ".before-task-clone";
-  try { copyFileSync(engine, backup, constants.COPYFILE_EXCL); }
-  catch (error) {
-    if (error.code !== "EEXIST" || readFileSync(backup, "utf8") !== source) throw error;
+  if (!source.startsWith(legacyImports)) {
+    try { copyFileSync(engine, backup, constants.COPYFILE_EXCL); }
+    catch (error) {
+      if (error.code !== "EEXIST" || readFileSync(backup, "utf8") !== source) throw error;
+    }
   }
   const staged = engine + ".task-clone." + process.pid + ".tmp";
   writeFileSync(staged, patched, { mode: statSync(engine).mode & 0o777, flag: "wx" });

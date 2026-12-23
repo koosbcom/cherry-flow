@@ -160,6 +160,6 @@ private struct KitFixture {
     }
 
     func markInstalled() throws {
-        try Data("import { execFile as cloneExecFile } from \"node:child_process\";\n".utf8).write(to: engine)
+        try Data("import { randomUUID as cloneRunID } from \"node:crypto\";\n".utf8).write(to: engine)
     }
 }

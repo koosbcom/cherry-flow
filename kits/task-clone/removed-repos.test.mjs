@@ -58,7 +58,10 @@ export function execFile(_cli, args, callback) {
   });
   let run = engine();
   return {
-    calls, starts, sends, tick: (item) => run.tick(item),
+    get calls() {
+      return calls.map((args) => args[1] === "create" ? [...args.slice(0, 6), ...args.slice(8)] : args);
+    },
+    starts, sends, tick: (item) => run.tick(item),
     restart: () => { state = structuredClone(saved); run = engine(); },
     reply: (text) => { reply = text; },
     ci: (value) => { ci = value; },

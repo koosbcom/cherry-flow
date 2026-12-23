@@ -46,7 +46,13 @@ process.exitCode = failed ? 1 : 0;
 `, { mode: 0o755 });
   const settings = (value) => writeFileSync(join(root, "settings"), JSON.stringify(value));
   settings({});
-  const calls = () => (readFileSync(join(root, "calls"), "utf8").match(/[^\n]+/g) || []).map((line) => JSON.parse(line));
+  const rawCalls = () => (readFileSync(join(root, "calls"), "utf8").match(/[^\n]+/g) || []).map((line) => JSON.parse(line));
+  const calls = () => rawCalls().map((args) => {
+    if (args[1] !== "create") return args;
+    assert.equal(args[6], "--run");
+    assert.match(args[7], /^[0-9a-f-]{36}$/);
+    return [...args.slice(0, 6), ...args.slice(8)];
+  });
   writeFileSync(join(root, "calls"), "");
   const starts = [], sends = [], comments = [];
   const card = { id: "card", shortLink: "CF-99999", name: "[Example] Build", desc: `Repo: example/widget · Path: src/${stage ? "\nStage: local" : ""}` };

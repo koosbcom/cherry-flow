@@ -5,13 +5,13 @@ public enum CloneKind: Equatable, Sendable {
         case interview, planner, chat
     }
 
-    case task(card: String)
+    case task(card: String, run: String? = nil)
     case read(card: String)
     case session(kind: SessionKind, id: String)
 
     fileprivate var folderParts: (label: String, id: String) {
         switch self {
-        case .task(let card): ("task", card)
+        case .task(let card, _): ("task", card)
         case .read(let card): ("read", card)
         case .session(let kind, let id): (kind.rawValue, id)
         }
@@ -49,7 +49,11 @@ func plannedClonePath(root: URL, kind: CloneKind, repo: String) -> URL? {
     guard root.isFileURL, validCloneRepo(repo), validCloneID(id) else { return nil }
 
     let slug = repo.replacingOccurrences(of: "/", with: "-")
-    let name = "cf-\(label)-\(id)-\(slug)"
+    var name = "cf-\(label)-\(id)-\(slug)"
+    if case .task(_, let run?) = kind {
+        guard validCloneID(run) else { return nil }
+        name += "-\(run)"
+    }
     guard name.utf8.count <= 255 else { return nil }
 
     return root.standardizedFileURL.appendingPathComponent(name, isDirectory: true)

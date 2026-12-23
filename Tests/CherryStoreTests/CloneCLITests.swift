@@ -53,11 +53,12 @@ import Testing
         #expect(json["issues"] as? [String] == [ClonePreflightIssue.oldGit("2.49.0").message])
     }
 
-    @Test func slashInCardIDIsWrongUse() throws {
+    @Test func slashInCardOrRunIDIsWrongUse() throws {
         let fixture = try CloneCLIFixture()
         defer { fixture.cleanUp() }
         for args in [
             ["create", "--card", "CARD/42", "--repo", "example/work"],
+            ["create", "--card", "CARD-42", "--repo", "example/work", "--run", "../outside"],
             ["remove", "--card", "CARD/42"],
             ["sweep", "--keep", "CARD/42"]
         ] {
