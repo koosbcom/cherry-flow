@@ -351,8 +351,7 @@ private struct NudgesSection: View {
 // MARK: - Models
 
 private enum Providers {
-    static let all = ["claudeAgent", "codex", "antigravity"]
-    static let aliases = ["opus", "sonnet", "haiku", "fable"]
+    static let all = settingsModelProviders
 
     static func name(_ p: String) -> String {
         switch p {
@@ -374,8 +373,7 @@ private enum Providers {
     }
 
     static func suggestions(_ provider: String, known: [String: [String]]?) -> [String] {
-        let ids = known?[provider] ?? []
-        return provider == "claudeAgent" ? aliases + ids.filter { !aliases.contains($0) } : ids
+        settingsModelSuggestions(provider, known: known)
     }
 
     static func summary(_ p: ModelPick?) -> String {
