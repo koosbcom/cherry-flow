@@ -143,7 +143,10 @@ private struct KitFixture {
         let files = FileManager.default
         try files.createDirectory(at: engine.deletingLastPathComponent(), withIntermediateDirectories: true)
         try files.copyItem(at: kit.appendingPathComponent("fixtures/engine.mjs"), to: engine)
-        try files.copyItem(at: kit.appendingPathComponent("prompts"), to: prompts)
+        // `cp -R`, not copyItem: on Linux, copyItem also copies the folder's attributes and fails with EPERM when another user
+        // owns the checkout, as in CI.
+        let copy = ProcessRunner().run(["cp", "-R", kit.appendingPathComponent("prompts").path, prompts.path], in: dispatcher)
+        try #require(copy.status == 0, "cp: \(copy.err)")
     }
 
     var engineCheck: [String] { command("patch-engine.mjs", "check", engine) }
