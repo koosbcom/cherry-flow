@@ -1,6 +1,6 @@
 import unittest
 
-from acceptance import (LATENCIES, MOVE, REPETITIONS, UPDATE_SECONDS, action_metrics, expectations,
+from acceptance import (LATENCIES, MOVE, REPETITIONS, UPDATE_SECONDS, action_metrics, apply_cf515_waiver, expectations,
                         mass_fingerprint, paired_summary, report_exit_code, status_metrics, status_verdict, verdict)
 from measure import validate
 
@@ -26,6 +26,35 @@ class AcceptanceTests(unittest.TestCase):
                 report = {"masses": tuple(results), "scenarios": tuple(LATENCIES),
                           "verdicts": results, "invalid_trials": []}
                 self.assertEqual(report_exit_code(report), int(not all(expected)))
+
+    def test_cf515_waiver_applies_only_to_the_approved_series_and_masses(self):
+        for first, repeat, large_first, expected in ((123, 90, 90, 0), (123.001, 90, 90, 1),
+                                                      (123, 100, 90, 1), (123, 90, 100, 1)):
+            with self.subTest(first=first, repeat=repeat, large_first=large_first):
+                samples = measurements(90, 90)
+                samples["sample"]["candidate"].update({"select/first": [first], "select/repeat": [repeat]})
+                samples["large"]["candidate"]["select/first"] = [large_first]
+                results = verdict(samples, tuple(LATENCIES))
+                report = {"masses": tuple(results), "scenarios": tuple(LATENCIES),
+                          "verdicts": results, "invalid_trials": []}
+                apply_cf515_waiver(report)
+                self.assertEqual(report_exit_code(report), expected)
+                for mass in results.values():
+                    self.assertTrue(mass["one_tenth"]["waived"])
+                    self.assertFalse(mass["one_tenth"]["threshold_met"])
+                self.assertFalse(results["sample"]["S2"]["actions"]["select/first"]["pass"])
+
+    def test_cf515_waiver_preserves_status_idle_and_local_verdicts(self):
+        scenarios = (*LATENCIES, "S4", "S5")
+        results = verdict(measurements(90, 90) | {"local": measurements(90, 90)["large"]},
+                          tuple(LATENCIES))
+        results["large"]["S4"] = {"pass": False}
+        results["large"]["S5"] = {"pass": False}
+        report = {"masses": tuple(results), "scenarios": scenarios, "verdicts": results, "invalid_trials": []}
+        apply_cf515_waiver(report)
+        for scenario in ("S4", "S5"):
+            self.assertFalse(results["large"][scenario]["pass"])
+        self.assertFalse(results["local"]["one_tenth"]["pass"])
 
     def test_incomplete_report_cannot_pass_even_when_all_reported_rows_pass(self):
         scenarios = (*LATENCIES, "S4", "S5")

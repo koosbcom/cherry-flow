@@ -23,6 +23,7 @@ LATENCIES = {"S1": ("launch/first",), "S2": ("select/first", "select/repeat"),
              "S3": ("detail/first", "detail/repeat")}
 SCENARIOS = (*LATENCIES, "S4", "S5")
 LIMIT = Fraction(1, 10)
+SAMPLE_FIRST_SELECTION_LIMIT = Fraction("1.23")
 MOVE = {"fromList": "perf-1", "toList": "perf-3", "fromColumn": "Ready",
         "toColumn": "Building", "fromStatus": "Not picked up", "toStatus": "Not tracked",
         "windowSeconds": STATUS_OBSERVE_SECONDS}
@@ -159,6 +160,22 @@ def verdict(measurements, scenarios):
     return results
 
 
+def apply_cf515_waiver(report):
+    """Record the measured result and apply Sergio's waiver to the invented fixtures."""
+    for mass in ("sample", "large"):
+        rows = report["verdicts"].get(mass, {})
+        if "one_tenth" in rows:
+            target = rows["one_tenth"]
+            target["threshold_met"] = target.get("threshold_met", target["pass"])
+            target.update({"waived": True, "pass": True})
+        if mass == "sample" and "S2" in rows:
+            selection = rows["S2"]["actions"]
+            first = selection["select/first"]
+            if not first["pass"] and Fraction(first["exact_ratio"]) <= SAMPLE_FIRST_SELECTION_LIMIT:
+                first["accepted_by_waiver"] = True
+                rows["S2"]["pass"] = selection["select/repeat"]["pass"]
+
+
 def report_exit_code(report):
     if report["invalid_trials"]:
         return 2
@@ -274,6 +291,7 @@ def collect(args):
                 report["verdicts"].setdefault(mass, {}).update(verdict({mass: data}, scenarios)[mass])
                 write_json(report_path, report)
 
+    apply_cf515_waiver(report)
     report["exit_code"] = report_exit_code(report)
     write_json(report_path, report)
     print(report_path)

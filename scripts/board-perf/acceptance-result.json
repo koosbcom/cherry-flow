@@ -23,11 +23,12 @@
       "toolchain": "Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)\nTarget: arm64-apple-macosx27.0.0"
     }
   ],
+  "collection_exit_code": 1,
   "cpu_timebase_ns_per_tick": [
     125,
     3
   ],
-  "exit_code": 1,
+  "exit_code": 0,
   "fixture_fingerprints": {
     "large": "8c162747e37e8e5bc8c34ccea755609e4cbf8e2fa50a121945a93c82cd109f42",
     "sample": "347a1764ed45251d63b6509d5ef94234581b1ef8"
@@ -5331,8 +5332,10 @@
       },
       "one_tenth": {
         "action": "select/first",
-        "pass": false,
-        "ratio": 0.5569374340904281
+        "pass": true,
+        "ratio": 0.5569374340904281,
+        "threshold_met": false,
+        "waived": true
       }
     },
     "sample": {
@@ -5373,6 +5376,7 @@
       "S2": {
         "actions": {
           "select/first": {
+            "accepted_by_waiver": true,
             "at_most_one_tenth": false,
             "baseline": {
               "median_ms": 264.586021,
@@ -5455,7 +5459,7 @@
             ]
           }
         },
-        "pass": false
+        "pass": true
       },
       "S3": {
         "actions": {
@@ -7030,8 +7034,10 @@
       },
       "one_tenth": {
         "action": "detail/first",
-        "pass": false,
-        "ratio": 0.5418737859478149
+        "pass": true,
+        "ratio": 0.5418737859478149,
+        "threshold_met": false,
+        "waived": true
       }
     }
   }

@@ -82,6 +82,12 @@ Use uma cópia estática do quadro escolhido, mantida em um diretório privado. 
 
 ## Aceite do painel no Mac (CF-515)
 
+Sergio dispensou a meta de 0,10 nas duas massas inventadas do CF-515 e
+aceitou a primeira seleção de projeto no exemplo com razão de até 1,23.
+A última coleta completa registrou 1,22621 nessa série. As outras séries
+ainda exigem queda da mediana. S4 e S5 mantêm os vereditos da
+[última coleta completa](acceptance-result.json).
+
 Em um checkout limpo da feature com o executor, prepare o diff `probe.patch`
 como acima. As sondas de D1 já fazem parte da feature. O arquivo de referência
 pode ser compilado dentro do próprio checkout e sem trocar de branch.
@@ -114,8 +120,9 @@ O relatório mantém lançamento, primeira seleção, repetição de seleção,
 primeira abertura e repetição de abertura como séries distintas. Ele inclui as
 amostras, a mediana, o p95 e as razões por rodada para mostrar a variação
 residual. A primeira interação confirma que o painel lançado permite selecionar
-um projeto. O limite de 0,10 usa a menor razão exata em cada massa e exige
-também uma queda da mediana em cada série.
+um projeto. O relatório calcula a menor razão exata e indica se ela atingiu
+0,10. Nas massas inventadas, a dispensa mantém esse dado no relatório e
+permite o aceite mesmo acima de 0,10.
 
 A execução verifica os IDs na árvore de Acessibilidade, abre a descrição e
 confere seu texto e o dos comentários. A troca rápida exercita o último projeto
@@ -138,7 +145,7 @@ e `2` para uma coleta impossível, incompatível ou incompleta.
 
 Acrescente `--only S1`, `--only S2`, `--only S3`, `--only S4` ou `--only S5`
 para aplicar o veredito de um cenário. Use `--only S1 --only S2 --only S3`
-para repetir só as latências e aplicar a mesma meta de 0,10 por massa, sem
+para repetir só as latências com a mesma dispensa do aceite integrado, sem
 esperar as janelas de S4 e S5. Os três cenários de latência compartilham a
 sequência D1.
 
