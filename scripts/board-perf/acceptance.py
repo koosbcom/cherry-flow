@@ -159,6 +159,22 @@ def verdict(measurements, scenarios):
     return results
 
 
+def report_exit_code(report):
+    if report["invalid_trials"]:
+        return 2
+    required = set(report["scenarios"])
+    if required.issuperset(LATENCIES):
+        required.add("one_tenth")
+    passed = True
+    for mass in report["masses"]:
+        expected = required if mass == "large" else required - {"S4"}
+        observed = report["verdicts"].get(mass, {})
+        if not expected.issubset(observed):
+            return 2
+        passed = passed and all(observed[scenario]["pass"] for scenario in expected)
+    return int(not passed)
+
+
 def collect(args):
     scenario_path = args.scenario
     local = load_scenario(scenario_path) if scenario_path else None
@@ -258,8 +274,7 @@ def collect(args):
                 report["verdicts"].setdefault(mass, {}).update(verdict({mass: data}, scenarios)[mass])
                 write_json(report_path, report)
 
-    passed = all(row["pass"] for mass in report["verdicts"].values() for row in mass.values())
-    report["exit_code"] = 2 if report["invalid_trials"] else int(not passed)
+    report["exit_code"] = report_exit_code(report)
     write_json(report_path, report)
     print(report_path)
     return report["exit_code"]

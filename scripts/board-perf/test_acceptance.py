@@ -1,7 +1,7 @@
 import unittest
 
 from acceptance import (LATENCIES, MOVE, REPETITIONS, UPDATE_SECONDS, action_metrics, expectations,
-                        mass_fingerprint, paired_summary, status_metrics, status_verdict, verdict)
+                        mass_fingerprint, paired_summary, report_exit_code, status_metrics, status_verdict, verdict)
 from measure import validate
 
 
@@ -23,6 +23,24 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertTrue(all(rows[scenario]["pass"] for rows in results.values()
                                     for scenario in ("S1", "S2", "S3")))
                 self.assertEqual(tuple(row["one_tenth"]["pass"] for row in results.values()), expected)
+                report = {"masses": tuple(results), "scenarios": tuple(LATENCIES),
+                          "verdicts": results, "invalid_trials": []}
+                self.assertEqual(report_exit_code(report), int(not all(expected)))
+
+    def test_incomplete_report_cannot_pass_even_when_all_reported_rows_pass(self):
+        scenarios = (*LATENCIES, "S4", "S5")
+        results = verdict(measurements(10, 9), tuple(LATENCIES))
+        results["large"]["S4"] = {"pass": True}
+        for mass in results.values():
+            mass["S5"] = {"pass": True}
+        report = {"masses": ("sample", "large"), "scenarios": scenarios,
+                  "verdicts": results, "invalid_trials": []}
+        self.assertEqual(report_exit_code(report), 0)
+        self.assertEqual(report_exit_code(report | {"invalid_trials": ["large-run-1"]}), 2)
+        del results["large"]["one_tenth"]
+        self.assertEqual(report_exit_code(report), 2)
+        del results["large"]
+        self.assertEqual(report_exit_code(report), 2)
 
     def test_rounding_cannot_make_a_failing_ratio_pass(self):
         row = paired_summary([100], [10.001])
