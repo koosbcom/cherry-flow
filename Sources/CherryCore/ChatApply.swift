@@ -96,7 +96,9 @@ func freshProposal(_ checked: CheckedProposal, current: CardSnapshot?) -> Checke
     var proposal = checked.proposal
     switch proposal.kind {
     case .editTitle: proposal.before = current.title
-    case .editText: proposal.before = current.desc
+    case .editText:
+        proposal.before = current.desc
+        proposal.after = proposal.after.map { keepingProjectRulesBlock($0, from: current.desc) }
     case .move:
         if proposal.list == .building && current.list != .ready { return nil }
         proposal.before = current.list.rawValue
