@@ -6,7 +6,7 @@ import Foundation
 public let chatReplyStart = "=== CHAT REPLY ==="
 public let chatReplyEnd = "=== END ==="
 
-/// The six card changes the chat agent may propose. Nothing is written until the user presses Apply.
+/// The card changes the chat agent may propose. Nothing is written until the user presses Apply.
 public enum ChatChangeKind: String, Codable, CaseIterable, Equatable, Sendable {
     case editTitle
     case editText
@@ -14,6 +14,7 @@ public enum ChatChangeKind: String, Codable, CaseIterable, Equatable, Sendable {
     case move
     case create
     case answerDecision
+    case changeModel
 }
 
 /// Lists the chat agent may move a card between. Cards in Building, Verifying, Needs you or Done stay put.
@@ -26,6 +27,7 @@ public struct ChatProposal: Codable, Equatable, Identifiable, Sendable {
     public var card: String?
     public var before: String?
     public var after: String?
+    public var model: String?
     public var list: ListKind?
     public var title: String?
     public var why: String
@@ -36,6 +38,7 @@ public struct ChatProposal: Codable, Equatable, Identifiable, Sendable {
         card: String? = nil,
         before: String? = nil,
         after: String? = nil,
+        model: String? = nil,
         list: ListKind? = nil,
         title: String? = nil,
         why: String = ""
@@ -45,13 +48,14 @@ public struct ChatProposal: Codable, Equatable, Identifiable, Sendable {
         self.card = card
         self.before = before
         self.after = after
+        self.model = model
         self.list = list
         self.title = title
         self.why = why
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, kind, card, before, after, list, title, why
+        case id, kind, card, before, after, model, list, title, why
     }
 
     public init(from decoder: Decoder) throws {
@@ -61,6 +65,7 @@ public struct ChatProposal: Codable, Equatable, Identifiable, Sendable {
         card = try c.decodeIfPresent(String.self, forKey: .card)
         before = try c.decodeIfPresent(String.self, forKey: .before)
         after = try c.decodeIfPresent(String.self, forKey: .after)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
         if let listName = try c.decodeIfPresent(String.self, forKey: .list) {
             guard let parsed = ListKind(listName: listName) else {
                 throw DecodingError.dataCorruptedError(forKey: .list, in: c, debugDescription: "Unknown list \(listName).")
@@ -80,6 +85,7 @@ public struct ChatProposal: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(card, forKey: .card)
         try c.encodeIfPresent(before, forKey: .before)
         try c.encodeIfPresent(after, forKey: .after)
+        try c.encodeIfPresent(model, forKey: .model)
         try c.encodeIfPresent(list?.rawValue, forKey: .list)
         try c.encodeIfPresent(title, forKey: .title)
         try c.encode(why, forKey: .why)
@@ -94,6 +100,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
     public var title: String
     public var desc: String
     public var list: ListKind
+    public var builderModel: ChatBuilderModel?
     /// Time of the card's open ask (`AnswerWindow.askAt`), when it has an unanswered decision open.
     public var openAskAt: Date?
     /// The card's open ask comment (`Decision.ask`), when it has an unanswered decision open.
@@ -106,7 +113,8 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         desc: String,
         list: ListKind,
         openAskAt: Date? = nil,
-        openAsk: TrelloComment? = nil
+        openAsk: TrelloComment? = nil,
+        builderModel: ChatBuilderModel? = nil
     ) {
         self.card = card
         self.shortLink = (shortLink?.isEmpty == false && shortLink != card) ? shortLink : nil
@@ -115,6 +123,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         self.list = list
         self.openAskAt = openAskAt
         self.openAsk = openAsk
+        self.builderModel = builderModel
     }
 
     /// The open ask time for a decision (`AnswerWindow.askAt`), or nil when the decision is not open to an answer.
@@ -153,7 +162,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case card, shortLink, title, desc, list, openAskAt, openAsk
+        case card, shortLink, title, desc, list, openAskAt, openAsk, builderModel
     }
 
     public init(from decoder: Decoder) throws {
@@ -170,6 +179,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         list = parsed
         openAskAt = try c.decodeIfPresent(Date.self, forKey: .openAskAt)
         openAsk = try c.decodeIfPresent(TrelloComment.self, forKey: .openAsk)
+        builderModel = try c.decodeIfPresent(ChatBuilderModel.self, forKey: .builderModel)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -181,6 +191,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         try c.encode(list.rawValue, forKey: .list)
         try c.encodeIfPresent(openAskAt, forKey: .openAskAt)
         try c.encodeIfPresent(openAsk, forKey: .openAsk)
+        try c.encodeIfPresent(builderModel, forKey: .builderModel)
     }
 }
 
@@ -348,7 +359,7 @@ private func chatReplyBody(_ text: String) throws -> String {
 }
 
 private func parseProposals(_ array: [Any]) -> (proposals: [ChatProposal], problems: [String]) {
-    let allowedKeys: Set<String> = ["id", "kind", "card", "before", "after", "list", "title", "why"]
+    let allowedKeys: Set<String> = ["id", "kind", "card", "before", "after", "model", "list", "title", "why"]
     let allowedKinds = ChatChangeKind.allCases.map(\.rawValue).joined(separator: ", ")
     var proposals: [ChatProposal] = []
     var problems: [String] = []
@@ -388,6 +399,7 @@ private func parseProposals(_ array: [Any]) -> (proposals: [ChatProposal], probl
         let card = (cardRaw?.isEmpty == false) ? cardRaw : nil
         let before = optionalString("before")
         let after = optionalString("after")
+        let model = optionalString("model")
         let title = optionalString("title")
         let why = optionalString("why")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let listRaw = optionalString("list")?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -432,6 +444,7 @@ private func parseProposals(_ array: [Any]) -> (proposals: [ChatProposal], probl
             card: card,
             before: before,
             after: after,
+            model: model,
             list: list,
             title: title,
             why: why
@@ -451,7 +464,8 @@ public func validate(
     _ proposal: ChatProposal,
     project: String,
     cards: [CardSnapshot],
-    decisions: [Decision] = []
+    decisions: [Decision] = [],
+    modelChoices: Set<String> = []
 ) -> Result<CheckedProposal, ChatRefusal> {
     func refuse(_ reason: String) -> Result<CheckedProposal, ChatRefusal> {
         .failure(ChatRefusal(proposalID: proposal.id, kind: proposal.kind, card: proposal.card, reason: reason))
@@ -591,7 +605,7 @@ public func validate(
         guard chatMovableLists.contains(target.list) else {
             return refuse("Card \(target.card) is in \(target.list.rawValue) and cannot be moved by chat; only cards in Backlog, To Do, Ready or Discarded may be moved.")
         }
-        guard chatMovableLists.contains(destination) else {
+        guard chatMovableLists.contains(destination) || (target.list == .ready && destination == .building) else {
             return refuse("Chat cannot move a card into \(destination.rawValue); allowed lists are Backlog, To Do, Ready and Discarded.")
         }
         guard destination != target.list else {
@@ -668,6 +682,30 @@ public func validate(
         checked.title = newTitle
         checked.after = desc
         return .success(CheckedProposal(proposal: checked, snapshot: nil, refreshed: false))
+
+    case .changeModel:
+        switch targetCard() {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let (target, snapshot)):
+            guard let current = target.builderModel else {
+                return refuse(coreText("This card has no builder model available to change.", table: "Shell"))
+            }
+            guard proposal.before == current.selection else {
+                return refuse(coreText("The builder model changed since the card was read.", table: "Shell"))
+            }
+            guard let model = proposal.model, modelChoices.contains(model) else {
+                return refuse(coreText("Choose a builder model from Settings.", table: "Shell"))
+            }
+            guard model != current.selection else {
+                return refuse(coreText("The builder already uses that model.", table: "Shell"))
+            }
+            guard !proposal.why.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return refuse(coreText("Give a reason to change the builder model.", table: "Shell"))
+            }
+            var checked = proposal
+            checked.card = target.card
+            return .success(CheckedProposal(proposal: checked, snapshot: snapshot))
+        }
 
     case .answerDecision:
         let target: CardSnapshot
@@ -747,6 +785,54 @@ func createLacksRequiredMetadata(
     return !chatCreateMetadataIssues(desc: desc, cardExists: { knownCards.contains($0) }).isEmpty
 }
 
+/// The repository and dependencies identified on a `create` proposal for review before Apply.
+public struct ChatCreateMetadata: Equatable, Sendable {
+    public enum Dependencies: Equatable, Sendable {
+        case none
+        case cards([String])
+        case missing
+    }
+
+    public var repo: String?
+    public var dependencies: Dependencies
+
+    public init(repo: String?, dependencies: Dependencies) {
+        self.repo = repo
+        self.dependencies = dependencies
+    }
+}
+
+/// Extracts the identified repository and dependencies from a `create` proposal so the UI can surface them
+/// clearly before Apply. Returns nil for non-create proposals or when neither field is validly identified.
+public func chatCreateMetadata(for proposal: ChatProposal) -> ChatCreateMetadata? {
+    guard proposal.kind == .create else { return nil }
+    return chatCreateMetadata(from: proposal.after ?? "")
+}
+
+/// Extracts the identified repository and dependencies from a `create` card description.
+/// Returns nil when neither `Repo:` nor `Depends on:` is validly identified.
+public func chatCreateMetadata(from desc: String) -> ChatCreateMetadata? {
+    let repo: String?
+    if case .valid(let slug) = chatCreateRepo(in: desc) {
+        repo = slug
+    } else {
+        repo = nil
+    }
+
+    let dependencies: ChatCreateMetadata.Dependencies
+    switch parseChatCreateDependencies(in: desc, cardExists: { _ in true }) {
+    case .none:
+        dependencies = .none
+    case .cards:
+        dependencies = .cards(cardDependencies(desc))
+    case .invalid:
+        dependencies = .missing
+    }
+
+    guard repo != nil || dependencies != .missing else { return nil }
+    return ChatCreateMetadata(repo: repo, dependencies: dependencies)
+}
+
 private enum ChatCreateRepoResult: Equatable {
     case valid(String)
     case invalid(String)
@@ -754,7 +840,7 @@ private enum ChatCreateRepoResult: Equatable {
 
 private enum ChatCreateDependenciesResult: Equatable {
     case none
-    case cards([String])
+    case cards
     case invalid([String])
 }
 
@@ -785,7 +871,8 @@ private func parseChatCreateDependencies(
     in desc: String,
     cardExists: (String) -> Bool
 ) -> ChatCreateDependenciesResult {
-    let lines = desc.matches(of: /(?m)^Depends on:([^\r\n]*)/)
+    let header = cardMetadataHeader(withoutProjectRulesBlock(desc))
+    let lines = header.matches(of: /(?m)^Depends on:([^\r\n]*)/)
     guard !lines.isEmpty else {
         return .invalid(["a Depends on: line (naming real cards such as D1 CF-12, or Depends on: none)"])
     }
@@ -801,7 +888,6 @@ private func parseChatCreateDependencies(
     }
 
     let segments = raw.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "," || $0 == ";" })
-    var ids: [String] = []
     var problems: [String] = []
     let entryRegex = /^([A-Z]\d+[a-z]?)[ \t]+(CF-\d+|[A-Za-z0-9]{8})(?:[ \t]+(?i:merged|done))?(?:[ \t]+|$)/
 
@@ -820,17 +906,12 @@ private func parseChatCreateDependencies(
             let cardID = String(match.output.2)
             if !cardExists(cardID) {
                 problems.append("a Depends on: line naming real cards (\(cardID) is not one)")
-            } else {
-                ids.append(cardID)
             }
             remaining = remaining[match.range.upperBound...]
         }
     }
     guard problems.isEmpty else { return .invalid(problems) }
-    guard !ids.isEmpty else {
-        return .invalid(["a Depends on: line naming real cards (such as D1 CF-12) or Depends on: none"])
-    }
-    return .cards(ids)
+    return .cards
 }
 
 private func chatCreateMetadataIssues(
@@ -912,6 +993,9 @@ public func staleness(_ saved: CardSnapshot, current: CardSnapshot?) -> String? 
 /// A `create` proposal has no target card, so it does not go stale on its own.
 public func staleness(_ checked: CheckedProposal, current: CardSnapshot?) -> String? {
     guard let saved = checked.snapshot else { return nil }
+    if checked.proposal.kind == .changeModel, saved.builderModel != current?.builderModel {
+        return coreText("The builder model changed since the card was read.", table: "Shell")
+    }
     return staleness(saved, current: current)
 }
 
@@ -937,7 +1021,7 @@ public func chatFixRequest(problems: [String], refusals: [ChatRefusal]) -> Strin
         r.kind == .create && (r.reason.contains("Repo:") || r.reason.contains("Depends on:"))
     }
     let missingInfoNote = missingCreateMetadata
-        ? "\nIf the repository or dependencies were not provided or confirmed by the user, do not guess or assume `Depends on: none`: drop the create proposal and ask the user for the missing information instead."
+        ? "\nUse the conversation and project context (project repositories, active cards, vault, and code) to fill in `Repo:` and `Depends on:` only when you can identify them with confidence. If either is still insufficient or ambiguous, do not guess: drop the create proposal and ask the user for clarification instead."
         : ""
     return """
     \(fixMarker)

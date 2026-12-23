@@ -217,16 +217,19 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
             if list != .done && list != .discarded { for d in Set(dependencies(card.desc)) { freedBy[d, default: 0] += 1 } }
             let stuck = stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock)
             let active = state.map { isActive($0.phase) } ?? false
+            let retryingReview = state?.head != nil && state?.head == state?.verifiedHead
             let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
             snapshot.tasks.append(TaskItem(
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features), list: list,
-                phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list), running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
+                phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list, waitingForReviewer: state?.waitingForReviewer == true, retryingReview: retryingReview),
+                running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
                 standalone: standalone, cardRepo: repoLine(card.desc), cardRepos: cardRepos(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: cardDependencies(card.desc), refactorOf: refactorOfLine(card.desc),
                 created: card.created, lintSetup: lintSetupRepo(card.desc) != nil, doneAt: state?.doneAt))
         }
     }
+    snapshot.tasks = withWaits(snapshot.tasks)
     // Finished cards may be archived. The dispatcher still knows which business they belonged to.
     let byName = Dictionary(Set(snapshot.projectOf.values).map { ($0.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
     for s in dispatcher.cards.values where snapshot.projectOf[s.shortLink] == nil { snapshot.projectOf[s.shortLink] = s.business.flatMap { byName[$0.lowercased()] } }
@@ -263,6 +266,7 @@ public func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind,
 private func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, clock: inout BoardRefreshClock) -> String? {
     if list == .toDo, dependencies(card.desc).contains(where: { !known.contains($0) }) { return coreText("Depends on a card that was not found", table: "Shell") }
     guard let state, ![.done, .discarded, .backlog].contains(list) else { return nil }
+    if state.waitingForReviewer { return nil }
     if state.phase == .building, state.blocked >= 2 { return coreText("Blocked %@ times", table: "Shell", state.blocked.formatted()) }
     guard let thread = currentThread(state), let last = t3?.threads[thread]?.updatedAt else { return nil }
     // A card that just resumed has an old thread. Its silence starts when the phase did.
@@ -281,7 +285,9 @@ private func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind
 var notPickedUp: String { coreText("Not picked up", table: "Shell") }
 
 /// What a task is doing, as the Board and Overview show it.
-func taskStatus(_ phase: Phase?, in list: ListKind) -> String {
+func taskStatus(_ phase: Phase?, in list: ListKind, waitingForReviewer: Bool = false, retryingReview: Bool = false) -> String {
+    if waitingForReviewer { return coreText("Waiting for reviewer quota", table: "Shell") }
+    if phase == .ci, retryingReview { return coreText("Preparing another review", table: "Shell") }
     let text: String
     switch phase {
     case .starting: text = "Starting"

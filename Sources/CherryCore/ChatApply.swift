@@ -11,6 +11,8 @@ public enum ChatWrite: Equatable, Sendable {
     case edit(String, name: String?, desc: String?)
     case comment(String, String)
     case move(String, ListKind)
+    case start(String)
+    case changeModel(String, before: ChatBuilderModel, model: String)
     case create(ListKind, title: String, desc: String)
     /// A decision answer goes through the app's outbox (`AppModel.answer`, with Undo), so it is handed back, not sent here.
     case answer(String, String)
@@ -27,15 +29,24 @@ extension ChatSession {
 
     /// Turns a ready proposal into its write and marks it `applying`, so a second press writes nothing.
     /// When the card changed since the check, marks it stale with a fresh proposal (or nil) and returns nil.
-    /// It does not validate again: the proposal was validated when it arrived.
-    public mutating func apply(_ id: String, current: CardSnapshot?) -> ChatWrite? {
+    /// Model choices are checked again because Settings may have changed since validation.
+    public mutating func apply(
+        _ id: String, current: CardSnapshot?, modelChoices: Set<String> = [], confirmedModelChange: Bool = false
+    ) -> ChatWrite? {
         guard let item = proposal(id: id), item.state == .ready else { return nil }
         let checked = item.checked
+        if checked.proposal.kind == .changeModel {
+            guard confirmedModelChange else { return nil }
+            guard let model = checked.proposal.model, modelChoices.contains(model) else {
+                setState(id, .refused(coreText("Choose a builder model from Settings.", table: "Shell")))
+                return nil
+            }
+        }
         if let reason = staleness(checked, current: current) {
             setState(id, .stale(reason, fresh: freshProposal(checked, current: current)))
             return nil
         }
-        guard let write = chatWrite(checked.proposal) else {
+        guard let write = chatWrite(checked.proposal, builderModel: checked.snapshot?.builderModel) else {
             setState(id, .failed("This proposal is missing what it needs to be written."))
             return nil
         }
@@ -86,8 +97,11 @@ func freshProposal(_ checked: CheckedProposal, current: CardSnapshot?) -> Checke
     switch proposal.kind {
     case .editTitle: proposal.before = current.title
     case .editText: proposal.before = current.desc
-    case .move: proposal.before = current.list.rawValue
+    case .move:
+        if proposal.list == .building && current.list != .ready { return nil }
+        proposal.before = current.list.rawValue
     case .comment, .create: break
+    case .changeModel: return nil
     case .answerDecision:
         guard let ask = current.openAsk else { return nil }
         let question = classify(ask: ask.text, pr: nil).question
@@ -97,7 +111,7 @@ func freshProposal(_ checked: CheckedProposal, current: CardSnapshot?) -> Checke
 }
 
 /// The write a checked proposal stands for, exactly as displayed.
-func chatWrite(_ p: ChatProposal) -> ChatWrite? {
+func chatWrite(_ p: ChatProposal, builderModel: ChatBuilderModel? = nil) -> ChatWrite? {
     switch p.kind {
     case .editTitle:
         guard let card = p.card, let after = p.after else { return nil }
@@ -110,18 +124,20 @@ func chatWrite(_ p: ChatProposal) -> ChatWrite? {
         return .comment(card, after)
     case .move:
         guard let card = p.card, let list = p.list else { return nil }
-        return .move(card, list)
+        return list == .building ? .start(card) : .move(card, list)
     case .create:
         guard let list = p.list, let title = p.title else { return nil }
         return .create(list, title: title, desc: p.after ?? "")
+    case .changeModel:
+        guard let card = p.card, let model = p.model, let builderModel else { return nil }
+        return .changeModel(card, before: builderModel, model: model)
     case .answerDecision:
         guard let card = p.card, let after = p.after else { return nil }
         return .answer(card, after)
     }
 }
 
-/// The `CherryWriter` request for a write. Nil for `.answer` (it goes through the outbox),
-/// and for a list with no known id.
+/// The `CherryWriter` request for a write. Starts go to the dispatcher and answers go through the outbox.
 public func chatRequest(_ write: ChatWrite, lists: [ListKind: String]) -> URLRequest? {
     let writer = CherryWriter()
     switch write {
@@ -130,12 +146,12 @@ public func chatRequest(_ write: ChatWrite, lists: [ListKind: String]) -> URLReq
     case .comment(let card, let text):
         return writer.comment(card: card, text: text)
     case .move(let card, let list):
-        guard let id = lists[list] else { return nil }
+        guard list != .building, let id = lists[list] else { return nil }
         return writer.move(card: card, toList: id)
     case .create(let list, let title, let desc):
         guard let id = lists[list] else { return nil }
         return writer.create(list: id, name: title, desc: desc)
-    case .answer:
+    case .start, .answer, .changeModel:
         return nil
     }
 }

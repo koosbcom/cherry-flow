@@ -708,6 +708,7 @@ private struct ChatProposalBox: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var still
+    @State private var confirmingModelChange = false
     /// CF-390: bumped once when Applied arrives, to pulse the check.
     @State private var pulse = 0
     /// The pulse waiting for the Applied label to come in; cancelled if Reduce Motion turns on first.
@@ -759,7 +760,12 @@ private struct ChatProposalBox: View {
         case .editTitle: String(localized: "Edits the title", table: "Shell", bundle: .cherry)
         case .editText: String(localized: "Edits the card text", table: "Shell", bundle: .cherry)
         case .comment: String(localized: "Comments as you", table: "Shell", bundle: .cherry)
-        case .move: String(localized: "Moves the card", table: "Shell", bundle: .cherry)
+        case .move:
+            if proposal.list == .building {
+                String(localized: "Starts the task", table: "Shell", bundle: .cherry)
+            } else {
+                String(localized: "Moves the card", table: "Shell", bundle: .cherry)
+            }
         case .create:
             if let list = proposal.list {
                 String(localized: "Creates a card in \(list.rawValue)", table: "Shell", bundle: .cherry)
@@ -767,6 +773,7 @@ private struct ChatProposalBox: View {
                 String(localized: "Creates a card", table: "Shell", bundle: .cherry)
             }
         case .answerDecision: String(localized: "Answers the decision as you", table: "Shell", bundle: .cherry)
+        case .changeModel: String(localized: "Changes the builder model", table: "Shell", bundle: .cherry)
         }
     }
 
@@ -778,6 +785,7 @@ private struct ChatProposalBox: View {
         case .move: "arrow.right.square"
         case .create: "plus.square"
         case .answerDecision: "checkmark.bubble"
+        case .changeModel: "arrow.triangle.2.circlepath"
         }
     }
 
@@ -793,6 +801,9 @@ private struct ChatProposalBox: View {
                     .textSelection(.enabled)
             }
             stateCallout
+            if let metadata = chatCreateMetadata(for: proposal) {
+                ChatCreateMetadataSummary(metadata: metadata)
+            }
             ChatProposalDiff(checked: displayed)
             footer
         }
@@ -935,7 +946,11 @@ private struct ChatProposalBox: View {
                     .transition(phaseTransition)
                 case .button:
                     Button {
-                        model.applyChat(item.id)
+                        if proposal.kind == .changeModel {
+                            confirmingModelChange = true
+                        } else {
+                            model.applyChat(item.id)
+                        }
                     } label: {
                         Text(String(localized: "Apply", table: "Shell", bundle: .cherry))
                             .font(.system(size: 13, weight: .semibold))
@@ -949,6 +964,19 @@ private struct ChatProposalBox: View {
             }
             .frame(minHeight: 30)
             .animation(Motion.a(.cherrySpring, still), value: phase)
+        }
+        .confirmationDialog(
+            String(localized: "Change the builder model?", table: "Shell", bundle: .cherry),
+            isPresented: $confirmingModelChange, titleVisibility: .visible
+        ) {
+            Button(String(localized: "Apply", table: "Shell", bundle: .cherry)) {
+                model.applyChat(item.id, confirmedModelChange: true)
+            }
+            Button(String(localized: "Cancel", table: "Common", bundle: .cherry), role: .cancel) {}
+        } message: {
+            if let before = proposal.before, let after = proposal.model {
+                Text("The next builder run will use \(after) in place of \(before).", tableName: "Shell", bundle: .cherry)
+            }
         }
         .onChange(of: phase) { old, new in
             pendingPulse?.cancel()
@@ -973,6 +1001,87 @@ private struct ChatProposalBox: View {
             pendingPulse = nil
         }
         .padding(.top, 2)
+    }
+}
+
+/// Shows the repository and dependencies identified on a `create` proposal so the user can review them before Apply.
+private struct ChatCreateMetadataSummary: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorSchemeContrast) private var contrast
+    let metadata: ChatCreateMetadata
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10)
+        VStack(alignment: .leading, spacing: 6) {
+            if let repo = metadata.repo {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Repository", tableName: "Shell", bundle: .cherry)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.soft)
+                    Text(verbatim: repo)
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 5))
+                        .textSelection(.enabled)
+                }
+                .accessibilityElement(children: .combine)
+            }
+
+            switch metadata.dependencies {
+            case .none:
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Dependencies", tableName: "Shell", bundle: .cherry)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.soft)
+                    Text("None", tableName: "Shell", bundle: .cherry)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.soft)
+                }
+                .accessibilityElement(children: .combine)
+            case .cards(let ids):
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Dependencies", tableName: "Shell", bundle: .cherry)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color.soft)
+                    FlowLayout(spacing: 6) {
+                        ForEach(ids, id: \.self) { dep in
+                            dependencyBadge(for: dep)
+                        }
+                    }
+                }
+            case .missing:
+                EmptyView()
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.04), in: shape)
+        .overlay {
+            shape.strokeBorder(ChatInk.border(contrast), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func dependencyBadge(for dep: String) -> some View {
+        let task = model.snapshot.tasks.first { $0.id == dep || (!$0.shortLink.isEmpty && $0.shortLink == dep) }
+        return HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(verbatim: dep)
+                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Color.primary)
+            if let title = task?.title, !title.isEmpty {
+                Text(verbatim: title)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.soft)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Color.white.opacity(0.08), in: .rect(cornerRadius: 5))
+        .textSelection(.enabled)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1011,6 +1120,7 @@ private struct ChatProposalDiff: View {
                 String(localized: "New card", table: "Shell", bundle: .cherry)
             }
         case .answerDecision: String(localized: "Decision answer (as you)", table: "Shell", bundle: .cherry)
+        case .changeModel: String(localized: "Builder model", table: "Shell", bundle: .cherry)
         }
     }
 
@@ -1044,6 +1154,8 @@ private struct ChatProposalDiff: View {
                 missing.append("title")
             }
             return missing
+        case .changeModel:
+            return proposal.model == nil ? ["builder model"] : []
         case .answerDecision:
             let after = proposal.after?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return after.isEmpty ? ["answer"] : []
@@ -1105,6 +1217,11 @@ private struct ChatProposalDiff: View {
                     out.append(contentsOf: bodyLines)
                 }
             }
+            return out
+        case .changeModel:
+            var out: [ChatDiffLine] = []
+            if let before = proposal.before { out.append(ChatDiffLine(kind: .remove, text: before)) }
+            if let after = proposal.model { out.append(ChatDiffLine(kind: .add, text: after)) }
             return out
         case .answerDecision:
             var out: [ChatDiffLine] = []

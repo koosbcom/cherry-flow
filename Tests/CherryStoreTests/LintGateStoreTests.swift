@@ -129,6 +129,16 @@ private struct Gate {
         #expect(try off.done(try off.card()) == nil)
     }
 
+    @Test("A stage card has no PR to read lint from: approving it reaches Done", arguments: ["local", "dev", "prod"]) func stageCard(_ stage: String) throws {
+        let g = try Gate(lint: ci)
+        let id = try g.card("Topic: Saved cart\nStage: \(stage)\nRepo: o/r")
+        try g.say(id, "Lint: o/r: green @a1 (local: swiftlint)")
+        #expect(try g.done(id) == nil)
+        // The words in a card's body, or the promote card that opens the PR, don't open the gate.
+        #expect(try g.done(try g.card("Repo: o/r\n\n## Goal\nStage: local")) != nil)
+        #expect(try g.done(try g.card("Repo: o/r\nPromote: feature/saved-cart")) != nil)
+    }
+
     @Test("S4 a new card carries the lint line only with the rule on") func blockOnCard() throws {
         let g = try Gate(lint: ci)
         let on = try g.store.db.query("SELECT desc FROM cards WHERE short = ?", [.text(try g.card())]).first?[0].text ?? ""

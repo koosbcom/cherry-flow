@@ -27,6 +27,8 @@ struct SendBackState {
     /// Monotonic update counter per `<repo>#<branch>` so late async base-head responses never overwrite newer updates (F7).
     var baseHeadEpoch: [String: UInt64] = [:]
     var conflictCheckedAt: [String: Date] = [:]
+    /// When a question whose PR could not be read is due again.
+    var questionCheckAt: [String: Date] = [:]
 }
 
 /// How long a failed step waits before it is tried again.
@@ -100,6 +102,7 @@ extension AppModel {
         followHeld(data, now)
         payOwed(now)
         checkApprovalConflicts(data, now)
+        checkQuestionConflicts(data, now)
     }
 
     /// Finishes steps that failed after the builder was told, and brings the approval back when the builder pushed nothing.
@@ -283,6 +286,7 @@ extension AppModel {
             }
             let state = read.flatMap { $0 }
             let handledAsk = sendBack15.ledger.handled[id]
+            let before = baseHeadMark()
             switch await recheckNoPushConflictForCard(id: id, state: state, head: head, ask: handledAsk) {
             case .retry(let wait):
                 sendBack15.retryAt[id] = Date().addingTimeInterval(wait)
@@ -294,7 +298,7 @@ extension AppModel {
                 let boardHere = "\(store)"
                 var verifiedBase: String?
                 if let pr = state?.pr {
-                    guard let resolved = await reconcileApprovalBaseHead(pr: pr, repo: state?.repo, baseBranch: baseBranch, baseRefOid: baseHead, board: boardHere) else {
+                    guard let resolved = await reconcileApprovalBaseHead(pr: pr, repo: state?.repo, baseBranch: baseBranch, baseRefOid: baseHead, before: before, board: boardHere) else {
                         sendBack15.retryAt[id] = Date().addingTimeInterval(15)
                         return
                     }

@@ -602,13 +602,14 @@ public struct ChatSession: Equatable, Sendable {
         sessionStarted = true
 
         let snapshots = material.cards.map {
-            CardSnapshot(card: $0.id, shortLink: $0.shortLink, title: $0.title, desc: $0.desc, list: $0.list)
+            CardSnapshot(card: $0.id, shortLink: $0.shortLink, title: $0.title, desc: $0.desc, list: $0.list, builderModel: $0.builderModel)
         }
         let firstEval = evaluateReply(
             firstDecoded.result,
             project: material.project,
             cards: snapshots,
-            decisions: decisions
+            decisions: decisions,
+            modelChoices: material.modelChoices
         )
 
         var chosenReply = firstEval.reply
@@ -635,7 +636,8 @@ public struct ChatSession: Equatable, Sendable {
                 fixDecoded.result,
                 project: material.project,
                 cards: snapshots,
-                decisions: decisions
+                decisions: decisions,
+                modelChoices: material.modelChoices
             )
 
             if !fixedEval.reply.problems.isEmpty {
@@ -850,14 +852,15 @@ private func evaluateReply(
     _ text: String,
     project: String,
     cards: [CardSnapshot],
-    decisions: [Decision]
+    decisions: [Decision],
+    modelChoices: Set<String>
 ) -> EvaluatedReply {
     let reply = parseChatReply(text, credentials: Set(cards.flatMap { credentialNeeds(desc: $0.desc) }))
     var items: [ChatProposalItem] = []
     var refusals: [ChatRefusal] = []
 
     for proposal in reply.proposals {
-        switch validate(proposal, project: project, cards: cards, decisions: decisions) {
+        switch validate(proposal, project: project, cards: cards, decisions: decisions, modelChoices: modelChoices) {
         case .success(let checked):
             items.append(ChatProposalItem(checked: checked, state: .ready))
         case .failure(let refusal):
