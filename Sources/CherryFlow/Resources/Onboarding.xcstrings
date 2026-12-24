@@ -1,6 +1,150 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "A Claude Code session ID is required to resume.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Claude Code session ID is required to resume."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Informe o ID da sessão do Claude Code para retomar."
+          }
+        }
+      }
+    },
+    "This Claude Code question is no longer pending.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Claude Code question is no longer pending."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta pergunta do Claude Code já não está pendente."
+          }
+        }
+      }
+    },
+    "Claude Code already has an open session or an active turn.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code already has an open session or an active turn."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Claude Code já tem uma sessão aberta ou um turno em andamento."
+          }
+        }
+      }
+    },
+    "Claude Code was not found. Install it to start a session.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code was not found. Install it to start a session."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instale o Claude Code para iniciar uma sessão."
+          }
+        }
+      }
+    },
+    "Open a Claude Code session before sending a message.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a Claude Code session before sending a message."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abra uma sessão do Claude Code antes de enviar uma mensagem."
+          }
+        }
+      }
+    },
+    "Claude Code was interrupted.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code was interrupted."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Claude Code foi interrompido."
+          }
+        }
+      }
+    },
+    "Claude Code exited without a turn result (exit status %lld).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code exited without a turn result (exit status %lld)."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Claude Code encerrou o turno sem resultado (código de saída %lld)."
+          }
+        }
+      }
+    },
+    "Open a valid task directory. Full access requires the root of its Git clone.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a valid task directory. Full access requires the root of its Git clone."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abra um diretório válido para a tarefa. O acesso total exige a raiz do clone Git."
+          }
+        }
+      }
+    },
+    "Claude Code needs a subscription login with no API key.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code needs a subscription login with no API key."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entre no Claude Code com sua assinatura e sem chave de API."
+          }
+        }
+      }
+    },
     "%@ requires version %@ or later." : {
       "localizations" : {
         "en" : {
