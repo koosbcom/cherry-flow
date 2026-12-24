@@ -485,7 +485,7 @@ extension AppModel {
         if step.removedRepos?.isEmpty == true { step.removedRepos = nil }
         var projects = step9ByProject
         projects[draft.project] = step
-        let problems = modelSettingsProblems(appSettings, projects: projects, known: modelIDs, businessOf: projectBusiness(), configPicks: configPicks())
+        let problems = settingsModelProblems(appSettings, projects: projects)
         guard problems.isEmpty else { throw Problem(description: problems.joined(separator: " ")) }
         try saveGitHubRepoEdit(step, project: draft.project)
     }

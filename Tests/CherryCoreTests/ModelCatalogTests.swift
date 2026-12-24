@@ -67,4 +67,17 @@ import Testing
         #expect(changedFallbacks.models.fallback[ModelRole.builder.rawValue] == [pick])
         #expect(changedFallbacks.modelsAuto == false)
     }
+
+    @Test func switchingPrimaryKeepsTheFallbackProviderOrderValid() {
+        let connected = ["claudeAgent", "codex", "antigravity"]
+        var settings = AppSettings()
+        applyAutoModels(&settings, connected: connected)
+        let previous = settings.models[.interviewer]
+        let new = ModelPick(provider: "antigravity", model: "custom-model")
+        let changed = editingModelSettings(settings, role: .interviewer, edit: .pick(new))
+        #expect(changed.models[.interviewer] == new)
+        #expect(changed.models.fallback[ModelRole.interviewer.rawValue]?.first == previous)
+        #expect(modelSettingsProblems(changed, projects: [:], known: nil, connectedProviders: connected).isEmpty)
+    }
+
 }
