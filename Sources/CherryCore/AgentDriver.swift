@@ -38,7 +38,12 @@ public func agentDriver(for provider: AgentProvider) -> any AgentDriver {
         #else
         UnavailableDriver(provider: .claudeAgent)
         #endif
-    case .codex: UnavailableDriver(provider: .codex)
+    case .codex:
+        #if os(macOS) || os(Linux)
+        CodexDriver()
+        #else
+        UnavailableDriver(provider: .codex)
+        #endif
     case .antigravity:
         #if os(macOS) || os(Linux)
         AntigravityDriver()

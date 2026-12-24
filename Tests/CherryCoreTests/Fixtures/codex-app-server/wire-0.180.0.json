@@ -1,0 +1,14 @@
+{
+  "initialize": {"userAgent":"cherry_flow/0.180.0 (Test OS) fixture","codexHome":"/example/codex","platformFamily":"unix","platformOs":"macos"},
+  "account/read": {"account":{"type":"chatgpt","email":null,"planType":"plus"},"requiresOpenaiAuth":true},
+  "thread/start": {"thread":{"id":"sample-thread"}},
+  "thread/resume": {"thread":{"id":"sample-thread"}},
+  "turn/start": {"turn":{"id":"sample-turn","status":"inProgress","items":[],"error":null}},
+  "turn/interrupt": {},
+  "account/rateLimits/read": {"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1730947200},"secondary":null}},
+  "turn/started": {"threadId":"sample-thread","turn":{"id":"sample-turn","status":"inProgress","items":[],"error":null}},
+  "item/agentMessage/delta": {"threadId":"sample-thread","turnId":"sample-turn","itemId":"sample-message","delta":"Working"},
+  "item/tool/requestUserInput": {"threadId":"sample-thread","turnId":"sample-turn","itemId":"sample-question","questions":[{"id":"shape","header":"Shape","question":"Circle or square?","isOther":false,"isSecret":false,"options":[{"label":"Circle","description":"Round"},{"label":"Square","description":"Four sides"}]}]},
+  "item/permissions/requestApproval": {"threadId":"sample-thread","turnId":"sample-turn","itemId":"sample-permission","startedAtMs":1730947200000,"cwd":"/example","reason":"Write the result","permissions":{"fileSystem":{"write":["/example/result.txt"]}}},
+  "turn/completed": {"threadId":"sample-thread","turn":{"id":"sample-turn","status":"completed","items":[],"error":null}}
+}
