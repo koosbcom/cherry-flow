@@ -1,6 +1,6 @@
 # Text in the Overview, Board, sidebar, menu bar panel and app menus that stays English. Each line: <string> # <reason>.
-Dispatcher not installed # app log for the task-clone kit
-Task clone kit already applied # app log for the task-clone kit
-Task clone kit applied # app log for the task-clone kit
-Task clone kit failed: \() # app log for the task-clone kit
+Dispatcher not installed # app log for dispatcher kit installation
+Kit already applied # app log for dispatcher kit installation
+Kit applied # app log for dispatcher kit installation
+Kit failed: \() # app log for dispatcher kit installation
 project-selected|\() # app event read by the board performance collector
