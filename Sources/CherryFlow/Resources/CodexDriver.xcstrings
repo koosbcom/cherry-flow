@@ -1,0 +1,198 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Approved by Codex session access.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved by Codex session access."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aprovado pelas permissões da sessão do Codex."
+          }
+        }
+      }
+    },
+    "Codex is signed in with an API key. Sign in with your ChatGPT subscription.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex is signed in with an API key. Sign in with your ChatGPT subscription."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Codex está conectado com uma chave de API. Entre com sua assinatura do ChatGPT."
+          }
+        }
+      }
+    },
+    "Codex returned an invalid app-server response.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex returned an invalid app-server response."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Codex retornou uma resposta inválida do app-server."
+          }
+        }
+      }
+    },
+    "Denied by Codex session access.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denied by Codex session access."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Negado pelas permissões da sessão do Codex."
+          }
+        }
+      }
+    },
+    "Install the Codex CLI to start a session.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install the Codex CLI to start a session."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instale a CLI do Codex para iniciar uma sessão."
+          }
+        }
+      }
+    },
+    "Sign in to Codex with your ChatGPT subscription.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to Codex with your ChatGPT subscription."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entre no Codex com sua assinatura do ChatGPT."
+          }
+        }
+      }
+    },
+    "The Codex CLI exited (status %lld).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Codex CLI exited (status %lld)."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A CLI do Codex foi encerrada (status %lld)."
+          }
+        }
+      }
+    },
+    "The Codex session is already open.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Codex session is already open."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A sessão do Codex já está aberta."
+          }
+        }
+      }
+    },
+    "This Codex question is no longer pending.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Codex question is no longer pending."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta pergunta do Codex já foi encerrada."
+          }
+        }
+      }
+    },
+    "Wait for the Codex session to open.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait for the Codex session to open."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aguarde a abertura da sessão do Codex."
+          }
+        }
+      }
+    },
+    "Wait for the Codex turn or question to finish.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wait for the Codex turn or question to finish."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aguarde o fim do turno ou responda à pergunta do Codex."
+          }
+        }
+      }
+    },
+    "probe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

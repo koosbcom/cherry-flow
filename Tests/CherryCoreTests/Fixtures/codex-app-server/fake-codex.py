@@ -5,6 +5,9 @@ from pathlib import Path
 import signal
 import sys
 
+if sys.argv[-1] != "app-server":
+    raise ValueError("Expected app-server over stdio")
+
 fixture = json.loads(Path(__file__).with_name("wire-0.180.0.json").read_text())
 scenario = os.environ["CODEX_TEST_SCENARIO"]
 directory = Path.cwd()
@@ -61,7 +64,8 @@ for line in sys.stdin:
     elif method in ("thread/start", "thread/resume"):
         permissions = fixture["item/permissions/requestApproval"]
         permissions["cwd"] = call["params"]["cwd"]
-        permissions["permissions"]["fileSystem"]["write"] = [str(directory / "result.txt")]
+        permissions["permissions"]["fileSystem"]["write"] = [str(directory / "result.txt"), "/outside/result.txt"]
+        permissions["permissions"]["network"] = {"enabled": True}
         reply(call, fixture[method])
     elif method == "turn/start":
         turns += 1
@@ -73,8 +77,8 @@ for line in sys.stdin:
                 params["questions"] = params["questions"] + [
                     {"id": "color", "question": "Which color?", "options": None}
                 ]
-            emit({"id": "ask-1" if scenario == "native" else 701,
-                  "method": "item/tool/requestUserInput", "params": params})
+            method = "tool/requestUserInput" if scenario == "native" else "item/tool/requestUserInput"
+            emit({"id": "ask-1" if scenario == "native" else 701, "method": method, "params": params})
         elif scenario == "permission":
             emit({"id": 702, "method": "item/permissions/requestApproval",
                   "params": fixture["item/permissions/requestApproval"]})

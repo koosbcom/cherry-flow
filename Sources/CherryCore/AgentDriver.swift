@@ -33,7 +33,12 @@ public protocol AgentDriver: Sendable {
 public func agentDriver(for provider: AgentProvider) -> any AgentDriver {
     switch provider {
     case .claudeAgent: UnavailableDriver(provider: .claudeAgent)
-    case .codex: UnavailableDriver(provider: .codex)
+    case .codex:
+        #if os(macOS) || os(Linux)
+        CodexDriver()
+        #else
+        UnavailableDriver(provider: .codex)
+        #endif
     case .antigravity:
         #if os(macOS) || os(Linux)
         AntigravityDriver()

@@ -80,7 +80,7 @@ import Testing
         let answer = try #require(calls.last?["params"] as? [String: Any])
         #expect(calls.last?["method"] as? String == "turn/start")
         #expect(answer["threadId"] as? String == "sample-thread")
-        #expect((answer["input"] as? [[String: String]])?.first?["text"] == "Circle")
+        #expect((answer["input"] as? [[String: Any]])?.first?["text"] as? String == "Circle")
     }
 
     @Test(arguments: ["marker-middle", "marker-earlier-item"])
@@ -153,6 +153,14 @@ import Testing
         let response = try #require(calls.last?["result"] as? [String: Any])
         let granted = try #require(response["permissions"] as? [String: Any])
         #expect(granted.isEmpty == (access == .readOnly))
+        if access == .full {
+            #expect(granted["network"] == nil)
+            let write = try #require((granted["fileSystem"] as? [String: [String]])?["write"])
+            #expect(write.count == 1)
+            let path = try #require(write.first)
+            let parent = URL(fileURLWithPath: path).deletingLastPathComponent().resolvingSymlinksInPath()
+            #expect(parent.path == fake.cwd.resolvingSymlinksInPath().path)
+        }
     }
 
     @Test func resumesSavedThreadAndWaitsForTheNextMessage() async throws {
@@ -173,7 +181,7 @@ import Testing
     }
 }
 
-private struct FakeCodex {
+private final class FakeCodex {
     let cwd: URL
     let scenario: String
 
@@ -182,6 +190,8 @@ private struct FakeCodex {
         cwd = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
     }
+
+    deinit { try? FileManager.default.removeItem(at: cwd) }
 
     func driver() -> CodexDriver {
         let executable = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
