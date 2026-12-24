@@ -1316,10 +1316,12 @@ final class AppModel {
         if kind == .fix, let fix, !d.stages.isEmpty { createStageFix(id, fix) }
     }
 
-    var helperClient: SocketAgentSessionClient {
-        if case .cherry(let socket) = store { return SocketAgentSessionClient(socket: socket) }
-        return SocketAgentSessionClient(socket: Self.support.appendingPathComponent("agent.sock").path)
+    private var helperSocket: String {
+        if case .cherry(let socket) = store { return socket }
+        return Self.support.appendingPathComponent("agent.sock").path
     }
+
+    var helperClient: SocketAgentSessionClient { SocketAgentSessionClient(socket: helperSocket) }
 
     func startHelper(_ prompt: String, cards: [HelperCard], title: String, role: ModelRole = .question) async throws -> String {
         guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AppMessages", bundle: .cherry)) }
@@ -1338,8 +1340,12 @@ final class AppModel {
     }
 
     func settleHelper(_ thread: String) {
-        guard !thread.hasPrefix("cf-"), let helper, let node = Node.find(dispatcher: folder) else { return }
-        Task { _ = try? await node.run([helper.t3ctl, "settle", "--thread", thread]) }
+        guard threadEngine(thread) == .native else { return }
+        let client = SocketNativeThreadClient(store: .cherry(socket: helperSocket))
+        Task {
+            guard let status = try? await client.status(thread), status.state == "idle" || status.state == "error" else { return }
+            try? await client.settle(thread)
+        }
     }
 
     // MARK: Notifications

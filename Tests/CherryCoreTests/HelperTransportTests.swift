@@ -25,13 +25,17 @@ import Testing
     @Test("S5 reports the session error and times out a running session")
     func errors() async {
         let broken = Client(states: [.init(state: "error", lastError: "Provider stopped")])
-        await #expect(throws: HelperSessionError("Provider stopped")) {
-            try await awaitHelperAnswer(client: broken, thread: "cf-example", timeout: 8, clock: TestClock().clock)
-        }
-        #expect(await broken.reads == 0)
-        #expect(!HelperSessionError("Provider stopped").description.contains("T3"))
-        await #expect(throws: HelperSessionError("The helper did not answer in time.")) {
-            try await awaitHelperAnswer(client: Client(states: []), thread: "cf-example", timeout: 8, clock: TestClock().clock)
+        let running = Client(states: [])
+        let cases = [(broken, "Provider stopped"), (running, "The helper did not answer in time.")]
+        for (client, message) in cases {
+            do {
+                _ = try await awaitHelperAnswer(client: client, thread: "cf-example", timeout: 8, clock: TestClock().clock)
+                Issue.record("Expected a helper session error")
+            } catch {
+                #expect(String(describing: error) == message)
+                #expect(!String(describing: error).contains("T3"))
+            }
+            #expect(await client.reads == 0)
         }
     }
 

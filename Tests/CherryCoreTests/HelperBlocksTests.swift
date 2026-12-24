@@ -196,6 +196,6 @@ private let goodTurn: [ExplainBlock] = [.verdict(.good, "Per line is safer."), .
 
     @Test("R98.d a brief that ends with no reply says so") func briefNoReply() throws {
         let t = try #require(decodeTalk(try snapshot([("user_message", briefAsk)], runs: ["completed"])))
-        #expect(t.problem == "The helper gave no explanation. Ask again, or look at it in T3." && t.briefText == nil)
+        #expect(t.problem == "The helper gave no explanation. Ask again." && t.briefText == nil)
     }
 }
