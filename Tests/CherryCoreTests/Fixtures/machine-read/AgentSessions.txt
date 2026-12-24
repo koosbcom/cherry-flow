@@ -1,0 +1,30 @@
+Continue where you stopped. # quota continuation prompt
+Continue the work using this conversation history: # handoff prompt, followed by recent messages
+User: %@ # speaker in the handoff prompt
+Agent: %@ # speaker in the handoff prompt
+usage limit reached, resumes at %@ # the dispatcher matches "limit" and reads the ISO reset date
+agent restarted # a running session had no provider id on restart
+agent turn failed # a driver reported a failed turn
+agent driver failed # a driver reported an error
+agent answer failed # the provider did not accept an answer
+agent connection failed # start or resume failed before returning an event stream
+agent send failed # the provider did not accept a message
+agent event stream ended # the stream closed during a running turn
+agent session recovery failed # one session could not be recovered
+agent session startup recovery failed # the startup scan failed
+agent session event could not be saved # SQLite could not write an event
+agent session state could not be saved # SQLite could not save the end of a stream
+agent quota timer failed # the quota timer failed outside cancellation
+agent quota resume failed # the automatic retry failed
+agent conversation cleanup failed # the retention sweep could not complete
+Could not open agent sessions. # CherryAgent startup failure
+invalid agent session # SQLite row did not decode
+invalid agent event # SQLite event did not decode
+agent session not found # unknown session id
+agent session is settled # settled sessions accept no further messages
+agent session command in progress # a driver operation already owns the session
+agent session is waiting for an answer # a question is pending
+agent session is paused by a usage limit # a retry timer owns the session
+agent request not found # unknown pending request id
+agent session already uses this provider # handoff requires a different provider
+agent session has no provider id # the driver requires its own id for resume
