@@ -32,7 +32,12 @@ public protocol AgentDriver: Sendable {
 
 public func agentDriver(for provider: AgentProvider) -> any AgentDriver {
     switch provider {
-    case .claudeAgent: UnavailableDriver(provider: .claudeAgent)
+    case .claudeAgent:
+        #if os(macOS) || os(Linux)
+        ClaudeDriver()
+        #else
+        UnavailableDriver(provider: .claudeAgent)
+        #endif
     case .codex: UnavailableDriver(provider: .codex)
     case .antigravity: UnavailableDriver(provider: .antigravity)
     }
@@ -126,6 +131,10 @@ public final class LineProcess: Sendable {
         try inputLock.withLock {
             try writeProcessPipe(Data((line + "\n").utf8), to: input.fileDescriptor)
         }
+    }
+
+    func closeInput() {
+        inputLock.withLock { try? input.close() }
     }
 
     public func interrupt() {

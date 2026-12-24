@@ -28,7 +28,8 @@ struct ClaudeDriverTests {
         #expect(!environment.contains("ANTHROPIC_API_KEY="))
         #expect(!environment.contains("ANTHROPIC_AUTH_TOKEN="))
         #expect(environment.contains("CLAUDE_CODE_RETRY_WATCHDOG=1"))
-        #expect(try cli.contents("cwd").trimmingCharacters(in: .newlines) == cli.root.path)
+        let cwd = try cli.contents("cwd").trimmingCharacters(in: .newlines)
+        #expect(cwd == cli.root.resolvingSymlinksInPath().path)
         let arguments = try cli.contents("arguments")
         #expect(arguments.contains("-p\n--output-format\nstream-json\n--verbose\n"))
         #expect(arguments.contains("--model\nsonnet\n"))
@@ -41,6 +42,10 @@ struct ClaudeDriverTests {
         #expect(await events.next() == .sessionID(sessionID))
         #expect(try cli.contents("arguments").contains("--resume\n\(sessionID)\n"))
         #expect(try cli.contents("arguments").contains("Continue."))
+        #expect(await events.next() == .text("Vou conferir."))
+        #expect(await events.next() == .tool(name: "Read", summary: "README.md"))
+        #expect(await events.next() == .text("Encontrei o arquivo."))
+        #expect(await events.next() == .turnEnded(isError: false, text: "Encontrei o arquivo."))
     }
 
     @Test("S4 rejects a paid credential and signals the child")
@@ -115,9 +120,12 @@ struct ClaudeDriverTests {
         #expect(try cli.contents("arguments").contains("--resume\n\(sessionID)\n"))
     }
 
-    @Test(.serialized, arguments: ["version", "helper", "cwd"])
+    @Test(arguments: ["version", "helper", "cwd", "api-key-login"])
     func refusesBeforeLaunchingTurn(reason: String) async throws {
-        let cli = try FakeClaude("turn-doc", version: reason == "version" ? "2.1.347" : "2.1.348")
+        let cli = try FakeClaude(
+            "turn-doc", version: reason == "version" ? "2.1.347" : "2.1.348",
+            authMethod: reason == "api-key-login" ? "api_key" : "claude.ai"
+        )
         defer { cli.cleanUp() }
         var cwd = cli.root
         if reason == "helper" {
@@ -137,7 +145,9 @@ struct ClaudeDriverTests {
     private struct FakeClaude {
         let root: URL
 
-        init(_ fixture: String, waitForInterrupt: Bool = false, version: String = "2.1.348") throws {
+        init(
+            _ fixture: String, waitForInterrupt: Bool = false, version: String = "2.1.348", authMethod: String = "claude.ai"
+        ) throws {
             root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                 .resolvingSymlinksInPath()
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -150,6 +160,10 @@ struct ClaudeDriverTests {
             #!/bin/sh
             if [ "$1" = --version ]; then
                 printf '%s\\n' '\(version) (Claude Code)'
+                exit 0
+            fi
+            if [ "$1" = auth ]; then
+                printf '%s\\n' '{"loggedIn":true,"authMethod":"\(authMethod)"}'
                 exit 0
             fi
             trap 'printf SIGINT > "$HOME/signal"; exit 130' INT
