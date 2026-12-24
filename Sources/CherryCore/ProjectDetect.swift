@@ -248,16 +248,6 @@ public func ownerPlanLimited(owner: String, runner: any CommandRunner) -> Bool? 
 
 // MARK: - What exists
 
-/// `t3ctl projects`: one project a line, `<id>  <title>  <workspaceRoot>` with two spaces between (a title may hold single spaces).
-/// Lines without the three parts are skipped.
-public func parseT3Projects(_ output: String) -> [(id: String, title: String, root: String)] {
-    output.split(whereSeparator: \.isNewline).compactMap { line in
-        let parts = line.components(separatedBy: "  ").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard parts.count >= 3 else { return nil }
-        return (id: parts[0], title: parts[1], root: parts[2...].joined(separator: "  "))
-    }
-}
-
 /// A path with `~` expanded and no trailing slash, as `detectFolder` names its folder.
 private func plainPath(_ p: String, home: URL) -> String {
     let t = p.trimmingCharacters(in: .whitespaces)
@@ -276,11 +266,10 @@ public func folderIgnoresCase(_ path: String) -> Bool {
 /// What already exists for `name`, for upgrade in place. The business: the one the project's settings keep, else config.json's
 /// (its `wip`, as the dispatcher matches names), else one an earlier Add project… added. Repos: config.json's of that business
 /// (or with no business named, when the project has one) whose `localPath` is a picked folder or inside one, plus repos added
-/// before; one there of another business, in config.json or added by another project, is in `takenRepos`. T3 projects: those
-/// whose root is a picked folder or a folder inside one, keyed as `detectFolder` names that folder. Folders compare by real path,
-/// and case-insensitively on a volume that ignores case.
+/// before; one there of another business, in config.json or added by another project, is in `takenRepos`.
+/// Folders compare by real path and respect the volume's case sensitivity.
 public func existingProject(name: String, cards: Int, vaultFolder: String?, vaultRepo: String?, configData: Data?, added: [String: ProjectStep9],
-                            t3Projects: [(id: String, title: String, root: String)], folders: [String],
+                            folders: [String],
                             home: URL = defaultHome,
                             ignoresCase: (String) -> Bool = folderIgnoresCase) -> ExistingProject {
     var e = ExistingProject()
@@ -297,34 +286,26 @@ public func existingProject(name: String, cards: Int, vaultFolder: String?, vaul
     e.business = (kept ?? configBusiness ?? mineAdded?.business).map(normalizedBusiness)
 
     func real(_ p: String) -> String { URL(fileURLWithPath: plainPath(p, home: home)).resolvingSymlinksInPath().path }
-    let picked = folders.map { f -> (key: String, real: String, ic: Bool) in let k = plainPath(f, home: home); return (k, real(f), ignoresCase(k)) }
-    /// The picked folder `path` is or is inside, and what follows it ("" when it is the folder).
-    func within(_ path: String) -> (key: String, rest: String)? {
+    let picked = folders.map { (real: real($0), ic: ignoresCase(plainPath($0, home: home))) }
+    func within(_ path: String) -> Bool {
         let r = real(path)
-        for f in picked {
+        return picked.contains { f in
             let a = f.ic ? r.lowercased() : r, b = f.ic ? f.real.lowercased() : f.real
-            if a == b { return (f.key, "") }
-            if a.hasPrefix(b == "/" ? "/" : b + "/") { return (f.key, String(r.dropFirst(f.real == "/" ? 0 : f.real.count))) }
+            return a == b || a.hasPrefix(b == "/" ? "/" : b + "/")
         }
-        return nil
     }
 
     struct C: Decodable { struct R: Decodable { var localPath: String?; var business: String? }; var repos: [String: R]? }
     var repos = Set(mineAdded.map { Array($0.repos.keys) } ?? [])
     for (repo, r) in configData.flatMap({ try? JSONDecoder().decode(C.self, from: $0) })?.repos ?? [:] {
-        guard let l = r.localPath, within(l) != nil else { continue }
+        guard let l = r.localPath, within(l) else { continue }
         if let b = r.business.map(normalizedBusiness), b != e.business { e.takenRepos[repo] = b }
         else if e.business != nil { repos.insert(repo) }
     }
     for (project, s) in added where project != mineKey {
         guard let a = s.added, a.building else { continue }
-        for (repo, r) in a.repos where within(r.localPath) != nil && !repos.contains(repo) { e.takenRepos[repo] = a.business }
+        for (repo, r) in a.repos where within(r.localPath) && !repos.contains(repo) { e.takenRepos[repo] = a.business }
     }
     e.repos = repos.sorted()
-    for t in t3Projects {
-        guard let (key, rest) = within(t.root) else { continue }
-        let folder = key == "/" ? rest : key + rest
-        if e.t3Projects[folder] == nil { e.t3Projects[folder] = t.id }
-    }
     return e
 }

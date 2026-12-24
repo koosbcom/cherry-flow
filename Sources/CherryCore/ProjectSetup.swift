@@ -7,9 +7,7 @@ import Foundation
 /// Why a setup step failed, in words he can act on.
 public struct SetupFailure: Error, CustomStringConvertible, Equatable, Sendable {
     public var description: String
-    /// True when `t3 project add` ran before the failure: the app records it, so a Retry only looks the project up.
-    public var afterAdd = false
-    public init(_ description: String, afterAdd: Bool = false) { self.description = description; self.afterAdd = afterAdd }
+    public init(_ description: String) { self.description = description }
 }
 
 private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -166,48 +164,17 @@ func commitsWithWords(_ log: String, words: [String]) -> [String] {
     return hits
 }
 
-/// A program on PATH, else in Homebrew's or ~/.local/bin. Nil when none is executable.
-public func findTool(_ name: String, path: String?, home: URL, isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> String? {
-    var dirs = (path ?? "").split(separator: ":").map(String.init).filter { !$0.isEmpty }
-    for d in ["/opt/homebrew/bin", "/usr/local/bin", home.appendingPathComponent(".local/bin").path] where !dirs.contains(d) { dirs.append(d) }
-    return dirs.lazy.map { ($0.hasSuffix("/") ? $0 : $0 + "/") + name }.first(where: isExecutable)
-}
-
-/// One folder as the file system sees it: symlinks resolved, no trailing slash, macOS's /private prefix dropped, case folded on macOS.
-func realPath(_ p: String) -> String {
-    var path = URL(fileURLWithPath: trimmed(p)).resolvingSymlinksInPath().standardizedFileURL.path
-    while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
-    for pre in ["/private/tmp", "/private/var", "/private/etc"] where path == pre || path.hasPrefix(pre + "/") { path = String(path.dropFirst("/private".count)) }
-    #if os(macOS)
-    path = path.lowercased()
-    #endif
-    return path
-}
-
-/// The folder whose T3 project a repo uses: the picked parent folder for a repo inside a folder holding several, else its own.
-public func t3Folder(for folder: String, detected: [DetectedRepo]) -> String {
-    detected.first { !$0.children.isEmpty && $0.children.contains { $0.folder == folder } }?.folder ?? folder
-}
-
-/// `t3 project add <folder>` (skipped when T3 already has it, and never run again once `alreadyAdded`), then the id whose
-/// workspace root is the folder (as real paths), from `node <t3ctl> projects`. A t3ctl that cannot list projects fails the step,
-/// so nothing is added blind. Without `t3`, he adds the folder in T3 himself.
-public func addT3Project(folder: String, t3: String?, t3ctl: String, runner: any CommandRunner, alreadyAdded: Bool = false) throws -> (id: String, done: String) {
-    let dir = URL(fileURLWithPath: folder, isDirectory: true), want = realPath(folder)
-    func lookup() throws -> String? {
-        let r = runner.run(["node", t3ctl, "projects"], in: dir)
-        guard r.status == 0 else { throw SetupFailure(coreText("T3's project list could not be read (%@). Is T3 running? Retry when it is.", table: "AddProject", said(r))) }
-        return parseT3Projects(r.out).first { realPath($0.root) == want }?.id
+/// Prepare the working directory the native engine uses for this project.
+public func createProjectWorkspace(_ project: String, support: URL) throws -> String {
+    let root = support.appendingPathComponent("workspaces", isDirectory: true)
+    let workspace = root.appendingPathComponent(project, isDirectory: true)
+    guard !project.isEmpty, project != ".", project != "..", !project.contains("/"),
+          workspace.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path,
+          (try? FileManager.default.destinationOfSymbolicLink(atPath: workspace.path)) == nil else {
+        throw SetupFailure(coreText("Use a project name that can name a workspace.", table: "AddProject"))
     }
-    if let id = try lookup() { return (id, alreadyAdded ? coreText("Added %@ to T3 as project %@.", table: "AddProject", folder, id) : coreText("T3 already has this folder as project %@.", table: "AddProject", id)) }
-    if alreadyAdded { throw SetupFailure(coreText("T3 was asked to add %@, but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry", table: "AddProject", folder)) }
-    guard let t3 else { throw SetupFailure(coreText("Add the folder in T3 (Add project in its sidebar), then Retry", table: "AddProject")) }
-    let add = runner.run([t3, "project", "add", folder], in: dir)
-    guard add.status == 0 else { throw SetupFailure(coreText("T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry", table: "AddProject", folder, said(add))) }
-    let found: String?
-    do { found = try lookup() } catch let f as SetupFailure { throw SetupFailure(f.description, afterAdd: true) }
-    guard let id = found else { throw SetupFailure(coreText("T3 added %@, but t3ctl does not list it yet. Retry in a moment.", table: "AddProject", folder), afterAdd: true) }
-    return (id, coreText("Added %@ to T3 as project %@.", table: "AddProject", folder, id))
+    try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+    return coreText("The project workspace is at %@.", table: "AddProject", workspace.path)
 }
 
 // MARK: - What the dispatcher gets
@@ -246,7 +213,7 @@ public func addedProject(from sheet: ProjectSheet, settings: AppSettings, config
     let decider = addedPick(.decider, settings: settings, configPicks: configPicks).map(resolved)
     var repos: [String: AddedRepo] = [:]
     for r in sheet.repos where !r.github.isEmpty {
-        var a = AddedRepo(business: addedBusinessName(sheet.business), t3Project: r.t3Project ?? sheet.existing.t3Projects[r.folder] ?? "", localPath: r.folder,
+        var a = AddedRepo(business: addedBusinessName(sheet.business), localPath: r.folder,
                           baseBranch: r.baseBranch, worktree: r.worktree, requireCi: r.requireCi, builder: builder, verifier: verifier, decider: decider)
         a.repoRules = trimmed(r.repoRules).isEmpty ? nil : r.repoRules
         a.verifierRules = trimmed(r.verifierRules).isEmpty ? nil : r.verifierRules
@@ -292,10 +259,9 @@ func repoProblems(_ repo: String, _ r: AddedRepo, configRepos: Set<String>, conf
     if !isRepoName(repo) { out.append(coreText("%@ is not an owner/name repo", table: "AddProject", repo)) }
     if configRepos.contains(where: { $0.lowercased() == repo.lowercased() }) { out.append(coreText("config.json already has %@, and keeps it", table: "AddProject", repo)) }
     if others.contains(where: { $0 != repo && $0.lowercased() == repo.lowercased() }) { out.append(coreText("another added repo is also named %@ but for case", table: "AddProject", repo)) }
-    if trimmed(r.t3Project).isEmpty { out.append(coreText("%@ has no T3 project yet", table: "AddProject", repo)) }
     if !r.localPath.isEmpty, !(r.localPath.hasPrefix("/") || r.localPath.hasPrefix("~/")) { out.append(coreText("%@'s folder %@ is not an absolute path", table: "AddProject", repo, r.localPath)) }
     if trimmed(r.baseBranch).isEmpty { out.append(coreText("%@ has no base branch", table: "AddProject", repo)) }
-    if configTaken.contains(r.t3Project) { out.append(coreText("%@'s T3 project %@ is one config.json's repos use", table: "AddProject", repo, r.t3Project)) }
+    if let t3 = r.t3Project, configTaken.contains(t3) { out.append(coreText("%@'s T3 project %@ is one config.json's repos use", table: "AddProject", repo, t3)) }
     if !r.localPath.isEmpty, configTaken.contains(r.localPath) { out.append(coreText("%@'s folder %@ is one config.json's repos use", table: "AddProject", repo, r.localPath)) }
     for p in [r.builder, r.verifier] + (r.decider.map { [$0] } ?? []) where !providers.contains(p.provider) || p.model.isEmpty {
         out.append(p.provider.isEmpty ? coreText("%@ has no usable model on any provider", table: "AddProject", repo) : coreText("%@ has no usable model on %@", table: "AddProject", repo, p.provider)); break
@@ -334,12 +300,20 @@ public func addedProblems(_ added: AddedProject, project: String, projects: [Str
     return problems.map { $0.prefix(1).uppercased() + $0.dropFirst() + "." }
 }
 
-/// A project's added business and repos after Add project… ran again: the earlier repos stay (the new sheet's win a clash).
-/// After Stop building the earlier entry is not kept: the project is registered afresh.
+/// Re-registering a repo updates its settings and keeps its legacy T3 ID.
 public func mergedAdded(_ new: AddedProject, into old: AddedProject?) -> AddedProject {
-    guard let old, old.building else { return new }
+    guard let old else { return new }
     var out = new
-    out.repos = old.repos.merging(new.repos) { _, n in n }
+    let updated = Set(new.repos.keys.map { $0.lowercased() })
+    if old.building {
+        out.repos.merge(old.repos.filter { !updated.contains($0.key.lowercased()) }) { current, _ in current }
+    }
+    for (repo, existing) in old.repos.sorted(by: { $0.key < $1.key }) {
+        guard let legacyID = existing.t3Project,
+              let key = new.repos.keys.first(where: { $0.caseInsensitiveCompare(repo) == .orderedSame }),
+              out.repos[key]?.t3Project == nil else { continue }
+        out.repos[key]?.t3Project = legacyID
+    }
     return out
 }
 

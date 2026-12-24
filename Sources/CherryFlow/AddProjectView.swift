@@ -272,7 +272,7 @@ private struct InterviewSheetStage: View {
                 VStack(alignment: .leading, spacing: 16) {
                     InterviewCard(draft: draft)
                     if !draft.detected.isEmpty {
-                        DetectionPanel(detected: draft.detected, existing: draft.sheet?.existing ?? ExistingProject())
+                        DetectionPanel(detected: draft.detected)
                     }
                     if let sheet = draft.sheet { ExistingPanel(sheet: sheet) }
                 }
@@ -434,12 +434,11 @@ private struct ProjectQuestionContent: View {
 /// Per repo, what detection found. Content: a solid panel.
 private struct DetectionPanel: View {
     let detected: [DetectedRepo]
-    let existing: ExistingProject
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("What the folders say", tableName: "AddProject", bundle: .cherry).font(.system(size: 15, weight: .semibold)).accessibilityAddTraits(.isHeader)
-            ForEach(detectedRows(detected), id: \.folder) { r in DetectedRow(repo: r, t3: existing.t3Projects[r.folder] ?? existing.t3Projects[t3Folder(for: r.folder, detected: detected)]) }
+            ForEach(detectedRows(detected), id: \.folder) { r in DetectedRow(repo: r) }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -449,7 +448,6 @@ private struct DetectionPanel: View {
 
 private struct DetectedRow: View {
     let repo: DetectedRepo
-    let t3: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -470,7 +468,7 @@ private struct DetectedRow: View {
                 .accessibilityLabel(Text("Stack: \(repo.stack.joined(separator: ", "))", tableName: "AddProject", bundle: .cherry))
             }
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
-                ForEach(detectionFacts(repo, t3Project: t3), id: \.label) { f in
+                ForEach(detectionFacts(repo), id: \.label) { f in
                     GridRow {
                         Text(f.label).font(.system(size: 13)).foregroundStyle(.secondary)
                             .accessibilityHidden(true) // the value cell says it
@@ -490,13 +488,12 @@ private struct DetectedRow: View {
 /// Upgrade in place: what the name already has beside what locking adds.
 private struct ExistingPanel: View {
     let sheet: ProjectSheet
-    @Environment(AppModel.self) private var model
 
     var body: some View {
         let there = alreadyThere(sheet)
         HStack(alignment: .top, spacing: 20) {
             group(String(localized: "Already there", table: "AddProject", bundle: .cherry), there.isEmpty ? [String(localized: "Nothing yet: \(sheet.name) is new.", table: "AddProject", bundle: .cherry)] : there, icon: "checkmark.circle")
-            group(String(localized: "Will be added", table: "AddProject", bundle: .cherry), willBeAdded(sheet, detected: model.projectDraft?.detected ?? []), icon: "plus.circle")
+            group(String(localized: "Will be added", table: "AddProject", bundle: .cherry), willBeAdded(sheet), icon: "plus.circle")
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)

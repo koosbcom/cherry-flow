@@ -200,25 +200,9 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         #expect(requiredChecks(repo: "acme/app", branch: "main", runner: gh) == .unknown)
     }
 
-    // MARK: parseT3Projects
-
-    @Test("t3ctl projects lines: id, title with single spaces, root")
-    func t3Projects() {
-        let out = """
-        p-1  Storefront  /Users/me/dev/storefront
-        deals  Deal Desk Tools  /Users/me/dev/My Deals
-
-        broken line
-        """
-        let p = parseT3Projects(out)
-        #expect(p.map(\.id) == ["p-1", "deals"])
-        #expect(p.map(\.title) == ["Storefront", "Deal Desk Tools"])
-        #expect(p.map(\.root) == ["/Users/me/dev/storefront", "/Users/me/dev/My Deals"])
-    }
-
     // MARK: existingProject
 
-    @Test("what exists: config.json business and repos in the picked folders, T3 projects rooted at a picked folder")
+    @Test("what exists: config.json business and repos in the picked folders")
     func existingFromConfig() throws {
         let home = URL(fileURLWithPath: "/Users/me")
         let config = Data(#"""
@@ -227,13 +211,11 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
                    "acme/api": {"localPath": "/Users/me/dev/shop/api/", "t3Project": "t1"},
                    "acme/else": {"localPath": "~/dev/else", "t3Project": "t2"}}}
         """#.utf8)
-        let t3 = [(id: "t1", title: "Shop", root: "/Users/me/dev/shop"), (id: "t2", title: "Else", root: "/Users/me/dev/else")]
         let e = existingProject(name: "storefronts", cards: 4, vaultFolder: "/v/Storefront", vaultRepo: "acme/storefront-vault", configData: config,
-                                added: [:], t3Projects: t3, folders: ["~/dev/shop"], home: home)
+                                added: [:], folders: ["~/dev/shop"], home: home)
         #expect(e.cards == 4 && e.vaultFolder == "/v/Storefront" && e.vaultRepo == "acme/storefront-vault")
         #expect(e.business == "storefront")
         #expect(e.repos == ["acme/api", "acme/web"])
-        #expect(e.t3Projects == ["/Users/me/dev/shop": "t1"])
     }
 
     @Test("what exists: a business and repos an earlier Add project… added; nothing for a new name")
@@ -241,9 +223,9 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         var s = ProjectStep9()
         s.added = AddedProject(business: "garden", wip: 2, repos: ["acme/garden": AddedRepo(business: "garden", t3Project: "g", localPath: "/x/garden",
             baseBranch: "main", requireCi: false, builder: ResolvedPick(provider: "a", model: "m"), verifier: ResolvedPick(provider: "b", model: "n"))])
-        let e = existingProject(name: "Garden", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: nil, added: ["Garden": s], t3Projects: [], folders: ["/x/garden"])
+        let e = existingProject(name: "Garden", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: nil, added: ["Garden": s], folders: ["/x/garden"])
         #expect(e.business == "garden" && e.repos == ["acme/garden"])
-        let none = existingProject(name: "Fresh", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: Data("{}".utf8), added: ["Garden": s], t3Projects: [], folders: ["/x/fresh"])
+        let none = existingProject(name: "Fresh", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: Data("{}".utf8), added: ["Garden": s], folders: ["/x/fresh"])
         #expect(none == ExistingProject())
     }
 
@@ -255,14 +237,14 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         let b = DetectedRepo(folder: "/d/shop/My Api", baseBranch: "main", isGit: true)
         let shop = DetectedRepo(folder: "/d/shop", children: [a, b])
         let c = DetectedRepo(folder: "/d/tool", github: "acme/tool", isGit: true, requiredChecks: [])
-        var existing = ExistingProject(); existing.t3Projects = ["/d/shop": "t1", "/d/tool": "t2"]
+        let existing = ExistingProject()
         let s = draftSheet(name: "Big Shop", detected: [shop, c], existing: existing, owner: "acme")
         #expect(s.name == "Big Shop" && s.business == "big shop" && s.wip == 2)
         #expect(s.vaultOwner == "acme" && s.stages == [.prod] && s.existing == existing)
         #expect(s.repos == [
-            SheetRepo(folder: "/d/shop/web", github: "acme/web", createRemote: false, baseBranch: "trunk", requireCi: true, needsRequiredCheck: false, t3Project: "t1", repoRules: defaultRepoRules, verifierRules: defaultVerifierRules),
-            SheetRepo(folder: "/d/shop/My Api", github: "acme/my-api", createRemote: true, baseBranch: "main", requireCi: false, needsRequiredCheck: true, t3Project: "t1", repoRules: defaultRepoRules, verifierRules: defaultVerifierRules),
-            SheetRepo(folder: "/d/tool", github: "acme/tool", createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: true, t3Project: "t2", repoRules: defaultRepoRules, verifierRules: defaultVerifierRules),
+            SheetRepo(folder: "/d/shop/web", github: "acme/web", createRemote: false, baseBranch: "trunk", requireCi: true, needsRequiredCheck: false, repoRules: defaultRepoRules, verifierRules: defaultVerifierRules),
+            SheetRepo(folder: "/d/shop/My Api", github: "acme/my-api", createRemote: true, baseBranch: "main", requireCi: false, needsRequiredCheck: true, repoRules: defaultRepoRules, verifierRules: defaultVerifierRules),
+            SheetRepo(folder: "/d/tool", github: "acme/tool", createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: true, repoRules: defaultRepoRules, verifierRules: defaultVerifierRules),
         ])
         #expect(s.repos.allSatisfy { $0.worktree == nil })
     }
@@ -273,7 +255,7 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         let s = draftSheet(name: "Shop", detected: [DetectedRepo(folder: "/d/x", github: "acme/x", isGit: true), DetectedRepo(folder: "/d/plain")],
                            existing: existing, owner: nil)
         #expect(s.business == "shops")
-        #expect(s.repos.count == 1 && !s.repos[0].requireCi && !s.repos[0].needsRequiredCheck && s.repos[0].t3Project == nil)
+        #expect(s.repos.count == 1 && !s.repos[0].requireCi && !s.repos[0].needsRequiredCheck)
     }
 
     // MARK: sheetProblems
@@ -528,29 +510,26 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
          "repos": {"acme/web": {"localPath": "~/dev/acme/web", "t3Project": "t1", "business": "fleet"},
                    "me/cf": {"localPath": "~/Documents/dev/cherry-flow", "t3Project": "t9", "business": "fleet"}}}
         """#.utf8)
-        let t3 = [(id: "t1", title: "Web", root: "/Users/me/dev/acme/web"), (id: "t9", title: "CF", root: "/Users/me/Documents/dev/cherry-flow")]
-        let e = existingProject(name: "Cherry", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:], t3Projects: t3,
+        let e = existingProject(name: "Cherry", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:],
                                 folders: ["/Users/me/dev/acme/"], home: home, ignoresCase: { _ in false })
         #expect(e.repos == [] && e.business == nil && e.takenRepos == ["acme/web": "fleet"])
-        #expect(e.t3Projects == ["/Users/me/dev/acme/web": "t1"])
         var s = ProjectSheet(name: "Cherry", business: "cherry"); s.existing = e
         s.repos = [SheetRepo(folder: "/Users/me/dev/acme/web", github: "acme/web", createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: false)]
         #expect(sheetProblems(s, otherBusinesses: ["fleet"], otherRepos: ["acme/web": "Fleet"]) == ["acme/web is already used by Fleet."])
         #expect(sheetProblems(s, otherBusinesses: ["fleet"], otherRepos: [:]) == ["acme/web is already used by fleet."])
         let d = draftSheet(name: "Cherry", detected: [DetectedRepo(folder: "/Users/me/dev/acme", children: [DetectedRepo(folder: "/Users/me/dev/acme/web", github: "acme/web", isGit: true)])],
                            existing: e, owner: "me")
-        #expect(d.repos.first?.t3Project == "t1")
+        #expect(d.repos.first?.github == "acme/web")
 
-        let caseless = existingProject(name: "Cherry Flow", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:], t3Projects: t3,
+        let caseless = existingProject(name: "Cherry Flow", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:],
                                        folders: ["~/Documents/dev/Cherry-Flow"], home: home, ignoresCase: { _ in true })
-        #expect(caseless.t3Projects == ["/Users/me/Documents/dev/Cherry-Flow": "t9"] && caseless.takenRepos == ["me/cf": "fleet"])
-        let sensitive = existingProject(name: "Cherry Flow", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:], t3Projects: t3,
+        #expect(caseless.takenRepos == ["me/cf": "fleet"])
+        let sensitive = existingProject(name: "Cherry Flow", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:],
                                         folders: ["~/Documents/dev/Cherry-Flow"], home: home, ignoresCase: { _ in false })
-        #expect(sensitive.t3Projects.isEmpty && sensitive.takenRepos.isEmpty)
-        let tilde = existingProject(name: "X", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:], t3Projects: t3,
+        #expect(sensitive.takenRepos.isEmpty)
+        let tilde = existingProject(name: "X", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: config, added: [:],
                                     folders: ["~/Documents/dev/cherry-flow/"], home: home, ignoresCase: { _ in false })
-        let dd = draftSheet(name: "X", detected: [DetectedRepo(folder: "/Users/me/Documents/dev/cherry-flow", isGit: true)], existing: tilde, owner: "me")
-        #expect(dd.repos[0].t3Project == "t9")
+        #expect(tilde.takenRepos == ["me/cf": "fleet"])
     }
 
     @Test("what exists: a repo another project added in a picked folder is taken; real paths through symlinks")
@@ -558,14 +537,16 @@ private let protection = #"{"url":"x","strict":true,"contexts":["build","test"],
         var other = ProjectStep9()
         other.added = AddedProject(business: "garden", wip: 2, repos: ["acme/garden": AddedRepo(business: "garden", t3Project: "g", localPath: "/x/garden",
             baseBranch: "main", requireCi: false, builder: ResolvedPick(provider: "a", model: "m"), verifier: ResolvedPick(provider: "b", model: "n"))])
-        let e = existingProject(name: "Shop", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: nil, added: ["Garden": other], t3Projects: [], folders: ["/x"])
+        let e = existingProject(name: "Shop", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: nil, added: ["Garden": other], folders: ["/x"])
         #expect(e.takenRepos == ["acme/garden": "garden"] && e.repos.isEmpty)
         let root = try temp("real"), target = root.appendingPathComponent("real")
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link"), withDestinationURL: target)
-        let viaLink = existingProject(name: "Shop", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: nil, added: [:],
-                                      t3Projects: [(id: "t", title: "T", root: target.path)], folders: [root.appendingPathComponent("link").path])
-        #expect(viaLink.t3Projects == [root.appendingPathComponent("link").path: "t"])
+        var linked = other
+        linked.added?.repos["acme/garden"]?.localPath = target.path
+        let viaLink = existingProject(name: "Shop", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: nil,
+                                      added: ["Garden": linked], folders: [root.appendingPathComponent("link").path])
+        #expect(viaLink.takenRepos == ["acme/garden": "garden"])
     }
 
     @Test("the business is the project name (spaces collapsed, case ignored, or with a final s), unless it already exists")

@@ -28,12 +28,11 @@ struct DetectionFact: Equatable {
 }
 
 /// What a detected folder says, line by line, as the window shows it.
-func detectionFacts(_ r: DetectedRepo, t3Project: String?) -> [DetectionFact] {
+func detectionFacts(_ r: DetectedRepo) -> [DetectionFact] {
     var facts: [DetectionFact] = []
-    let t3 = DetectionFact(label: String(localized: "T3 project", table: "AddProject", bundle: .cherry), value: t3Project.map { String(localized: "found (\($0))", table: "AddProject", bundle: .cherry) } ?? String(localized: "will be created", table: "AddProject", bundle: .cherry))
-    // A folder holding several repos: each repo has its own row, so this one only says what it holds and its T3 project.
+    // A folder holding several repos has a row for each repo.
     if !r.isGit && !r.children.isEmpty {
-        return [DetectionFact(label: String(localized: "Holds", table: "AddProject", bundle: .cherry), value: addProjectCounted(r.children.count) { String(localized: "\(r.children.count) repos", table: "AddProject", bundle: .cherry, locale: $0) }), t3]
+        return [DetectionFact(label: String(localized: "Holds", table: "AddProject", bundle: .cherry), value: addProjectCounted(r.children.count) { String(localized: "\(r.children.count) repos", table: "AddProject", bundle: .cherry, locale: $0) })]
     }
     if !r.isGit && r.children.isEmpty { facts.append(DetectionFact(label: "Git", value: String(localized: "not a git repository", table: "AddProject", bundle: .cherry), warn: true)) }
     if let gh = r.github {
@@ -54,7 +53,6 @@ func detectionFacts(_ r: DetectedRepo, t3Project: String?) -> [DetectionFact] {
     facts.append(checks)
     facts.append(DetectionFact(label: String(localized: "Agent rules", table: "AddProject", bundle: .cherry), value: r.hasAgentsFile ? String(localized: "AGENTS.md or CLAUDE.md present", table: "AddProject", bundle: .cherry) : String(localized: "no AGENTS.md — an onboarding card will write one", table: "AddProject", bundle: .cherry), warn: !r.hasAgentsFile))
     if r.hasPrivacyCheck { facts.append(DetectionFact(label: String(localized: "Privacy check", table: "AddProject", bundle: .cherry), value: String(localized: "scripts/check-private.sh runs before any push", table: "AddProject", bundle: .cherry))) }
-    facts.append(t3)
     return facts
 }
 
@@ -76,12 +74,11 @@ func alreadyThere(_ sheet: ProjectSheet) -> [String] {
     if let r = e.vaultRepo { lines.append(String(localized: "Vault repo \(r)", table: "AddProject", bundle: .cherry)) }
     if let b = e.business { lines.append(String(localized: "Dispatcher business \(b)", table: "AddProject", bundle: .cherry)) }
     for r in e.repos { lines.append(String(localized: "Repo \(r), already served", table: "AddProject", bundle: .cherry)) }
-    for (folder, id) in e.t3Projects.sorted(by: { $0.key < $1.key }) { lines.append(String(localized: "T3 project \(id) for \(shortFolder(folder))", table: "AddProject", bundle: .cherry)) }
     return lines
 }
 
 /// What locking the sheet adds; nothing already there is touched.
-func willBeAdded(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [String] {
+func willBeAdded(_ sheet: ProjectSheet) -> [String] {
     let e = sheet.existing
     var lines: [String] = []
     if e.vaultFolder == nil { lines.append(sheet.name.isEmpty ? String(localized: "Vault folder for the project", table: "AddProject", bundle: .cherry) : String(localized: "Vault folder for \(sheet.name)", table: "AddProject", bundle: .cherry)) }
@@ -96,17 +93,7 @@ func willBeAdded(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [Strin
         let repo = r.github.isEmpty ? shortFolder(r.folder) : r.github
         lines.append(String(localized: "Repo \(repo) for the dispatcher (level C, no auto-merge)", table: "AddProject", bundle: .cherry))
     }
-    if sheet.usesGitHubWorkspace {
-        lines.append(String(localized: "Create the T3 workspace", table: "GitHubRepos", bundle: .cherry))
-    } else {
-        // One T3 project per folder: a folder holding several repos gets one for all of them.
-        var t3Folders: [String] = []
-        for r in sheet.repos where r.t3Project == nil {
-            let f = t3Folder(for: r.folder, detected: detected)
-            if e.t3Projects[f] == nil, e.t3Projects[r.folder] == nil, !t3Folders.contains(f) { t3Folders.append(f) }
-        }
-        for f in t3Folders { lines.append(String(localized: "T3 project for \(shortFolder(f))", table: "AddProject", bundle: .cherry)) }
-    }
+    lines.append(setupStepTitle(.workspace, sheet: sheet))
     lines.append(String(localized: "Onboarding cards in To Do", table: "AddProject", bundle: .cherry))
     lines.append(String(localized: "\"Project Overview\" note in the vault", table: "AddProject", bundle: .cherry))
     return lines
@@ -129,8 +116,7 @@ func setupStepTitle(_ kind: SetupStepKind, sheet: ProjectSheet?) -> String {
         }
     case .createRemote(let repo): String(localized: "Create the PRIVATE GitHub repo \(repo)", table: "AddProject", bundle: .cherry)
     case .push(let repo): String(localized: "Push \(pushBranch(repo, sheet)) to the PRIVATE repo \(repo)", table: "AddProject", bundle: .cherry)
-    case .t3Workspace: String(localized: "Create the T3 workspace", table: "GitHubRepos", bundle: .cherry)
-    case .t3Project(let folder): String(localized: "Create the T3 project for \(shortFolder(folder))", table: "AddProject", bundle: .cherry)
+    case .workspace, .t3Workspace, .t3Project: String(localized: "Prepare the project workspace", table: "AddProject", bundle: .cherry)
     case .dispatcher: String(localized: "Register the business and its repos with the dispatcher", table: "AddProject", bundle: .cherry)
     case .onboardingCards: String(localized: "Add the onboarding cards to To Do", table: "AddProject", bundle: .cherry)
     case .starterNote: String(localized: "Write \"Project Overview\" in the vault", table: "AddProject", bundle: .cherry)

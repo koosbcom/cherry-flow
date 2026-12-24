@@ -170,7 +170,7 @@ console.log(cmd === "read" ? "legacy reply" : JSON.stringify({state: "running"})
   const fallback = join(homedir(), "Library/Application Support/Cherry Flow/workspaces/Garden Office");
   for (const [title, checkout] of [[clone.path, clone], [fallback, undefined]]) {
     assert.equal(await routed.start({
-      project: "old-id", workspaceProject: "Garden Office", clone: checkout, title, prompt: "Plant thyme", provider: "codex",
+      workspaceProject: "Garden Office", clone: checkout, title, prompt: "Plant thyme", provider: "codex",
     }), "cf-new");
   }
   assert.equal(await routed.read("cf-new"), "native reply");

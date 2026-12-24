@@ -20,7 +20,7 @@ import Testing
         #expect(added.repos["example/api"]?.localPath == "")
         #expect(added.repos["example/web"]?.baseBranch == "trunk")
         #expect(added.repos["example/api"]?.baseBranch == "develop")
-        #expect(result.steps.map(\.kind) == [.settings, .vault, .t3Workspace, .dispatcher, .onboardingCards, .starterNote])
+        #expect(result.steps.map(\.kind) == [.settings, .vault, .workspace, .dispatcher, .onboardingCards, .starterNote])
         #expect(githubReposToSave(from: repos) == ["example/web", "example/api"])
         var settings = ProjectStep9()
         settings.githubRepos = githubReposToSave(from: result.sheet, keeping: ["EXAMPLE/web", "example/worker"])

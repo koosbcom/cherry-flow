@@ -209,22 +209,6 @@
         }
       }
     },
-    "%@ has no T3 project yet" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ has no T3 project yet"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ ainda não tem projeto no T3"
-          }
-        }
-      }
-    },
     "%@ has no base branch" : {
       "localizations" : {
         "en" : {
@@ -1017,22 +1001,6 @@
         }
       }
     },
-    "Add the folder in T3 (Add project in its sidebar), then Retry" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add the folder in T3 (Add project in its sidebar), then Retry"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Adicione a pasta no T3 (Add project na barra lateral) e tente de novo"
-          }
-        }
-      }
-    },
     "Add the onboarding cards to To Do" : {
       "localizations" : {
         "en" : {
@@ -1045,22 +1013,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Adicionar os cartões de onboarding a A fazer"
-          }
-        }
-      }
-    },
-    "Added %@ to T3 as project %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Added %@ to T3 as project %@."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ adicionado ao T3 como projeto %@."
           }
         }
       }
@@ -1622,22 +1574,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Criar o repositório PRIVADO no GitHub %@"
-          }
-        }
-      }
-    },
-    "Create the T3 project for %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Create the T3 project for %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Criar o projeto no T3 para %@"
           }
         }
       }
@@ -2567,6 +2503,22 @@
         }
       }
     },
+    "Prepare the project workspace" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prepare the project workspace"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparar o espaço de trabalho do projeto"
+          }
+        }
+      }
+    },
     "Privacy check" : {
       "localizations" : {
         "en" : {
@@ -3384,150 +3336,6 @@
         }
       }
     },
-    "T3 added %@, but t3ctl does not list it yet. Retry in a moment." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 added %@, but t3ctl does not list it yet. Retry in a moment."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O T3 adicionou %@, mas o t3ctl ainda não o lista. Tente de novo em instantes."
-          }
-        }
-      }
-    },
-    "T3 already has this folder as project %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 already has this folder as project %@."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O T3 já tem esta pasta como projeto %@."
-          }
-        }
-      }
-    },
-    "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O T3 não conseguiu adicionar %@: %@. Adicione a pasta no T3 (Add project na barra lateral) e tente de novo"
-          }
-        }
-      }
-    },
-    "T3 has no project for %@ yet: finish its T3 step first." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 has no project for %@ yet: finish its T3 step first."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O T3 ainda não tem projeto para %@: conclua a etapa do T3 primeiro."
-          }
-        }
-      }
-    },
-    "T3 project" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 project"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Projeto no T3"
-          }
-        }
-      }
-    },
-    "T3 project %@ for %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 project %@ for %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Projeto no T3 %@ para %@"
-          }
-        }
-      }
-    },
-    "T3 project for %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 project for %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Projeto no T3 para %@"
-          }
-        }
-      }
-    },
-    "T3 was asked to add %@, but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 was asked to add %@, but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O T3 recebeu o pedido para adicionar %@, mas ainda não o lista. Tente de novo em instantes, ou adicione no T3 (Add project na barra lateral) e tente de novo"
-          }
-        }
-      }
-    },
-    "T3's project list could not be read (%@). Is T3 running? Retry when it is." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3's project list could not be read (%@). Is T3 running? Retry when it is."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível ler a lista de projetos do T3 (%@). O T3 está rodando? Tente de novo quando estiver."
-          }
-        }
-      }
-    },
     "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment." : {
       "localizations" : {
         "en" : {
@@ -3652,22 +3460,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Não foi possível ler as configurações do dispatcher"
-          }
-        }
-      }
-    },
-    "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O t3ctl do dispatcher não foi encontrado. Defina-o em Configurações ▸ Avançado e tente de novo."
           }
         }
       }
@@ -3828,6 +3620,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "A verificação de privacidade (scripts/check-private.sh) falhou, então nada foi enviado:\n%@"
+          }
+        }
+      }
+    },
+    "The project workspace is at %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project workspace is at %@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O espaço de trabalho do projeto está em %@."
           }
         }
       }
@@ -4068,6 +3876,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dois repositórios são ambos %@."
+          }
+        }
+      }
+    },
+    "Use a project name that can name a workspace." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use a project name that can name a workspace."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use um nome de projeto válido para a pasta de trabalho."
           }
         }
       }
@@ -4568,22 +4392,6 @@
         }
       }
     },
-    "found (%@)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "found (%@)"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "encontrado (%@)"
-          }
-        }
-      }
-    },
     "internal" : {
       "comment" : "GitHub's repo visibility, inside “GitHub says %@ is %@, not private…”.",
       "localizations" : {
@@ -4987,22 +4795,6 @@
         }
       }
     },
-    "the T3 project for %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "the T3 project for %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "o projeto no T3 para %@"
-          }
-        }
-      }
-    },
     "the WIP of %@ must be a whole number from 1 to 5 (it is %lld)" : {
       "localizations" : {
         "en" : {
@@ -5083,6 +4875,22 @@
         }
       }
     },
+    "the project workspace" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the project workspace"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "o espaço de trabalho do projeto"
+          }
+        }
+      }
+    },
     "the starter note" : {
       "localizations" : {
         "en" : {
@@ -5127,22 +4935,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "alterações não commitadas"
-          }
-        }
-      }
-    },
-    "will be created" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "will be created"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "será criado"
           }
         }
       }
