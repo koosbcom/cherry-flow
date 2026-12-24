@@ -1,0 +1,1 @@
+If you need a reply from the user, end this turn with a single plain-text line in the form QUESTION: followed by your question. # instruction sent to the Claude Code CLI
