@@ -70,6 +70,8 @@ case "serve":
     }, devices: Devices(folder: support), support: support)
     let server: AgentServer
     do { server = try AgentServer(socket: socket, router: router, remotePort: remotePort, log: say) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
+    let sessions: AgentSessions
+    do { sessions = try startAgentSessions(databasePath: dbPath, log: say) } catch { fail("Could not open agent sessions.") }
     say("CherryAgent on \(socket), database \(dbPath)")
     if let port = server.remotePort { say("CherryAgent remote on 127.0.0.1:\(port)") }
     housekeeping.backUp(now: Date())
@@ -81,7 +83,9 @@ case "serve":
         Thread.detachNewThread { say(ghAuthLine(tools, runner: ProcessRunner(environment: tools.childEnvironment()), in: home)) }
     }
     while true {
-        server.serveOne(waitingAtMost: 60_000)
+        withExtendedLifetime(sessions) {
+            _ = server.serveOne(waitingAtMost: 60_000)
+        }
         housekeeping.tick(now: Date())
     }
 case "install", "uninstall":
