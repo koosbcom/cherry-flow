@@ -73,10 +73,12 @@ public func graphifyPinned(config: Data?) -> String {
 /// Runs a program directly, never asking for input. Nil when it did not finish within `timeout`: it is then stopped, killed a second
 /// later if it ignores that, with the process group it leads. Status 127 when it could not be started. Output still held open by a
 /// child it left behind is not waited for past two seconds.
-public func runTool(_ executable: String, _ arguments: [String], timeout: TimeInterval, environment: [String: String]? = nil) -> CommandResult? {
+public func runTool(_ executable: String, _ arguments: [String], timeout: TimeInterval, environment: [String: String]? = nil,
+                    in directory: URL? = nil, wholeOutput: Bool = false) -> CommandResult? {
     let p = Process(), out = Pipe(), err = Pipe()
     p.executableURL = URL(fileURLWithPath: executable)
     p.arguments = arguments
+    if let directory { p.currentDirectoryURL = directory }
     var env = environment ?? ProcessInfo.processInfo.environment
     env["GIT_TERMINAL_PROMPT"] = "0"; env["GH_PROMPT_DISABLED"] = "1"
     p.environment = env
@@ -109,8 +111,9 @@ public func runTool(_ executable: String, _ arguments: [String], timeout: TimeIn
         return nil
     }
     let limit = DispatchTime.now() + 2
-    _ = o.ended.wait(timeout: limit); _ = e.ended.wait(timeout: limit)
+    let outEnded = o.ended.wait(timeout: limit) == .success, errEnded = e.ended.wait(timeout: limit) == .success
     o.stop(oh); e.stop(eh)
+    if wholeOutput, !(outEnded && errEnded) { return nil }
     return CommandResult(status: p.terminationStatus, out: o.text, err: e.text)
 }
 #endif
