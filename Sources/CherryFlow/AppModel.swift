@@ -100,8 +100,8 @@ final class AppModel {
     var settingsFileProblem: String?           // settings.json or projects.json could not be read and was kept aside
     @ObservationIgnored var nudgeBook = NudgeBook() // nudges.json
     var vaultMoves: [String: String] = [:]     // project → what its move or adoption is doing now
-    var modelIDs: [String: [String]]?          // `t3ctl models`, by provider; nil until read
-    var toolCheck: [String: String] = [:]      // tool → version or problem, from Settings ▸ Advanced ▸ Check
+    var modelIDs: [String: [String]]?          // CLI model suggestions by provider; nil until read
+    var toolCheck: [String: ToolCheckResult] = [:]      // tool → version or problem, from Settings ▸ Advanced ▸ Check
     // Step 10: Add project… (AppModel+AddProject10.swift, project-drafts.json). One draft at a time.
     var projectDraft: ProjectDraft?
     var addingProject = false                  // the Add project… window is open

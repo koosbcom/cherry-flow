@@ -27,7 +27,7 @@ public func chatModelChoices(known: [String: [String]]?) -> Set<String> {
         let available = Set(known[provider] ?? [])
         return settingsModelSuggestions(provider, known: known).compactMap { model -> String? in
             let id = resolveModelID(ModelPick(provider: provider, model: model))
-            guard available.contains(model) || available.contains(id) else { return nil }
+            guard model != "default", available.contains(model) || available.contains(id) else { return nil }
             return "\(provider)/\(id)"
         }
     })
