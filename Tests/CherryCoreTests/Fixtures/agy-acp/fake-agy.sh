@@ -21,7 +21,17 @@ while IFS= read -r line; do
             fi
             ;;
         *'"method":"session/new"'*)
-            cat "$fixtures/session-1.6.4.json"
+            if [[ "$SCENARIO" == config ]]; then
+                sed -n '1p' "$fixtures/config-1.6.4.jsonl"
+            else
+                cat "$fixtures/session-1.6.4.json"
+            fi
+            ;;
+        *'"method":"session/set_config_option"'*)
+            case "$line" in
+                *'"configId":"model"'*) sed -n '2p' "$fixtures/config-1.6.4.jsonl" ;;
+                *'"configId":"thought_level"'*) sed -n '3p' "$fixtures/config-1.6.4.jsonl" ;;
+            esac
             ;;
         *'"method":"session/load"'*)
             printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'
@@ -36,7 +46,9 @@ while IFS= read -r line; do
                 permission) cat "$fixtures/permission-doc.json" ;;
                 native) cat "$fixtures/question-doc.json" ;;
                 marker) cat "$fixtures/question-marker-1.6.4.jsonl" ;;
-                quota) cat "$fixtures/quota-error-doc.json" ;;
+                tools) cat "$fixtures/tools-doc.jsonl"; exit ;;
+                config) printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}' ;;
+                quota) cat "$fixtures/quota-error-doc.json"; exit ;;
                 interrupt|cancel)
                     printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sample-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Working"}}}}'
                     ;;

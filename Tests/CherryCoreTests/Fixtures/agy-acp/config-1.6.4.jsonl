@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","id":2,"result":{"sessionId":"sample-session","configOptions":[{"type":"select","category":"model","id":"model","currentValue":"default","options":[{"value":"example-model","name":"Example model"}]}]}}
+{"jsonrpc":"2.0","id":3,"result":{"configOptions":[{"type":"select","category":"thought_level","id":"thought_level","currentValue":"medium","options":[{"value":"high","name":"High"}]}]}}
+{"jsonrpc":"2.0","id":4,"result":{"configOptions":[]}}

@@ -25,7 +25,7 @@ public protocol AgentDriver: Sendable {
     func start(prompt: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent>
     func send(_ text: String) async throws
     func answer(requestId: String, text: String) async throws
-    /// Interrupts the active provider process with SIGINT.
+    /// Interrupts the active provider turn.
     func interrupt() async
     func resume(sessionID: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent>
 }
@@ -34,7 +34,12 @@ public func agentDriver(for provider: AgentProvider) -> any AgentDriver {
     switch provider {
     case .claudeAgent: UnavailableDriver(provider: .claudeAgent)
     case .codex: UnavailableDriver(provider: .codex)
-    case .antigravity: UnavailableDriver(provider: .antigravity)
+    case .antigravity:
+        #if os(macOS) || os(Linux)
+        AntigravityDriver()
+        #else
+        UnavailableDriver(provider: .antigravity)
+        #endif
     }
 }
 
@@ -126,6 +131,10 @@ public final class LineProcess: Sendable {
         try inputLock.withLock {
             try writeProcessPipe(Data((line + "\n").utf8), to: input.fileDescriptor)
         }
+    }
+
+    func closeInput() {
+        inputLock.withLock { try? input.close() }
     }
 
     public func interrupt() {

@@ -2,8 +2,9 @@ import Foundation
 import Testing
 @testable import CherryCore
 
-@Suite struct AntigravityDriverTests {
+@Suite(.timeLimit(.minutes(1))) struct AntigravityDriverTests {
     @Test func initializesBeforeCreatingAndPrompting() async throws {
+        #expect(agentDriver(for: .antigravity) is AntigravityDriver)
         let agy = try FakeAgy("marker")
         let driver = agy.driver()
         let events = try await agy.start(driver)
@@ -28,10 +29,40 @@ import Testing
         #expect((answer["prompt"] as? [[String: String]])?.contains { $0["text"] == "Circle" } == true)
     }
 
+    @Test func streamsToolUpdatesAndIgnoresMarkersBeforeTheFinalLine() async throws {
+        let agy = try FakeAgy("tools")
+        let driver = agy.driver()
+        defer { withExtendedLifetime(driver) {} }
+        let result = await collect(try await agy.start(driver)) { _ in false }
+        let message = "QUESTION: This is an example.\nEnd of example."
+        #expect(result == [
+            .sessionID("sample-session"), .tool(name: "Read sample", summary: "pending"),
+            .tool(name: "Read sample", summary: "completed"), .text(message), .turnEnded(isError: false, text: message),
+        ])
+    }
+
+    @Test func appliesAdvertisedModelAndEffortBeforePrompting() async throws {
+        let agy = try FakeAgy("config")
+        let driver = agy.driver()
+        defer { withExtendedLifetime(driver) {} }
+        let events = try await driver.start(prompt: "Pick a shape", cwd: agy.cwd, model: "example-model", effort: .high, access: .full)
+        let result = await collect(events, until: isTurnEnd)
+        #expect(result.last == .turnEnded(isError: false, text: ""))
+        let calls = try agy.calls()
+        #expect(calls.compactMap { $0["method"] as? String } == [
+            "initialize", "session/new", "session/set_config_option", "session/set_config_option", "session/prompt",
+        ])
+        let settings = calls.compactMap { $0["params"] as? [String: String] }
+        #expect(settings.contains(["sessionId": "sample-session", "configId": "model", "value": "example-model"]))
+        #expect(settings.contains(["sessionId": "sample-session", "configId": "thought_level", "value": "high"]))
+    }
+
     @Test("S3 permissions respect agent access", arguments: [AgentAccess.full, .readOnly])
     func permission(access: AgentAccess) async throws {
         let agy = try FakeAgy("permission")
-        let result = await collect(try await agy.start(agy.driver(), access: access), until: isTurnEnd)
+        let driver = agy.driver()
+        defer { withExtendedLifetime(driver) {} }
+        let result = await collect(try await agy.start(driver, access: access), until: isTurnEnd)
         #expect(result.contains { if case .tool(name: "Run a sample tool", summary: _) = $0 { true } else { false } })
         let calls = try agy.calls()
         let reply = try #require(calls.last)
@@ -64,6 +95,7 @@ import Testing
         #expect(await iterator.next() == .text("Working"))
         await driver.interrupt()
         #expect(await iterator.next() == .turnEnded(isError: false, text: "Working"))
+        if cooperative { try await Task.sleep(for: .milliseconds(150)) }
         let wire = try await agy.wire(waitForSignal: !cooperative)
         #expect(wire.contains("\"method\":\"session/cancel\""))
         #expect(wire.contains("sigint") == !cooperative)
@@ -79,7 +111,9 @@ import Testing
         #expect(parsed.windows.map(\.remainingFraction) == [0.25, 0])
         #expect(parsed.resetsAt == resets)
 
-        let result = await collect(try await agy.start(agy.driver()), until: isTurnEnd)
+        let driver = agy.driver()
+        defer { withExtendedLifetime(driver) {} }
+        let result = await collect(try await agy.start(driver), until: isTurnEnd)
         #expect(result.contains(.quota(resetsAt: resets)))
         #expect(result.contains { if case .turnEnded(isError: true, text: _) = $0 { true } else { false } })
         #expect(try String(contentsOf: agy.cwd.appendingPathComponent("acp-env"), encoding: .utf8) == "\n")
