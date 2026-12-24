@@ -3,7 +3,7 @@ import Foundation
 let agentSessionUsage = """
 cherry-flow agent new --prompt-file FILE --cwd DIR --provider NAME [--model NAME] [--effort LEVEL]
                       [--card ID] [--role ROLE] [--title TITLE] [--access full|readOnly] [--project PROJECT]
-cherry-flow agent send --thread ID --prompt-file FILE
+cherry-flow agent send --thread ID --prompt-file FILE [--cwd DIR]
 cherry-flow agent status|read|pending|stop|settle|model --thread ID
 cherry-flow agent answer --thread ID --request REQUEST_ID (--prompt-file FILE | --text TEXT)
 cherry-flow agent switch --thread ID --provider NAME [--model NAME] [--effort LEVEL]
@@ -16,7 +16,7 @@ private enum SessionAction: String {
     var options: Set<String> {
         switch self {
         case .new: ["cwd", "prompt-file", "provider", "model", "effort", "card", "role", "title", "access", "project"]
-        case .send: ["thread", "prompt-file"]
+        case .send: ["thread", "prompt-file", "cwd"]
         case .answer: ["thread", "request", "request-id", "prompt-file", "text"]
         case .switch: ["thread", "provider", "model", "effort"]
         case .limits: []
@@ -81,6 +81,9 @@ public func runAgentSessionCommand(
         (method, target) = ("POST", sessions)
     case .send:
         guard body["text"] != nil else { return failure(2, "Agent send needs --prompt-file.") }
+        if let cwd = options["cwd"] {
+            body["cwd"] = URL(fileURLWithPath: cwd, isDirectory: true).standardizedFileURL.path
+        }
         (method, target) = ("POST", session + "/send")
     case .status: (method, target) = ("GET", session)
     case .read: (method, target) = ("GET", session + "/last?assistant=1")

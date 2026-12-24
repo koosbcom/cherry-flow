@@ -7,7 +7,9 @@ Cherry Flow for IDs starting with `cf-` and to T3 for all other IDs.
 The CLI starts in the task clone if the engine has one. Otherwise it uses
 `~/Library/Application Support/Cherry Flow/workspaces/<project>`, where
 `<project>` is the Cherry Flow project name. The installed adapter calls the
-CLI at `~/Library/Application Support/Cherry Flow/bin/cherry-flow`.
+CLI at `~/Library/Application Support/Cherry Flow/bin/cherry-flow`. If the
+dispatcher creates a new clone for a correction, the native thread resumes the
+conversation in that clone.
 
 A sole configured review provider can review its own code. With multiple
 review providers, the dispatcher excludes providers that worked on the code.
@@ -27,7 +29,7 @@ node kits/native-agents/patch-dispatcher.mjs check "$dispatcher" &&
   node kits/native-agents/patch-dispatcher.mjs apply "$dispatcher"
 ```
 
-The kit saves the original dispatcher, engine and providers files with a
+The kit saves the original dispatcher, engine, providers, and overrides files with a
 `.before-native-agents` suffix. It also installs `lib/agents.mjs`. Running
 `apply` again leaves matching files and backups untouched.
 
@@ -41,10 +43,10 @@ edits with the backups first.
 
 ```sh
 dispatcher="$HOME/Library/Application Support/Cherry Flow/dispatcher"
-for file in dispatcher.mjs lib/engine.mjs lib/providers.mjs; do
+for file in dispatcher.mjs lib/engine.mjs lib/providers.mjs lib/overrides.mjs; do
   test -f "$dispatcher/$file.before-native-agents" || exit 1
 done
-for file in dispatcher.mjs lib/engine.mjs lib/providers.mjs; do
+for file in dispatcher.mjs lib/engine.mjs lib/providers.mjs lib/overrides.mjs; do
   cp -p "$dispatcher/$file.before-native-agents" "$dispatcher/$file" || exit 1
 done
 ```

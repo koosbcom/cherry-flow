@@ -30,7 +30,7 @@ test("check refuses a missing anchor without writing and apply is idempotent", (
   assert.deepEqual(snapshot(dir), original);
   runPatch("apply", dir);
   const applied = snapshot(dir);
-  for (const file of ["dispatcher.mjs", "lib/providers.mjs", "lib/engine.mjs"]) {
+  for (const file of ["dispatcher.mjs", "lib/overrides.mjs", "lib/providers.mjs", "lib/engine.mjs"]) {
     const path = join(dir, file);
     assert.notEqual(applied[path], original[path]);
     assert.equal(applied[path + ".before-native-agents"], original[path]);
@@ -60,6 +60,28 @@ test("S2 a sole provider can review, and an available second provider keeps revi
   assert.deepEqual(await providers.reviewer(s, {
     builder: codex, verifier: codex, fallbacks: { verifier: [claude] },
   }), claude);
+});
+
+test("S2 one connected provider keeps its Settings picks through dispatcher overrides", async (t) => {
+  const dir = setup(t);
+  runPatch("apply", dir);
+  const { mergeOverrides, settingsFor, cardRc } = await import(pathToFileURL(join(dir, "lib/overrides.mjs")));
+  const { makeProviders } = await import(pathToFileURL(join(dir, "lib/providers.mjs")));
+  const repo = "example/garden";
+  const codex = { provider: "codex", model: "garden-codex" };
+  const claude = { provider: "claudeAgent", model: "garden-claude" };
+  const base = { repos: { [repo]: { builder: claude, verifier: codex } }, fallback: {} };
+  const overrides = { models: { builder: claude, verifier: claude } };
+
+  const cfg = mergeOverrides(base, { ...overrides, connectedProviders: ["claudeAgent"] });
+  cfg.configJson = { fallback: { verifier: [codex] } };
+  const rc = cardRc(cfg, repo, settingsFor(cfg, repo));
+  const providers = makeProviders({ cfg, state: {}, now: Date.now });
+  assert.equal(rc.verifier.provider, "claudeAgent");
+  assert.deepEqual(await providers.reviewer({ repo, authors: ["claudeAgent"] }, rc), claude);
+
+  const multiple = mergeOverrides(base, { ...overrides, connectedProviders: ["claudeAgent", "codex"] });
+  assert.equal(settingsFor(multiple, repo).verifier.provider, "codex");
 });
 
 test("S4 one quota comment across ticks, then launch as soon as a builder is available", async (t) => {
@@ -97,6 +119,18 @@ test("S4 one quota comment across ticks, then launch as soon as a builder is ava
   assert.equal(starts[0].workspaceProject, "Garden Office");
   assert.equal(state.cards.card.builder, "cf-example");
   assert.deepEqual(comments, [`Waiting for quota until ${resetAt}`, "Builder started: thread cf-example"]);
+});
+
+test("corrections pass the new task clone directory on to the agent", async (t) => {
+  const dir = setup(t);
+  runPatch("apply", dir);
+  const { makeEngine } = await import(pathToFileURL(join(dir, "lib/engine.mjs")));
+  const sent = [];
+  const t3 = { send: async (...args) => sent.push(args) };
+  const { sendTaskBuilder } = makeEngine({ cfg: {}, state: {}, t3 });
+  const path = join(dir, "new clone");
+  await sendTaskBuilder({ builder: "cf-example", cloneBuilder: true, clone: { path } }, "fix", "Add thyme");
+  assert.deepEqual(sent, [["cf-example", "Add thyme", { cwd: path }]]);
 });
 
 test("S5 existing IDs use fake t3ctl and all starts use fake cherry-flow", async (t) => {
@@ -147,5 +181,7 @@ console.log(cmd === "read" ? "legacy reply" : JSON.stringify({state: "running"})
   assert.deepEqual(await routed.switchTo("cf-new", { provider: "codex", effort: "high" }), {
     args: ["--thread", "cf-new", "--provider", "codex", "--effort=high"],
   });
+  const sent = await routed.send("cf-new", "Plant thyme", { cwd: clone.path });
+  assert.deepEqual(sent.args.slice(4), [`--cwd=${clone.path}`]);
   assert.equal(readFileSync(join(dir, "legacy.log"), "utf8"), "status\nread\nlimits\n");
 });

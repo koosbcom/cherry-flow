@@ -17,6 +17,7 @@ private let taskClonePrompts = ["builder.md", "existingPr.md", "stage.md", "veri
 private let nativeAgentsMarkers = [
     ("dispatcher.mjs", "t3: routedAgents({ native: agentCli(), legacy: t3Cli({ t3ctl: cfg.t3ctl }) })"),
     ("lib/providers.mjs", "async function refreshLimits()"),
+    ("lib/overrides.mjs", "out.soleProvider = o.connectedProviders[0]"),
     ("lib/engine.mjs", "async function waitForQuota(card, role, until)")
 ]
 

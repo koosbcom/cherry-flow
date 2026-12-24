@@ -57,7 +57,8 @@ export function agentCli({ bin = join(support(), "bin/cherry-flow") } = {}) {
       }
       return result.thread;
     },
-    send: (id, prompt) => withPrompt(prompt, (file) => threadCommand("send", id, "--prompt-file", file)),
+    send: (id, prompt, { cwd } = {}) =>
+      withPrompt(prompt, (file) => threadCommand("send", id, "--prompt-file", file, ...flag("cwd", cwd))),
     status: (id) => threadCommand("status", id),
     read: async (id) => (await threadCommand("read", id))?.text ?? "",
     pending: (id) => threadCommand("pending", id),

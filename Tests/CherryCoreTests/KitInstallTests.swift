@@ -24,7 +24,7 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
             let kit = fixture.kit.deletingLastPathComponent().appendingPathComponent("native-agents")
             let dispatcher = fixture.dispatcher
             #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
-            for name in ["dispatcher.mjs", "lib/providers.mjs", "lib/engine.mjs"] {
+            for name in ["dispatcher.mjs", "lib/overrides.mjs", "lib/providers.mjs", "lib/engine.mjs"] {
                 let installed = try Data(contentsOf: kit.appendingPathComponent("fixtures/" + name))
                 try installed.write(to: dispatcher.appendingPathComponent(name))
             }

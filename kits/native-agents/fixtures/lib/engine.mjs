@@ -13,6 +13,11 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now }) {
   const freeze = () => ({});
   const cardRc = () => cfg.repo;
 
+  async function sendTaskBuilder(s, action, prompt) {
+    const checkout = "";
+    await act(action, () => t3.send(s.builder, checkout + prompt));
+  }
+
   async function startCard(card) {
     const repo = repoOf(card.desc), business = businessOf(card.name), settings = freeze(cfg, repo, business), rc = cardRc(cfg, repo, settings), builder = providers.pick("builder", rc);
     if (!builder) return; // every provider ran out: the card stays in Ready
@@ -87,5 +92,5 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now }) {
     }
   }
 
-  return { tick, decide, groomStart, recoverBuilder, review, scopedReview, step };
+  return { tick, sendTaskBuilder, decide, groomStart, recoverBuilder, review, scopedReview, step };
 }

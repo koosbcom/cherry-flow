@@ -6,9 +6,35 @@ const dispatcher = [
     'import { makeEngine } from "./lib/engine.mjs";\nimport { agentCli, routedAgents } from "./lib/agents.mjs";'],
   ["t3: t3Cli({ t3ctl: cfg.t3ctl })",
     "t3: routedAgents({ native: agentCli(), legacy: t3Cli({ t3ctl: cfg.t3ctl }) })"],
+  ['    if (rc.builder.provider === rc.verifier.provider) throw new Error(`${r}: builder and verifier must use different providers`);',
+    '    // The reviewer selector enforces independence when multiple providers can review.'],
+];
+
+const overrides = [
+  ["  const out = structuredClone(cfg);",
+    "  const out = structuredClone(cfg);\n  if (Array.isArray(o.connectedProviders) && o.connectedProviders.length === 1 && PROVIDERS.includes(o.connectedProviders[0])) {\n    out.soleProvider = o.connectedProviders[0];\n  }"],
+  ["    if (g.builder && g.verifier && g.builder.provider === g.verifier.provider) { warn(`models: builder and verifier would both be ${g.builder.provider}; their picks are ignored`); delete g.builder; delete g.verifier; }",
+    "    if (g.builder && g.verifier && g.builder.provider === g.verifier.provider && g.builder.provider !== out.soleProvider) { warn(`models: builder and verifier would both be ${g.builder.provider}; their picks are ignored`); delete g.builder; delete g.verifier; }"],
+  ["    if (rc.builder && rc.verifier && rc.builder.provider === rc.verifier.provider) {",
+    "    if (rc.builder && rc.verifier && rc.builder.provider === rc.verifier.provider && rc.builder.provider !== out.soleProvider) {"],
+  ["  if (r.builder.provider === r.verifier.provider) return `builder and verifier are both ${r.builder.provider}`;",
+    "  if (r.builder.provider === r.verifier.provider && r.builder.provider !== out.soleProvider) return `builder and verifier are both ${r.builder.provider}`;"],
+  ["  for (const layers of tries) { b = pickOf(\"builder\", layers); v = pickOf(\"verifier\", layers); used = layers; if (!(b[0] && v[0] && b[0].provider === v[0].provider)) break; }",
+    "  for (const layers of tries) { b = pickOf(\"builder\", layers); v = pickOf(\"verifier\", layers); used = layers; if (!(b[0] && v[0] && b[0].provider === v[0].provider && b[0].provider !== cfg.soleProvider)) break; }"],
+  ["  if (rc.builder && rc.verifier && rc.builder.provider === rc.verifier.provider) { rc.builder = base[repo].builder; rc.verifier = base[repo].verifier; }",
+    "  if (rc.builder && rc.verifier && rc.builder.provider === rc.verifier.provider && rc.builder.provider !== cfg.soleProvider) { rc.builder = base[repo].builder; rc.verifier = base[repo].verifier; }"],
 ];
 
 const providers = [
+  [`  const choices = (role, rc) => [rc[role], ...((rc.fallbacks || fb)?.[role] || [])].filter((c, i, a) => a.findIndex((x) => x.provider === c.provider) === i);`,
+    `  function choices(role, rc) {
+    if (!rc[role]) return [];
+    const picks = [rc[role], ...((rc.fallbacks || fb)?.[role] || [])];
+    if (!cfg.soleProvider) return independentReviewers(picks, []);
+    const provider = cfg.soleProvider;
+    const selected = picks.find((pick) => pick.provider === provider) || cfg.globalModels?.[role];
+    return [selected?.provider === provider ? selected : { provider, model: "default" }];
+  }`],
   ["  const isOut = (p) => (state.depleted?.[p] || 0) > now();", `  let reported = new Map();
   async function refreshLimits() {
     const limits = await t3.limits();
@@ -38,7 +64,8 @@ const providers = [
     const picks = independentReviewers(
       choices("verifier", rc), [], recoveryEnabled(fb, s.repo) ? cfg.configJson?.fallback?.verifier || [] : [],
     );
-    return picks.length === 1 ? picks : independentReviewers(picks, excluded);
+    const eligible = cfg.soleProvider ? picks.filter(({ provider }) => provider === cfg.soleProvider) : picks;
+    return eligible.length === 1 ? eligible : independentReviewers(eligible, excluded);
   }
   async function eligibleReviewers(s, rc) {
     const picks = reviewChoices(s, rc, []);
@@ -84,6 +111,8 @@ const engine = [
 ];
 
 const additionalEngine = [
+  ['    await act(action, () => t3.send(s.builder, checkout + prompt));',
+    '    await act(action, () => t3.send(s.builder, checkout + prompt, { cwd: s.cloneBuilder ? s.clone?.path : undefined }));'],
   ['  async function decide(card, s, ask, resume, kind = "question", findings = "") {\n    const rc = rcOf(s), who = rc.decider && (providers.pick("decider", rc) || rc.decider);',
     '  async function decide(card, s, ask, resume, kind = "question", findings = "") {\n    const rc = rcOf(s);'],
   ['    const decisions = await decisionsOf(card);\n    const tid = await act(`start decider ${s.shortLink}`,',
@@ -167,6 +196,7 @@ function main([mode, dir, extra]) {
   const changes = [];
   if (existingAdapter === undefined) changes.push({ path: adapter, output: adapterSource, mode: 0o644 });
   for (const [file, edits] of [
+    ["lib/overrides.mjs", overrides],
     ["lib/providers.mjs", providers],
     ["lib/engine.mjs", [...engine, ...additionalEngine]],
     ["dispatcher.mjs", dispatcher],
