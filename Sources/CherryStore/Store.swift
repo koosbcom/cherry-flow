@@ -90,6 +90,24 @@ public final class Store {
         CREATE TABLE IF NOT EXISTS project_names(stored TEXT PRIMARY KEY, shown TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS changes(id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, card TEXT NOT NULL, kind TEXT NOT NULL, author TEXT NOT NULL, detail TEXT NOT NULL);
         """)
+        try Self.migrateAgentSessions(db)
+    }
+
+    static func migrateAgentSessions(_ db: DB) throws {
+        try db.exec("""
+        CREATE TABLE IF NOT EXISTS agent_sessions(
+            id TEXT PRIMARY KEY, card TEXT NOT NULL, role TEXT NOT NULL, title TEXT NOT NULL,
+            provider TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, cwd TEXT NOT NULL,
+            access TEXT NOT NULL, provider_id TEXT, state TEXT NOT NULL, last_error TEXT,
+            resets_at REAL, quota_attempt INTEGER NOT NULL DEFAULT 0, pending TEXT NOT NULL DEFAULT '[]',
+            settled INTEGER NOT NULL DEFAULT 0, settled_at REAL, created_at REAL NOT NULL, updated_at REAL NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS agent_sessions_card ON agent_sessions(card, created_at);
+        CREATE TABLE IF NOT EXISTS agent_events(
+            session TEXT NOT NULL REFERENCES agent_sessions(id), seq INTEGER NOT NULL,
+            type TEXT NOT NULL, text TEXT, json TEXT NOT NULL, PRIMARY KEY(session, seq)
+        );
+        """)
     }
 
     private var boardID: String { (try? db.query("SELECT value FROM meta WHERE key = 'board'").first?[0].text) ?? "cherryflow" }

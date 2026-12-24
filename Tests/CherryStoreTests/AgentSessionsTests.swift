@@ -49,18 +49,19 @@ private actor SessionDriverFake: AgentDriver {
     }
 
     func emit(_ event: AgentEvent) { stream.continuation.yield(event) }
-    func finish() { stream.continuation.finish() }
 }
 
 @Suite struct AgentSessionsTests {
     private let claude = SessionDriverFake()
     private let codex = SessionDriverFake()
+    private let antigravity = SessionDriverFake()
     private let clock = SessionClock()
 
     private func sessions(path: String = ":memory:") throws -> AgentSessions {
-        let claude = claude, codex = codex
-        return try AgentSessions(databasePath: path, driver: { $0 == .codex ? codex : claude },
-                                 now: clock.now, sleepUntil: clock.sleep)
+        let drivers = [AgentProvider.claudeAgent: claude, .codex: codex, .antigravity: antigravity]
+        return try AgentSessions(
+            databasePath: path, driver: { drivers[$0] ?? SessionDriverFake() }, now: clock.now, sleepUntil: clock.sleep
+        )
     }
 
     private func start(_ sessions: AgentSessions, card: String = "CF-1", provider: AgentProvider = .claudeAgent) async throws -> String {
@@ -150,24 +151,26 @@ private actor SessionDriverFake: AgentDriver {
     @Test("Events survive reopening SQLite and the cursor returns only newer events")
     func persistedEvents() async throws {
         try await withDatabase { path in
+            let id: String
+            let cursor: Int64
             do {
-                let store = try Store(path: path)
+                _ = try Store(path: path)
                 let supervisor = try sessions(path: path)
-                let id = try await start(supervisor)
+                id = try await start(supervisor)
                 await claude.emit(.text("First leaf."))
                 try await eventually { try await supervisor.last(id)?.text == "First leaf." }
-                let first = try #require(await supervisor.last(id))
+                cursor = try #require(await supervisor.last(id)).seq
                 await claude.emit(.text("Second leaf."))
                 try await eventually { try await supervisor.last(id)?.text == "Second leaf." }
                 try await supervisor.stop(id)
-                withExtendedLifetime(store) {}
-                let reopened = try sessions(path: path)
-                #expect(try await reopened.sessions(card: "CF-1").map(\.id) == [id])
-                let events = try await reopened.events(id, since: first.seq)
-                #expect(events.map(\.text) == ["Second leaf."])
-                #expect(events.first?.seq == first.seq + 1)
             }
-            _ = try Store(path: path)
+            let store = try Store(path: path)
+            let reopened = try sessions(path: path)
+            #expect(try await reopened.sessions(card: "CF-1").map(\.id) == [id])
+            let events = try await reopened.events(id, since: cursor)
+            #expect(events.map(\.text) == ["Second leaf."])
+            #expect(events.first?.seq == cursor + 1)
+            withExtendedLifetime(store) {}
         }
     }
 
@@ -191,6 +194,46 @@ private actor SessionDriverFake: AgentDriver {
             #expect(try await reopened.status(missing).state == "error")
             #expect(try await reopened.status(missing).lastError == "agent restarted")
         }
+    }
+
+    @Test("S4 startup restores a persisted quota deadline and retry backoff")
+    func recoverPaused() async throws {
+        try await withDatabase { path in
+            let id: String
+            do {
+                let supervisor = try sessions(path: path)
+                id = try await start(supervisor)
+                await claude.emit(.sessionID("garden-provider-id"))
+                await claude.emit(.quota(resetsAt: nil))
+                try await eventually { try await supervisor.limits().count == 1 }
+            }
+            let reopened = try sessions(path: path)
+            try await reopened.recover()
+            #expect(await reopened.depletedUntil[AgentProvider.claudeAgent.rawValue] == sessionNoon + 15 * 60)
+            clock.advance(16)
+            try await eventually { await claude.sent == ["Continue where you stopped."] }
+            #expect(await claude.resumed == ["garden-provider-id"])
+            await claude.emit(.quota(resetsAt: nil))
+            try await eventually { try await reopened.limits().count == 1 }
+            let limit = try #require(await reopened.limits().first)
+            #expect(limit.id == id)
+            #expect(ISO8601DateFormatter().date(from: limit.resetAt) == clock.now() + 30 * 60)
+        }
+    }
+
+    @Test("S4 quota before the first provider id retries with the original prompt in the conversation history")
+    func quotaBeforeProviderID() async throws {
+        let supervisor = try sessions()
+        let id = try await start(supervisor)
+        await claude.emit(.quota(resetsAt: nil))
+        try await eventually { try await supervisor.status(id).state == "error" }
+        clock.advance(16)
+        try await eventually { await claude.prompts.count == 2 }
+        let prompt = try #require(await claude.prompts.last)
+        #expect(prompt.hasPrefix("Continue where you stopped."))
+        #expect(prompt.contains("Plan the garden."))
+        #expect(try await supervisor.status(id).state == "running")
+        #expect(try await supervisor.sessions(card: "CF-1").map(\.id) == [id])
     }
 
     @Test("Switching provider preserves the Cherry Flow id and includes recent messages")
@@ -220,6 +263,10 @@ private actor SessionDriverFake: AgentDriver {
         let waiting = try await start(supervisor, provider: .codex)
         await codex.emit(.question(id: "bed", text: "Which bed?", options: []))
         try await eventually { try await supervisor.status(waiting).state == "waiting" }
+        let running = try await start(supervisor, provider: .antigravity)
+        let paused = try await start(supervisor)
+        await claude.emit(.quota(resetsAt: sessionNoon + 60 * 24 * 60 * 60))
+        try await eventually { try await supervisor.status(paused).state == "error" }
         clock.advance(29 * 24 * 60)
         try await supervisor.cleanUp()
         #expect(try await supervisor.last(settled)?.text == "Old conversation.")
@@ -228,5 +275,7 @@ private actor SessionDriverFake: AgentDriver {
         #expect(try await supervisor.events(settled, since: 0).isEmpty)
         #expect(try await supervisor.status(settled).settled)
         #expect(try await supervisor.last(waiting)?.text == "Which bed?")
+        #expect(try await supervisor.last(running)?.text == "Plan the garden.")
+        #expect(try await supervisor.last(paused)?.type == "quota")
     }
 }
