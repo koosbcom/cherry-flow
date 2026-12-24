@@ -84,7 +84,7 @@ case "serve":
     }
     while true {
         withExtendedLifetime(sessions) {
-            server.serveOne(waitingAtMost: 60_000)
+            _ = server.serveOne(waitingAtMost: 60_000)
         }
         housekeeping.tick(now: Date())
     }
