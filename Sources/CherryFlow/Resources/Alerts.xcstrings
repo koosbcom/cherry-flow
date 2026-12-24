@@ -22,6 +22,26 @@
         }
       }
     },
+    "%@ · Connected" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Conectado"
+          }
+        }
+      }
+    },
+    "%@ · Disconnected" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Desconectado"
+          }
+        }
+      }
+    },
     "%@. The task is stopped until you answer." : {
       "localizations" : {
         "pt-BR" : {
@@ -163,16 +183,6 @@
         }
       }
     },
-    "node was not found, and t3ctl runs on node" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "o node não foi encontrado, e o t3ctl roda no node"
-          }
-        }
-      }
-    },
     "Not found at %@" : {
       "localizations" : {
         "pt-BR" : {
@@ -193,22 +203,22 @@
         }
       }
     },
+    "Not installed · Disconnected" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não instalado · Desconectado"
+          }
+        }
+      }
+    },
     "Not installed. Install it with: %@" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Não instalado. Instale com: %@"
-          }
-        }
-      }
-    },
-    "Not set: the dispatcher's config.json names no t3ctl" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não configurado: o config.json do dispatcher não indica nenhum t3ctl"
           }
         }
       }
@@ -316,6 +326,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O dispatcher não está funcionando"
+          }
+        }
+      }
+    },
+    "Version unavailable" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Versão indisponível"
           }
         }
       }
