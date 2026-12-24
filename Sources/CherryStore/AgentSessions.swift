@@ -8,6 +8,16 @@ public struct AgentSessionStatus: Codable, Equatable, Sendable {
     public let pendingRequests: Int
     public let settled: Bool
     public let model: String
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(state, forKey: .state)
+        try values.encode(lastError, forKey: .lastError)
+        try values.encode(queued, forKey: .queued)
+        try values.encode(pendingRequests, forKey: .pendingRequests)
+        try values.encode(settled, forKey: .settled)
+        try values.encode(model, forKey: .model)
+    }
 }
 
 public struct AgentPendingRequest: Codable, Equatable, Sendable {
@@ -232,9 +242,15 @@ public actor AgentSessions {
         return try storage.events(id, since: since)
     }
 
-    public func last(_ id: String) throws -> AgentSessionEvent? {
+    public func last(_ id: String, assistantOnly: Bool = false) throws -> AgentSessionEvent? {
         _ = try storage.read(id)
-        return try storage.last(id)
+        return try storage.last(id, assistantOnly: assistantOnly)
+    }
+
+    func modelSelection(_ id: String) throws -> [String: String] {
+        let row = try storage.read(id)
+        let provider = row.provider.rawValue
+        return ["instanceId": provider, "provider": provider, "model": row.model]
     }
 
     public func limits() throws -> [AgentSessionLimit] {
@@ -643,9 +659,13 @@ private struct SessionStorage {
             """, [.text(id), .int(since)]).map(decodeEvent)
     }
 
-    func last(_ id: String) throws -> AgentSessionEvent? {
-        try db.query("SELECT seq, type, text, json FROM agent_events WHERE session = ? ORDER BY seq DESC LIMIT 1", [.text(id)])
-            .first.map(decodeEvent)
+    func last(_ id: String, assistantOnly: Bool) throws -> AgentSessionEvent? {
+        let assistant = assistantOnly ? """
+            AND text <> '' AND (type = 'text' OR (type = 'turnEnded' AND json_extract(json, '$.isError') = 0))
+            """ : ""
+        return try db.query("""
+            SELECT seq, type, text, json FROM agent_events WHERE session = ? \(assistant) ORDER BY seq DESC LIMIT 1
+            """, [.text(id)]).first.map(decodeEvent)
     }
 
     func recentMessages(_ id: String) throws -> [AgentSessionEvent] {

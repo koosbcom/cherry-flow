@@ -190,6 +190,7 @@ public func runCommand(_ args: [String], call: AgentCall, readFile: (String) -> 
     cherry-flow answer ID --agent NAME
     cherry-flow done-since ISO_DATE
     \(cloneUsage)
+    \(agentSessionUsage)
     cherry-flow mcp            (MCP server on stdin and stdout, for any MCP client such as Claude Code or Codex)
     """
     func option(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }

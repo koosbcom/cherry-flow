@@ -27,6 +27,12 @@ if args.first != "run", args.first != "credentials", args.first != "release", le
 let path = socket
 let call: AgentCall = { method, target, body in agentRequest(socket: path, method: method, target: target, body: body) }
 
+if args.first == "agent" {
+    let result = runAgentSessionCommand(args, call: call, readFile: { try? String(contentsOfFile: $0, encoding: .utf8) })
+    FileHandle.standardOutput.write(Data((result.output + "\n").utf8))
+    exit(result.code)
+}
+
 if args.first == "mcp" {
     let server = MCPServer(call: call)
     while let line = readLine(strippingNewline: true) {
