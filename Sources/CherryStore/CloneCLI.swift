@@ -47,20 +47,21 @@ public func runCloneCommand(_ args: [String], tools: ToolPaths = ToolPaths(), cl
         root = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
         guard root.path != "/" else { return (2, cloneUsage) }
     }
-    let keep = options["--keep"] ?? []
-    guard keep.allSatisfy(validCloneID) else { return (2, cloneUsage) }
-
-    if action == .sweep {
+    switch action {
+    case .create:
+        guard let card = options["--card"]?.first, validCloneID(card),
+              let repo = options["--repo"]?.first else { return (2, cloneUsage) }
+        let run = options["--run"]?.first
+        if let run, !validCloneID(run) { return (2, cloneUsage) }
+        return createTaskClones(card: card, run: run, repo: repo, reads: options["--read"] ?? [], root: root, tools: cloneTools, runner: cloneRunner)
+    case .remove:
+        guard let card = options["--card"]?.first, validCloneID(card) else { return (2, cloneUsage) }
+        return cleanupTaskClones(root: root, card: card, keep: [], tools: cloneTools, runner: removalRunner)
+    case .sweep:
+        let keep = options["--keep"] ?? []
+        guard keep.allSatisfy(validCloneID) else { return (2, cloneUsage) }
         return cleanupTaskClones(root: root, card: nil, keep: keep, tools: cloneTools, runner: removalRunner)
     }
-    guard let card = options["--card"]?.first, validCloneID(card) else { return (2, cloneUsage) }
-    if action == .remove {
-        return cleanupTaskClones(root: root, card: card, keep: [], tools: cloneTools, runner: removalRunner)
-    }
-    guard let repo = options["--repo"]?.first else { return (2, cloneUsage) }
-    let run = options["--run"]?.first
-    if let run, !validCloneID(run) { return (2, cloneUsage) }
-    return createTaskClones(card: card, run: run, repo: repo, reads: options["--read"] ?? [], root: root, tools: cloneTools, runner: cloneRunner)
 }
 
 private func cloneOptions(_ args: ArraySlice<String>, allowed: Set<String>) -> [String: [String]]? {
