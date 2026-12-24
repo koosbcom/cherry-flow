@@ -24,7 +24,8 @@ import Testing
         let args = try #require(runner.calls.first)
         #expect(Array(args.dropLast()) == ["/tools/node", "/tools/t3ctl", "send", "--thread", legacy, "--prompt-file"])
         #expect(runner.prompt == prompt)
-        #expect(!FileManager.default.fileExists(atPath: try #require(args.last)))
+        let promptFile = try #require(args.last)
+        #expect(!FileManager.default.fileExists(atPath: promptFile))
         #expect(await native.calls == [.send("cf-abc", prompt)])
     }
 
@@ -82,6 +83,38 @@ import Testing
         #expect(t3Selection == .model(.init(provider: "claudeCode", model: "sonnet")))
         #expect(runner.calls == [["/tools/node", "/tools/t3ctl", "model", "--thread", legacy]])
         #expect(await native.calls == [.model("cf-abc")])
+    }
+
+    @Test("Socket client uses the session routes and returns CherryAgent's error verbatim") func socketClient() async throws {
+        let client = SocketNativeThreadClient { method, target, body in
+            let session = "/agent/sessions/cf%2Dabc"
+            switch (method, target) {
+            case ("POST", session + "/send"):
+                let payload = body.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+                #expect(payload == ["text": "Please fix this."])
+                return (200, Data())
+            case ("POST", session + "/stop"):
+                return (200, Data())
+            case ("GET", session):
+                return (200, Data(#"{"state":"idle","lastError":null,"settled":false,"model":"gpt-example"}"#.utf8))
+            case ("GET", session + "?model=1"):
+                return (200, Data(#"{"instanceId":"instance","provider":"codex","model":"gpt-example"}"#.utf8))
+            case ("POST", session + "/settle"):
+                return (409, Data(#"{"error":"session is busy"}"#.utf8))
+            default:
+                Issue.record("Unexpected session request: \(method) \(target)")
+                return nil
+            }
+        }
+        try await client.send("cf-abc", text: "Please fix this.")
+        try await client.stop("cf-abc")
+        let status = try await client.status("cf-abc")
+        #expect(status.state == "idle" && !status.settled && status.lastError == nil)
+        let model = try await client.model("cf-abc")
+        #expect(model == .init(provider: "codex", model: "gpt-example"))
+        await #expect(throws: ThreadRouteProblem(message: "session is busy")) {
+            try await client.settle("cf-abc")
+        }
     }
 }
 

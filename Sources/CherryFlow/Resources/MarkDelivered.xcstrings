@@ -56,6 +56,26 @@
         }
       }
     },
+    "CherryAgent reports the builder state as %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O CherryAgent informa que o estado do builder é %@."
+          }
+        }
+      }
+    },
+    "CherryAgent returned an invalid session response.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O CherryAgent retornou uma resposta de sessão inválida."
+          }
+        }
+      }
+    },
     "Only a card that waits in Needs you can be marked delivered.": {
       "comment": "Mark as delivered refused: the card is not in Needs you.",
       "localizations": {
