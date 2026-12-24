@@ -13,6 +13,7 @@ actor ClaudeDriver: AgentDriver {
         let events: AsyncStream<AgentEvent>.Continuation
         var id: String?
         var questionID: String?
+        var acceptsRestoredAnswer: Bool
     }
 
     private let executableOverride: String?
@@ -66,7 +67,8 @@ actor ClaudeDriver: AgentDriver {
     }
 
     func answer(requestId: String, text: String) async throws {
-        guard session?.questionID == requestId else {
+        // After resume, the caller has the persisted request ID and Claude has the transcript.
+        guard let session, session.questionID == requestId || (session.acceptsRestoredAnswer && !requestId.isEmpty) else {
             throw ClaudeDriverProblem(message: coreText("This Claude Code question is no longer pending.", table: "Onboarding"))
         }
         try await launch(text)
@@ -97,7 +99,7 @@ actor ClaudeDriver: AgentDriver {
             if case .cancelled = termination { Task { await self?.close() } }
         }
         session = Session(cwd: cwd, model: model, effort: effort, access: access, executable: executable,
-                          events: events.continuation, id: id)
+                          events: events.continuation, id: id, acceptsRestoredAnswer: id != nil)
         return events.stream
     }
 
@@ -123,6 +125,7 @@ actor ClaudeDriver: AgentDriver {
         child = process
         interrupted = false
         session?.questionID = nil
+        session?.acceptsRestoredAnswer = false
         Task { [weak self] in
             var turn = ClaudeTurn()
             for await line in process.lines {

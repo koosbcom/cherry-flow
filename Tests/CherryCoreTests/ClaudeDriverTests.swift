@@ -102,6 +102,26 @@ struct ClaudeDriverTests {
         #expect(try cli.contents("arguments").contains("feature/exemplo"))
     }
 
+    @Test func answersAPersistedQuestionAfterReconnecting() async throws {
+        let cli = try FakeClaude("turn-doc")
+        defer { cli.cleanUp() }
+        let driver = cli.driver()
+        let stream = try await driver.resume(sessionID: sessionID, cwd: cli.root, model: "", effort: .low, access: .readOnly)
+        try await driver.answer(requestId: "persisted-question", text: "Use main.")
+        var events = stream.makeAsyncIterator()
+        #expect(await events.next() == .sessionID(sessionID))
+        #expect(await events.next() == .text("Vou conferir."))
+        #expect(await events.next() == .tool(name: "Read", summary: "README.md"))
+        #expect(await events.next() == .text("Encontrei o arquivo."))
+        #expect(await events.next() == .turnEnded(isError: false, text: "Encontrei o arquivo."))
+        let arguments = try cli.contents("arguments")
+        #expect(arguments.contains("--resume\n\(sessionID)\n"))
+        #expect(arguments.contains("Use main."))
+        await #expect(throws: (any Error).self) {
+            try await driver.answer(requestId: "persisted-question", text: "duplicate")
+        }
+    }
+
     @Test("S3 interrupt sends SIGINT")
     func interrupts() async throws {
         let cli = try FakeClaude("turn-doc", waitForInterrupt: true)
