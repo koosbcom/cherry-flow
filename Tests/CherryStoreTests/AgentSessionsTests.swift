@@ -84,6 +84,30 @@ private actor SessionDriverFake: AgentDriver {
         try await body(directory.appendingPathComponent("cards.sqlite").path)
     }
 
+    @Test("GET sessions without a card lists unsettled sessions with their last event time")
+    func activityList() async throws {
+        let supervisor = try sessions()
+        let settled = try await start(supervisor, card: "garden-a")
+        try await supervisor.settle(settled)
+        let idle = try await start(supervisor, card: "garden-b")
+        clock.advance(2)
+        await claude.emit(.text("The seedlings are watered."))
+        try await eventually { try await supervisor.last(idle)?.type == "text" }
+        let lastEvent = clock.now()
+        clock.advance(3)
+        try await supervisor.stop(idle)
+        let running = try await start(supervisor, card: "garden-c")
+
+        let router = Router(store: try Store(path: ":memory:"), dispatcher: { nil }, sessions: supervisor)
+        let reply = router.handle(HTTPRequest(method: "GET", path: "/agent/sessions"))
+        #expect(reply.status == 200)
+        let rows = try JSONDecoder().decode([NativeSessionActivity].self, from: reply.body)
+        #expect(rows.map(\.id) == [idle, running])
+        #expect(rows.map(\.state) == ["idle", "running"])
+        #expect(rows.map { isoDate($0.lastEventAt) } == [lastEvent, clock.now()])
+        try await supervisor.settle(running)
+    }
+
     @Test("S3 starts, waits for an answer and interrupts to stop")
     func conversation() async throws {
         let supervisor = try sessions()
