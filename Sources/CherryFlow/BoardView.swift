@@ -398,6 +398,9 @@ struct TaskDetail: View {
                     Button { model.pickedGroup = nil; model.pickedDecision = task.id; model.openTask = nil; model.screen = .decisions } label: { Text("See this decision", tableName: "Shell", bundle: .cherry).fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 4) }
                         .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
                 }
+                if let context = model.agentChatContext(for: task) {
+                    AgentChatView(context: context).id([context.socket, context.card])
+                }
                 FeatureMenu(task: task)
                 CardRelationsSection(task: task)
                 progress
