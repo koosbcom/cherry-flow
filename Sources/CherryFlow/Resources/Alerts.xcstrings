@@ -24,12 +24,6 @@
     },
     "%@ · Connected" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Connected"
-          }
-        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
@@ -40,12 +34,6 @@
     },
     "%@ · Disconnected" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Disconnected"
-          }
-        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
@@ -217,12 +205,6 @@
     },
     "Not installed · Disconnected" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Not installed · Disconnected"
-          }
-        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
@@ -350,12 +332,6 @@
     },
     "Version unavailable" : {
       "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Version unavailable"
-          }
-        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",

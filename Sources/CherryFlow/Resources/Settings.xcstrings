@@ -1137,12 +1137,6 @@
     },
     "Fallback %lld": {
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fallback %lld"
-          }
-        },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
@@ -1633,12 +1627,6 @@
     },
     "No providers connected.": {
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No providers connected."
-          }
-        },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
@@ -2059,12 +2047,6 @@
     },
     "Refresh models from provider CLIs": {
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Refresh models from provider CLIs"
-          }
-        },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
