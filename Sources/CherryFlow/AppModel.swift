@@ -1088,8 +1088,17 @@ final class AppModel {
         saveTalks()
         let open = Set(snapshot.decisions.map(choiceKey))
         talks = talks.filter { open.contains($0.key) }
-        guard let helper, let node = Node.find(dispatcher: folder) else { return }
-        Task { for thread in ended { _ = try? await node.run([helper.t3ctl, "settle", "--thread", thread]) } }
+        let board = store, helper = helper, dispatcher = folder
+        Task {
+            for thread in ended {
+                let commands = AppThreadCommands(thread: thread, store: board, helper: helper, dispatcher: dispatcher)
+                do {
+                    _ = try await threadAction(.settle, thread: thread, native: commands.native, runner: commands.runner, t3: commands.t3)
+                } catch {
+                    if threadEngine(thread) == .native, store == board { say(String(describing: error)) }
+                }
+            }
+        }
     }
 
     @discardableResult private func saveTalks() -> Bool {

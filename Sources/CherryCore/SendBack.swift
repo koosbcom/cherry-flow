@@ -44,6 +44,10 @@ public struct PRMergeState: Equatable, Sendable, Codable {
     }
 }
 
+func builderSendArgs(t3ctl: String, thread: String, promptFile: String) -> [String] {
+    [t3ctl, "send", "--thread", thread, "--prompt-file", promptFile]
+}
+
 public func prMergeStateArgs(_ pr: URL) -> [String] { ["gh", "pr", "view", pr.absoluteString, "--json", "mergeable,mergeStateStatus,headRefOid,state,baseRefName,baseRefOid"] }
 
 /// Reads a PR's state with `gh`. The error is gh's own message.

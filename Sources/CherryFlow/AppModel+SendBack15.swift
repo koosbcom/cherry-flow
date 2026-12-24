@@ -34,6 +34,29 @@ struct SendBackState {
 /// How long a failed step waits before it is tried again.
 let sendBackRetry: TimeInterval = 60
 
+struct AppThreadCommands {
+    let native: SocketNativeThreadClient
+    let runner: ProcessRunner
+    let t3: T3ThreadCommand?
+
+    init(thread: String, store: CardStore, helper: HelperSetup?, dispatcher: String) {
+        native = SocketNativeThreadClient(store: store)
+        switch threadEngine(thread) {
+        case .native:
+            runner = ProcessRunner()
+            t3 = nil
+        case .t3:
+            if let helper, let node = Node.find(dispatcher: dispatcher) {
+                runner = ProcessRunner(environment: ProcessInfo.processInfo.environment.merging(["PATH": node.path]) { $1 })
+                t3 = T3ThreadCommand(node: node.tool, t3ctl: helper.t3ctl)
+            } else {
+                runner = ProcessRunner()
+                t3 = nil
+            }
+        }
+    }
+}
+
 extension AppModel {
     /// The send-back waiting for this card's next approval, if any.
     func heldSendBack(_ card: String) -> HeldSendBack? { sendBack15.ledger.held[card] }
@@ -177,24 +200,31 @@ extension AppModel {
 
     /// `since` is the id of the approval-ask comment the send-back was made for: every move depends on it.
     func steps(card id: String, pr: URL, since: String?) -> SendBackSteps {
-        let helper = helper, node = Node.find(dispatcher: folder), building = lists[.building], needs = lists[.needsYou], runner = AppModel.toolRunner, folder = folder
+        let helper = helper, building = lists[.building], needs = lists[.needsYou], runner = AppModel.toolRunner, folder = folder, board = store
         return SendBackSteps(
             readPR: { await Task.detached { readPRMergeState(pr, runner: runner) }.value },
             readState: { await Task.detached { (try? readDispatcherState(folder))?.cards[id] }.value },
             tellBuilder: { thread, text in
-                guard let helper, let node else { return SendBackProblem(message: String(localized: "t3ctl or node was not found, so the builder could not be told.", table: "SendBack", bundle: .cherry)) }
-                do { _ = try await node.run(prompt: text) { helperSend(helper, thread: thread, promptFile: $0) }; return nil }
-                catch { return SendBackProblem(message: "\(error)") }
+                let commands = AppThreadCommands(thread: thread, store: board, helper: helper, dispatcher: folder)
+                do {
+                    _ = try await threadAction(.send(text), thread: thread, native: commands.native, runner: commands.runner, t3: commands.t3)
+                    return nil
+                } catch {
+                    let message = threadEngine(thread) == .native
+                        ? String(localized: "CherryAgent could not send the message: \(String(describing: error))", table: "SendBack", bundle: .cherry)
+                        : String(describing: error)
+                    return SendBackProblem(message: message)
+                }
             },
             comment: { text in
-                let r = await Web.load(CherryWriter().comment(card: id, text: text))
+                let r = await Web.load(CherryWriter().comment(card: id, text: text), store: board)
                 return r.status == 200 ? nil : SendBackProblem(message: await self.agentError(r))
             },
             moveToBuilding: {
                 guard let building, let needs else { return SendBackProblem(message: String(localized: "Building is not on the board.", table: "SendBack", bundle: .cherry)) }
                 // Only while the card is still in Needs you and the dispatcher has not commented since the clicked approval:
                 // CherryAgent checks both in the same write. A 409 means the dispatcher moved on; its column stays.
-                let r = await Web.load(CherryWriter().move(card: id, toList: building, ifIn: needs, since: since))
+                let r = await Web.load(CherryWriter().move(card: id, toList: building, ifIn: needs, since: since), store: board)
                 return sendBackMove(status: r.status) == .failed ? SendBackProblem(message: await self.agentError(r)) : nil
             })
     }

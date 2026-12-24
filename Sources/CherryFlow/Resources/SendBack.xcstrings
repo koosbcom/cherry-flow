@@ -133,6 +133,16 @@
         }
       }
     },
+    "CherryAgent could not send the message: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O CherryAgent não conseguiu enviar a mensagem: %@"
+          }
+        }
+      }
+    },
     "It gets the conflict and the steps to resolve it, then continues the card.": {
       "comment": "Under Ask the builder to resolve the conflict.",
       "localizations": {
