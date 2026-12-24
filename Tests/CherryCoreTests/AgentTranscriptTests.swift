@@ -51,6 +51,37 @@ import Testing
         #expect(answer == ["requestId": "request-7", "text": "Yes"])
     }
 
+    @Test("S3 reads the next socket batch and distinguishes answers, turn endings and errors")
+    func socketEvents() throws {
+        let events = """
+        [
+          {"seq":8,"type":"text","text":"Done.","json":"{}"},
+          {"seq":9,"type":"turnEnded","text":"Done.","json":"{}"},
+          {"seq":10,"type":"answer","text":"Go ahead","json":"{}"},
+          {"seq":11,"type":"error","text":"Tool unavailable","json":"{}"}
+        ]
+        """
+        let client = AgentChatClient { method, target, body in
+            #expect(method == "GET")
+            #expect(target == "/agent/sessions/cf-demo/events?since=7")
+            #expect(body == nil)
+            return (200, Data(events.utf8))
+        }
+        var transcript = AgentTranscript()
+        transcript.append(try client.events(session: "cf-demo", since: 7))
+        #expect(transcript.cursor == 11)
+        #expect(transcript.lines.map(\.content) == [
+            .message("Done."), .turnEnded(nil), .answer("Go ahead"), .error("Tool unavailable")
+        ])
+    }
+
+    @Test("Agent conversation uses the app’s localization bundle")
+    func localization() throws {
+        let lines = try sourceLines("Sources/CherryFlow/AgentChatView.swift")
+        #expect(unlocalizedLiterals(in: lines).isEmpty)
+        #expect(untranslatedSentences(in: lines, allow: "AgentChat").isEmpty)
+    }
+
     private func event(_ seq: Int64, _ type: String, _ text: String?, _ json: String = "{}") -> AgentChatEvent {
         AgentChatEvent(seq: seq, type: type, text: text, json: json)
     }
