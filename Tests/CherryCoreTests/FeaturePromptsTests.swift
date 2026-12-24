@@ -17,7 +17,6 @@ private let deliverable = DeliverableDraft(feature: "Saved cart", name: "Saved c
     scenarios: [AcceptanceScenario(id: "S1", text: "I add a shoe, close the tab, reopen the shop, I see the shoe in the cart."),
                 AcceptanceScenario(id: "S2", text: "I log in on my phone, I see the same cart.")],
     runsIn: .test("staging"), outOfScope: ["Wish lists"], steps: "Add a shoe, reopen.", link: "https://staging.example.com")
-private let setup = HelperSetup(t3ctl: "/tools/t3ctl", repos: ["acme/storefront": .init(project: "project-1", folder: "~/dev/storefront")])
 
 @Suite struct FeaturePromptsTests {
     @Test func interviewerListsSessionClonesAndKeepsTheGoldenWithNone() throws {
@@ -275,15 +274,12 @@ private let setup = HelperSetup(t3ctl: "/tools/t3ctl", repos: ["acme/storefront"
 
     // MARK: R75.g starting
 
-    @Test("R75.g each role on its model, with its title") func start() throws {
-        func value(_ a: [String], _ flag: String) -> String? { a.firstIndex(of: flag).map { a[$0 + 1] } }
+    @Test("R75.g each role on its model, with its title") func start() {
         for (role, model) in [(FeatureRole.interviewer, "claude-opus-5-5"), (.planner, "claude-opus-5-5"), (.researcher, "claude-sonnet-5-5"), (.refuter, "claude-sonnet-5-5")] {
-            let a = try #require(featureStart(setup, role: role, repo: "acme/storefront", title: "Saved cart", promptFile: "/tmp/p.md"))
-            #expect(a.prefix(2) == ["/tools/t3ctl", "new"])
-            #expect(value(a, "--model") == model && value(a, "--project") == "project-1" && value(a, "--provider") == "claudeAgent" && value(a, "--prompt-file") == "/tmp/p.md")
-            #expect(value(a, "--title") == "Cherry Flow feature Saved cart \(role.rawValue)")
+            let request = featureStart(role: role, cwd: nil, title: "Saved cart", prompt: "Plan this")
+            #expect(request.model == model && request.provider == "claudeAgent" && request.prompt == "Plan this")
+            #expect(request.title == "Cherry Flow feature Saved cart \(role.rawValue)")
         }
-        #expect(featureStart(setup, role: .planner, repo: "acme/old", title: "x", promptFile: "/tmp/p.md") == nil)
     }
     // MARK: Checker round 1
 

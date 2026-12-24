@@ -60,10 +60,11 @@ extension FeatureRole {
     }
 }
 
-/// Arguments for the helper that drafts a new task. Without a pick, Sonnet as before. Nil if the dispatcher has no T3 project for this repo.
-public func taskStart(_ setup: HelperSetup, repo: String, promptFile: String, pick: ModelPick? = nil) -> [String]? {
-    setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow new task"]
-        + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", "claude-sonnet-5-5"]) + ["--prompt-file", promptFile] }
+/// A task that will change the repository uses its local checkout.
+public func taskStart(cwd: URL, prompt: String, card: String? = nil, pick: ModelPick? = nil) -> AgentStartRequest {
+    AgentStartRequest(role: .newTask, title: "Cherry Flow new task", cwd: cwd,
+                      pick: pick ?? ModelPick(provider: "claudeAgent", model: "claude-sonnet-5-5"),
+                      access: .full, prompt: prompt, card: card)
 }
 
 // MARK: - Problems

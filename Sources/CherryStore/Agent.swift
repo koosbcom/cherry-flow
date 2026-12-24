@@ -354,7 +354,7 @@ private extension Router {
             }
             return try await sessionJSON(sessions.events(id, since: since))
         case ("GET", "last"):
-            return try await sessionJSON(sessions.last(id, assistantOnly: r.query["assistant"] == "1"))
+            return try await sessionJSON(sessions.last(id, assistantOnly: r.query["assistant"] == "1", currentTurn: r.query["current"] == "1"))
         case ("GET", "pending"):
             return try await sessionJSON(sessions.pending(id))
         case ("POST", "send"):

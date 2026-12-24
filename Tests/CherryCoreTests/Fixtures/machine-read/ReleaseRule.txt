@@ -48,9 +48,7 @@ the agent could not be asked: \() # Not released reason on the card: the agent's
 no commits since \() # Not released reason on the card: the merge adds nothing since the latest release
 not decided yet # placeholder stop of the read-only publishing pass, never commented: the job reads the commits and asks the agent
 the dispatcher's settings could not be read # agent error in AppModel+ReleaseRule.swift, shown on the card after "the agent could not be asked:"
-the dispatcher has no T3 project for \() # agent error in AppModel+ReleaseRule.swift, shown on the card after "the agent could not be asked:"
-the node command was not found # agent error in AppModel+ReleaseRule.swift, shown on the card after "the agent could not be asked:"
-T3 did not name the new thread # agent error in AppModel+ReleaseRule.swift, shown on the card after "the agent could not be asked:"
+the dispatcher does not know the repo \() # agent error in AppModel+ReleaseRule.swift, shown on the card after "the agent could not be asked:"
 the latest release kept changing while the agent chose the level # Not released reason on the card: the latest release moved in every round of asking the agent
 
 # CF-414: English text in Sources/CherryCore/ReleaseTrigger.swift for a delivery's release.

@@ -32,22 +32,18 @@ private func snapshot(_ items: [(String, String)], runs: [String]) throws -> Dat
         #expect(next.contains("change nothing") && next.hasSuffix("And the other option?"))
     }
 
-    @Test("E2 starts through a file and reads the thread") func start() throws {
+    @Test("E2 legacy builder commands still send to existing threads") func legacySend() throws {
         let setup = try #require(loadHelperSetup(config))
-        let a = try #require(helperStart(setup, repo: "acme/storefront", link: "AAAA1111", promptFile: "/tmp/p.md"))
-        #expect(a.prefix(2) == ["/tools/t3ctl", "new"])
-        func value(_ flag: String) -> String? { a.firstIndex(of: flag).map { a[$0 + 1] } }
-        #expect(value("--project") == "project-1" && value("--provider") == "claudeAgent" && value("--model") == "claude-sonnet-5-5" && value("--prompt-file") == "/tmp/p.md")
-        #expect(value("--title")?.contains("AAAA1111") == true && value("--title")?.hasPrefix("DSP") == false && !a.contains("--prompt"))
         #expect(helperSend(setup, thread: "thread:1", promptFile: "/tmp/p.md") == ["/tools/t3ctl", "send", "--thread", "thread:1", "--prompt-file", "/tmp/p.md"])
         #expect(startedThread("note: something\nthread thread:project:a:b  project=X  model={}\n") == "thread:project:a:b")
         for bad in ["", "error: no thread", "the thread x"] { #expect(startedThread(bad) == nil, "\(bad)") }
     }
 
-    @Test("E3 only for repos the dispatcher knows") func repos() {
+    @Test("E3 repository setup does not need a thread ID or tool path") func repos() {
         let setup = loadHelperSetup(config)
-        #expect(setup?.repos["acme/storefront"] == HelperSetup.Repo(project: "project-1", folder: "~/dev/storefront"))
-        for repo in ["acme/old", "acme/none"] { #expect(setup.map { helperStart($0, repo: repo, link: "A", promptFile: "f") } == .some(nil), "\(repo)") }
+        #expect(setup?.repos["acme/storefront"]?.folder == "~/dev/storefront")
+        #expect(setup?.repos["acme/old"]?.folder == "~/dev/old")
+        #expect(loadHelperSetup(json(#"{"repos":{"acme/new":{}}}"#))?.repos["acme/new"] != nil)
         #expect(loadHelperSetup(json("{}")) == nil && loadHelperSetup(json("no")) == nil)
     }
 

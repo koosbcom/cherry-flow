@@ -1354,6 +1354,22 @@
         }
       }
     },
+    "CherryAgent is waiting for input from the interview session." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CherryAgent is waiting for input from the interview session."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O CherryAgent está esperando uma resposta na sessão da entrevista."
+          }
+        }
+      }
+    },
     "Choose" : {
       "localizations" : {
         "en" : {
@@ -3416,22 +3432,6 @@
         }
       }
     },
-    "T3 did not name the new thread" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 did not name the new thread"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O T3 não informou o nome da nova conversa"
-          }
-        }
-      }
-    },
     "T3 has no project for %@ yet: finish its T3 step first." : {
       "localizations" : {
         "en" : {
@@ -3444,23 +3444,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O T3 ainda não tem projeto para %@: conclua a etapa do T3 primeiro."
-          }
-        }
-      }
-    },
-    "T3 is waiting for %@ in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")" : {
-      "comment" : "The quoted text is the T3 thread's title, which stays English.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 is waiting for %@ in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O T3 está esperando %@ na conversa do entrevistador: responda no T3 (\"Cherry Flow add project … interviewer\")"
           }
         }
       }
@@ -3621,22 +3604,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O dispatcher recebe o negócio %@ (WIP %lld)."
-          }
-        }
-      }
-    },
-    "The dispatcher has no T3 project to run the interviewer in" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The dispatcher has no T3 project to run the interviewer in"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O dispatcher não tem projeto no T3 para rodar o entrevistador"
           }
         }
       }
@@ -4517,40 +4484,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "uma chave de acesso da AWS"
-          }
-        }
-      }
-    },
-    "an answer" : {
-      "comment" : "What T3 waits for, inside “T3 is waiting for %@ in the interviewer’s thread…”.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "an answer"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uma resposta"
-          }
-        }
-      }
-    },
-    "an approval" : {
-      "comment" : "What T3 waits for, inside “T3 is waiting for %@ in the interviewer’s thread…”.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "an approval"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uma aprovação"
           }
         }
       }

@@ -165,8 +165,11 @@ public actor AgentSessions {
         if live[id] == nil, row.providerID == nil {
             _ = try await connect(row, prompt: text)
         } else {
-            let driver = try await connected(row)
-            try await deliver(row.config.id) { try await driver.send(text) }
+            try await deliver(id) {
+                try prepareHelperDirectory(row)
+                let driver = try await connected(row)
+                try await driver.send(text)
+            }
         }
     }
 
@@ -221,6 +224,7 @@ public actor AgentSessions {
         if settle { row.settledAt = date }
         try storage.write(row, now: date)
         await disconnect(id)
+        removeHelperDirectory(row)
     }
 
     public func switchProvider(_ id: String, provider: AgentProvider, model: String, effort: Effort) async throws {
@@ -253,9 +257,9 @@ public actor AgentSessions {
         return try storage.events(id, since: since)
     }
 
-    public func last(_ id: String, assistantOnly: Bool = false) throws -> AgentSessionEvent? {
+    public func last(_ id: String, assistantOnly: Bool = false, currentTurn: Bool = false) throws -> AgentSessionEvent? {
         _ = try storage.read(id)
-        return try storage.last(id, assistantOnly: assistantOnly)
+        return try storage.last(id, assistantOnly: assistantOnly, currentTurn: currentTurn)
     }
 
     func modelSelection(_ id: String) throws -> [String: String] {
@@ -339,6 +343,7 @@ public actor AgentSessions {
         let stream: AsyncStream<AgentEvent>
         do {
             let config = row.config
+            try prepareHelperDirectory(row)
             if let prompt {
                 stream = try await driver.start(prompt: prompt, cwd: config.cwd, model: row.model, effort: row.effort, access: config.access)
             } else if let providerID = row.providerID {
@@ -380,12 +385,28 @@ public actor AgentSessions {
         }
     }
 
+    // A turn can restart after its previous one released the temporary directory.
+    private func prepareHelperDirectory(_ row: SessionRow) throws {
+        let cwd = row.config.cwd
+        guard row.config.access == .readOnly, HelperSessionDirectory.owns(cwd) else { return }
+        try FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    }
+
+    private func removeHelperDirectory(_ row: SessionRow) {
+        let cwd = row.config.cwd
+        guard row.config.access == .readOnly, HelperSessionDirectory.owns(cwd) else { return }
+        do { try FileManager.default.removeItem(at: cwd) }
+        catch CocoaError.fileNoSuchFile { }
+        catch { log("temporary helper directory could not be removed") }
+    }
+
     private func fail(_ id: String, message: String) throws {
         var row = try storage.read(id)
         row.state = .error
         row.lastError = message
         row.pending = []
         try storage.write(row, now: now())
+        removeHelperDirectory(row)
     }
 
     private func receive(_ event: AgentEvent, for id: String, generation: UUID) {
@@ -393,9 +414,11 @@ public actor AgentSessions {
         do {
             var row = try storage.read(id)
             let date = now()
+            let wasActive = row.state == .running || row.state == .waiting
             let paused = row.resetsAt != nil
             let reset = row.apply(event, now: date, delays: Self.quotaDelays)
             try storage.write(row, event: .driver(event, at: date, paused: paused), now: date)
+            if wasActive, row.state == .idle || row.state == .error { removeHelperDirectory(row) }
             if let reset, !paused {
                 quota.markDepleted(row.provider.rawValue, until: reset)
                 scheduleRetry(id, at: reset)
@@ -689,12 +712,15 @@ private struct SessionStorage {
             """, [.text(id), .int(since)]).map(decodeEvent)
     }
 
-    func last(_ id: String, assistantOnly: Bool) throws -> AgentSessionEvent? {
+    func last(_ id: String, assistantOnly: Bool, currentTurn: Bool) throws -> AgentSessionEvent? {
         let assistant = assistantOnly ? """
             AND text <> '' AND (type = 'text' OR (type = 'turnEnded' AND json_extract(json, '$.isError') = 0))
             """ : ""
+        let current = currentTurn ? """
+            AND seq > COALESCE((SELECT MAX(seq) FROM agent_events WHERE session = ?1 AND type = 'user'), 0)
+            """ : ""
         return try db.query("""
-            SELECT seq, type, text, json FROM agent_events WHERE session = ? \(assistant) ORDER BY seq DESC LIMIT 1
+            SELECT seq, type, text, json FROM agent_events WHERE session = ?1 \(assistant) \(current) ORDER BY seq DESC LIMIT 1
             """, [.text(id)]).first.map(decodeEvent)
     }
 

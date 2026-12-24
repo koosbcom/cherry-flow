@@ -679,6 +679,16 @@
         }
       }
     },
+    "CherryAgent sent an unreadable session response.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler a resposta da sessão do CherryAgent."
+          }
+        }
+      }
+    },
     "Claude Code was not found. Install it, then ask again.": {
       "localizations": {
         "pt-BR": {
@@ -715,16 +725,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Conecte o T3 em Configurações para ver as tarefas paradas"
-          }
-        }
-      }
-    },
-    "Connect T3 in Settings to see the answer": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conecte o T3 em Configurações para ver a resposta"
           }
         }
       }
@@ -1187,16 +1187,6 @@
         }
       }
     },
-    "No draft after 15 minutes. Look at the thread \"Cherry Flow new task\" in T3.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nenhum rascunho depois de 15 minutos. Veja a thread \"Cherry Flow new task\" no T3."
-          }
-        }
-      }
-    },
     "None of its cards names a repo the dispatcher knows": {
       "localizations": {
         "pt-BR": {
@@ -1651,32 +1641,12 @@
         }
       }
     },
-    "T3 did not name the new thread": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O T3 não informou o nome da nova thread"
-          }
-        }
-      }
-    },
     "T3 did not return a token": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "O T3 não devolveu um token"
-          }
-        }
-      }
-    },
-    "T3 is not running": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O T3 não está rodando"
           }
         }
       }
@@ -1717,16 +1687,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "O %@ respondeu duas vezes de um jeito que o Cherry Flow não conseguiu ler: %@"
-          }
-        }
-      }
-    },
-    "The %@'s thread could not be read in T3, so its answer could not be told apart from the last one.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não foi possível ler a thread do %@ no T3, então a resposta dele não pôde ser distinguida da anterior."
           }
         }
       }
@@ -1871,6 +1831,26 @@
         }
       }
     },
+    "The dispatcher does not know the repo %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dispatcher não conhece o repositório %@"
+          }
+        }
+      }
+    },
+    "The dispatcher does not know the repos of %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dispatcher não conhece os repositórios de %@"
+          }
+        }
+      }
+    },
     "The dispatcher folder could not be read": {
       "localizations": {
         "pt-BR": {
@@ -1897,26 +1877,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "O dispatcher recebeu sua resposta."
-          }
-        }
-      }
-    },
-    "The dispatcher has no T3 project for %@": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O dispatcher não tem projeto no T3 para %@"
-          }
-        }
-      }
-    },
-    "The dispatcher has no T3 project for the repos of %@": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O dispatcher não tem projeto no T3 para os repositórios de %@"
           }
         }
       }
@@ -2031,6 +1991,16 @@
         }
       }
     },
+    "The helper did not answer in time.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O ajudante não respondeu a tempo."
+          }
+        }
+      }
+    },
     "The helper did not write a card.": {
       "localizations": {
         "pt-BR": {
@@ -2071,32 +2041,22 @@
         }
       }
     },
+    "The helper stopped before it answered.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O ajudante parou antes de responder."
+          }
+        }
+      }
+    },
     "The helper suggested no scenarios you could use. Try it with the deliverable's steps.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "O assistente não sugeriu cenários utilizáveis. Teste usando os passos da entrega."
-          }
-        }
-      }
-    },
-    "The helper took longer than half an hour. Look at it in T3.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O assistente levou mais de meia hora. Veja no T3."
-          }
-        }
-      }
-    },
-    "The helper's answer could not be read in T3.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Não foi possível ler a resposta do assistente no T3."
           }
         }
       }
@@ -2371,6 +2331,16 @@
         }
       }
     },
+    "The task needs a local repository folder.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A tarefa precisa de uma pasta local do repositório."
+          }
+        }
+      }
+    },
     "The token could not be saved": {
       "localizations": {
         "pt-BR": {
@@ -2477,6 +2447,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Esta decisão não tem card."
+          }
+        }
+      }
+    },
+    "This helper session is no longer available. Start a new one.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta sessão do ajudante não está mais disponível. Inicie outra."
           }
         }
       }
