@@ -7,8 +7,15 @@ distinct additional repos mentioned in `## Context` and `## Scope` as
 `--read owner/repo`, in the order they appear. The CLI creates read-only
 clones for those repos. The engine saves the result on `s.clone` and gives the
 prompt `clone_path` and, when available, the CLI's `read` map as JSON in
-`read_paths`. If create fails, the engine posts the CLI issues and retries on
-the next tick.
+`read_paths`.
+
+If create fails, the engine posts the CLI issues once per streak and retries
+on subsequent ticks. After three consecutive failures, the Board shows the
+card in Needs you with the cause and any command supplied by the CLI. A
+successful clone clears the failure and the card returns to its regular flow.
+The dispatcher keeps a separate log in `clone-failures.jsonl`. Each row
+records a distinct failure for a card and repo, its total count, and the time
+it most recently occurred.
 
 The T3 project ID in `t3Project` must point to the empty workspace at
 `~/Library/Application Support/Cherry Flow/workspaces/<project>`. The engine

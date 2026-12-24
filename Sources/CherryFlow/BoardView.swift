@@ -79,7 +79,11 @@ private struct CardView: View {
                     Spacer(minLength: 4)
                     BoardCardAge(since: task.since).monospacedDigit()
                 }
-                .font(.system(size: 12)).foregroundStyle(task.stuck == nil ? Color.soft : Color.amber)
+                .font(.system(size: 12)).foregroundStyle(task.stuck == nil && task.cloneFailureCause == nil ? Color.soft : Color.amber)
+                if let cause = task.cloneFailureCause {
+                    Text(verbatim: cause).font(.system(size: 12)).foregroundStyle(Color.soft)
+                        .lineLimit(3).multilineTextAlignment(.leading)
+                }
                 if let loop = task.loop, loop.looping {
                     Label(loop.drifting ? String(localized: "\(loop.reviews) reviews, new findings each time", table: "Shell", bundle: .cherry) : String(localized: "\(loop.reviews) reviews", table: "Shell", bundle: .cherry), systemImage: "arrow.triangle.2.circlepath")
                         .font(.system(size: 12)).foregroundStyle(Color.amber).lineLimit(1)
@@ -372,6 +376,14 @@ struct TaskDetail: View {
                     }
                 }
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
+                if let cause = task.cloneFailureCause {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(task.status).foregroundStyle(Color.amber).fontWeight(.medium)
+                        Text(verbatim: cause).textSelection(.enabled)
+                        Text("The dispatcher will retry automatically.", tableName: "Shell", bundle: .cherry).foregroundStyle(Color.soft)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
                 if let loop = task.loop, loop.looping {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(loop.shownSummary).foregroundStyle(Color.amber).fontWeight(.medium)

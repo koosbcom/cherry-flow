@@ -64,13 +64,44 @@ public struct Readiness: Equatable, Sendable {
     public init(askAt: Date, questions: Int) { self.askAt = askAt; self.questions = questions }
 }
 
+public struct CloneFailure: Decodable, Equatable, Sendable {
+    public let repo: String
+    public let count: Int
+    public let cause: String
+    private let since: Double?
+
+    var needsAttention: Bool { count >= 3 }
+    var shownCause: String {
+        cause.components(separatedBy: "\n").map { CoreText.current?($0, "TaskClone") ?? $0 }.joined(separator: "\n")
+    }
+    var attentionSince: Date? { since.map { Date(timeIntervalSince1970: $0 / 1000) } }
+}
+
 public struct DispatcherData: Equatable, Sendable {
     /// Keyed by Trello card id.
     public var cards: [String: CardState]
     public var events: [PhaseEvent]
     /// Keyed by Trello card id.
     public var readiness: [String: Readiness]
-    public init(cards: [String: CardState] = [:], events: [PhaseEvent] = [], readiness: [String: Readiness] = [:]) { self.cards = cards; self.events = events; self.readiness = readiness }
+    /// Consecutive clone failures, including cards that have not started.
+    public var cloneFailures: [String: CloneFailure]
+
+    public init(cards: [String: CardState] = [:], events: [PhaseEvent] = [], readiness: [String: Readiness] = [:],
+                cloneFailures: [String: CloneFailure] = [:]) {
+        self.cards = cards
+        self.events = events
+        self.readiness = readiness
+        self.cloneFailures = cloneFailures
+    }
+}
+
+extension DispatcherData {
+    func activeCloneFailure(for card: TrelloCard, in list: ListKind) -> CloneFailure? {
+        guard list == .ready || list == .building || list == .verifying,
+              let failure = cloneFailures[card.id], failure.needsAttention,
+              failure.repo.caseInsensitiveCompare(repoLine(card.desc) ?? "") == .orderedSame else { return nil }
+        return failure
+    }
 }
 
 /// A value that outlives a failed read.
@@ -113,6 +144,11 @@ public func loadState(_ data: Data) throws -> [String: CardState] {
     }
     for id in scoped { found[id]?.scopedReview = true }
     return found
+}
+
+public func loadCloneFailures(_ data: Data) throws -> [String: CloneFailure] {
+    struct File: Decodable { var cloneFailures: [String: CloneFailure]? }
+    return try JSONDecoder().decode(File.self, from: data).cloneFailures ?? [:]
 }
 
 /// Only the questions that wait for the user.

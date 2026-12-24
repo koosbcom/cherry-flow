@@ -54,6 +54,7 @@ public struct TaskItem: Equatable, Identifiable, Sendable {
     public var lintSetup: Bool = false
     /// CF-495: when the card finished, if the dispatcher recorded it.
     public var doneAt: Date? = nil
+    public var cloneFailureCause: String? = nil
 }
 
 public struct Column: Equatable, Sendable {
@@ -215,18 +216,21 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
                 clock.changes(after: cutoff)
             }
             if list != .done && list != .discarded { for d in Set(dependencies(card.desc)) { freedBy[d, default: 0] += 1 } }
-            let stuck = stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock)
+            let cloneFailure = dispatcher.activeCloneFailure(for: card, in: list)
+            let stuck = cloneFailure == nil ? stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock) : nil
             let active = state.map { isActive($0.phase) } ?? false
             let retryingReview = state?.head != nil && state?.head == state?.verifiedHead
             let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
+            let status = cloneFailure != nil ? coreText("Clone failed", table: "Shell")
+                : ignored ? notPickedUp : taskStatus(state?.phase, in: list, waitingForReviewer: state?.waitingForReviewer == true, retryingReview: retryingReview)
             snapshot.tasks.append(TaskItem(
-                id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features), list: list,
-                phase: state?.phase, status: ignored ? notPickedUp : taskStatus(state?.phase, in: list, waitingForReviewer: state?.waitingForReviewer == true, retryingReview: retryingReview),
-                running: active && stuck == nil && ListKind.columns.contains(list) && list != .done,
-                stuck: stuck, since: state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
+                id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features),
+                list: cloneFailure == nil ? list : .needsYou, phase: state?.phase, status: status,
+                running: active && cloneFailure == nil && stuck == nil && ListKind.columns.contains(list) && list != .done,
+                stuck: stuck, since: cloneFailure?.attentionSince ?? state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
                 standalone: standalone, cardRepo: repoLine(card.desc), cardRepos: cardRepos(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: cardDependencies(card.desc), refactorOf: refactorOfLine(card.desc),
-                created: card.created, lintSetup: lintSetupRepo(card.desc) != nil, doneAt: state?.doneAt))
+                created: card.created, lintSetup: lintSetupRepo(card.desc) != nil, doneAt: state?.doneAt, cloneFailureCause: cloneFailure?.shownCause))
         }
     }
     snapshot.tasks = withWaits(snapshot.tasks)
@@ -235,9 +239,16 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
     for s in dispatcher.cards.values where snapshot.projectOf[s.shortLink] == nil { snapshot.projectOf[s.shortLink] = s.business.flatMap { byName[$0.lowercased()] } }
 
     snapshot.decisions = orderDecisions(snapshot.tasks(in: .needsYou).map { task in
+        let frees = (freedBy[task.shortLink] ?? 0) + (task.id == task.shortLink ? 0 : freedBy[task.id] ?? 0)
+        if let cause = task.cloneFailureCause {
+            var decision = Decision(kind: .other, question: task.status, reason: cause, alternatives: [.openCard], frees: frees, askedAt: task.since)
+            decision.card = task
+            decision.answer = .no(coreText("The dispatcher will retry automatically.", table: "Shell"))
+            return decision
+        }
         let stale = unread.contains(task.id), ask = stale ? nil : latestAsk(comments[task.id] ?? [])
         var d = ask.map { classify(ask: $0.text, pr: task.pr) } ?? Decision(kind: .other, question: stale ? coreText("The latest question could not be read. Open the card.", table: "Shell") : coreText("No question was recorded. Open the card.", table: "Shell"), alternatives: [.openCard])
-        d.card = task; d.askedAt = ask?.at ?? task.since; d.frees = (freedBy[task.shortLink] ?? 0) + (task.id == task.shortLink ? 0 : freedBy[task.id] ?? 0)
+        d.card = task; d.askedAt = ask?.at ?? task.since; d.frees = frees
         d.ask = ask
         d.answer = ask == nil ? .no(coreText("Without the question there is nothing to answer here.", table: "Shell")) : answerable(card: task.id, dispatcher: dispatcher, comments: comments[task.id] ?? [])
         return d

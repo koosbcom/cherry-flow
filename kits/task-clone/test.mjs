@@ -12,7 +12,9 @@ const patch = fileURLToPath(new URL("./patch-engine.mjs", import.meta.url));
 function setup(t, source = fixture) {
   const root = mkdtempSync(join(tmpdir(), "task-clone-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const engine = join(root, "engine.mjs");
+  const lib = join(root, "lib");
+  mkdirSync(lib);
+  const engine = join(lib, "engine.mjs");
   writeFileSync(engine, source);
   return { root, engine, run: (mode) => spawnSync(process.execPath, [patch, mode, engine], { encoding: "utf8" }) };
 }
@@ -196,7 +198,7 @@ test("check and apply both reject changed anchors without writing", (t) => {
     assert.equal(result.status, 1);
     assert.match(result.stderr, /anchor/i);
     assert.equal(readFileSync(kit.engine, "utf8"), source);
-    assert.deepEqual(readdirSync(kit.root), ["engine.mjs"]);
+    assert.deepEqual(readdirSync(dirname(kit.engine)), ["engine.mjs"]);
   }
 });
 
@@ -204,7 +206,7 @@ test("check is read-only and apply is idempotent with a copy of the original", (
   const kit = setup(t);
   const check = kit.run("check");
   assert.equal(check.status, 0, check.stderr);
-  assert.deepEqual(readdirSync(kit.root), ["engine.mjs"]);
+  assert.deepEqual(readdirSync(dirname(kit.engine)), ["engine.mjs"]);
   const first = kit.run("apply");
   assert.equal(first.status, 0, first.stderr);
   const patched = readFileSync(kit.engine, "utf8");

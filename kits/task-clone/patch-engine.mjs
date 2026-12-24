@@ -9,7 +9,11 @@ import { join as cloneJoin, isAbsolute as cloneIsAbsolute } from "node:path";
 import { promisify as clonePromisify } from "node:util";
 `;
 
-const imports = 'import { randomUUID as cloneRunID } from "node:crypto";\n' + legacyImports;
+const runImport = 'import { randomUUID as cloneRunID } from "node:crypto";\n';
+const imports = runImport + legacyImports;
+
+const failureImports = 'import { renameSync as cloneRename, rmSync as cloneRemove, writeFileSync as cloneWrite } from "node:fs";\n';
+const currentImports = runImport + failureImports + legacyImports;
 
 const readRepoHelper = String.raw`function readReposOf(desc = "", mainRepo) {
   const repos = [];
@@ -328,17 +332,97 @@ const runEdits = [
   },
 ];
 
+const failureHelpers = String.raw`  function clearCloneFailure(card) {
+    if (state.cloneFailures && Object.hasOwn(state.cloneFailures, card.id)) {
+      delete state.cloneFailures[card.id];
+      save();
+    }
+  }
+
+  function logCloneFailure(card, repo, cause, at) {
+    const file = new URL("../clone-failures.jsonl", import.meta.url);
+    let history = "";
+    try { history = cloneReadFile(file, "utf8"); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+    const entries = history.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    let entry = entries.find((entry) => entry.card === card.shortLink && entry.repo === repo && entry.cause === cause);
+    const lastAt = new Date(at).toISOString();
+    if (entry) {
+      entry.count += 1;
+      entry.lastAt = lastAt;
+    } else {
+      entries.push({ card: card.shortLink, repo, cause, count: 1, lastAt });
+    }
+    const temporary = new URL(file.href + "." + cloneRunID() + ".tmp");
+    try {
+      cloneWrite(temporary, entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n", { mode: 0o600, flag: "wx" });
+      cloneRename(temporary, file);
+    } finally { cloneRemove(temporary, { force: true }); }
+  }
+
+`;
+
+const failureEdits = [
+  {
+    name: "record clone failures and recover",
+    before: String.raw`    catch (error) { result = { issues: [error.message] }; }
+    if (["created", "reused"].includes(result?.status) && typeof result.path === "string" && cloneIsAbsolute(result.path)) {
+      s.clone = result;
+      return true;
+    }
+    const issues = Array.isArray(result?.issues) ? result.issues.join("\n") : "";
+    await say(card, "Could not create the task clone. Retrying next tick.\n" + (issues || "The CLI returned no clone path."));
+    return false;
+  }
+
+`,
+    after: String.raw`    catch {
+      result = { issues: ["Could not run the clone command. Check that the Cherry Flow CLI is installed and can run."] };
+    }
+    if (["created", "reused"].includes(result?.status) && typeof result.path === "string" && cloneIsAbsolute(result.path)) {
+      s.clone = result;
+      clearCloneFailure(card);
+      return true;
+    }
+    const issues = Array.isArray(result?.issues) ? result.issues.filter((issue) => typeof issue === "string").join("\n").trim() : "";
+    const cause = issues || "The CLI returned no clone path.";
+    const failures = state.cloneFailures ??= {};
+    const previous = Object.hasOwn(failures, card.id) ? failures[card.id] : undefined;
+    const streak = previous?.repo === s.repo ? previous : undefined;
+    const at = now();
+    const count = (streak?.count ?? 0) + 1;
+    const since = streak?.since ?? (count >= 3 ? at : undefined);
+    failures[card.id] = { repo: s.repo, count, cause, since };
+    save();
+    logCloneFailure(card, s.repo, cause, at);
+    if (count === 1) await say(card, "Could not create the task clone. Retrying next tick.\n" + cause);
+    return false;
+  }
+
+` + failureHelpers,
+  },
+  {
+    name: "clear a removed repository's clone failure",
+    before: "    if (!repo) return false;\n    const skipped = state.repoRemovedSkips",
+    after: "    if (!repo) return false;\n    if (!dry) clearCloneFailure(card);\n    const skipped = state.repoRemovedSkips",
+  },
+];
+
 export function patchEngine(source) {
-  if (source.startsWith(imports)) {
-    replaceAnchors(source, runEdits, true);
+  if (source.startsWith(currentImports)) {
+    replaceAnchors(source, [...runEdits, ...failureEdits], true);
     return source;
   }
+  if (source.startsWith(imports)) {
+    replaceAnchors(source, runEdits, true);
+    return currentImports + replaceAnchors(source.slice(imports.length), failureEdits, false);
+  }
   if (source.startsWith(legacyImports)) {
-    return imports + replaceAnchors(source.slice(legacyImports.length), runEdits, false);
+    return currentImports + replaceAnchors(source.slice(legacyImports.length), [...runEdits, ...failureEdits], false);
   }
   const anchors = source.startsWith("// Reduced from the dispatcher engine.") ? [...edits, fixtureEdit] : [...edits, ...fullEngineEdits];
   const patched = replaceAnchors(source, anchors, false);
-  return imports + replaceAnchors(patched, runEdits, false);
+  return currentImports + replaceAnchors(patched, [...runEdits, ...failureEdits], false);
 }
 
 function main([mode, engine, extra]) {
@@ -350,7 +434,7 @@ function main([mode, engine, extra]) {
   if (mode === "check" || source === patched) return;
 
   const backup = engine + ".before-task-clone";
-  if (!source.startsWith(legacyImports)) {
+  if (!source.startsWith(legacyImports) && !source.startsWith(imports)) {
     try { copyFileSync(engine, backup, constants.COPYFILE_EXCL); }
     catch (error) {
       if (error.code !== "EEXIST" || readFileSync(backup, "utf8") !== source) throw error;

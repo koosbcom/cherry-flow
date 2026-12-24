@@ -8,7 +8,10 @@ public enum KitInstallResult: Equatable, Sendable {
     case notInstalled, alreadyApplied, applied, failed(String)
 }
 
-private let taskCloneMarker = #"import { randomUUID as cloneRunID } from "node:crypto";"#
+private let taskCloneMarker = """
+import { randomUUID as cloneRunID } from "node:crypto";
+import { renameSync as cloneRename, rmSync as cloneRemove, writeFileSync as cloneWrite } from "node:fs";
+"""
 private let taskClonePrompts = ["builder.md", "existingPr.md", "stage.md", "verifier.md", "verifierRecheck.md"]
 
 public func kitInstallPlan(dispatcher: URL, kit: URL, files: FileManager = .default) -> KitInstallStep {
