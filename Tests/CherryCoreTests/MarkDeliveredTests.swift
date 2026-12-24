@@ -151,7 +151,6 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         #expect(builderStopped(statusJSON: #"{"state":"idle","queued":0,"queueHeld":false}"#))
         #expect(builderStopped(statusJSON: #"{"state":"asked-you","queued":1,"queueHeld":true}"#))
         #expect(!builderStopped(statusJSON: #"{"state":"running","queued":0}"#))
-        #expect(!builderStopped(statusJSON: #"{"state":"waiting","queued":0}"#))
         #expect(!builderStopped(statusJSON: #"{"state":"idle","queued":1,"queueHeld":false}"#))
         #expect(!builderStopped(statusJSON: "t3ctl: no such thread"))
         #expect(builderStopArgs(t3ctl: "/t/t3ctl", thread: "thread-build-7") == ["/t/t3ctl", "stop", "--thread", "thread-build-7", "--reason", "Cherry Flow: card marked delivered"])
@@ -159,6 +158,15 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         let glue = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
         #expect(glue.contains("guard case .success(let state) = read else { return failed(") && glue.contains("node.run(builderStopArgs(t3ctl: helper.t3ctl, thread: builder))"))
         #expect(glue.contains("builderStopped(statusJSON: out) { return nil }") && !glue.contains("deliveryWaitForBuilder"))
+    }
+
+    @Test("F8 a builder with an open question or approval has no run going, so it counts as stopped") func waitingBuilderIsStopped() {
+        // t3ctl says "waiting" only when the thread has no active run; with one it says "running", whatever else is open.
+        #expect(builderStopped(statusJSON: #"{"state":"waiting","pendingRequests":1,"queued":0,"queueHeld":false}"#))
+        #expect(builderStopped(statusJSON: #"{"state":"waiting","pendingRequests":1,"queued":1,"queueHeld":true}"#))
+        // Queued work that is not held can still start by itself, and a run that is going is never stopped.
+        #expect(!builderStopped(statusJSON: #"{"state":"waiting","pendingRequests":1,"queued":1,"queueHeld":false}"#))
+        #expect(!builderStopped(statusJSON: #"{"state":"running","pendingRequests":1,"queued":0}"#))
     }
 
     @Test("F9 a send-back made on another board with the same card id does not block this board's delivery") func sendBackOtherBoard() throws {
