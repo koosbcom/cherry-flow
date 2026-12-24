@@ -8,6 +8,6 @@ export function validate(repos) {
 }
 
 export function dispatcher({ cards, cfg, state, prompts, log, save, now }) {
-  const engine = makeEngine({ trello: cards, t3: t3Cli({ t3ctl: cfg.t3ctl }), gh: ghCli(), env: envCheck(), cfg, state, prompts, log, save });
+  const engine = makeEngine({ trello: cards, t3: t3Cli({ t3ctl: cfg.t3ctl }), gh: ghCli(), env: envCheck(), cfg, state, prompts, log, save, now });
   return engine;
 }

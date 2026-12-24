@@ -1,0 +1,33 @@
+#!/bin/sh
+. "$FAKE_CLIS/common.sh"
+case "$*" in
+    --version) printf '%s\n' '2.1.348 (Claude Code)' ;;
+    'auth status --json')
+        if [ "$mode" = signed-out ] && [ ! -f "$HOME/.signed-in" ]; then
+            cat "$fixtures/agent-cli/claude-signed-out.json"
+            exit 1
+        fi
+        cat "$fixtures/agent-cli/claude-subscription.json"
+        ;;
+    'auth login') touch "$HOME/.signed-in" ;;
+    *--resume*)
+        if [ "$mode" = question ]; then
+            sed -n '1,2p' "$fixtures/claude-stream/turn-doc.jsonl"
+            # Leave the resumed turn active for stop. Bound its life if the test fails.
+            count=0
+            while [ "$count" -lt 200 ] && [ -d "$FAKE_LOG" ]; do
+                sleep 0.05
+                count=$((count + 1))
+            done
+        else
+            cat "$fixtures/claude-stream/turn-doc.jsonl"
+        fi
+        ;;
+    *)
+        case "$mode" in
+            question|quota) cat "$fixtures/claude-stream/$mode-doc.jsonl" ;;
+            logged-in) cat "$fixtures/claude-stream/turn-doc.jsonl" ;;
+            *) exit 2 ;;
+        esac
+        ;;
+esac

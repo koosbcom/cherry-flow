@@ -1,0 +1,44 @@
+#!/bin/sh
+. "$FAKE_CLIS/common.sh"
+case "$*" in
+    'login status')
+        if [ "$mode" = signed-out ] && [ ! -f "$HOME/.signed-in" ]; then
+            cat "$fixtures/agent-cli/codex-signed-out.txt"
+            exit 1
+        fi
+        cat "$fixtures/agent-cli/codex-subscription.txt"
+        exit ;;
+    login) touch "$HOME/.signed-in"; exit ;;
+esac
+wire="$fixtures/codex-app-server/wire-0.180.0.json"
+payload() {
+    awk -v key="\"$1\":" '$1 == key { sub(/^[^:]+: /, ""); sub(/,$/, ""); print; exit }' "$wire"
+}
+reply() { printf '{"id":%s,"result":%s}\n' "$id" "$(payload "$method")"; }
+notify() { printf '{"method":"%s","params":%s}\n' "$1" "$(payload "$1")"; }
+while IFS= read -r line; do
+    printf '%s\n' "$line" >> "$log.wire"
+    id=$(printf '%s\n' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+    method=$(printf '%s\n' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+    case "$method" in
+        initialize|account/read|thread/start|thread/resume|account/rateLimits/read) reply ;;
+        turn/start)
+            reply
+            notify turn/started
+            case "$mode" in
+                quota)
+                    printf '{"method":"turn/completed","params":%s}\n' "$(payload turn/completed |
+                        sed 's/"completed"/"failed"/;s/"error":null/"error":{"message":"Usage limit reached","codexErrorInfo":"usageLimitExceeded"}/')"
+                    ;;
+                question)
+                    notify item/agentMessage/delta
+                    printf '{"id":701,"method":"item/tool/requestUserInput","params":%s}\n' "$(payload item/tool/requestUserInput)"
+                    ;;
+                *) notify item/agentMessage/delta; notify turn/completed ;;
+            esac
+            ;;
+        turn/interrupt) reply; notify turn/completed; exit ;;
+        initialized|'') ;;
+        *) exit 2 ;;
+    esac
+done
