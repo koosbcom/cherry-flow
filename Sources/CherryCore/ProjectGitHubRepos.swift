@@ -28,11 +28,16 @@ public enum GitHubRepoEditError: LocalizedError, Equatable, Sendable {
 }
 
 extension ProjectStep9 {
+    public var selectedGitHubRepos: [String] { githubRepos ?? [] }
+
+    public func hasGitHubRepo(_ repo: String) -> Bool {
+        selectedGitHubRepos.contains { sameGitHubRepo($0, repo) }
+    }
+
     public mutating func addGitHubRepo(_ repo: String) throws {
         try validateGitHubRepo(repo)
-        let repos = githubRepos ?? []
-        guard !repos.contains(where: { sameGitHubRepo($0, repo) }) else { throw GitHubRepoEditError.duplicate(repo) }
-        githubRepos = repos + [repo]
+        guard !hasGitHubRepo(repo) else { throw GitHubRepoEditError.duplicate(repo) }
+        githubRepos = selectedGitHubRepos + [repo]
     }
 
     public mutating func replaceGitHubRepo(old: String, new: String) throws {

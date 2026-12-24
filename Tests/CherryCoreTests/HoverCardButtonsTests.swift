@@ -161,7 +161,7 @@ import CoreText
     }
 
     #if canImport(CoreText)
-    @Test("CF-500 Add repo… button fits hover card without clipping in pt-BR and English and wraps cleanly")
+    @Test("CF-545 Repos button fits hover card without clipping in pt-BR and English and wraps cleanly")
     func addRepoButtonFits() throws {
         func catalogValue(_ key: String, table: String, language: String) throws -> String {
             let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/\(table).xcstrings")
@@ -174,7 +174,7 @@ import CoreText
         let inner = HoverCardLayout.innerWidth
         let gap = HoverCardLayout.buttonSpacing
         for lang in ["pt-BR", "en"] {
-            let addLabel = try catalogValue("Add repository…", table: "ProjectRepos", language: lang)
+            let addLabel = try catalogValue("Repos", table: "ProjectRepos", language: lang)
             let items = try Self.commonLabels(lang) + [(.addRepo, addLabel)]
             for (sizeName, step, bold) in [("large", 3, false), ("xLarge", 4, false), ("large+bold", 3, true)] {
                 let widths = items.map { Self.hoverButtonWidth($0.1, semibold: HoverCardButtonPaint.of(.of($0.0)).semibold, step: step, boldText: bold) }
@@ -187,14 +187,13 @@ import CoreText
     }
     #endif
 
-    @Test("CF-500 hover card, context menu, main window and Settings wire Add repo… without clashing or stranding drafts")
+    @Test("CF-545 hover and project menus open Repos without stranding drafts")
     func addRepoHoverWiring() throws {
         let hover = try sourceLines("Sources/CherryFlow/ProjectRulesSheet.swift").joined(separator: "\n")
-        #expect(hover.contains(#"case .addRepo: String(localized: "Add repository…", table: "ProjectRepos", bundle: .cherry)"#))
+        #expect(hover.contains(#"case .addRepo: String(localized: "Repos", table: "ProjectRepos", bundle: .cherry)"#))
         #expect(hover.contains(#"case .folders: fact.count == 1 ? String(localized: "Folder", table: "ProjectRules", bundle: .cherry)"#))
 
-        #expect(hover.contains("model.openGitHubRepoPicker(project: project, replacing: repo)"))
-        #expect(hover.contains("model.requestGitHubRepoRemoval(repo, project: project)"))
+        #expect(!hover.contains("fact.repoLinks"))
         let sheet = try sourceLines("Sources/CherryFlow/AddRepoSheet.swift").joined(separator: "\n")
         #expect(sheet.contains("GitHubRepoPicker("))
         #expect(!sheet.contains("NSOpenPanel"))
@@ -202,7 +201,7 @@ import CoreText
         let rulesModel = try sourceLines("Sources/CherryFlow/AppModel+ProjectRules.swift").joined(separator: "\n")
         #expect(rulesModel.contains("canAddRepo: canAddRepo(project: project)"))
         #expect(rulesModel.contains("folders: hoverCardFolders(projectFolders(project))"))
-        #expect(rulesModel.contains("case .addRepo(let p): openGitHubRepoPicker(project: p)"))
+        #expect(rulesModel.contains("case .addRepo(let p): openProjectRepos(project: p)"))
 
         let root = try sourceLines("Sources/CherryFlow/RootView.swift").joined(separator: "\n")
         #expect(root.contains("model.repoDraftHost == .main && model.repoDraft != nil"))
@@ -216,7 +215,7 @@ import CoreText
 
         // F2, F3 & F5: hover allows unregistered projects, notifies when busy/open, tracks renames, and refuses stale projects.
         let addRepoModel = try sourceLines("Sources/CherryFlow/AppModel+AddRepo.swift").joined(separator: "\n")
-        #expect(addRepoModel.contains("addRepoGate(project, allowUnregistered: true)"))
+        #expect(addRepoModel.contains("func openProjectRepos(project: String, host: AddRepoHost = .main)"))
         #expect(addRepoModel.contains(#"Finish adding items to \(open.project) first."#))
         #expect(addRepoModel.contains("repoReadingProject = project"))
         #expect(addRepoModel.contains("addRepoMissingProjectRefusal("))
@@ -229,6 +228,6 @@ import CoreText
         #expect(appModel.contains("self.closeAddRepoIfMatching(project: project)"))
 
         let menu = try sourceLines("Sources/CherryFlow/GroupEditSheet.swift").joined(separator: "\n")
-        #expect(menu.contains("model.openAddRepoFromMain(project: project)"))
+        #expect(menu.contains("model.openProjectRepos(project: project)"))
     }
 }

@@ -40,8 +40,8 @@ extension AppModel {
         return !sample && loaded && readFolder == folder && trelloStore == store
     }
 
-    func requestGitHubRepoRemoval(_ repo: String, project: String) {
-        guard canRemoveGitHubRepo, case .cherry(let socket) = store, hasGitHubRepo(repo, in: project) else { return }
+    func requestGitHubRepoRemoval(_ repo: String, project: String) -> String? {
+        guard canRemoveGitHubRepo, case .cherry(let socket) = store, step9(project).hasGitHubRepo(repo) else { return nil }
         let cards = openRepoCards(repo, project: project)
         if let confirmation = repoRemovalAlert(repo: repo, openCards: cards) {
             let alert = NSAlert()
@@ -51,21 +51,18 @@ extension AppModel {
             alert.informativeText = confirmation.message + "\n" + paused
             alert.addButton(withTitle: String(localized: "Cancel", table: "Common", bundle: .cherry))
             alert.addButton(withTitle: String(localized: "Remove", table: "ProjectRepos", bundle: .cherry))
-            guard alert.runModal() == .alertSecondButtonReturn else { return }
+            guard alert.runModal() == .alertSecondButtonReturn else { return nil }
         }
-        guard canRemoveGitHubRepo, store == .cherry(socket: socket), hasGitHubRepo(repo, in: project) else { return }
+        guard canRemoveGitHubRepo, store == .cherry(socket: socket), step9(project).hasGitHubRepo(repo) else { return nil }
         do {
             var step = step9(project)
             try prepareGitHubRepoRemoval(repo, project: project, step: &step)
             try saveGitHubRepoEdit(step, project: project)
             readServedRepos()
+            return nil
         } catch {
-            say(error.localizedDescription)
+            return error.localizedDescription
         }
-    }
-
-    func hasGitHubRepo(_ repo: String, in project: String) -> Bool {
-        step9(project).githubRepos?.contains { $0.lowercased() == repo.lowercased() } == true
     }
 
     func openRepoCards(_ repo: String, project: String) -> [String] {

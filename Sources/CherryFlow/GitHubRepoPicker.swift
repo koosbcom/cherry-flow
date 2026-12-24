@@ -5,6 +5,7 @@ import SwiftUI
 struct GitHubRepoPicker: View {
     let state: GitHubPickerState
     @Binding var selection: [GitHubRepo]
+    var excludedNames: Set<String> = []
     let reload: () -> Void
     @State private var query = ""
 
@@ -47,7 +48,8 @@ struct GitHubRepoPicker: View {
                 .foregroundStyle(Color.amber)
         case .failed(let message):
             Text(verbatim: message).foregroundStyle(Color.amber).textSelection(.enabled)
-        case .repos(let repos):
+        case .repos(let available):
+            let repos = available.filter { !excludedNames.contains($0.fullName.lowercased()) }
             let matches = filterGitHubRepos(repos, query: query)
             if matches.isEmpty {
                 if repos.isEmpty {

@@ -157,16 +157,10 @@ private struct ProjectHoverCardHost: ViewModifier {
         content
             .onHover { send($0 ? .enterRow : .leaveRow) }
             .popover(isPresented: Binding(get: { open }, set: { if !$0, open { send(.clickOutside) } }), arrowEdge: .trailing) {
-                ProjectHoverCardView(card: model.projectCard(project), canRemoveRepo: model.canRemoveGitHubRepo, choose: { action in
+                ProjectHoverCardView(card: model.projectCard(project), choose: { action in
                     send(.actionChosen)
                     let effect = projectCardEffect(action, project: project)
                     Task { @MainActor in model.runProjectCardEffect(effect) }
-                }, replaceRepo: { repo in
-                    send(.actionChosen)
-                    Task { @MainActor in model.openGitHubRepoPicker(project: project, replacing: repo) }
-                }, removeRepo: { repo in
-                    send(.actionChosen)
-                    Task { @MainActor in model.requestGitHubRepoRemoval(repo, project: project) }
                 }, maxHeight: Self.maxCardHeight)
                 .environment(\.dynamicTypeSize, typeSize)
                 .onHover { send($0 ? .enterCard : .leaveCard) }
@@ -205,15 +199,12 @@ private struct ProjectHoverCardHost: ViewModifier {
     }
 }
 
-/// The card itself (CF-427): the project as a heading, what helps to decide (repos, active cards, rules), then the actions,
+/// The card itself (CF-427): the project as a heading, what helps to decide (folders, active cards, rules), then the actions,
 /// with Delete… apart from the everyday row. A fixed width keeps it the same size from project to project; text styles
 /// follow the system's text size.
 private struct ProjectHoverCardView: View {
     let card: HoverCardContent
-    let canRemoveRepo: Bool
     let choose: (ProjectCardAction) -> Void
-    let replaceRepo: (String) -> Void
-    let removeRepo: (String) -> Void
     /// The tallest the card may be: what the screen leaves, so the actions never fall off it.
     var maxHeight: CGFloat = .infinity
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -269,7 +260,7 @@ private struct ProjectHoverCardView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// The project as a heading, then what helps to decide: repos, active cards, rules.
+    /// The project as a heading, then what helps to decide: folders, active cards, rules.
     private var info: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: card.project).font(font(14, .semibold)).lineLimit(big ? 3 : 1).truncationMode(.middle)
@@ -286,7 +277,7 @@ private struct ProjectHoverCardView: View {
                                     factValue(fact)
                                 }
                                 .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityElement(children: fact.kind == .repos ? .contain : .combine)
+                                .accessibilityElement(children: .combine)
                             }
                         }
                     } else {
@@ -296,7 +287,7 @@ private struct ProjectHoverCardView: View {
                                     Text(verbatim: label(fact)).foregroundStyle(Color.soft).gridColumnAlignment(.leading).fixedSize()
                                     factValue(fact)
                                 }
-                                .accessibilityElement(children: fact.kind == .repos ? .contain : .combine)
+                                .accessibilityElement(children: .combine)
                             }
                         }
                     }
@@ -314,34 +305,8 @@ private struct ProjectHoverCardView: View {
         }
     }
 
-    @ViewBuilder private func factValue(_ fact: HoverCardFact) -> some View {
-        if fact.kind == .repos {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(fact.repoLinks, id: \.name) { repo in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Link(destination: repo.url) {
-                            Text(verbatim: repo.name).fixedSize(horizontal: false, vertical: true)
-                        }
-                        if canRemoveRepo {
-                            FlowLayout(spacing: CGFloat(HoverCardLayout.buttonSpacing)) {
-                                if card.commonActions.contains(.addRepo) {
-                                    Button { replaceRepo(repo.name) } label: {
-                                        Text("Replace", tableName: "ProjectRepos", bundle: .cherry)
-                                    }
-                                    .accessibilityLabel(Text("Replace \(repo.name)", tableName: "ProjectRepos", bundle: .cherry))
-                                }
-                                Button(role: .destructive) { removeRepo(repo.name) } label: {
-                                    Text("Remove", tableName: "ProjectRepos", bundle: .cherry)
-                                }
-                                .accessibilityLabel(Text("Remove \(repo.name)", tableName: "ProjectRepos", bundle: .cherry))
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            Text(verbatim: fact.value).lineLimit(big ? 3 : 1).truncationMode(.middle).monospacedDigit()
-        }
+    private func factValue(_ fact: HoverCardFact) -> some View {
+        Text(verbatim: fact.value).lineLimit(big ? 3 : 1).truncationMode(.middle).monospacedDigit()
     }
 
     @ViewBuilder private var commonButtons: some View {
@@ -371,7 +336,7 @@ private struct ProjectHoverCardView: View {
         case .rules: String(localized: "Rules…", table: "ProjectRules", bundle: .cherry)
         case .credentials: String(localized: "Credentials…", table: "Credentials", bundle: .cherry)
         case .rename: String(localized: "Rename…", table: "ProjectRules", bundle: .cherry)
-        case .addRepo: String(localized: "Add repository…", table: "ProjectRepos", bundle: .cherry)
+        case .addRepo: String(localized: "Repos", table: "ProjectRepos", bundle: .cherry)
         case .delete: String(localized: "Delete…", table: "ProjectRules", bundle: .cherry)
         }
     }

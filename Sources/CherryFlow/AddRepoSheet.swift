@@ -2,8 +2,7 @@ import AppKit
 import SwiftUI
 import CherryCore
 
-// CF-422: the Add repo… sheet, opened from Settings › Projects › <project> › Repos. One row per repo found in the picked folders,
-// its problems under it, then the per-repo checklist with Approve and Retry.
+// Repos opens with the saved selection and GitHub search, then shows setup for a new or replacement repo.
 
 struct AddRepoSheet: View {
     @Environment(AppModel.self) private var model
@@ -11,6 +10,7 @@ struct AddRepoSheet: View {
     @State private var picker = GitHubPickerState()
     @State private var selection: [GitHubRepo] = []
     @State private var reload = 0
+    @State private var removalProblem: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,29 +38,94 @@ struct AddRepoSheet: View {
     }
 
     private func githubPicker(_ d: RepoDraft) -> some View {
+        let step = model.step9(d.project)
+        let refusal = addRepoRefusal(model.addRepoGate(d.project, allowUnregistered: true), project: d.project)
         let single = Binding(get: { selection }, set: { selection = Array($0.suffix(1)) })
-        return VStack(alignment: .leading, spacing: 16) {
-            sheetTitle(d).font(.headline)
-            GitHubRepoPicker(state: picker, selection: single) { reload += 1 }
-            Spacer(minLength: 0)
-            HStack {
-                Spacer()
-                Button(String(localized: "Cancel", table: "Common", bundle: .cherry)) { model.closeAddRepo() }
-                    .keyboardShortcut(.cancelAction)
-                Button(String(localized: "Continue", table: "ProjectRepos", bundle: .cherry)) {
-                    if let repo = selection.first { model.chooseGitHubRepo(repo, draft: d.id) }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(selection.isEmpty)
+        return VStack(alignment: .leading, spacing: 12) {
+            if d.replacingGitHubRepo == nil {
+                Text("Repos", tableName: "ProjectRepos", bundle: .cherry).font(.headline)
+                Text(verbatim: d.project).foregroundStyle(.secondary)
+                selectedRepos(step.selectedGitHubRepos, draft: d, canReplace: refusal == nil)
+                Divider()
+            } else {
+                sheetTitle(d).font(.headline)
             }
+            if let refusal {
+                Text(verbatim: refusal).font(.callout).foregroundStyle(Color.amber)
+            } else {
+                GitHubRepoPicker(state: picker, selection: single, excludedNames: Set(step.selectedGitHubRepos.map { $0.lowercased() })) { reload += 1 }
+            }
+            Spacer(minLength: 0)
+            pickerButtons(d, canContinue: refusal == nil && (selection.first.map { !step.hasGitHubRepo($0.fullName) } ?? false))
         }
         .padding(20)
         .task(id: reload) {
+            guard refusal == nil else { return }
             await picker.load(sample: model.sample)
             guard !Task.isCancelled, case .repos(let available) = picker.result else { return }
             selection = selection.compactMap { picked in
                 available.first { $0.fullName.lowercased() == picked.fullName.lowercased() }
             }
+        }
+    }
+
+    @ViewBuilder private func selectedRepos(_ repos: [String], draft: RepoDraft, canReplace: Bool) -> some View {
+        Text("Selected repos", tableName: "ProjectRepos", bundle: .cherry)
+            .font(.subheadline.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+        if repos.isEmpty {
+            Text("No repos selected.", tableName: "ProjectRepos", bundle: .cherry).foregroundStyle(.secondary)
+        } else {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(repos, id: \.self) { repo in selectedRepoRow(repo, draft: draft, canReplace: canReplace) }
+                }
+                .padding(.horizontal, 4)
+            }
+            .frame(height: min(CGFloat(repos.count) * 32, 126))
+        }
+        if let removalProblem {
+            Text(verbatim: removalProblem).font(.callout).foregroundStyle(Color.amber)
+        }
+    }
+
+    private func selectedRepoRow(_ repo: String, draft: RepoDraft, canReplace: Bool) -> some View {
+        let selected = Binding(get: { model.step9(draft.project).hasGitHubRepo(repo) }, set: { checked in
+            guard !checked else { return }
+            removalProblem = model.requestGitHubRepoRemoval(repo, project: draft.project)
+        })
+        return HStack {
+            Toggle(isOn: selected) { Text(verbatim: repo) }
+                .toggleStyle(.checkbox)
+            Spacer()
+            if canReplace {
+                Button(String(localized: "Replace", table: "ProjectRepos", bundle: .cherry)) {
+                    selection = []
+                    model.chooseGitHubRepoReplacement(repo, draft: draft.id)
+                }
+                .accessibilityLabel(Text("Replace \(repo)", tableName: "ProjectRepos", bundle: .cherry))
+            }
+        }
+        .disabled(!model.canRemoveGitHubRepo)
+        .help(model.canRemoveGitHubRepo ? "" : String(localized: "Load the CherryAgent board before removing a repository.", table: "ProjectRepos", bundle: .cherry))
+    }
+
+    private func pickerButtons(_ d: RepoDraft, canContinue: Bool) -> some View {
+        HStack {
+            Spacer()
+            if d.replacingGitHubRepo != nil {
+                Button(String(localized: "Back", table: "ProjectRepos", bundle: .cherry)) {
+                    selection = []
+                    model.chooseGitHubRepoReplacement(nil, draft: d.id)
+                }
+            }
+            Button(String(localized: "Close", table: "Common", bundle: .cherry)) { model.closeAddRepo() }
+                .keyboardShortcut(.cancelAction)
+            Button(String(localized: "Continue", table: "ProjectRepos", bundle: .cherry)) {
+                if let repo = selection.first { model.chooseGitHubRepo(repo, draft: d.id) }
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(!canContinue)
         }
     }
 
@@ -218,7 +283,14 @@ struct AddRepoSheet: View {
                 .disabled(model.repoBusy != nil)
             }
             Button(finished ? String(localized: "Done", table: "AddRepo", bundle: .cherry) : String(localized: "Close", table: "Common", bundle: .cherry)) {
-                model.closeAddRepo()
+                if finished, d.choosingGitHub != nil {
+                    selection = []
+                    refused = []
+                    removalProblem = nil
+                    model.resetProjectRepos(d.project)
+                } else {
+                    model.closeAddRepo()
+                }
             }
             .keyboardShortcut(.cancelAction)
             if !started {

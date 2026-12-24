@@ -37,7 +37,7 @@ extension AppModel {
         return Set(configData.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.repos?.keys.map { $0 } ?? [])
     }
 
-    /// May Add repo… appear in the hover card and context menu for this project (CF-500).
+    /// May the project open Repos?
     func canAddRepo(project: String) -> Bool { canAddRepoToProject(project, sample: sample) }
 
     /// May Add repo… open for this project.
@@ -60,32 +60,23 @@ extension AppModel {
         setProjectSettings(project, settings)
     }
 
-    /// CF-500: opens the legacy folder picker from the project context menu.
-    /// Allows unregistered sidebar projects to make their first association while keeping Stop building refused.
-    func openAddRepoFromMain(project: String) {
-        guard mayOpenRepoDraft(project: project) else { return }
-        let folders = chooseRepoFolders(project)
-        guard !folders.isEmpty else { return }
-        Task {
-            await startAddRepo(project: project, folders: folders, host: .main)
-            if let problem = repoProblem { say(problem) }
-        }
+    func openProjectRepos(project: String, host: AddRepoHost = .main) {
+        guard canAddRepo(project: project), mayOpenRepoDraft() else { return }
+        repoDraftHost = host
+        resetProjectRepos(project)
     }
 
-    func openGitHubRepoPicker(project: String, replacing: String? = nil) {
-        guard mayOpenRepoDraft(project: project) else { return }
+    func resetProjectRepos(_ project: String) {
         var draft = RepoDraft(id: UUID().uuidString, project: project, folders: [], created: Date())
         draft.choosingGitHub = true
-        draft.replacingGitHubRepo = replacing
-        repoDraftHost = .main
         repoDraft = draft
     }
 
-    private func mayOpenRepoDraft(project: String) -> Bool {
-        if let refusal = addRepoRefusal(addRepoGate(project, allowUnregistered: true), project: project) {
-            say(refusal)
-            return false
-        }
+    func chooseGitHubRepoReplacement(_ repo: String?, draft id: String) {
+        changeRepoDraft(id) { $0.replacingGitHubRepo = repo }
+    }
+
+    private func mayOpenRepoDraft() -> Bool {
         guard repoBusy == nil, repoDraft == nil else {
             if let busy = repoBusy {
                 say(busy)
@@ -108,7 +99,7 @@ extension AppModel {
         changeRepoDraft(id) { $0.choosingGitHub = true }
     }
 
-    /// Settings › Projects › Repos: the repos the plan check counts for the project, with where each comes from.
+    /// The repos the plan check counts for the project, with where each comes from.
     func projectRepos(_ project: String) -> [ProjectRepo] {
         let served = sample ? Set(snapshot.tasks.compactMap(\.repo)) : Set(taskRepos)
         let cards = Set(snapshot.tasks.filter { $0.project == project }.compactMap(\.repo))
@@ -232,7 +223,7 @@ extension AppModel {
         if let missing = addRepoMissingProjectRefusal(d.project, knownProjects: addRepoKnownProjects) {
             return [missing]
         }
-        let allowUnregistered = repoDraftHost == .main
+        let allowUnregistered = d.choosingGitHub != nil || repoDraftHost == .main
         if let refusal = addRepoRefusal(addRepoGate(d.project, allowUnregistered: allowUnregistered), project: d.project) {
             return [refusal]
         }
