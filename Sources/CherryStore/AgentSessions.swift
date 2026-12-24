@@ -1,0 +1,731 @@
+import Foundation
+import CherryCore
+
+public struct AgentSessionStatus: Codable, Equatable, Sendable {
+    public let state: String
+    public let lastError: String?
+    public let lastReplyAt: String?
+    public let queued: Int
+    public let pendingRequests: Int
+    public let settled: Bool
+    public let model: String
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(state, forKey: .state)
+        try values.encode(lastError, forKey: .lastError)
+        try values.encodeIfPresent(lastReplyAt, forKey: .lastReplyAt)
+        try values.encode(queued, forKey: .queued)
+        try values.encode(pendingRequests, forKey: .pendingRequests)
+        try values.encode(settled, forKey: .settled)
+        try values.encode(model, forKey: .model)
+    }
+}
+
+public struct AgentPendingRequest: Codable, Equatable, Sendable {
+    public struct Question: Codable, Equatable, Sendable {
+        public let question: String
+        public let options: [String]
+    }
+
+    public struct Approval: Codable, Equatable, Sendable {
+        public let prompt: String
+    }
+
+    public let requestId: String
+    public let questions: [Question]
+    public let approval: Approval?
+    public let kind: String
+}
+
+public struct AgentSessionLimit: Codable, Equatable, Sendable {
+    public let id: String
+    public let provider: String
+    public let resetAt: String
+}
+
+public struct AgentSessionSummary: Codable, Equatable, Sendable {
+    public let id: String
+    public let card: String
+    public let role: String
+    public let title: String
+    public let provider: String
+    public let status: AgentSessionStatus
+}
+
+public struct AgentSessionEvent: Codable, Equatable, Sendable {
+    public let seq: Int64
+    public let type: String
+    public let text: String?
+    public let json: String
+}
+
+public enum AgentSessionError: LocalizedError, Equatable, Sendable {
+    case notFound, settled, busy, waiting, paused, requestNotFound, sameProvider, noProviderID
+
+    public var errorDescription: String? {
+        switch self {
+        case .notFound: "agent session not found"
+        case .settled: "agent session is settled"
+        case .busy: "agent session command in progress"
+        case .waiting: "agent session is waiting for an answer"
+        case .paused: "agent session is paused by a usage limit"
+        case .requestNotFound: "agent request not found"
+        case .sameProvider: "agent session already uses this provider"
+        case .noProviderID: "agent session has no provider id"
+        }
+    }
+}
+
+/// Owns a separate SQLite connection so driver tasks never share the router's transactions.
+public actor AgentSessions {
+    public typealias DriverFactory = @Sendable (AgentProvider) -> any AgentDriver
+    public typealias SleepUntil = @Sendable (Date) async throws -> Void
+
+    public static let retention: TimeInterval = 30 * 24 * 60 * 60
+    private static let quotaDelays: [TimeInterval] = [15 * 60, 30 * 60, 60 * 60, 120 * 60]
+    private static let continuationPrompt = "Continue where you stopped."
+
+    private struct Live {
+        let driver: any AgentDriver
+        let generation: UUID
+        let reader: Task<Void, Never>
+    }
+
+    private struct Retry {
+        let generation: UUID
+        let task: Task<Void, Never>
+    }
+
+    private let storage: SessionStorage
+    private let factory: DriverFactory
+    private let now: @Sendable () -> Date
+    private let sleepUntil: SleepUntil
+    private let log: @Sendable (String) -> Void
+    private var live: [String: Live] = [:]
+    private var retries: [String: Retry] = [:]
+    private var busy: Set<String> = []
+    private var quota = QuotaRouter()
+
+    public var depletedUntil: [String: Date] { quota.depletedUntil }
+
+    public init(
+        databasePath: String, driver: @escaping DriverFactory = agentDriver(for:),
+        now: @escaping @Sendable () -> Date = Date.init, sleepUntil: SleepUntil? = nil,
+        log: @escaping @Sendable (String) -> Void = { _ in }
+    ) throws {
+        storage = try SessionStorage(path: databasePath)
+        factory = driver
+        self.now = now
+        self.sleepUntil = sleepUntil ?? Self.waitUntil
+        self.log = log
+    }
+
+    deinit {
+        for entry in live.values { entry.reader.cancel() }
+        for retry in retries.values { retry.task.cancel() }
+    }
+
+    private static func waitUntil(_ deadline: Date) async throws {
+        while deadline.timeIntervalSinceNow > 0 {
+            try await Task.sleep(for: .seconds(max(0, min(60, deadline.timeIntervalSinceNow))))
+        }
+    }
+
+    @discardableResult
+    public func start(
+        card: String, role: String, title: String, provider: AgentProvider, model: String, effort: Effort,
+        cwd: URL, access: AgentAccess, prompt: String
+    ) async throws -> String {
+        let id = "cf-\(UUID().uuidString.lowercased())"
+        let config = SessionConfig(id: id, card: card, role: role, title: title, cwd: cwd, access: access)
+        let row = SessionRow(config: config, provider: provider, model: model, effort: effort)
+        try storage.insert(row, prompt: prompt, now: now())
+        try beginCommand(id)
+        defer { busy.remove(id) }
+        _ = try await connect(row, prompt: prompt)
+        return id
+    }
+
+    public func send(_ id: String, text: String, cwd: URL? = nil) async throws {
+        try beginCommand(id)
+        defer { busy.remove(id) }
+        var row = try storage.read(id)
+        try row.requireOpen()
+        guard row.resetsAt == nil else { throw AgentSessionError.paused }
+        guard row.pending.isEmpty else { throw AgentSessionError.waiting }
+        let moved = cwd.map { $0.path != row.config.cwd.path } ?? false
+        if let cwd, moved {
+            guard row.state != .running else { throw AgentSessionError.busy }
+            row.config.cwd = cwd
+        }
+        row.run()
+        try storage.write(row, event: .user(text), now: now())
+        if moved { await disconnect(id) }
+        if live[id] == nil, row.providerID == nil {
+            _ = try await connect(row, prompt: text)
+        } else {
+            let driver = try await connected(row)
+            try await deliver(row.config.id) { try await driver.send(text) }
+        }
+    }
+
+    public func answer(_ id: String, requestId: String, text: String) async throws {
+        try beginCommand(id)
+        defer { busy.remove(id) }
+        var row = try storage.read(id)
+        try row.requireOpen()
+        guard row.resetsAt == nil else { throw AgentSessionError.paused }
+        guard let request = row.pending.first(where: { $0.requestId == requestId }) else { throw AgentSessionError.requestNotFound }
+        guard live[id] != nil || row.providerID != nil else { throw AgentSessionError.noProviderID }
+        let driver = try await connected(row)
+        row = try storage.read(id)
+        guard row.resetsAt == nil else { throw AgentSessionError.paused }
+        row.pending.removeAll { $0.requestId == requestId }
+        row.state = row.pending.isEmpty ? .running : .waiting
+        row.lastError = nil
+        try storage.write(row, event: .answer(requestId: requestId, text: text), now: now())
+        do {
+            try await driver.answer(requestId: requestId, text: text)
+        } catch {
+            var current = try storage.read(id)
+            if current.resetsAt == nil, current.state == .running || current.state == .waiting {
+                current.state = .waiting
+                current.lastError = "agent answer failed"
+                if !current.pending.contains(where: { $0.requestId == requestId }) { current.pending.append(request) }
+                try storage.write(current, now: now())
+            }
+            throw error
+        }
+    }
+
+    public func stop(_ id: String) async throws {
+        try await end(id, settle: false)
+    }
+
+    public func settle(_ id: String) async throws {
+        try await end(id, settle: true)
+    }
+
+    private func end(_ id: String, settle: Bool) async throws {
+        try beginCommand(id)
+        defer { busy.remove(id) }
+        var row = try storage.read(id)
+        guard row.settledAt == nil else { return }
+        let date = now()
+        row.state = .idle
+        row.lastError = nil
+        row.pending = []
+        row.resetsAt = nil
+        row.quotaAttempt = 0
+        if settle { row.settledAt = date }
+        try storage.write(row, now: date)
+        await disconnect(id)
+    }
+
+    public func switchProvider(_ id: String, provider: AgentProvider, model: String, effort: Effort) async throws {
+        try beginCommand(id)
+        defer { busy.remove(id) }
+        var row = try storage.read(id)
+        try row.requireOpen()
+        guard row.provider != provider else { throw AgentSessionError.sameProvider }
+        let prompt = try handoff(id)
+        row.provider = provider
+        row.model = model
+        row.effort = effort
+        row.providerID = nil
+        row.pending = []
+        row.quotaAttempt = 0
+        row.run()
+        try storage.write(row, now: now())
+        await disconnect(id)
+        _ = try await connect(row, prompt: prompt)
+    }
+
+    public func status(_ id: String) throws -> AgentSessionStatus {
+        let row = try storage.read(id)
+        return row.status(lastReplyAt: row.state == .idle ? try storage.lastReplyAt(id) : nil)
+    }
+    public func pending(_ id: String) throws -> [AgentPendingRequest] { try storage.read(id).pending }
+
+    public func events(_ id: String, since: Int64) throws -> [AgentSessionEvent] {
+        _ = try storage.read(id)
+        return try storage.events(id, since: since)
+    }
+
+    public func last(_ id: String, assistantOnly: Bool = false) throws -> AgentSessionEvent? {
+        _ = try storage.read(id)
+        return try storage.last(id, assistantOnly: assistantOnly)
+    }
+
+    func modelSelection(_ id: String) throws -> [String: String] {
+        let row = try storage.read(id)
+        let provider = row.provider.rawValue
+        return ["instanceId": provider, "provider": provider, "model": row.model]
+    }
+
+    public func limits() throws -> [AgentSessionLimit] {
+        try storage.paused().compactMap { row in
+            row.resetsAt.map { AgentSessionLimit(id: row.config.id, provider: row.provider.rawValue, resetAt: sessionISO($0)) }
+        }
+    }
+
+    public func sessions(card: String) throws -> [AgentSessionSummary] {
+        try storage.sessions(card: card).map { row in
+            let config = row.config
+            return AgentSessionSummary(id: config.id, card: config.card, role: config.role, title: config.title,
+                                       provider: row.provider.rawValue, status: row.status())
+        }
+    }
+
+    func activity() throws -> [NativeSessionActivity] {
+        try storage.activity()
+    }
+
+    public func cleanUp() throws {
+        try storage.prune(settledBy: now() - Self.retention)
+    }
+
+    /// Restores quota timers as well as the streams that were running when the process exited.
+    public func recover() async throws {
+        for row in try storage.paused() {
+            guard let reset = row.resetsAt else { continue }
+            quota.markDepleted(row.provider.rawValue, until: reset)
+            if retries[row.config.id] == nil { scheduleRetry(row.config.id, at: reset) }
+        }
+        let ids = try storage.running().map(\.config.id)
+        await withTaskGroup(of: Void.self) { group in
+            for id in ids { group.addTask { await self.recoverRunning(id) } }
+        }
+    }
+
+    private func recoverRunning(_ id: String) async {
+        guard live[id] == nil, !busy.contains(id) else { return }
+        do {
+            let row = try storage.read(id)
+            guard row.state == .running else { return }
+            try beginCommand(id)
+            defer { busy.remove(id) }
+            if row.providerID != nil {
+                _ = try await connect(row)
+            } else {
+                try fail(id, message: "agent restarted")
+            }
+        } catch {
+            log("agent session recovery failed")
+        }
+    }
+
+    private func beginCommand(_ id: String) throws {
+        guard busy.insert(id).inserted else { throw AgentSessionError.busy }
+    }
+
+    private func handoff(_ id: String) throws -> String {
+        let messages = try storage.recentMessages(id).map { event in
+            let speaker = ["user", "answer"].contains(event.type) ? "User" : "Agent"
+            return "\(speaker): \(event.text?.suffix(2_000) ?? "")"
+        }
+        return (["Continue the work using this conversation history:"] + messages).joined(separator: "\n")
+    }
+
+    private func connected(_ row: SessionRow) async throws -> any AgentDriver {
+        if let current = live[row.config.id] { return current.driver }
+        return try await connect(row)
+    }
+
+    private func connect(_ row: SessionRow, prompt: String? = nil) async throws -> any AgentDriver {
+        let id = row.config.id
+        let driver = factory(row.provider)
+        let stream: AsyncStream<AgentEvent>
+        do {
+            let config = row.config
+            if let prompt {
+                stream = try await driver.start(prompt: prompt, cwd: config.cwd, model: row.model, effort: row.effort, access: config.access)
+            } else if let providerID = row.providerID {
+                stream = try await driver.resume(sessionID: providerID, cwd: config.cwd, model: row.model, effort: row.effort, access: config.access)
+            } else {
+                throw AgentSessionError.noProviderID
+            }
+        } catch {
+            await driver.interrupt()
+            if row.state != .waiting { try fail(id, message: "agent connection failed") }
+            throw error
+        }
+        let generation = UUID()
+        let reader = Task { [weak self] in
+            for await event in stream {
+                await self?.receive(event, for: id, generation: generation)
+            }
+            await self?.streamEnded(id, generation: generation)
+        }
+        live[id] = Live(driver: driver, generation: generation, reader: reader)
+        return driver
+    }
+
+    private func deliver(_ id: String, _ operation: () async throws -> Void) async throws {
+        do {
+            try await operation()
+        } catch {
+            let row = try storage.read(id)
+            if row.resetsAt == nil, row.state == .running { try fail(id, message: "agent send failed") }
+            throw error
+        }
+    }
+
+    private func disconnect(_ id: String) async {
+        retries.removeValue(forKey: id)?.task.cancel()
+        if let current = live.removeValue(forKey: id) {
+            current.reader.cancel()
+            await current.driver.interrupt()
+        }
+    }
+
+    private func fail(_ id: String, message: String) throws {
+        var row = try storage.read(id)
+        row.state = .error
+        row.lastError = message
+        row.pending = []
+        try storage.write(row, now: now())
+    }
+
+    private func receive(_ event: AgentEvent, for id: String, generation: UUID) {
+        guard live[id]?.generation == generation else { return }
+        do {
+            var row = try storage.read(id)
+            let date = now()
+            let paused = row.resetsAt != nil
+            let reset = row.apply(event, now: date, delays: Self.quotaDelays)
+            try storage.write(row, event: .driver(event, at: date, paused: paused), now: date)
+            if let reset, !paused {
+                quota.markDepleted(row.provider.rawValue, until: reset)
+                scheduleRetry(id, at: reset)
+            }
+        } catch {
+            log("agent session event could not be saved")
+        }
+    }
+
+    private func streamEnded(_ id: String, generation: UUID) {
+        guard live[id]?.generation == generation else { return }
+        live[id] = nil
+        do {
+            let row = try storage.read(id)
+            if row.state == .running { try fail(id, message: "agent event stream ended") }
+        } catch {
+            log("agent session state could not be saved")
+        }
+    }
+
+    private func scheduleRetry(_ id: String, at deadline: Date) {
+        retries[id]?.task.cancel()
+        let generation = UUID()
+        let task = Task { [weak self, sleepUntil] in
+            do {
+                try await sleepUntil(deadline)
+                try Task.checkCancellation()
+                await self?.retryQuota(id, generation: generation)
+            } catch is CancellationError {
+            } catch {
+                self?.log("agent quota timer failed")
+            }
+        }
+        retries[id] = Retry(generation: generation, task: task)
+    }
+
+    private func retryQuota(_ id: String, generation: UUID) async {
+        guard retries[id]?.generation == generation else { return }
+        retries[id] = nil
+        do {
+            let row = try storage.read(id)
+            guard let reset = row.resetsAt, row.settledAt == nil else { return }
+            if busy.contains(id) || now() < reset {
+                scheduleRetry(id, at: max(reset, now() + 1))
+                return
+            }
+            try beginCommand(id)
+            defer { busy.remove(id) }
+            try await resumeAfterQuota(row)
+        } catch {
+            log("agent quota resume failed")
+        }
+    }
+
+    private func resumeAfterQuota(_ paused: SessionRow) async throws {
+        var row = paused
+        let id = row.config.id
+        let prompt = try row.providerID == nil ? "\(Self.continuationPrompt)\n\n\(handoff(id))" : nil
+        row.run()
+        try storage.write(row, event: .user(Self.continuationPrompt), now: now())
+        await disconnect(id)
+        let driver = try await connect(row, prompt: prompt)
+        if prompt == nil { try await deliver(id) { try await driver.send(Self.continuationPrompt) } }
+    }
+}
+
+private func sessionISO(_ date: Date) -> String { ISO8601DateFormatter().string(from: date) }
+
+private enum SessionState: String {
+    case running, idle, waiting, error
+}
+
+private struct SessionConfig {
+    let id: String
+    let card: String
+    let role: String
+    let title: String
+    var cwd: URL
+    let access: AgentAccess
+}
+
+private struct SessionRow {
+    var config: SessionConfig
+    var provider: AgentProvider
+    var model: String
+    var effort: Effort
+    var providerID: String?
+    var state: SessionState = .running
+    var lastError: String?
+    var resetsAt: Date?
+    var quotaAttempt = 0
+    var pending: [AgentPendingRequest] = []
+    var settledAt: Date?
+
+    func status(lastReplyAt: String? = nil) -> AgentSessionStatus {
+        AgentSessionStatus(state: state.rawValue, lastError: lastError, lastReplyAt: lastReplyAt, queued: 0,
+                           pendingRequests: pending.count, settled: settledAt != nil, model: model)
+    }
+
+    func requireOpen() throws {
+        guard settledAt == nil else { throw AgentSessionError.settled }
+    }
+
+    mutating func run() {
+        state = .running
+        lastError = nil
+        resetsAt = nil
+    }
+
+    mutating func apply(_ event: AgentEvent, now: Date, delays: [TimeInterval]) -> Date? {
+        if case .sessionID(let id) = event, !id.isEmpty { providerID = id }
+        // Drivers may emit a turn-end or error after reporting a quota limit.
+        guard resetsAt == nil else { return nil }
+        switch event {
+        case .question(let id, let text, let options):
+            let question = AgentPendingRequest.Question(question: text, options: options)
+            pending.removeAll { $0.requestId == id }
+            pending.append(AgentPendingRequest(requestId: id, questions: [question], approval: nil, kind: "question"))
+            state = .waiting
+            lastError = nil
+        case .turnEnded(let isError, _):
+            if isError {
+                state = .error
+                lastError = "agent turn failed"
+                pending = []
+            } else {
+                state = pending.isEmpty ? .idle : .waiting
+                lastError = nil
+                quotaAttempt = 0
+            }
+        case .quota(let reset):
+            let deadline = reset ?? now + delays[quotaAttempt]
+            quotaAttempt = reset == nil ? min(quotaAttempt + 1, delays.count - 1) : 0
+            state = .error
+            lastError = "usage limit reached, resumes at \(sessionISO(deadline))"
+            resetsAt = deadline
+            pending = []
+            return deadline
+        case .error:
+            state = .error
+            lastError = "agent driver failed"
+            pending = []
+        case .sessionID, .text, .tool:
+            break
+        }
+        return nil
+    }
+}
+
+private struct SessionEventPayload: Encodable {
+    let type: String
+    var text: String?
+    var sessionId: String?
+    var requestId: String?
+    var options: [String]?
+    var name: String?
+    var isError: Bool?
+    var resetsAt: String?
+    var completedAt: String?
+
+    static func user(_ text: String) -> Self { Self(type: "user", text: text) }
+
+    static func answer(requestId: String, text: String) -> Self {
+        Self(type: "answer", text: text, requestId: requestId)
+    }
+
+    static func driver(_ event: AgentEvent, at date: Date, paused: Bool) -> Self {
+        switch event {
+        case .sessionID(let id): Self(type: "sessionID", sessionId: id)
+        case .text(let text): Self(type: "text", text: text)
+        case .question(let id, let text, let options):
+            Self(type: "question", text: text, requestId: id, options: options)
+        case .tool(let name, let summary): Self(type: "tool", text: summary, name: name)
+        case .turnEnded(let isError, let text):
+            Self(type: "turnEnded", text: text, isError: isError,
+                 completedAt: isError || paused ? nil : date.ISO8601Format(.init(includingFractionalSeconds: true)))
+        case .quota(let resetsAt): Self(type: "quota", resetsAt: resetsAt.map(sessionISO))
+        case .error(let text): Self(type: "error", text: text)
+        }
+    }
+}
+
+private struct SessionStorage {
+    private let db: DB
+    private static let sessionColumns = """
+        SELECT id, card, role, title, cwd, access, provider, model, effort, provider_id, state, last_error,
+               resets_at, quota_attempt, pending, settled_at
+        FROM agent_sessions
+        """
+
+    init(path: String) throws {
+        db = try DB(path: path)
+        try Store.migrateAgentSessions(db)
+    }
+
+    func insert(_ row: SessionRow, prompt: String, now: Date) throws {
+        let config = row.config
+        let date = Value.real(now.timeIntervalSince1970)
+        try db.transaction {
+            try db.run("""
+                INSERT INTO agent_sessions(id, card, role, title, cwd, access, provider, model, effort, state, created_at, updated_at, last_event_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, [
+                    .text(config.id), .text(config.card), .text(config.role), .text(config.title),
+                    .text(config.cwd.path), .text(config.access == .full ? "full" : "readOnly"),
+                    .text(row.provider.rawValue), .text(row.model), .text(row.effort.rawValue), .text(row.state.rawValue), date, date, date
+                ])
+            try append(.user(prompt), to: config.id)
+        }
+    }
+
+    func write(_ row: SessionRow, event: SessionEventPayload? = nil, now: Date) throws {
+        let pending = String(decoding: try JSONEncoder().encode(row.pending), as: UTF8.self)
+        try db.transaction {
+            try db.run("""
+                UPDATE agent_sessions
+                SET provider = ?, model = ?, effort = ?, provider_id = ?, state = ?, last_error = ?, resets_at = ?,
+                    quota_attempt = ?, pending = ?, settled = ?, settled_at = ?, updated_at = ?, cwd = ?,
+                    last_event_at = COALESCE(?, last_event_at)
+                WHERE id = ?
+                """, [
+                    .text(row.provider.rawValue), .text(row.model), .text(row.effort.rawValue), row.providerID.map(Value.text) ?? .null,
+                    .text(row.state.rawValue), row.lastError.map(Value.text) ?? .null, Self.date(row.resetsAt),
+                    .int(Int64(row.quotaAttempt)), .text(pending), .int(row.settledAt == nil ? 0 : 1),
+                    Self.date(row.settledAt), Self.date(now), .text(row.config.cwd.path),
+                    Self.date(event.map { _ in now }), .text(row.config.id)
+                ])
+            if let event { try append(event, to: row.config.id) }
+        }
+    }
+
+    private static func date(_ value: Date?) -> Value {
+        value.map { .real($0.timeIntervalSince1970) } ?? .null
+    }
+
+    private func append(_ event: SessionEventPayload, to id: String) throws {
+        let json = String(decoding: try JSONEncoder().encode(event), as: UTF8.self)
+        try db.run("""
+            INSERT INTO agent_events(session, seq, type, text, json)
+            VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM agent_events WHERE session = ?), ?, ?, ?)
+            """, [.text(id), .text(id), .text(event.type), event.text.map(Value.text) ?? .null, .text(json)])
+    }
+
+    func read(_ id: String) throws -> SessionRow {
+        guard let row = try db.query(Self.sessionColumns + " WHERE id = ?", [.text(id)]).first else {
+            throw AgentSessionError.notFound
+        }
+        return try decode(row)
+    }
+
+    func running() throws -> [SessionRow] {
+        try db.query(Self.sessionColumns + " WHERE state = 'running' AND settled = 0").map(decode)
+    }
+
+    func paused() throws -> [SessionRow] {
+        try db.query(Self.sessionColumns + " WHERE resets_at IS NOT NULL AND settled = 0 ORDER BY resets_at, id").map(decode)
+    }
+
+    func sessions(card: String) throws -> [SessionRow] {
+        try db.query(Self.sessionColumns + " WHERE card = ? ORDER BY created_at, id", [.text(card)]).map(decode)
+    }
+
+    func activity() throws -> [NativeSessionActivity] {
+        try db.query("SELECT id, state, COALESCE(last_event_at, updated_at) FROM agent_sessions WHERE settled = 0 ORDER BY created_at, id").map { row in
+            guard let id = row[0].text, let state = row[1].text, let timestamp = row[2].real else {
+                throw StoreError.sqlite("invalid agent session activity")
+            }
+            let at = Date(timeIntervalSince1970: timestamp)
+            return NativeSessionActivity(id: id, state: state, lastEventAt: at.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+        }
+    }
+
+    private func decode(_ row: [Value]) throws -> SessionRow {
+        guard let id = row[0].text, let card = row[1].text, let role = row[2].text, let title = row[3].text,
+              let cwd = row[4].text, let access = row[5].text, let provider = row[6].text.flatMap(AgentProvider.init(rawValue:)),
+              let model = row[7].text, let effort = row[8].text.flatMap(Effort.init(rawValue:)),
+              let state = row[10].text.flatMap(SessionState.init(rawValue:)), let attempt = row[13].int, let pending = row[14].text else {
+            throw StoreError.sqlite("invalid agent session")
+        }
+        let config = SessionConfig(id: id, card: card, role: role, title: title,
+                                   cwd: URL(fileURLWithPath: cwd), access: access == "full" ? .full : .readOnly)
+        return SessionRow(config: config, provider: provider, model: model, effort: effort, providerID: row[9].text,
+                          state: state, lastError: row[11].text, resetsAt: row[12].real.map(Date.init(timeIntervalSince1970:)),
+                          quotaAttempt: Int(attempt), pending: try JSONDecoder().decode([AgentPendingRequest].self, from: Data(pending.utf8)),
+                          settledAt: row[15].real.map(Date.init(timeIntervalSince1970:)))
+    }
+
+    func events(_ id: String, since: Int64) throws -> [AgentSessionEvent] {
+        try db.query("""
+            SELECT seq, type, text, json FROM agent_events WHERE session = ? AND seq > ? ORDER BY seq
+            """, [.text(id), .int(since)]).map(decodeEvent)
+    }
+
+    func last(_ id: String, assistantOnly: Bool) throws -> AgentSessionEvent? {
+        let assistant = assistantOnly ? """
+            AND text <> '' AND (type = 'text' OR (type = 'turnEnded' AND json_extract(json, '$.isError') = 0))
+            """ : ""
+        return try db.query("""
+            SELECT seq, type, text, json FROM agent_events WHERE session = ? \(assistant) ORDER BY seq DESC LIMIT 1
+            """, [.text(id)]).first.map(decodeEvent)
+    }
+
+    func lastReplyAt(_ id: String) throws -> String? {
+        // A later user message or answer makes the previous reply stale.
+        try db.query("""
+            SELECT json_extract(json, '$.completedAt') FROM agent_events
+            WHERE session = ? AND type IN ('turnEnded', 'user', 'answer') ORDER BY seq DESC LIMIT 1
+            """, [.text(id)]).first?.first?.text
+    }
+
+    func recentMessages(_ id: String) throws -> [AgentSessionEvent] {
+        try db.query("""
+            SELECT seq, type, text, json FROM agent_events WHERE session = ? AND type IN ('user', 'answer', 'text', 'turnEnded', 'question')
+                AND text <> '' ORDER BY seq DESC LIMIT 20
+            """, [.text(id)]).map(decodeEvent).reversed()
+    }
+
+    private func decodeEvent(_ row: [Value]) throws -> AgentSessionEvent {
+        guard let seq = row[0].int, let type = row[1].text, let json = row[3].text else {
+            throw StoreError.sqlite("invalid agent event")
+        }
+        return AgentSessionEvent(seq: seq, type: type, text: row[2].text, json: json)
+    }
+
+    func prune(settledBy: Date) throws {
+        try db.run("""
+            DELETE FROM agent_events WHERE session IN (
+                SELECT id FROM agent_sessions
+                WHERE id GLOB 'cf-*' AND settled = 1 AND settled_at <= ? AND state = 'idle' AND resets_at IS NULL
+            )
+            """, [Self.date(settledBy)])
+    }
+}

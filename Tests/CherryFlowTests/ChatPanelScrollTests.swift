@@ -86,21 +86,27 @@ import Testing
         return flipped ? max(0, maxY - visible.origin.y) : max(0, visible.origin.y)
     }
 
-    /// Sends real pixel wheel-scroll events so SwiftUI updates `ScrollPosition` and `ScrollPhase` like user scrolling.
-    private func wheelScrollUp(_ scrollView: NSScrollView, deltaY: Int32 = 300, steps: Int = 20) {
-        for _ in 0..<steps {
-            if let cg = CGEvent(
+    /// Trackpad scrolls carry a phase so SwiftUI can distinguish them from programmatic movement.
+    private func wheelScrollUp(_ scrollView: NSScrollView, deltaY: Int32 = 300, steps: Int = 20) throws {
+        func send(_ phase: CGScrollPhase, delta: Int32) throws {
+            let cg = try #require(CGEvent(
                 scrollWheelEvent2Source: nil,
                 units: .pixel,
                 wheelCount: 1,
-                wheel1: deltaY,
+                wheel1: delta,
                 wheel2: 0,
                 wheel3: 0
-            ), let event = NSEvent(cgEvent: cg) {
-                scrollView.scrollWheel(with: event)
-            }
+            ))
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+            scrollView.scrollWheel(with: try #require(NSEvent(cgEvent: cg)))
             pump(0.02)
         }
+
+        try send(.began, delta: 0)
+        for _ in 0..<steps {
+            try send(.changed, delta: deltaY)
+        }
+        try send(.ended, delta: 0)
     }
 
     @Test("CF-505 F1 returning from New Feature in a 26-turn chat lands at the bottom") func returnFromNewFeatureLandsAtBottom() async throws {
@@ -117,7 +123,7 @@ import Testing
         #expect(distanceFromBottom(scrollView) <= 1.0, "initial open gap=\(distanceFromBottom(scrollView))")
 
         // Scroll up to the top of the 26-turn conversation via real wheel events.
-        wheelScrollUp(scrollView)
+        try wheelScrollUp(scrollView)
         pump(0.4)
         #expect(distanceFromBottom(scrollView) > 1000, "expected scrolled up before opening New Feature")
 
@@ -136,7 +142,7 @@ import Testing
         #expect(finalGap <= 1.0, "after returning from New Feature, gap from bottom was \(finalGap) pt")
 
         // Repeat a second scroll-up + New Feature return cycle to confirm repeated returns still land at the bottom.
-        wheelScrollUp(finalScrollView, deltaY: 220, steps: 10)
+        try wheelScrollUp(finalScrollView, deltaY: 220, steps: 10)
         pump(0.4)
         #expect(distanceFromBottom(finalScrollView) > 500, "expected scrolled up before second New Feature trip")
 
@@ -160,7 +166,7 @@ import Testing
         pump(1.0)
 
         let scrollView = try #require(chatScrollView(in: hosting, windowWidth: window.frame.width))
-        wheelScrollUp(scrollView)
+        try wheelScrollUp(scrollView)
         pump(0.4)
         #expect(distanceFromBottom(scrollView) > 1000)
 
@@ -205,7 +211,7 @@ import Testing
         let scrollView = try #require(chatScrollView(in: hosting, windowWidth: window.frame.width))
         #expect(distanceFromBottom(scrollView) <= 1.0)
 
-        wheelScrollUp(scrollView, deltaY: 200, steps: 8)
+        try wheelScrollUp(scrollView, deltaY: 200, steps: 8)
         pump(1.2)
         #expect(distanceFromBottom(scrollView) > 500, "manual scroll up should stay above the bottom")
     }

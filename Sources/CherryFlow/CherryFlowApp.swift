@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startup = AppModel.shared.start()
         let requested = CommandLine.arguments.contains("--onboarding")
         if requested || !atLogin { openOnboardingIfNeeded(requested: requested) }
-        installTaskCloneKit()
+        installDispatcherKits()
     }
 
     private func openOnboardingIfNeeded(requested: Bool = false) {
@@ -44,25 +44,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func installTaskCloneKit() {
+    private func installDispatcherKits() {
         let model = AppModel.shared
-        guard !model.sample,
-              let kit = Bundle.main.url(forResource: "task-clone", withExtension: nil, subdirectory: "kits") else { return }
+        guard !model.sample else { return }
         let dispatcher = AppModel.support.appendingPathComponent("dispatcher", isDirectory: true)
         Task {
-            let result = await Task.detached(priority: .utility) {
-                let node = ToolPaths.locate("node", in: ToolPaths.standardRoots)
-                return applyKit(dispatcher: dispatcher, kit: kit, node: node, runner: ProcessRunner(environment: [:]))
-            }.value
-            let log = Logger(subsystem: "app.cherryflow.mac", category: "task-clone")
-            switch result {
-            case .notInstalled: log.info("Dispatcher not installed")
-            case .alreadyApplied: log.info("Task clone kit already applied")
-            case .applied: log.info("Task clone kit applied")
-            case .failed(let reason):
-                log.error("Task clone kit failed: \(reason)")
-                model.kitInstallWarning = reason
+            var warning: String?
+            for name in ["task-clone", "native-agents"] {
+                guard let kit = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "kits") else { continue }
+                let result = await Task.detached(priority: .utility) {
+                    let node = ToolPaths.locate("node", in: ToolPaths.standardRoots)
+                    return applyKit(dispatcher: dispatcher, kit: kit, node: node, runner: ProcessRunner(environment: [:]))
+                }.value
+                let log = Logger(subsystem: "app.cherryflow.mac", category: name)
+                switch result {
+                case .notInstalled: log.info("Dispatcher not installed")
+                case .alreadyApplied: log.info("Kit already applied")
+                case .applied: log.info("Kit applied")
+                case .failed(let reason):
+                    log.error("Kit failed: \(reason)")
+                    warning = reason
+                }
+                if warning != nil { break }
             }
+            model.kitInstallWarning = warning
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

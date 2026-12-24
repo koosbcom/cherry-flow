@@ -3,8 +3,8 @@ import Foundation
 
 extension AppModel {
     func addChatBuilderModels(to material: inout ChatMaterial, dispatcher: String) async {
-        guard onCherry, let helper, let node = Node.find(dispatcher: dispatcher),
-              let cards = files.value?.cards else { return }
+        guard onCherry, let cards = files.value?.cards else { return }
+        let board = store, helper = helper
         let eligible = material.cards.indices.filter { i in
             guard let state = cards[material.cards[i].id] else { return false }
             return state.builder != nil && !state.scopedReview && [.building, .asking, .waiting, .ci, .verifying].contains(state.phase)
@@ -12,20 +12,30 @@ extension AppModel {
         guard !eligible.isEmpty else { return }
         if modelIDs == nil { await readModelIDs() }
         material.modelChoices = chatModelChoices(known: modelIDs)
-        guard !material.modelChoices.isEmpty else { return }
         for index in eligible {
             guard let thread = cards[material.cards[index].id]?.builder else { continue }
-            let output = try? await node.run([helper.t3ctl, "model", "--thread", thread])
-            material.cards[index].builderModel = output.flatMap { ChatBuilderModel(thread: thread, output: $0) }
+            if threadEngine(thread) == .t3, material.modelChoices.isEmpty { continue }
+            material.cards[index].builderModel = await routedChatBuilderModel(thread, dispatcher: dispatcher, board: board, helper: helper)
         }
     }
 
     func readChatBuilderModel(card: String, dispatcher: String) async -> ChatBuilderModel? {
-        guard let helper, let node = Node.find(dispatcher: dispatcher),
-              let state = try? readDispatcherState(dispatcher),
-              let thread = state.cards[card]?.builder,
-              let output = try? await node.run([helper.t3ctl, "model", "--thread", thread]) else { return nil }
-        return ChatBuilderModel(thread: thread, output: output)
+        guard let state = try? readDispatcherState(dispatcher),
+              let thread = state.cards[card]?.builder else { return nil }
+        return await routedChatBuilderModel(thread, dispatcher: dispatcher, board: store, helper: helper)
+    }
+
+    private func routedChatBuilderModel(_ thread: String, dispatcher: String, board: CardStore, helper: HelperSetup?) async -> ChatBuilderModel? {
+        let commands = AppThreadCommands(thread: thread, store: board, helper: helper, dispatcher: dispatcher)
+        do {
+            guard case .model(let model?) = try await threadAction(
+                .model, thread: thread, native: commands.native, runner: commands.runner, t3: commands.t3
+            ) else { return nil }
+            return ChatBuilderModel(thread: thread, selection: "\(model.provider)/\(model.model)")
+        } catch {
+            if threadEngine(thread) == .native, store == board { say(String(describing: error)) }
+            return nil
+        }
     }
 
     func applyChatBuilderModel(

@@ -61,13 +61,15 @@ case "serve":
     let backups = URL(fileURLWithPath: dataFolder).appendingPathComponent("Backups")
     // How many are kept is Settings ▸ Advanced (settings.json), read at each backup.
     let housekeeping = Housekeeping(store: store, backups: backups, keep: { backupsKept(settings: support.appendingPathComponent("settings.json")) }, start: Date(), log: say)
+    let sessions: AgentSessions
+    do { sessions = try startAgentSessions(databasePath: dbPath, log: say) } catch { fail("Could not open agent sessions.") }
     let router = Router(store: store, dispatcher: {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")),
               let cards = try? loadState(data), let readiness = try? loadReadiness(data) else { return nil }
         return DispatcherData(cards: cards, readiness: readiness)
     }, businesses: {
         (try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))).flatMap(dispatcherBusinesses)
-    }, devices: Devices(folder: support), support: support)
+    }, devices: Devices(folder: support), support: support, sessions: sessions)
     let server: AgentServer
     do { server = try AgentServer(socket: socket, router: router, remotePort: remotePort, log: say) } catch let e as StoreError { fail(e.message) } catch { fail("\(error)") }
     say("CherryAgent on \(socket), database \(dbPath)")

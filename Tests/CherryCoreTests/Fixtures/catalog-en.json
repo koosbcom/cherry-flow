@@ -956,10 +956,44 @@
    "-": "English"
   }
  },
+ "AgentChat": {
+  "probe": {
+   "-": "English"
+  }
+ },
  "Alerts": {
   "%lld more tasks wait on it.": {
    "plural.one": "%lld more task waits on it.",
    "plural.other": "%lld more tasks wait on it."
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "AntigravityDriver": {
+  "Antigravity returned an invalid ACP response.": {
+   "-": "Antigravity returned an invalid ACP response."
+  },
+  "Install the Antigravity CLI to start a session.": {
+   "-": "Install the Antigravity CLI to start a session."
+  },
+  "The Antigravity CLI exited (status %lld).": {
+   "-": "The Antigravity CLI exited (status %lld)."
+  },
+  "The Antigravity session is already open.": {
+   "-": "The Antigravity session is already open."
+  },
+  "This Antigravity question is no longer pending.": {
+   "-": "This Antigravity question is no longer pending."
+  },
+  "Tool": {
+   "-": "Tool"
+  },
+  "Wait for the Antigravity session to open.": {
+   "-": "Wait for the Antigravity session to open."
+  },
+  "Wait for the current Antigravity turn to finish.": {
+   "-": "Wait for the current Antigravity turn to finish."
   },
   "probe": {
    "-": "English"
@@ -1152,6 +1186,33 @@
   }
  },
  "Onboarding": {
+   "A Claude Code session ID is required to resume.": {
+    "-": "A Claude Code session ID is required to resume."
+   },
+   "This Claude Code question is no longer pending.": {
+    "-": "This Claude Code question is no longer pending."
+   },
+   "Claude Code already has an open session or an active turn.": {
+    "-": "Claude Code already has an open session or an active turn."
+   },
+   "Claude Code was not found. Install it to start a session.": {
+    "-": "Claude Code was not found. Install it to start a session."
+   },
+   "Open a Claude Code session before sending a message.": {
+    "-": "Open a Claude Code session before sending a message."
+   },
+   "Claude Code was interrupted.": {
+    "-": "Claude Code was interrupted."
+   },
+   "Claude Code exited without a turn result (exit status %lld).": {
+    "-": "Claude Code exited without a turn result (exit status %lld)."
+   },
+   "Open a valid task directory. Full access requires the root of its Git clone.": {
+    "-": "Open a valid task directory. Full access requires the root of its Git clone."
+   },
+   "Claude Code needs a subscription login with no API key.": {
+    "-": "Claude Code needs a subscription login with no API key."
+   },
   "%@ requires version %@ or later.": {
    "-": "%@ requires version %@ or later."
   },
@@ -1382,6 +1443,44 @@
   "From %lld finished tasks": {
    "plural.one": "From %lld finished task",
    "plural.other": "From %lld finished tasks"
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "CodexDriver": {
+  "Approved by Codex session access.": {
+   "-": "Approved by Codex session access."
+  },
+  "Codex is signed in with an API key. Sign in with your ChatGPT subscription.": {
+   "-": "Codex is signed in with an API key. Sign in with your ChatGPT subscription."
+  },
+  "Codex returned an invalid app-server response.": {
+   "-": "Codex returned an invalid app-server response."
+  },
+  "Denied by Codex session access.": {
+   "-": "Denied by Codex session access."
+  },
+  "Install the Codex CLI to start a session.": {
+   "-": "Install the Codex CLI to start a session."
+  },
+  "Sign in to Codex with your ChatGPT subscription.": {
+   "-": "Sign in to Codex with your ChatGPT subscription."
+  },
+  "The Codex CLI exited (status %lld).": {
+   "-": "The Codex CLI exited (status %lld)."
+  },
+  "The Codex session is already open.": {
+   "-": "The Codex session is already open."
+  },
+  "This Codex question is no longer pending.": {
+   "-": "This Codex question is no longer pending."
+  },
+  "Wait for the Codex session to open.": {
+   "-": "Wait for the Codex session to open."
+  },
+  "Wait for the Codex turn or question to finish.": {
+   "-": "Wait for the Codex turn or question to finish."
   },
   "probe": {
    "-": "English"

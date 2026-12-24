@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sample-session","update":{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Read sample","status":"pending"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sample-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sample-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"QUESTION: This is an example.\nEnd of example."}}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}

@@ -1,0 +1,810 @@
+{
+  "v1/InitializeParams": {
+    "properties": {
+      "clientInfo": {
+        "$ref": "#/definitions/ClientInfo"
+      },
+      "capabilities": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/InitializeCapabilities"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    }
+  },
+  "v1/InitializeResponse": {
+    "properties": {
+      "userAgent": {
+        "type": "string"
+      }
+    }
+  },
+  "v2/GetAccountParams": {
+    "properties": {
+      "refreshToken": {
+        "type": "boolean"
+      }
+    }
+  },
+  "v2/GetAccountResponse": {
+    "properties": {
+      "account": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/Account"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "requiresOpenaiAuth": {
+        "type": "boolean"
+      }
+    },
+    "definitions": {
+      "Account": {
+        "oneOf": [
+          {
+            "properties": {
+              "type": {
+                "enum": [
+                  "apiKey"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "planType": {
+                "$ref": "#/definitions/PlanType"
+              },
+              "type": {
+                "enum": [
+                  "chatgpt"
+                ],
+                "type": "string"
+              },
+              "workspaceName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "email",
+              "planType",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "type": {
+                "enum": [
+                  "amazonBedrock"
+                ],
+                "type": "string"
+              },
+              "usesCodexManagedCredentials": {
+                "default": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "type": {
+                "enum": [
+                  "gcp"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      }
+    }
+  },
+  "v2/ThreadStartParams": {
+    "properties": {
+      "cwd": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "model": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "modelProvider": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "approvalPolicy": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/AskForApproval"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "sandbox": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/SandboxMode"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "developerInstructions": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "config": {
+        "additionalProperties": true,
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "definitions": {
+      "SandboxMode": {
+        "enum": [
+          "read-only",
+          "workspace-write",
+          "danger-full-access"
+        ],
+        "type": "string"
+      }
+    }
+  },
+  "v2/ThreadResumeParams": {
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "cwd": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "model": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "modelProvider": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "approvalPolicy": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/AskForApproval"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "sandbox": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/SandboxMode"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "developerInstructions": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "config": {
+        "additionalProperties": true,
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    }
+  },
+  "v2/TurnStartParams": {
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "effort": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/ReasoningEffort"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "input": {
+        "items": {
+          "$ref": "#/definitions/UserInput"
+        },
+        "type": "array"
+      }
+    }
+  },
+  "v2/TurnInterruptParams": {
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "turnId": {
+        "type": "string"
+      }
+    }
+  },
+  "v2/TurnStartedNotification": {
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "turn": {
+        "$ref": "#/definitions/Turn"
+      }
+    }
+  },
+  "v2/TurnCompletedNotification": {
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "turn": {
+        "$ref": "#/definitions/Turn"
+      }
+    },
+    "definitions": {
+      "TurnStatus": {
+        "enum": [
+          "completed",
+          "interrupted",
+          "failed",
+          "inProgress"
+        ],
+        "type": "string"
+      },
+      "TurnError": {
+        "properties": {
+          "additionalDetails": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "codexErrorInfo": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/CodexErrorInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "misalignment": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/MisalignmentErrorDetails"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "CodexErrorInfo": {
+        "anyOf": [
+          {
+            "enum": [
+              "contextWindowExceeded",
+              "sessionBudgetExceeded",
+              "usageLimitExceeded",
+              "apiKeySpendLimitExceeded",
+              "projectSpendLimitExceeded",
+              "organizationSpendLimitExceeded",
+              "gatewaySpendLimitExceeded",
+              "rateLimitExceeded",
+              "flexUnavailable",
+              "serverOverloaded",
+              "modelNotFound",
+              "policyCapacityUnavailable",
+              "cyberPolicy",
+              "bioPolicy",
+              "misalignmentPolicyViolation",
+              "tooManyDenials",
+              "internalServerError",
+              "unauthorized",
+              "badRequest",
+              "threadRollbackFailed",
+              "sandboxError",
+              "other"
+            ],
+            "type": "string"
+          },
+          {
+            "enum": [
+              "inferenceHookDenied"
+            ],
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "httpConnectionFailed": {
+                "properties": {
+                  "httpStatusCode": {
+                    "format": "uint16",
+                    "minimum": 0.0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "httpConnectionFailed"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "responseStreamConnectionFailed": {
+                "properties": {
+                  "httpStatusCode": {
+                    "format": "uint16",
+                    "minimum": 0.0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "responseStreamConnectionFailed"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "responseStreamDisconnected": {
+                "properties": {
+                  "httpStatusCode": {
+                    "format": "uint16",
+                    "minimum": 0.0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "responseStreamDisconnected"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "responseTooManyFailedAttempts": {
+                "properties": {
+                  "httpStatusCode": {
+                    "format": "uint16",
+                    "minimum": 0.0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "responseTooManyFailedAttempts"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "activeTurnNotSteerable": {
+                "properties": {
+                  "turnKind": {
+                    "$ref": "#/definitions/NonSteerableTurnKind"
+                  }
+                },
+                "required": [
+                  "turnKind"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "activeTurnNotSteerable"
+            ],
+            "type": "object"
+          },
+          {
+            "type": [
+              "string",
+              "object"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "v2/AgentMessageDeltaNotification": {
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "turnId": {
+        "type": "string"
+      },
+      "itemId": {
+        "type": "string"
+      },
+      "delta": {
+        "type": "string"
+      }
+    }
+  },
+  "v2/ItemCompletedNotification": {
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "turnId": {
+        "type": "string"
+      },
+      "item": {
+        "$ref": "#/definitions/ThreadItem"
+      }
+    }
+  },
+  "v2/GetAccountRateLimitsResponse": {
+    "properties": {
+      "rateLimits": {
+        "allOf": [
+          {
+            "$ref": "#/definitions/RateLimitSnapshot"
+          }
+        ]
+      },
+      "rateLimitsByLimitId": {
+        "additionalProperties": {
+          "$ref": "#/definitions/RateLimitSnapshot"
+        },
+        "type": [
+          "object",
+          "null"
+        ]
+      }
+    },
+    "definitions": {
+      "RateLimitSnapshot": {
+        "properties": {
+          "credits": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/CreditsSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "individualLimit": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/SpendControlLimitSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limitId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limitName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "normalModelSlug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "planType": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/PlanType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "primary": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/RateLimitWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rateLimitReachedType": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/RateLimitReachedType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secondary": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/RateLimitWindow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spendControlReached": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "RateLimitWindow": {
+        "properties": {
+          "resetsAt": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "usedPercent": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "windowDurationMins": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "usedPercent"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "ToolRequestUserInputParams": {
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "turnId": {
+        "type": "string"
+      },
+      "questions": {
+        "items": {
+          "$ref": "#/definitions/ToolRequestUserInputQuestion"
+        },
+        "type": "array"
+      }
+    },
+    "definitions": {
+      "ToolRequestUserInputOption": {
+        "properties": {
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "label"
+        ],
+        "type": "object"
+      },
+      "ToolRequestUserInputQuestion": {
+        "properties": {
+          "header": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "isOther": {
+            "default": false,
+            "type": "boolean"
+          },
+          "isSecret": {
+            "default": false,
+            "type": "boolean"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/definitions/ToolRequestUserInputOption"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "question": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "header",
+          "id",
+          "question"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "ToolRequestUserInputResponse": {
+    "properties": {
+      "answers": {
+        "additionalProperties": {
+          "$ref": "#/definitions/ToolRequestUserInputAnswer"
+        },
+        "type": "object"
+      }
+    },
+    "definitions": {
+      "ToolRequestUserInputAnswer": {
+        "properties": {
+          "answers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "answers"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "PermissionsRequestApprovalParams": {
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "turnId": {
+        "type": "string"
+      },
+      "permissions": {
+        "$ref": "#/definitions/RequestPermissionProfile"
+      }
+    }
+  },
+  "PermissionsRequestApprovalResponse": {
+    "properties": {
+      "permissions": {
+        "$ref": "#/definitions/GrantedPermissionProfile"
+      },
+      "scope": {
+        "allOf": [
+          {
+            "$ref": "#/definitions/PermissionGrantScope"
+          }
+        ],
+        "default": "turn"
+      }
+    }
+  },
+  "CommandExecutionRequestApprovalResponse": {
+    "properties": {
+      "decision": {
+        "$ref": "#/definitions/CommandExecutionApprovalDecision"
+      }
+    }
+  },
+  "FileChangeRequestApprovalResponse": {
+    "properties": {
+      "decision": {
+        "$ref": "#/definitions/FileChangeApprovalDecision"
+      }
+    }
+  }
+}

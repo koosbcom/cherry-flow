@@ -1,0 +1,58 @@
+Continue where you stopped. # quota continuation prompt
+Continue the work using this conversation history: # handoff prompt, followed by recent messages
+User: %@ # speaker in the handoff prompt
+Agent: %@ # speaker in the handoff prompt
+usage limit reached, resumes at %@ # the dispatcher matches "limit" and reads the ISO reset date
+agent restarted # a running session had no provider id on restart
+agent turn failed # a driver reported a failed turn
+agent driver failed # a driver reported an error
+agent answer failed # the provider did not accept an answer
+agent connection failed # start or resume failed before returning an event stream
+agent send failed # the provider did not accept a message
+agent event stream ended # the stream closed during a running turn
+agent session recovery failed # one session could not be recovered
+agent session startup recovery failed # the startup scan failed
+agent session event could not be saved # SQLite could not write an event
+agent session state could not be saved # SQLite could not save the end of a stream
+agent quota timer failed # the quota timer failed outside cancellation
+agent quota resume failed # the automatic retry failed
+agent conversation cleanup failed # the retention sweep could not complete
+Could not open agent sessions. # CherryAgent startup failure
+invalid agent session # SQLite row did not decode
+invalid agent event # SQLite event did not decode
+agent session not found # unknown session id
+agent session is settled # settled sessions accept no further messages
+agent session command in progress # a driver operation already owns the session
+agent session is waiting for an answer # a question is pending
+agent session is paused by a usage limit # a retry timer owns the session
+agent request not found # unknown pending request id
+agent session already uses this provider # handoff requires a different provider
+agent session has no provider id # the driver requires its own id for resume
+session is not from the native agent engine # legacy thread rejection from the CLI and socket
+Native agent sessions are unavailable. # the router has no session supervisor
+The native agent command failed. # unexpected storage or driver failure
+Send a card query parameter. # session list needs a card filter
+The session directory must be an absolute path. # invalid start directory
+Unknown agent access mode. # start expects full or readOnly
+The event cursor must be a nonnegative integer. # invalid event cursor
+Unknown agent provider. # invalid provider name for start or switch
+Unknown agent effort. # invalid effort level for start or switch
+Unknown agent command. See cherry-flow agent --help. # unrecognized CLI verb
+Invalid agent options. See cherry-flow agent --help. # invalid CLI flags
+Missing --thread. # a CLI command requires a session id
+Could not read the prompt file. # CLI prompt input failure
+Agent new needs --cwd, --provider and --prompt-file. # required CLI start options
+Agent send needs --prompt-file. # required CLI send input
+Agent answer needs --request and either --text or --prompt-file. # required CLI answer options
+Agent switch needs --provider. # required CLI switch option
+CherryAgent did not answer. # socket request did not return
+CherryAgent returned an invalid error response. # the socket error body could not be decoded
+cherry-flow agent new --prompt-file FILE --cwd DIR --provider NAME [--model NAME] [--effort LEVEL] # CLI help
+[--card ID] [--role ROLE] [--title TITLE] [--access full|readOnly] [--project PROJECT] # CLI help continuation
+cherry-flow agent send --thread ID --prompt-file FILE [--cwd DIR] # CLI help
+cherry-flow agent status|read|pending|stop|settle|model --thread ID # CLI help
+cherry-flow agent answer --thread ID --request REQUEST_ID (--prompt-file FILE | --text TEXT) # CLI help
+cherry-flow agent switch --thread ID --provider NAME [--model NAME] [--effort LEVEL] # CLI help
+cherry-flow agent limits # CLI help
+No such route. # unsupported session method or path
+The body is not the JSON this route takes. # malformed socket request body

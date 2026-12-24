@@ -38,17 +38,32 @@ extension AppModel {
         }
     }
 
-    /// Reads `t3ctl models` into `modelIDs` (nil when it cannot be read: then Settings does not check model names).
+    /// Reads model suggestions from the installed provider CLIs.
     func readModelIDs() async {
-        guard !sample else { return }
-        let folder = folder, own = appSettings.upkeep.t3ctlPath.flatMap { $0.isEmpty ? nil : $0 }
-        let found = await Task.detached { () -> (node: Node, t3ctl: String)? in
-            let config = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
-            guard let t3ctl = own ?? config.flatMap(loadHelperSetup)?.t3ctl, let node = Node.find(dispatcher: folder) else { return nil }
-            return (node, t3ctl)
-        }.value
-        guard let found else { modelIDs = nil; return }
-        let out = try? await found.node.run([found.t3ctl, "models"])
-        modelIDs = out.flatMap(parseModelList)
+        let connected = sample ? [] : appSettings.connectedProviders ?? []
+        let lists = await withTaskGroup(of: (String, [String]).self) { group in
+            for provider in AgentProvider.allCases {
+                group.addTask {
+                    let output = connected.contains(provider.rawValue) ? await Self.readModelList(provider) : nil
+                    return (provider.rawValue, knownModels(provider: provider.rawValue, listOutput: output))
+                }
+            }
+            var lists: [String: [String]] = [:]
+            for await (provider, ids) in group { lists[provider] = ids }
+            return lists
+        }
+        guard !Task.isCancelled, sample || connected == (appSettings.connectedProviders ?? []) else { return }
+        modelIDs = lists
+    }
+
+    private nonisolated static func readModelList(_ provider: AgentProvider) async -> String? {
+        guard let arguments = provider.modelListArguments, let path = locateAgentCLI(provider) else { return nil }
+        let environment = agentChildEnvironment(base: ProcessInfo.processInfo.environment, provider: provider)
+        return await withCheckedContinuation { done in
+            DispatchQueue.global().async {
+                let result = runTool(path, arguments, timeout: 10, environment: environment)
+                done.resume(returning: result?.status == 0 ? result?.out : nil)
+            }
+        }
     }
 }
