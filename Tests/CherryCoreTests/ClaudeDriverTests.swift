@@ -28,8 +28,7 @@ struct ClaudeDriverTests {
         #expect(!environment.contains("ANTHROPIC_API_KEY="))
         #expect(!environment.contains("ANTHROPIC_AUTH_TOKEN="))
         #expect(environment.contains("CLAUDE_CODE_RETRY_WATCHDOG=1"))
-        let cwd = try cli.contents("cwd").trimmingCharacters(in: .newlines)
-        #expect(cwd == cli.root.resolvingSymlinksInPath().path)
+        #expect(try cli.contents("cwd") == "task-root")
         let arguments = try cli.contents("arguments")
         #expect(arguments.contains("-p\n--output-format\nstream-json\n--verbose\n"))
         #expect(arguments.contains("--model\nsonnet\n"))
@@ -189,7 +188,7 @@ struct ClaudeDriverTests {
             trap 'printf SIGINT > "$HOME/signal"; exit 130' INT
             printf '%s\\n' "$@" > "$HOME/arguments"
             /usr/bin/env > "$HOME/environment"
-            pwd -P > "$HOME/cwd"
+            if [ . -ef "$HOME" ]; then printf task-root > "$HOME/cwd"; fi
             /bin/cat "$HOME/events.jsonl"
             if [ "\(waitForInterrupt)" = true ]; then
                 for tick in 1 2 3 4 5; do /bin/sleep 1; done
