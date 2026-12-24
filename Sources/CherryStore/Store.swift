@@ -108,6 +108,14 @@ public final class Store {
             type TEXT NOT NULL, text TEXT, json TEXT NOT NULL, PRIMARY KEY(session, seq)
         );
         """)
+        try db.transaction {
+            let columns = try db.query("PRAGMA table_info(agent_sessions)")
+            if !columns.contains(where: { $0[1].text == "last_event_at" }) {
+                try db.exec("ALTER TABLE agent_sessions ADD COLUMN last_event_at REAL")
+                // Before this column, the session update time was the only timestamp available.
+                try db.exec("UPDATE agent_sessions SET last_event_at = updated_at")
+            }
+        }
     }
 
     private var boardID: String { (try? db.query("SELECT value FROM meta WHERE key = 'board'").first?[0].text) ?? "cherryflow" }

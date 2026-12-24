@@ -88,7 +88,7 @@ extension AppModel {
         guard case .cherry = pinned, snapshotStore == pinned, snapshotFolder == folder, let done = lists[.done], let needs = lists[.needsYou] else {
             say(String(localized: "The board is being read again. Try in a moment.", table: "MarkDelivered", bundle: .cherry)); return
         }
-        let id = card.id, folder = folder, helper = helper, node = Node.find(dispatcher: folder)
+        let id = card.id, folder = folder, helper = helper
         let steps = DeliveredSteps(
             readComments: {
                 let r = await Web.load(CherryWriter().comments(card: id), store: pinned)
@@ -101,12 +101,10 @@ extension AppModel {
                 let read = await Task.detached { Result { try readDispatcherState(folder) } }.value
                 guard case .success(let state) = read else { return failed(String(localized: "the dispatcher's state could not be read.", table: "MarkDelivered", bundle: .cherry)) }
                 guard let builder = state.cards[id]?.builder, !builder.isEmpty else { return nil }
-                guard let helper, let node else { return failed(String(localized: "t3ctl or node was not found.", table: "MarkDelivered", bundle: .cherry)) }
-                do { _ = try await node.run(builderStopArgs(t3ctl: helper.t3ctl, thread: builder)) } catch { return failed("\(error)") }
-                for _ in 0..<5 { // the interrupt takes a moment to settle
-                    if let out = try? await node.run(builderStatusArgs(t3ctl: helper.t3ctl, thread: builder)), builderStopped(statusJSON: out) { return nil }
-                    try? await Task.sleep(for: .seconds(1))
-                }
+                let commands = AppThreadCommands(thread: builder, store: pinned, helper: helper, dispatcher: folder)
+                do {
+                    if try await stopAndConfirmThread(builder, native: commands.native, runner: commands.runner, t3: commands.t3) { return nil }
+                } catch { return failed("\(error)") }
                 return SendBackProblem(message: String(localized: "The builder did not confirm it stopped, so nothing was done. Try again in a moment.", table: "MarkDelivered", bundle: .cherry))
             },
             deliver: { since, text in

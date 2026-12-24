@@ -278,6 +278,10 @@ public actor AgentSessions {
         }
     }
 
+    func activity() throws -> [NativeSessionActivity] {
+        try storage.activity()
+    }
+
     public func cleanUp() throws {
         try storage.prune(settledBy: now() - Self.retention)
     }
@@ -592,12 +596,12 @@ private struct SessionStorage {
         let date = Value.real(now.timeIntervalSince1970)
         try db.transaction {
             try db.run("""
-                INSERT INTO agent_sessions(id, card, role, title, cwd, access, provider, model, effort, state, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO agent_sessions(id, card, role, title, cwd, access, provider, model, effort, state, created_at, updated_at, last_event_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, [
                     .text(config.id), .text(config.card), .text(config.role), .text(config.title),
                     .text(config.cwd.path), .text(config.access == .full ? "full" : "readOnly"),
-                    .text(row.provider.rawValue), .text(row.model), .text(row.effort.rawValue), .text(row.state.rawValue), date, date
+                    .text(row.provider.rawValue), .text(row.model), .text(row.effort.rawValue), .text(row.state.rawValue), date, date, date
                 ])
             try append(.user(prompt), to: config.id)
         }
@@ -609,13 +613,15 @@ private struct SessionStorage {
             try db.run("""
                 UPDATE agent_sessions
                 SET provider = ?, model = ?, effort = ?, provider_id = ?, state = ?, last_error = ?, resets_at = ?,
-                    quota_attempt = ?, pending = ?, settled = ?, settled_at = ?, updated_at = ?, cwd = ?
+                    quota_attempt = ?, pending = ?, settled = ?, settled_at = ?, updated_at = ?, cwd = ?,
+                    last_event_at = COALESCE(?, last_event_at)
                 WHERE id = ?
                 """, [
                     .text(row.provider.rawValue), .text(row.model), .text(row.effort.rawValue), row.providerID.map(Value.text) ?? .null,
                     .text(row.state.rawValue), row.lastError.map(Value.text) ?? .null, Self.date(row.resetsAt),
                     .int(Int64(row.quotaAttempt)), .text(pending), .int(row.settledAt == nil ? 0 : 1),
-                    Self.date(row.settledAt), Self.date(now), .text(row.config.cwd.path), .text(row.config.id)
+                    Self.date(row.settledAt), Self.date(now), .text(row.config.cwd.path),
+                    Self.date(event.map { _ in now }), .text(row.config.id)
                 ])
             if let event { try append(event, to: row.config.id) }
         }
@@ -650,6 +656,16 @@ private struct SessionStorage {
 
     func sessions(card: String) throws -> [SessionRow] {
         try db.query(Self.sessionColumns + " WHERE card = ? ORDER BY created_at, id", [.text(card)]).map(decode)
+    }
+
+    func activity() throws -> [NativeSessionActivity] {
+        try db.query("SELECT id, state, COALESCE(last_event_at, updated_at) FROM agent_sessions WHERE settled = 0 ORDER BY created_at, id").map { row in
+            guard let id = row[0].text, let state = row[1].text, let timestamp = row[2].real else {
+                throw StoreError.sqlite("invalid agent session activity")
+            }
+            let at = Date(timeIntervalSince1970: timestamp)
+            return NativeSessionActivity(id: id, state: state, lastEventAt: at.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+        }
     }
 
     private func decode(_ row: [Value]) throws -> SessionRow {

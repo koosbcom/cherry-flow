@@ -166,7 +166,11 @@ public func failedReview(ask: TrelloComment, comments: [TrelloComment], full: St
 /// Reads verdicts the way the dispatcher does.
 public func decodeFailedVerdict(_ data: Data) -> String? {
     guard let last = T3Snapshot(data)?.messages.last, !last.user else { return nil }
-    let verdicts = last.text.matches(of: /(?m)^\s*\**VERDICT:\**\s*(PASS|FAIL)\b/.ignoresCase())
+    return failedVerdictText(last.text)
+}
+
+func failedVerdictText(_ text: String) -> String? {
+    let verdicts = text.matches(of: /(?m)^\s*\**VERDICT:\**\s*(PASS|FAIL)\b/.ignoresCase())
     guard verdicts.count == 1, verdicts[0].output.1.uppercased() == "FAIL" else { return nil }
-    return last.text[verdicts[0].range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+    return text[verdicts[0].range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
 }
