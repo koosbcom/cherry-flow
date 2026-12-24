@@ -1204,8 +1204,23 @@
   "%@ requires version %@ or later.": {
    "-": "%@ requires version %@ or later."
   },
+  "API key detected": {
+   "-": "API key detected"
+  },
   "Antigravity": {
    "-": "Antigravity"
+  },
+  "Antigravity is optional. Third-party use may be restricted by its terms. Cherry Flow uses the official CLI through ACP.": {
+   "-": "Antigravity is optional. Third-party use may be restricted by its terms. Cherry Flow uses the official CLI through ACP."
+  },
+  "Antigravity terms": {
+   "-": "Antigravity terms"
+  },
+  "Checking…": {
+   "-": "Checking…"
+  },
+  "Choose a provider to sign in with your subscription.": {
+   "-": "Choose a provider to sign in with your subscription."
   },
   "Claude Code": {
    "-": "Claude Code"
@@ -1213,11 +1228,56 @@
   "Codex": {
    "-": "Codex"
   },
+  "Connect anyway": {
+   "-": "Connect anyway"
+  },
+  "Connect your providers": {
+   "-": "Connect your providers"
+  },
+  "Connected": {
+   "-": "Connected"
+  },
+  "Could not check the CLI version. Open Terminal to check the installation, then retry.": {
+   "-": "Could not check the CLI version. Open Terminal to check the installation, then retry."
+  },
   "Could not determine the CLI login method.": {
    "-": "Could not determine the CLI login method."
   },
   "Could not read the %@ version. Version %@ or later is required.": {
    "-": "Could not read the %@ version. Version %@ or later is required."
+  },
+  "Could not save provider setup. Check that the app can write to Application Support, then retry.": {
+   "-": "Could not save provider setup. Check that the app can write to Application Support, then retry."
+  },
+  "Could not verify sign-in. Check the CLI in Terminal, then retry.": {
+   "-": "Could not verify sign-in. Check the CLI in Terminal, then retry."
+  },
+  "Finish": {
+   "-": "Finish"
+  },
+  "Install and sign in": {
+   "-": "Install and sign in"
+  },
+  "Install npm or Homebrew in Terminal, then retry.": {
+   "-": "Install npm or Homebrew in Terminal, then retry."
+  },
+  "Installation failed. Install the CLI in Terminal, then retry.": {
+   "-": "Installation failed. Install the CLI in Terminal, then retry."
+  },
+  "Installing…": {
+   "-": "Installing…"
+  },
+  "Opening sign-in…": {
+   "-": "Opening sign-in…"
+  },
+  "Optional · Review terms": {
+   "-": "Optional · Review terms"
+  },
+  "Provider setup": {
+   "-": "Provider setup"
+  },
+  "Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry.": {
+   "-": "Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry."
   },
   "Remove apiKeyHelper from your Claude Code settings to use your subscription.": {
    "-": "Remove apiKeyHelper from your Claude Code settings to use your subscription."
@@ -1225,8 +1285,32 @@
   "Remove the Gemini model provider from your Antigravity settings to use your subscription.": {
    "-": "Remove the Gemini model provider from your Antigravity settings to use your subscription."
   },
+  "Sign in": {
+   "-": "Sign in"
+  },
+  "Sign out of Codex in Terminal, sign back in with ChatGPT, then retry.": {
+   "-": "Sign out of Codex in Terminal, sign back in with ChatGPT, then retry."
+  },
+  "Sign-in did not complete. Retry and finish signing in with your subscription.": {
+   "-": "Sign-in did not complete. Retry and finish signing in with your subscription."
+  },
+  "Sign-in timed out. Finish signing in in your browser, then retry.": {
+   "-": "Sign-in timed out. Finish signing in in your browser, then retry."
+  },
   "The %@ session driver is not available yet.": {
    "-": "The %@ session driver is not available yet."
+  },
+  "Try again": {
+   "-": "Try again"
+  },
+  "Update Claude Code to 2.1.348 or later in Terminal, then retry.": {
+   "-": "Update Claude Code to 2.1.348 or later in Terminal, then retry."
+  },
+  "Update required": {
+   "-": "Update required"
+  },
+  "Waiting for browser sign-in…": {
+   "-": "Waiting for browser sign-in…"
   },
   "probe": {
    "-": "English"
