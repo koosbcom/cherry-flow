@@ -101,6 +101,16 @@
         }
       }
     },
+    "No repos selected.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum repo selecionado."
+          }
+        }
+      }
+    },
     "Remove": {
       "localizations": {
         "pt-BR": {
@@ -147,6 +157,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Trocar %@"
+          }
+        }
+      }
+    },
+    "Repos": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repos"
+          }
+        }
+      }
+    },
+    "Selected repos": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repos selecionados"
           }
         }
       }

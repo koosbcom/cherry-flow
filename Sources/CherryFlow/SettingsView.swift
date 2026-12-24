@@ -690,63 +690,23 @@ private struct ProjectForm: View {
     }
 }
 
-/// CF-422: the repos the project can use, with where each comes from, and Add repo….
 private struct ReposSection: View {
     let project: String
     @Environment(AppModel.self) private var model
-    @State private var refusal: String?
 
     var body: some View {
-        let repos = model.projectRepos(project)
-        let folders = model.projectFolders(project)
-        let gate = model.addRepoGate(project)
-        Section(String(localized: "Repos", table: "AddRepo", bundle: .cherry)) {
-            if repos.isEmpty && folders.isEmpty { Caption(Text("No repo yet.", tableName: "AddRepo", bundle: .cherry)) }
-            ForEach(repos, id: \.repo) { r in
-                LabeledContent {
-                    Text(r.source.label).foregroundStyle(.secondary)
-                } label: {
-                    Text(verbatim: r.repo).textSelection(.enabled)
-                }
+        Section {
+            Button(String(localized: "Repos", table: "ProjectRepos", bundle: .cherry)) {
+                model.openProjectRepos(project: project, host: .settings)
             }
-            ForEach(folders, id: \.self) { path in
+            .disabled(!model.canAddRepo(project: project))
+            ForEach(model.projectFolders(project), id: \.self) { path in
                 LabeledContent {
                     Text("linked folder", tableName: "AddRepo", bundle: .cherry).foregroundStyle(.secondary)
                 } label: {
                     Text(verbatim: path).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
                 }
             }
-            HStack {
-                Button(String(localized: "Add repo…", table: "AddRepo", bundle: .cherry)) { addRepo(gate) }
-                    .disabled(gate == .sample || model.repoBusy != nil || model.repoDraft != nil)
-                    .help(addRepoRefusal(.sample, project: project).flatMap { gate == .sample ? $0 : nil }
-                          ?? String(localized: "Pick the repo's local folder; only its own setup steps run", table: "AddRepo", bundle: .cherry))
-                if let busy = model.repoBusy, model.repoDraft == nil, model.repoDraftHost == .settings {
-                    ProgressView().controlSize(.small)
-                    Text(busy).font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            if let refusal {
-                Text(refusal).font(.callout).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
-                if gate == .unregistered {
-                    Button(String(localized: "Add project…", table: "AddRepo", bundle: .cherry)) { openAddProject(model) }
-                }
-            }
-            if repos.contains(where: { $0.source == .config }) {
-                Caption(Text("Repos from config.json are changed by hand in config.json, as the Dispatcher Runbook says.", tableName: "AddRepo", bundle: .cherry))
-            }
-        }
-    }
-
-    /// A shut gate says why and opens no picker.
-    private func addRepo(_ gate: AddRepoGate) {
-        refusal = addRepoRefusal(gate, project: project)
-        guard refusal == nil else { return }
-        let folders = chooseRepoFolders(project)
-        guard !folders.isEmpty else { return }
-        Task {
-            await model.startAddRepo(project: project, folders: folders)
-            refusal = model.repoProblem
         }
     }
 }

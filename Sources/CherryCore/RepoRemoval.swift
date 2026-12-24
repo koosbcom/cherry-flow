@@ -44,7 +44,7 @@ extension ProjectStep9 {
         for action in actions {
             switch action {
             case .removeFromProject:
-                if githubRepos?.contains(where: { $0.lowercased() == key }) == true { try removeGitHubRepo(repo) }
+                if hasGitHubRepo(repo) { try removeGitHubRepo(repo) }
             case .removeFromAdded:
                 if var registered = added {
                     registered.repos = registered.repos.filter { $0.key.lowercased() != key }

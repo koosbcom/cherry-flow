@@ -18,7 +18,7 @@ extension AppModel {
         return projectHoverCard(project: project, rules: ProjectRulesBook.load(url: projectRulesFile)[project],
                                 canEdit: canEditGroup(project: project), canCredentials: canOpenCredentials,
                                 canAddRepo: canAddRepo(project: project),
-                                repos: step9(project).githubRepos ?? [], folders: hoverCardFolders(projectFolders(project)),
+                                folders: hoverCardFolders(projectFolders(project)),
                                 activeCards: hoverCardActiveCards(snapshot.tasks, project: project, boardLoaded: loaded))
     }
 
@@ -27,7 +27,7 @@ extension AppModel {
         switch effect {
         case .openRules(let p): openProjectRules(project: p)
         case .openCredentials(let p): openCredentials(project: p)
-        case .addRepo(let p): openGitHubRepoPicker(project: p)
+        case .addRepo(let p): openProjectRepos(project: p)
         case .rename(let p): groupEdit = .renameProject(p)
         case .delete(let p): groupEdit = .deleteProject(p)
         }
