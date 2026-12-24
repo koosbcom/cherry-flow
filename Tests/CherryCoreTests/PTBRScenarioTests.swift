@@ -312,7 +312,7 @@ private func fixture(_ path: String) throws -> String {
                 if !variants.isEmpty { now[table, default: [:]][key] = variants }
             }
         }
-        #expect(golden.count == 25) // Includes the GitHubRepos, ProjectRepos, SessionClones, and TaskClone probes.
+        #expect(golden.count == 26) // Includes the Onboarding table.
         for table in Set(golden.keys).union(now.keys).sorted() {
             let g = golden[table] ?? [:], n = now[table] ?? [:]
             let changed = Set(g.keys).union(n.keys).filter { g[$0] != n[$0] }.sorted()

@@ -1151,6 +1151,38 @@
    "-": "English"
   }
  },
+ "Onboarding": {
+  "%@ requires version %@ or later.": {
+   "-": "%@ requires version %@ or later."
+  },
+  "Antigravity": {
+   "-": "Antigravity"
+  },
+  "Claude Code": {
+   "-": "Claude Code"
+  },
+  "Codex": {
+   "-": "Codex"
+  },
+  "Could not determine the CLI login method.": {
+   "-": "Could not determine the CLI login method."
+  },
+  "Could not read the %@ version. Version %@ or later is required.": {
+   "-": "Could not read the %@ version. Version %@ or later is required."
+  },
+  "Remove apiKeyHelper from your Claude Code settings to use your subscription.": {
+   "-": "Remove apiKeyHelper from your Claude Code settings to use your subscription."
+  },
+  "Remove the Gemini model provider from your Antigravity settings to use your subscription.": {
+   "-": "Remove the Gemini model provider from your Antigravity settings to use your subscription."
+  },
+  "The %@ session driver is not available yet.": {
+   "-": "The %@ session driver is not available yet."
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
  "ProjectGitHubRepos": {
   "probe": {
    "-": "English"

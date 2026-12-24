@@ -83,7 +83,7 @@ public struct ProcessInputRunner: InputCommandRunner {
         let out = DataBox(), err = DataBox()
         group.enter()
         Thread.detachNewThread {
-            Self.writeAll(input, to: writeFD)
+            try? writeProcessPipe(input, to: writeFD)
             _ = close(writeFD)
             group.leave()
         }
@@ -102,41 +102,6 @@ public struct ProcessInputRunner: InputCommandRunner {
         let signal = status & 0x7f
         let code = signal == 0 ? (status >> 8) & 0xff : 128 + signal
         return CommandResult(status: code, out: String(decoding: out.get(), as: UTF8.self), err: String(decoding: err.get(), as: UTF8.self))
-    }
-
-    /// Writes until done or the reader is gone. On Linux, SIGPIPE is blocked on this thread while it writes, and one
-    /// left pending by EPIPE is taken back before the mask is restored, so a child that closes stdin never kills us.
-    private static func writeAll(_ input: Data, to fd: Int32) {
-        #if os(Linux)
-        var pipeSet = sigset_t(), old = sigset_t()
-        sigemptyset(&pipeSet); sigaddset(&pipeSet, SIGPIPE)
-        pthread_sigmask(SIG_BLOCK, &pipeSet, &old)
-        defer { pthread_sigmask(SIG_SETMASK, &old, nil) }
-        #endif
-        var brokenPipe = false
-        input.withUnsafeBytes { raw in
-            guard var p = raw.baseAddress else { return }
-            var left = raw.count
-            while left > 0 {
-                let n = write(fd, p, left)
-                if n > 0 { p += n; left -= n; continue }
-                if n < 0 && errno == EINTR { continue }
-                brokenPipe = n < 0 && errno == EPIPE
-                return
-            }
-        }
-        #if os(Linux)
-        if brokenPipe {
-            var pending = sigset_t()
-            sigpending(&pending)
-            if sigismember(&pending, SIGPIPE) == 1 {
-                var zero = timespec(tv_sec: 0, tv_nsec: 0)
-                _ = sigtimedwait(&pipeSet, nil, &zero)
-            }
-        }
-        #else
-        _ = brokenPipe
-        #endif
     }
 
     private static func readAll(_ fd: Int32) -> Data {
@@ -160,6 +125,42 @@ public struct ProcessInputRunner: InputCommandRunner {
             if access(candidate, X_OK) == 0, FileManager.default.fileExists(atPath: candidate, isDirectory: &isDir), !isDir.boolValue { return candidate }
         }
         return nil
+    }
+}
+
+/// A child can close stdin at any time. On macOS, the caller sets F_SETNOSIGPIPE on the pipe.
+func writeProcessPipe(_ input: Data, to fd: Int32) throws {
+    #if os(Linux)
+    var pipeSet = sigset_t(), old = sigset_t(), pending = sigset_t()
+    sigemptyset(&pipeSet)
+    sigaddset(&pipeSet, SIGPIPE)
+    let maskError = pthread_sigmask(SIG_BLOCK, &pipeSet, &old)
+    guard maskError == 0 else { throw POSIXError(POSIXErrorCode(rawValue: maskError) ?? .EIO) }
+    defer { pthread_sigmask(SIG_SETMASK, &old, nil) }
+    sigpending(&pending)
+    let alreadyPending = sigismember(&pending, SIGPIPE) == 1
+    #endif
+
+    try input.withUnsafeBytes { raw in
+        guard let start = raw.baseAddress else { return }
+        var offset = 0
+        while offset < raw.count {
+            let count = write(fd, start + offset, raw.count - offset)
+            if count > 0 {
+                offset += count
+                continue
+            }
+            let failure = count < 0 ? errno : EIO
+            if failure == EINTR { continue }
+            #if os(Linux)
+            if failure == EPIPE && !alreadyPending {
+                // Consume the SIGPIPE from this write before restoring the caller's mask.
+                var timeout = timespec()
+                while sigtimedwait(&pipeSet, nil, &timeout) == -1 && errno == EINTR {}
+            }
+            #endif
+            throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
+        }
     }
 }
 
