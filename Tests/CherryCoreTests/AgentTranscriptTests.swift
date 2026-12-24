@@ -1,0 +1,57 @@
+import Foundation
+import Testing
+@testable import CherryCore
+
+@Suite struct AgentTranscriptTests {
+    @Test("S3 combines streamed text and keeps tools and questions in order")
+    func transcript() {
+        var transcript = AgentTranscript()
+        transcript.append([
+            event(1, "text", "I "),
+            event(2, "text", "found ")
+        ])
+        transcript.append([
+            event(2, "text", "found "),
+            event(3, "text", "it."),
+            event(4, "tool", "Read the manifest", #"{"name":"Read"}"#),
+            event(5, "question", "Use Swift?", #"{"options":["Yes","No"]}"#)
+        ])
+        #expect(transcript.lines.map(\.id) == [1, 4, 5])
+        #expect(transcript.lines.map(\.content) == [
+            .message("I found it."),
+            .tool(name: "Read", summary: "Read the manifest"),
+            .question("Use Swift?", options: ["Yes", "No"])
+        ])
+        #expect(transcript.cursor == 5)
+    }
+
+    @Test("S3 only a pending request enables answering and only active states allow stopping",
+          arguments: ["running", "waiting", "idle", "error"], [true, false])
+    func controls(state: String, hasPending: Bool) {
+        let controls = AgentChatControls(state: state, hasPending: hasPending)
+        #expect(controls.canAnswer == hasPending)
+        #expect(controls.canStop == (state == "running" || state == "waiting"))
+    }
+
+    @Test("S3 sends the pending request ID to answer and posts stop")
+    func socketCommands() throws {
+        var calls: [String] = []
+        var answer: [String: String]?
+        let client = AgentChatClient { method, target, body in
+            calls.append("\(method) \(target)")
+            if let body { answer = try? JSONDecoder().decode([String: String].self, from: body) }
+            return (200, Data())
+        }
+        let pending = try JSONDecoder().decode(AgentChatRequest.self, from: Data(
+            #"{"requestId":"request-7","questions":[{"question":"Use Swift?","options":["Yes"]}]}"#.utf8
+        ))
+        try client.answer(session: "cf-demo", request: pending, text: "Yes")
+        try client.stop(session: "cf-demo")
+        #expect(calls == ["POST /agent/sessions/cf-demo/answer", "POST /agent/sessions/cf-demo/stop"])
+        #expect(answer == ["requestId": "request-7", "text": "Yes"])
+    }
+
+    private func event(_ seq: Int64, _ type: String, _ text: String?, _ json: String = "{}") -> AgentChatEvent {
+        AgentChatEvent(seq: seq, type: type, text: text, json: json)
+    }
+}
