@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sample-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Pick a shape.\nQUES"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sample-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"TION: Circle or square?\n\n"}}}}
+{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}
