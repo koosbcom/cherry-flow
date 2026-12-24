@@ -359,7 +359,13 @@ private extension Router {
             return try await sessionJSON(sessions.pending(id))
         case ("POST", "send"):
             let body = try decode(SessionTextBody.self, r.body)
-            try await sessions.send(id, text: body.text)
+            let cwd = try body.cwd.map { path in
+                guard path.hasPrefix("/"), !path.contains("\0") else {
+                    throw BadRequest(message: "The session directory must be an absolute path.")
+                }
+                return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+            }
+            try await sessions.send(id, text: body.text, cwd: cwd)
         case ("POST", "answer"):
             let body = try decode(SessionAnswerBody.self, r.body)
             try await sessions.answer(id, requestId: body.requestId, text: body.text)
@@ -399,6 +405,7 @@ private struct SessionStartBody: Decodable {
 
 private struct SessionTextBody: Decodable {
     let text: String
+    let cwd: String?
 }
 
 private struct SessionAnswerBody: Decodable {

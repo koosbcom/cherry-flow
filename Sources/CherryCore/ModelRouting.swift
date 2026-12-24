@@ -281,6 +281,7 @@ public func dispatcherOverrides(settings: AppSettings, projects: [String: Projec
         if let list = settings.models.fallback[role.rawValue], !list.isEmpty { o.fallback[role.rawValue] = list.map(resolved) }
     }
     o.models = global.isEmpty ? nil : global
+    o.connectedProviders = settings.connectedProviders
     // `fallbackWaitMinutes` stays nil: the dispatcher's wait means something else than the app's cool-down.
     return o
 }

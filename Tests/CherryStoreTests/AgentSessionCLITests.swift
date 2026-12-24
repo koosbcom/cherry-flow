@@ -38,6 +38,13 @@ import Testing
         try await fixture.until { try await fixture.sessions.last(id)?.type == "tool" }
         let last = try fixture.object(["read", "--thread", id])
         #expect(last["text"] as? String == "Thyme is planted.")
+
+        let status = try fixture.object(["status", "--thread", id])
+        #expect(status["state"] as? String == "idle")
+        let lastReplyAt = try #require(status["lastReplyAt"] as? String)
+        let format = ISO8601DateFormatter()
+        format.formatOptions.insert(.withFractionalSeconds)
+        #expect(format.date(from: lastReplyAt) == fixture.now)
         let cursor = try #require(last["seq"] as? Int)
         let reply = try fixture.get("/agent/sessions/\(id)/events?since=\(cursor)")
         #expect(reply.status == 200)
@@ -108,6 +115,28 @@ import Testing
         #expect(try fixture.object(["status", "--thread", id])["state"] as? String == "idle")
     }
 
+    @Test("a correction resumes the conversation in the replacement task clone")
+    func correction() async throws {
+        let fixture = try SessionCLIFixture()
+        defer { fixture.close() }
+        let id = try fixture.start()
+        await fixture.driver.emit(.sessionID("garden-session"))
+        await fixture.driver.emit(.turnEnded(isError: false, text: "The garden is ready."))
+        try await fixture.until { try await fixture.sessions.status(id).state == "idle" }
+
+        let cwd = fixture.folder.appendingPathComponent("correction clone", isDirectory: true)
+        try FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: false)
+        try FileManager.default.removeItem(at: fixture.cwd)
+        let message = fixture.folder.appendingPathComponent("message.txt")
+        try Data("Add more thyme.".utf8).write(to: message)
+        _ = try fixture.success(["send", "--thread", id, "--prompt-file", message.path, "--cwd", cwd.path])
+
+        #expect(await fixture.driver.cwd == cwd)
+        #expect(await fixture.driver.resumedID == "garden-session")
+        #expect(await fixture.driver.sent == "Add more thyme.")
+        #expect(try fixture.object(["status", "--thread", id])["lastReplyAt"] == nil)
+    }
+
     @Test("S4 limits returns an array with the deadline of a paused session")
     func limits() async throws {
         let fixture = try SessionCLIFixture()
@@ -147,11 +176,12 @@ import Testing
 }
 
 private actor SessionCLIDriver: AgentDriver {
-    private let events = AsyncStream<AgentEvent>.makeStream()
+    private var events = AsyncStream<AgentEvent>.makeStream()
     private(set) var cwd: URL?
     private(set) var prompt: String?
     private(set) var answer: String?
     private(set) var sent: String?
+    private(set) var resumedID: String?
 
     func start(prompt: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) -> AsyncStream<AgentEvent> {
         self.cwd = cwd
@@ -160,7 +190,10 @@ private actor SessionCLIDriver: AgentDriver {
     }
 
     func resume(sessionID: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) -> AsyncStream<AgentEvent> {
-        events.stream
+        events = AsyncStream.makeStream()
+        self.cwd = cwd
+        resumedID = sessionID
+        return events.stream
     }
 
     func send(_ text: String) { sent = text }

@@ -1,0 +1,235 @@
+import { constants, copyFileSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const dispatcher = [
+  ['import { makeEngine } from "./lib/engine.mjs";',
+    'import { makeEngine } from "./lib/engine.mjs";\nimport { agentCli, routedAgents } from "./lib/agents.mjs";'],
+  ["t3: t3Cli({ t3ctl: cfg.t3ctl })",
+    "t3: routedAgents({ native: agentCli(), legacy: t3Cli({ t3ctl: cfg.t3ctl }) })"],
+  ['    if (rc.builder.provider === rc.verifier.provider) throw new Error(`${r}: builder and verifier must use different providers`);',
+    '    // The reviewer selector enforces independence when multiple providers can review.'],
+];
+
+const overrides = [
+  ["  const out = structuredClone(cfg);",
+    "  const out = structuredClone(cfg);\n  if (Array.isArray(o.connectedProviders) && o.connectedProviders.length === 1 && PROVIDERS.includes(o.connectedProviders[0])) {\n    out.soleProvider = o.connectedProviders[0];\n  }"],
+  ["    if (g.builder && g.verifier && g.builder.provider === g.verifier.provider) { warn(`models: builder and verifier would both be ${g.builder.provider}; their picks are ignored`); delete g.builder; delete g.verifier; }",
+    "    if (g.builder && g.verifier && g.builder.provider === g.verifier.provider && g.builder.provider !== out.soleProvider) { warn(`models: builder and verifier would both be ${g.builder.provider}; their picks are ignored`); delete g.builder; delete g.verifier; }"],
+  ["    if (rc.builder && rc.verifier && rc.builder.provider === rc.verifier.provider) {",
+    "    if (rc.builder && rc.verifier && rc.builder.provider === rc.verifier.provider && rc.builder.provider !== out.soleProvider) {"],
+  ["  if (r.builder.provider === r.verifier.provider) return `builder and verifier are both ${r.builder.provider}`;",
+    "  if (r.builder.provider === r.verifier.provider && r.builder.provider !== out.soleProvider) return `builder and verifier are both ${r.builder.provider}`;"],
+  ["  for (const layers of tries) { b = pickOf(\"builder\", layers); v = pickOf(\"verifier\", layers); used = layers; if (!(b[0] && v[0] && b[0].provider === v[0].provider)) break; }",
+    "  for (const layers of tries) { b = pickOf(\"builder\", layers); v = pickOf(\"verifier\", layers); used = layers; if (!(b[0] && v[0] && b[0].provider === v[0].provider && b[0].provider !== cfg.soleProvider)) break; }"],
+  ["  if (rc.builder && rc.verifier && rc.builder.provider === rc.verifier.provider) { rc.builder = base[repo].builder; rc.verifier = base[repo].verifier; }",
+    "  if (rc.builder && rc.verifier && rc.builder.provider === rc.verifier.provider && rc.builder.provider !== cfg.soleProvider) { rc.builder = base[repo].builder; rc.verifier = base[repo].verifier; }"],
+];
+
+const providers = [
+  [`  const choices = (role, rc) => [rc[role], ...((rc.fallbacks || fb)?.[role] || [])].filter((c, i, a) => a.findIndex((x) => x.provider === c.provider) === i);`,
+    `  function choices(role, rc) {
+    if (!rc[role]) return [];
+    const picks = [rc[role], ...((rc.fallbacks || fb)?.[role] || [])];
+    if (!cfg.soleProvider) return independentReviewers(picks, []);
+    const provider = cfg.soleProvider;
+    const selected = picks.find((pick) => pick.provider === provider) || cfg.globalModels?.[role];
+    return [selected?.provider === provider ? selected : { provider, model: "default" }];
+  }`],
+  ["  const isOut = (p) => (state.depleted?.[p] || 0) > now();", `  let reported = new Map();
+  async function refreshLimits() {
+    const limits = await t3.limits();
+    const deadlines = new Map();
+    for (const { provider, resetAt } of limits) {
+      const until = Date.parse(resetAt);
+      if (provider && Number.isFinite(until)) deadlines.set(provider, Math.max(deadlines.get(provider) || 0, until));
+    }
+    reported = deadlines;
+  }
+  const deadline = (p) => Math.max(state.depleted?.[p] || 0, reported.get(p) || 0);
+  const isOut = (p) => deadline(p) > now();
+  function allOutUntil(picks) {
+    const deadlines = picks.map(({ provider }) => deadline(provider));
+    const first = Math.min(...deadlines);
+    return deadlines.length && first > now() ? first : null;
+  }
+  const quotaUntil = (role, rc) => allOutUntil(choices(role, rc));`],
+  [`  // A provider never reviews code it wrote. A card that was never switched keeps the repo's reviewer while that one can work.
+  const reviewChoices = (s, rc, excluded) => independentReviewers(
+    choices("verifier", rc), excluded, recoveryEnabled(fb, s.repo) ? cfg.configJson?.fallback?.verifier || [] : [],
+  );
+  async function reviewer(s, rc) {
+    if (!fb || (!s.authors && !isOut(rc.verifier.provider))) return rc.verifier;
+    return reviewChoices(s, rc, await authors(s)).find((c) => !isOut(c.provider)) || null;
+  }`, `  function reviewChoices(s, rc, excluded) {
+    const picks = independentReviewers(
+      choices("verifier", rc), [], recoveryEnabled(fb, s.repo) ? cfg.configJson?.fallback?.verifier || [] : [],
+    );
+    const eligible = cfg.soleProvider ? picks.filter(({ provider }) => provider === cfg.soleProvider) : picks;
+    return eligible.length === 1 ? eligible : independentReviewers(eligible, excluded);
+  }
+  async function eligibleReviewers(s, rc) {
+    const picks = reviewChoices(s, rc, []);
+    return picks.length <= 1 ? picks : independentReviewers(picks, await authors(s));
+  }
+  async function reviewer(s, rc) {
+    return (await eligibleReviewers(s, rc)).find((c) => !isOut(c.provider)) || null;
+  }
+  async function reviewQuotaUntil(s, rc) {
+    return allOutUntil(await eligibleReviewers(s, rc));
+  }`],
+  ["return { on: !!fb, isOut, pick, ranOut, mark, soon, authors, reviewer, nextBuilder, hasIndependentReviewer };",
+    "return { on: !!fb, isOut, pick, ranOut, mark, soon, authors, reviewer, nextBuilder, hasIndependentReviewer, refreshLimits, quotaUntil, reviewQuotaUntil };"],
+];
+
+const engine = [
+  ["  async function startCard(card) {", `  async function waitForQuota(card, role, until) {
+    if (until == null || dry) return;
+    const waits = state.quotaWaits ??= {};
+    if (Object.hasOwn(waits[card.id] ?? {}, role)) return;
+    await say(card, \`Waiting for quota until \${new Date(until).toISOString()}\`);
+    (waits[card.id] ??= {})[role] = until;
+  }
+
+  function clearQuotaWait(card, role) {
+    const waits = state.quotaWaits;
+    if (!waits?.[card.id]) return;
+    delete waits[card.id][role];
+    if (Object.keys(waits[card.id]).length === 0) delete waits[card.id];
+  }
+
+  async function startCard(card) {`],
+  ["    if (!builder) return; // every provider ran out: the card stays in Ready",
+    `    if (!builder) return waitForQuota(card, "builder", providers.quotaUntil("builder", rc));
+    clearQuotaWait(card, "builder");`],
+  ['title: `DSP ${card.shortLink} ${stage ? "stage" : "build"}`, ...builder, prompt };',
+    'title: `DSP ${card.shortLink} ${stage ? "stage" : "build"}`, ...builder, prompt,\n      workspaceProject: business, clone: round.clone, card: card.shortLink, role: "builder", access: "full" };'],
+  ["    await riskHook.tick(state.cards);", `    await riskHook.tick(state.cards);
+    if (!dry) {
+      try { await providers.refreshLimits(); }
+      catch (error) { log({ warn: \`agent limits: \${error.message}\` }); }
+    }`],
+];
+
+const additionalEngine = [
+  ['    await act(action, () => t3.send(s.builder, checkout + prompt));',
+    '    await act(action, () => t3.send(s.builder, checkout + prompt, { cwd: s.cloneBuilder ? s.clone?.path : undefined }));'],
+  ['  async function decide(card, s, ask, resume, kind = "question", findings = "") {\n    const rc = rcOf(s), who = rc.decider && (providers.pick("decider", rc) || rc.decider);',
+    '  async function decide(card, s, ask, resume, kind = "question", findings = "") {\n    const rc = rcOf(s);'],
+  ['    const decisions = await decisionsOf(card);\n    const tid = await act(`start decider ${s.shortLink}`,',
+    `    const who = providers.pick("decider", rc);
+    if (!who) {
+      s.quotaDecision = { ask, resume, kind, findings };
+      return waitForQuota(card, "decider", providers.quotaUntil("decider", rc));
+    }
+    clearQuotaWait(card, "decider");
+    delete s.quotaDecision;
+    const decisions = await decisionsOf(card);
+    const tid = await act(\`start decider \${s.shortLink}\`,`],
+  ['title: `DSP ${s.shortLink} decide`, provider:', 'title: `DSP ${s.shortLink} decide`,\n      workspaceProject: s.business, clone: s.clone, card: s.shortLink, role: "decider", provider:'],
+  ['    const who = providers.pick("decider", rc) || rc.decider;\n    const decisions = await decisionsOf(c);',
+    '    const who = providers.pick("decider", rc);\n    if (!who) return waitForQuota(c, "decider", providers.quotaUntil("decider", rc));\n    clearQuotaWait(c, "decider");\n    const decisions = await decisionsOf(c);'],
+  ['title: `DSP ${c.shortLink} groom`, provider:', 'title: `DSP ${c.shortLink} groom`,\n      workspaceProject: businessOf(c.name), card: c.shortLink, role: "decider", provider:'],
+  ['t3.start(s.cloneBuilder ? { ...args, worktree: null } : args)',
+    't3.start({ ...args, ...(s.cloneBuilder ? { worktree: null } : {}),\n        workspaceProject: s.business, clone: s.clone, card: s.shortLink, role: "builder", access: "full" })'],
+  [`        if (!reviewer) { if (!s.reviewerNoted) { s.reviewerNoted = true; await say(card, "The review waits: every provider that did not write this code ran out of usage. It starts by itself after a reset."); } s.phaseAt = now(); return; }
+        s.reviewerNoted = false;`, `        if (!reviewer) {
+          const until = await providers.reviewQuotaUntil(s, rc);
+          if (until != null) await waitForQuota(card, "verifier", until);
+          else if (!s.reviewerNoted) {
+            s.reviewerNoted = true;
+            await say(card, "The review waits for an independent provider.");
+          }
+          s.phaseAt = now();
+          return;
+        }
+        clearQuotaWait(card, "verifier");
+        s.reviewerNoted = false;`],
+  ['title: `DSP ${s.shortLink} verify`, ...reviewer, prompt,',
+    'title: `DSP ${s.shortLink} verify`, ...reviewer, prompt,\n          workspaceProject: s.business, clone: s.clone, card: s.shortLink, role: "verifier", access: "full",'],
+  ['title: `DSP ${s.shortLink} verify`,\n        provider: provider',
+    'title: `DSP ${s.shortLink} verify`,\n        workspaceProject: s.business, clone: s.clone, card: s.shortLink, role: "verifier", access: "full",\n        provider: provider'],
+  ['        } else if (!(await pi34Gate(card, s, cards)) && !(await override(card, s))) await steps[s.phase](card, s);',
+    `        } else if (!(await pi34Gate(card, s, cards)) && !(await override(card, s))) {
+          if (s.quotaDecision) {
+            const { ask, resume, kind, findings } = s.quotaDecision;
+            await decide(card, s, ask, resume, kind, findings);
+          } else await steps[s.phase](card, s);
+        }`],
+  ['    for (const l of lists) for (const c of l.cards || []) cards[c.id] = { ...c, list: l.name };',
+    `    for (const l of lists) for (const c of l.cards || []) cards[c.id] = { ...c, list: l.name };
+    for (const id of Object.keys(state.quotaWaits || {})) {
+      if (!cards[id] || [L.done, L.discarded].includes(cards[id].list)) delete state.quotaWaits[id];
+    }`],
+  ['Builder started: T3 thread ${tid}', 'Builder started: thread ${tid}'],
+  ['Verifier started: T3 thread ${tid}', 'Verifier started: thread ${tid}'],
+];
+
+function patch(source, file, edits) {
+  for (const [before, after] of edits) {
+    const occurrences = (value) => source.split(value).length - 1;
+    const installed = occurrences(after);
+    if (installed === 1 && occurrences(before) === Number(after.includes(before))) continue;
+    if (installed || occurrences(before) !== 1) {
+      throw new Error(`${file}: expected one anchor for ${before.trim().split("\n")[0]}`);
+    }
+    source = source.replace(before, () => after);
+  }
+  return source;
+}
+
+function readIfPresent(path) {
+  try { return readFileSync(path, "utf8"); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+}
+
+function main([mode, dir, extra]) {
+  if (!["check", "apply"].includes(mode) || !dir || extra) {
+    throw new Error("usage: node patch-dispatcher.mjs check|apply <dispatcher>");
+  }
+  const adapter = join(dir, "lib/agents.mjs");
+  const adapterSource = readFileSync(new URL("agents.mjs", import.meta.url), "utf8");
+  const existingAdapter = readIfPresent(adapter);
+  if (existingAdapter !== undefined && existingAdapter !== adapterSource) {
+    throw new Error("lib/agents.mjs already exists with different contents");
+  }
+
+  const changes = [];
+  if (existingAdapter === undefined) changes.push({ path: adapter, output: adapterSource, mode: 0o644 });
+  for (const [file, edits] of [
+    ["lib/overrides.mjs", overrides],
+    ["lib/providers.mjs", providers],
+    ["lib/engine.mjs", [...engine, ...additionalEngine]],
+    ["dispatcher.mjs", dispatcher],
+  ]) {
+    const path = join(dir, file);
+    const source = readFileSync(path, "utf8");
+    const output = patch(source, file, edits);
+    if (source === output) continue;
+    const backup = path + ".before-native-agents";
+    const existing = readIfPresent(backup);
+    if (existing !== undefined && existing !== source) {
+      throw new Error(`${file}: the existing backup differs from the current file`);
+    }
+    changes.push({ path, backup, output, mode: statSync(path).mode & 0o777 });
+  }
+  if (mode === "check") return;
+
+  const staged = [];
+  try {
+    for (const { path, backup, output, mode } of changes) {
+      if (backup && readIfPresent(backup) === undefined) copyFileSync(path, backup, constants.COPYFILE_EXCL);
+      const temporary = path + ".native-agents." + process.pid + ".tmp";
+      writeFileSync(temporary, output, { mode, flag: "wx" });
+      staged.push({ temporary, path });
+    }
+    for (const { temporary, path } of staged) renameSync(temporary, path);
+  } finally {
+    for (const { temporary } of staged) rmSync(temporary, { force: true });
+  }
+}
+
+try { main(process.argv.slice(2)); }
+catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}

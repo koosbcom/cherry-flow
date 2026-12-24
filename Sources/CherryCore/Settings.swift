@@ -254,6 +254,7 @@ public struct DispatcherOverrides: Codable, Equatable, Sendable {
     public var fallbackWaitMinutes: Int?
     /// Global builder/verifier/decider picks (resolved ids), under businessModels and repos. Nil (left out) when none is set.
     public var models: [String: ResolvedPick]?
+    public var connectedProviders: [String]?
     /// Step 10: businesses and repos Add project… registered. The dispatcher adds them only where config.json has no
     /// business or repo of that name (config.json always wins). Nil (left out) when there is none.
     public var added: AddedSection?

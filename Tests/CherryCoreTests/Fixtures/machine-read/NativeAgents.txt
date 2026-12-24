@@ -1,0 +1,4 @@
+Waiting for quota until <ISO> # Dispatcher card comment with the earliest quota reset for the role.
+The review waits for an independent provider. # Dispatcher card comment when every configured reviewer authored the code.
+Builder started: thread <id> (<model>). # Dispatcher card comment announcing the builder.
+Verifier started: thread <id> (<model>). # Dispatcher card comment announcing the verifier after the CI status.

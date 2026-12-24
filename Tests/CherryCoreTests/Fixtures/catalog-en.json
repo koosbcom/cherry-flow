@@ -944,6 +944,11 @@
    "-": "English"
   }
  },
+ "AgentChat": {
+  "probe": {
+   "-": "English"
+  }
+ },
  "Alerts": {
   "%lld more tasks wait on it.": {
    "plural.one": "%lld more task waits on it.",
