@@ -163,6 +163,10 @@ private struct KitFixture {
     }
 
     func markInstalled() throws {
-        try Data("import { randomUUID as cloneRunID } from \"node:crypto\";\n".utf8).write(to: engine)
+        let marker = """
+        import { randomUUID as cloneRunID } from "node:crypto";
+        import { renameSync as cloneRename, rmSync as cloneRemove, writeFileSync as cloneWrite } from "node:fs";
+        """
+        try Data(marker.utf8).write(to: engine)
     }
 }

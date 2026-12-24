@@ -87,7 +87,7 @@ function installCLI({ root }) {
   return { clones, remote: join(tools, "fixture.git") };
 }
 
-function dispatcher(t, kit) {
+function dispatcher(t, kit, { now, save } = {}) {
   const originalHome = process.env.HOME;
   process.env.HOME = kit.root;
   t.after(() => {
@@ -105,7 +105,7 @@ function dispatcher(t, kit) {
       maxCiFixes: 3,
       lists: { building: "Building", verifying: "Verifying" },
     },
-    state,
+    state, now, save: () => save?.(state),
     prompts: { ...kit.prompts, ciFix: "Fix CI" },
     gh: { pr: async () => ({ headRefOid: "abc123" }), checks: async () => "fail" },
     log: (entry) => events.push(entry),

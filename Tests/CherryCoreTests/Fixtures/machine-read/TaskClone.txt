@@ -1,1 +1,4 @@
 Use this checkout for the correction: # dispatcher prompt for the builder
+Could not create the task clone. Retrying next tick. # dispatcher comment
+Could not run the clone command. Check that the Cherry Flow CLI is installed and can run. # persisted clone cause
+The CLI returned no clone path. # persisted clone cause

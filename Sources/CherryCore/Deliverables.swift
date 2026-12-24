@@ -49,8 +49,9 @@ public func featureCards(_ lists: [TrelloList], dispatcher: DispatcherData, repo
                 if let phase { [.starting, .building, .ci, .verifying, .deciding, .waiting].contains(phase) ? .moving : .resting }
                 else { served && (list == .ready || (list == .toDo && dependencies(c.desc).allSatisfy(finished.contains))) ? .moving : .resting }
             }
+            let cloneFailure = list.flatMap { dispatcher.activeCloneFailure(for: c, in: $0) }
             let started = phase != nil || list.map { [.building, .verifying, .needsYou, .done].contains($0) } ?? false
-            return FeatureCard(id: c.id, project: project, feature: feature(of: c, title: title, features), seen: SeenCard(title: title, shortLink: c.shortLink, stage: stage, started: started))
+            return FeatureCard(id: c.id, project: project, feature: feature(of: c, title: title, features), seen: SeenCard(title: title, shortLink: c.shortLink, stage: cloneFailure == nil ? stage : .needsYou, started: started))
         }
     }
 }

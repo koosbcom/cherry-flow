@@ -1218,6 +1218,16 @@
         }
       }
     },
+    "Clone failed": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falha ao clonar"
+          }
+        }
+      }
+    },
     "Done, 7 days": {
       "localizations": {
         "pt-BR": {
@@ -2480,6 +2490,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "O dispatcher ainda não aceita a troca de modelos do builder."
+          }
+        }
+      }
+    },
+    "The dispatcher will retry automatically.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O dispatcher vai tentar novamente automaticamente."
           }
         }
       }
