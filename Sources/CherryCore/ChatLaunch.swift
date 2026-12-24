@@ -70,15 +70,12 @@ public func chatArguments(
 
 /// Returns a plain reason when the installed `claude` is too old (< 2.1.53 final release) or lacks a `--restricted` option in `--help`, or `nil` when safe to use.
 public func claudeReady(versionOutput: String, helpOutput: String) -> String? {
-    guard let match = versionOutput.firstMatch(of: /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?=$|\s)/),
-          let major = Int(match.1),
-          let minor = Int(match.2),
-          let patch = Int(match.3)
-    else {
+    guard let version = parseAgentCLIVersion(versionOutput) else {
         return "Could not read the Claude Code version (need 2.1.53 or later)."
     }
-    let prerelease = match.4.map(String.init) ?? ""
-    if (major, minor, patch) < minimumClaudeVersion || ((major, minor, patch) == minimumClaudeVersion && !prerelease.isEmpty) {
+    let (major, minor, patch) = version.numbers
+    let prerelease = version.prerelease
+    if version.numbers < minimumClaudeVersion || (version.numbers == minimumClaudeVersion && !prerelease.isEmpty) {
         return "Claude Code \(major).\(minor).\(patch)\(prerelease) is too old for read-only chat (need 2.1.53 or later)."
     }
     // Require an actual CLI option declaration (0-4 spaces of indentation, optional short alias, followed by EOL, flag alias, tab, or 2+ spaces).
@@ -88,48 +85,13 @@ public func claudeReady(versionOutput: String, helpOutput: String) -> String? {
     return nil
 }
 
-/// Finds the `claude` binary in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, and then `PATH` (a GUI app has a short `PATH`).
+/// Finds the Claude CLI even when the GUI app has a short PATH.
 public func findClaude(
     home: String = FileManager.default.homeDirectoryForCurrentUser.path,
     path: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
-    exists: (String) -> Bool = { candidate in
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: candidate, isDirectory: &isDirectory), !isDirectory.boolValue else {
-            return false
-        }
-        return FileManager.default.isExecutableFile(atPath: candidate)
-    }
+    exists: (String) -> Bool = agentExecutableExists
 ) -> String? {
-    func trimTrailingSlashes(_ dir: String) -> String {
-        var result = dir
-        while result.count > 1 && result.hasSuffix("/") {
-            result.removeLast()
-        }
-        return result
-    }
-
-    var directories: [String] = []
-    let trimmedHome = trimTrailingSlashes(home)
-    if !trimmedHome.isEmpty {
-        directories.append(trimmedHome == "/" ? "/.local/bin" : "\(trimmedHome)/.local/bin")
-    }
-    directories.append("/opt/homebrew/bin")
-    directories.append("/usr/local/bin")
-    for entry in path.split(separator: ":") {
-        let dir = trimTrailingSlashes(String(entry))
-        if !dir.isEmpty {
-            directories.append(dir)
-        }
-    }
-
-    var seen: Set<String> = []
-    for dir in directories {
-        let candidate = dir == "/" ? "/claude" : "\(dir)/claude"
-        if seen.insert(candidate).inserted, exists(candidate) {
-            return candidate
-        }
-    }
-    return nil
+    locateAgentCLI(.claudeAgent, home: home, path: path, exists: exists)
 }
 
 /// The parsed result of one `claude -p --output-format json` turn.

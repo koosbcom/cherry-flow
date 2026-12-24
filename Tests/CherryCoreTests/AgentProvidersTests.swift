@@ -30,7 +30,7 @@ import Testing
     func sanitizesEnvironment(provider: AgentProvider) {
         let removed = [
             "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
-            "CLAUDE_CODE_USE_FOUNDRY", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+            "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
             "CLAUDE_CODE_RETRY_WATCHDOG",
         ]
         var base = Dictionary(uniqueKeysWithValues: removed.map { ($0, "invented") })
@@ -51,6 +51,7 @@ import Testing
         #expect(loginState(provider: .claudeAgent, statusOutput: try fixture("claude-subscription.json"), exitCode: 0) == .connected)
         #expect(loginState(provider: .claudeAgent, statusOutput: try fixture("claude-signed-out.json"), exitCode: 1) == .signedOut)
         #expect(loginState(provider: .claudeAgent, statusOutput: try fixture("claude-signed-out.json"), exitCode: 0) == .signedOut)
+        #expect(loginState(provider: .claudeAgent, statusOutput: #"{"loggedIn":false,"authMethod":null}"#, exitCode: 0) == .signedOut)
         #expect(loginState(provider: .claudeAgent, statusOutput: try fixture("claude-api-key.json"), exitCode: 0) == .apiKeyLogin)
         #expect(loginState(provider: .claudeAgent, statusOutput: #"{"loggedIn":true,"authMethod":"api_key_helper"}"#, exitCode: 0) == .apiKeyLogin)
     }
@@ -134,6 +135,15 @@ import Testing
         #expect(await lines.next() == "interrupted")
         #expect(await lines.next() == nil)
         #expect(await child.waitForExit() == 42)
+    }
+
+    @Test func lineProcessDrainsOutputAndHandlesClosedInput() async throws {
+        let child = try LineProcess(executable: "/bin/sh", arguments: ["-c", "printf '%s' 'última linha'"])
+        #expect(await child.waitForExit() == 0)
+        var lines = child.lines.makeAsyncIterator()
+        #expect(await lines.next() == "última linha")
+        #expect(await lines.next() == nil)
+        #expect(throws: POSIXError.self) { try child.writeLine("after exit") }
     }
     #endif
 
