@@ -348,7 +348,7 @@ import Testing
         // Existing project with one repo already added.
         var initialSheet = ProjectSheet(name: "Orchard", business: "orchard")
         initialSheet.repos = [SheetRepo(folder: "/w/orchard-api", github: "example-org/orchard-api", createRemote: false,
-                                        baseBranch: "main", requireCi: false, needsRequiredCheck: false, t3Project: "t3-api")]
+                                        baseBranch: "main", requireCi: false, needsRequiredCheck: false)]
         var step9 = ProjectStep9()
         step9.added = addedProject(from: initialSheet, settings: settings, configPicks: [:])
 
@@ -364,13 +364,11 @@ import Testing
             DetectedRepo(folder: "/w/orchard-apps/web", github: "example-org/orchard-web", isGit: true),
             DetectedRepo(folder: "/w/orchard-apps/cli", github: "example-org/orchard-cli", isGit: true),
         ])]
-        var existing = ExistingProject()
-        existing.t3Projects["/w/orchard-apps"] = "t3-apps"
+        let existing = ExistingProject()
         let newRows = addRepoRows(detected: picked, existing: existing, owner: "example-org")
         #expect(newRows.map(\.github) == ["example-org/orchard-web", "example-org/orchard-cli"])
 
-        step9.added = addedWithNewRepos(newRows, into: step9.added, business: "orchard", wip: 2,
-                                        existing: existing, settings: settings, configPicks: [:])
+        step9.added = addedWithNewRepos(newRows, into: step9.added, business: "orchard", wip: 2, settings: settings, configPicks: [:])
         let expected = ["example-org/orchard-api", "example-org/orchard-cli", "example-org/orchard-web"]
         #expect(step9.added.map { Set($0.repos.keys) } == Set(expected))
         let migrated = migrateGitHubRepos(project: "Orchard", step: step9, added: step9.added,
@@ -438,13 +436,11 @@ import Testing
         #expect(addRepoGate(project: "Orchard", added: nil, configBusiness: nil, sample: true, allowUnregistered: true) == .sample)
 
         let firstRow = SheetRepo(folder: "/w/orchard-api", github: "example-org/orchard-api", createRemote: false,
-                                 baseBranch: "main", requireCi: false, needsRequiredCheck: false, t3Project: "t3-api")
-        let stoppedStart = addRepoStart([firstRow], project: "Orchard", added: stopped, configBusiness: nil, sample: false,
-                                        existing: ExistingProject(), allowUnregistered: true)
+                                 baseBranch: "main", requireCi: false, needsRequiredCheck: false)
+        let stoppedStart = addRepoStart([firstRow], project: "Orchard", added: stopped, configBusiness: nil, sample: false, allowUnregistered: true)
         #expect(stoppedStart.refusal != nil && stoppedStart.steps.isEmpty)
 
-        let firstStart = addRepoStart([firstRow], project: "Orchard", added: nil, configBusiness: nil, sample: false,
-                                      existing: ExistingProject(), allowUnregistered: true)
+        let firstStart = addRepoStart([firstRow], project: "Orchard", added: nil, configBusiness: nil, sample: false, allowUnregistered: true)
         #expect(firstStart.refusal == nil && !firstStart.steps.isEmpty)
 
         // First git repo registration creates AddedProject.
@@ -452,8 +448,7 @@ import Testing
         settings.models[.builder] = ModelPick(provider: "claudeAgent", model: "opus")
         settings.models[.verifier] = ModelPick(provider: "codex", model: "gpt-x")
         var s9 = ProjectStep9()
-        s9.added = addedWithNewRepos([firstRow], into: nil, business: addedBusinessName("Orchard"), wip: 2,
-                                     existing: ExistingProject(), settings: settings, configPicks: [:])
+        s9.added = addedWithNewRepos([firstRow], into: nil, business: addedBusinessName("Orchard"), wip: 2, settings: settings, configPicks: [:])
         #expect(s9.added?.repos["example-org/orchard-api"] != nil)
     }
 

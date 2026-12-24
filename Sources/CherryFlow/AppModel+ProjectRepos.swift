@@ -23,18 +23,6 @@ extension AppModel {
 }
 
 extension AppModel {
-    func gitHubWorkspace(_ name: String) throws -> String {
-        let root = AppModel.support.appendingPathComponent("workspaces", isDirectory: true)
-        let workspace = root.appendingPathComponent(name, isDirectory: true)
-        guard workspace.deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path,
-              workspace.standardizedFileURL.path != root.standardizedFileURL.path,
-              (try? FileManager.default.destinationOfSymbolicLink(atPath: workspace.path)) == nil else {
-            throw Problem(description: String(localized: "Use a project name that can name a workspace.", table: "GitHubRepos", bundle: .cherry))
-        }
-        try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
-        return workspace.path
-    }
-
     var canRemoveGitHubRepo: Bool {
         guard case .cherry = store else { return false }
         return !sample && loaded && readFolder == folder && trelloStore == store

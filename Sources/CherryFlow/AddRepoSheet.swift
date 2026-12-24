@@ -313,7 +313,7 @@ struct AddRepoSheet: View {
 
     private func submitHelp(_ draft: RepoDraft) -> String {
         if draft.choosingGitHub != nil {
-            return String(localized: "Set up T3 and register the repository with the dispatcher", table: "ProjectRepos", bundle: .cherry)
+            return String(localized: "Prepare the project workspace and register the repository with the dispatcher", table: "ProjectRepos", bundle: .cherry)
         }
         return String(localized: "Runs only this repo's steps; create and push ask first", table: "AddRepo", bundle: .cherry)
     }

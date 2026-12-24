@@ -181,12 +181,12 @@
         }
       }
     },
-    "Set up T3 and register the repository with the dispatcher": {
+    "Prepare the project workspace and register the repository with the dispatcher": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configurar o T3 e registrar o repositório no dispatcher"
+            "value": "Preparar o espaço de trabalho do projeto e registrar o repositório no dispatcher"
           }
         }
       }

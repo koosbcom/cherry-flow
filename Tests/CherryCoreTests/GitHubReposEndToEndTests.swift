@@ -20,7 +20,7 @@ import Testing
         let added = try #require(settings.step9?.added)
         #expect(added.repos.keys.sorted() == names)
         #expect(added.repos.values.allSatisfy { $0.localPath.isEmpty })
-        #expect(prepared.steps.map(\.kind) == [.settings, .vault, .t3Workspace, .dispatcher, .onboardingCards, .starterNote])
+        #expect(prepared.steps.map(\.kind) == [.settings, .vault, .workspace, .dispatcher, .onboardingCards, .starterNote])
 
         let saved = try reload(settings, in: fixture.root)
         #expect(hoverRepos(saved).map(\.name) == names)

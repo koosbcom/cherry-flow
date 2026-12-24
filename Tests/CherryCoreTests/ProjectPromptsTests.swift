@@ -18,7 +18,7 @@ private var sheet: ProjectSheet {
     s.risk = "A bad deploy loses highlights."
     s.repos = [
         SheetRepo(folder: api.folder, github: "acme/lumen-api", createRemote: false, baseBranch: "main", requireCi: true, needsRequiredCheck: false,
-                  t3Project: "p-7", repoRules: "Stay out of the billing account.", verifierRules: "Run pnpm test."),
+                  repoRules: "Stay out of the billing account.", verifierRules: "Run pnpm test."),
         SheetRepo(folder: web.folder, github: "acme/lumen-web", createRemote: false, baseBranch: "develop", requireCi: false, needsRequiredCheck: true),
     ]
     s.stages = [.local, .dev, .prod]

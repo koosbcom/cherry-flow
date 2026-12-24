@@ -39,9 +39,6 @@
   "%@ has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again.": {
    "-": "%@ has no GitHub remote: keep \"Create it on GitHub\" on, or add an origin and start again."
   },
-  "%@ has no T3 project yet": {
-   "-": "%@ has no T3 project yet"
-  },
   "%@ has no base branch": {
    "-": "%@ has no base branch"
   },
@@ -173,14 +170,8 @@
   "Add project… for another project is not finished. Resume its checklist, or cancel it, before starting another.": {
    "-": "Add project… for another project is not finished. Resume its checklist, or cancel it, before starting another."
   },
-  "Add the folder in T3 (Add project in its sidebar), then Retry": {
-   "-": "Add the folder in T3 (Add project in its sidebar), then Retry"
-  },
   "Add the onboarding cards to To Do": {
    "-": "Add the onboarding cards to To Do"
-  },
-  "Added %@ to T3 as project %@.": {
-   "-": "Added %@ to T3 as project %@."
   },
   "Adds origin and pushes to the PRIVATE repo %@. When the repo has scripts/check-private.sh, it must pass first, on the branch pushed, and every earlier commit of that branch is checked against .private-words too (the first push sends the whole history).": {
    "-": "Adds origin and pushes to the PRIVATE repo %@. When the repo has scripts/check-private.sh, it must pass first, on the branch pushed, and every earlier commit of that branch is checked against .private-words too (the first push sends the whole history)."
@@ -286,9 +277,6 @@
   },
   "Create the PRIVATE GitHub repo %@": {
    "-": "Create the PRIVATE GitHub repo %@"
-  },
-  "Create the T3 project for %@": {
-   "-": "Create the T3 project for %@"
   },
   "Created %@ on GitHub, private.": {
    "-": "Created %@ on GitHub, private."
@@ -455,6 +443,9 @@
   "Pick the project's folders. Cherry Flow reads what they already say, asks you only the rest, and shows a sheet you lock before anything is set up.": {
    "-": "Pick the project's folders. Cherry Flow reads what they already say, asks you only the rest, and shows a sheet you lock before anything is set up."
   },
+  "Prepare the project workspace": {
+   "-": "Prepare the project workspace"
+  },
   "Privacy check": {
    "-": "Privacy check"
   },
@@ -608,33 +599,6 @@
   "Stop adding this project?": {
    "-": "Stop adding this project?"
   },
-  "T3 added %@, but t3ctl does not list it yet. Retry in a moment.": {
-   "-": "T3 added %@, but t3ctl does not list it yet. Retry in a moment."
-  },
-  "T3 already has this folder as project %@.": {
-   "-": "T3 already has this folder as project %@."
-  },
-  "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry": {
-   "-": "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry"
-  },
-  "T3 has no project for %@ yet: finish its T3 step first.": {
-   "-": "T3 has no project for %@ yet: finish its T3 step first."
-  },
-  "T3 project": {
-   "-": "T3 project"
-  },
-  "T3 project %@ for %@": {
-   "-": "T3 project %@ for %@"
-  },
-  "T3 project for %@": {
-   "-": "T3 project for %@"
-  },
-  "T3 was asked to add %@, but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry": {
-   "-": "T3 was asked to add %@, but does not list it yet. Retry in a moment, or add it in T3 (Add project in its sidebar), then Retry"
-  },
-  "T3's project list could not be read (%@). Is T3 running? Retry when it is.": {
-   "-": "T3's project list could not be read (%@). Is T3 running? Retry when it is."
-  },
   "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment.": {
    "-": "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment."
   },
@@ -658,9 +622,6 @@
   },
   "The dispatcher's settings could not be read": {
    "-": "The dispatcher's settings could not be read"
-  },
-  "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry.": {
-   "-": "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry."
   },
   "The folders have not been read yet.": {
    "-": "The folders have not been read yet."
@@ -691,6 +652,9 @@
   },
   "The privacy check (scripts/check-private.sh) failed, so nothing was pushed:\n%@": {
    "-": "The privacy check (scripts/check-private.sh) failed, so nothing was pushed:\n%@"
+  },
+  "The project workspace is at %@.": {
+   "-": "The project workspace is at %@."
   },
   "The purpose, risks and rules on the right are a draft from the folders. Change what's wrong, confirm the Check notes, then lock. Nothing runs before you press Run.": {
    "-": "The purpose, risks and rules on the right are a draft from the folders. Change what's wrong, confirm the Check notes, then lock. Nothing runs before you press Run."
@@ -736,6 +700,9 @@
   },
   "Two repos are both %@.": {
    "-": "Two repos are both %@."
+  },
+  "Use a project name that can name a workspace.": {
+   "-": "Use a project name that can name a workspace."
   },
   "Vault folder %@": {
    "-": "Vault folder %@"
@@ -830,9 +797,6 @@
   "creating %@": {
    "-": "creating %@"
   },
-  "found (%@)": {
-   "-": "found (%@)"
-  },
   "internal": {
    "-": "internal"
   },
@@ -908,9 +872,6 @@
   "scripts/check-private.sh runs before any push": {
    "-": "scripts/check-private.sh runs before any push"
   },
-  "the T3 project for %@": {
-   "-": "the T3 project for %@"
-  },
   "the WIP of %@ must be a whole number from 1 to 5 (it is %lld)": {
    "-": "the WIP of %@ must be a whole number from 1 to 5 (it is %lld)"
   },
@@ -926,6 +887,9 @@
   "the dispatcher": {
    "-": "the dispatcher"
   },
+  "the project workspace": {
+   "-": "the project workspace"
+  },
   "the starter note": {
    "-": "the starter note"
   },
@@ -934,9 +898,6 @@
   },
   "uncommitted changes": {
    "-": "uncommitted changes"
-  },
-  "will be created": {
-   "-": "will be created"
   }
  },
  "AddRepo": {

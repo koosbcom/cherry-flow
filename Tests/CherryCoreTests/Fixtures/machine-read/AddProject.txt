@@ -5,7 +5,6 @@ Upgrade to GitHub Pro # GitHub API message matched word for word when reading re
 Branch not protected # GitHub API message matched word for word when reading required checks; never shown
 Required status checks not enabled # GitHub API message matched word for word when reading required checks; never shown
 AGENTS.md or CLAUDE.md: \() # what Cherry Flow detected, written into the project interviewer prompt
-T3 project \() for \() # existing setup, written into the project interviewer prompt
 Nothing yet: this is a new project. # existing setup, written into the project interviewer prompt
 Business: \() (WIP \()) # the sheet as text, written into the project interviewer prompt
 Repo \()\(): \()base branch \(), \() # the sheet as text, written into the project interviewer prompt

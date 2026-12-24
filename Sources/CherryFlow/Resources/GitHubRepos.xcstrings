@@ -81,16 +81,6 @@
         }
       }
     },
-    "Create the T3 workspace": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Criar o espaço de trabalho do T3"
-          }
-        }
-      }
-    },
     "Created the private vault repository %@/%@.": {
       "localizations": {
         "pt-BR": {
@@ -291,16 +281,6 @@
         }
       }
     },
-    "Use a project name that can name a workspace.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use um nome de projeto válido para a pasta de trabalho."
-          }
-        }
-      }
-    },
     "probe": {
       "localizations": {
         "pt-BR": {
@@ -313,16 +293,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "English"
-          }
-        }
-      }
-    },
-    "the T3 workspace": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "o espaço de trabalho do T3"
           }
         }
       }
