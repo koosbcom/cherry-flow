@@ -40,14 +40,16 @@ private final class FakeRunner: CommandRunner {
 }
 
 @Suite struct OnboardingTests {
-    @Test("S1 Missing Codex installs, then polls until subscription login")
+    @Test("S1 Missing Codex installs, then polls until subscription login", .timeLimit(.minutes(1)))
     func installThenLogin() async {
         let runner = FakeRunner()
         let transitions = Mutex<[OnboardingState]>([])
         let onboarding = Onboarding(
             runner: runner, locate: { _ in runner.installed ? "/test/codex" : nil },
             installCommand: { _ in ["/test/installer", "install"] }, risks: { _ in [] },
-            pause: { _ in }
+            pause: { _ in
+                while !Task.isCancelled && !runner.commands.contains(["/test/codex", "login"]) { await Task.yield() }
+            }
         )
         #expect(onboarding.inspect(.codex) == .notFound)
         let final = await onboarding.connect(.codex) { state in transitions.withLock { $0.append(state) } }

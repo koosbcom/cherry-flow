@@ -21,9 +21,7 @@ extension AppModel {
         guard problems.isEmpty else { return problems }
         appSettings = new
         guard !sample else { return [] }
-        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? FileManager.default.createDirectory(at: AppModel.support, withIntermediateDirectories: true)
-        try? enc.encode(new).write(to: settingsFile, options: .atomic)
+        try? persistAppSettingsFile(new)
         writeOverrides()
         return []
     }

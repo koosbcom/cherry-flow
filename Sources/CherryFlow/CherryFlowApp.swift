@@ -6,6 +6,10 @@ import SwiftUI
 /// Starts reading without waiting for a window, and stays quiet when macOS starts the app at login.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var onboardingWindow: OnboardingWindow?
+    private var startup: Task<Void, Never>?
+    private var checkedOnboarding = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let event = NSAppleEventManager.shared().currentAppleEvent
         let atLogin = event?.eventID == AEEventID(kAEOpenApplication) && event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
@@ -18,8 +22,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MenuBarItem.shared.install(model: AppModel.shared)
         if BoardPerf.active { NSApp.activate() }
         AppModel.shared.sweepSessionClonesAtLaunch()
-        AppModel.shared.start()
+        startup = AppModel.shared.start()
+        let requested = CommandLine.arguments.contains("--onboarding")
+        if requested || !atLogin { openOnboardingIfNeeded(requested: requested) }
         installTaskCloneKit()
+    }
+
+    private func openOnboardingIfNeeded(requested: Bool = false) {
+        let model = AppModel.shared
+        guard !checkedOnboarding, requested || !model.sample else { return }
+        checkedOnboarding = true
+        Task {
+            await startup?.value
+            startup = nil
+            if !requested {
+                guard await model.needsOnboarding() else { return }
+            }
+            let onboarding = OnboardingWindow(model: model)
+            onboardingWindow = onboarding
+            onboarding.show()
+        }
     }
 
     private func installTaskCloneKit() {
@@ -46,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows { AppModel.shared.showWindow() }
+        openOnboardingIfNeeded()
         return hasVisibleWindows
     }
 }
