@@ -153,9 +153,11 @@ final class AgentCardChat {
     nonisolated private static func read(_ context: AgentChatContext, previous: AgentChatSession?, cursor: Int64) throws -> Update {
         let client = AgentChatClient(socket: context.socket)
         let sessions = try client.sessions(card: context.card).filter { $0.id.hasPrefix("cf-") }
-        let session = sessions.last { $0.id == context.thread }
+        let recorded = sessions.last { $0.id == context.thread }
+        let session = sessions.last { !$0.status.settled && $0.id == context.thread }
             ?? sessions.last { !$0.status.settled && $0.status.isActive }
             ?? sessions.last { !$0.status.settled && $0.role == context.role.rawValue }
+            ?? recorded
             ?? sessions.last
         var update = Update(session: session)
         if let session {
@@ -169,8 +171,7 @@ final class AgentCardChat {
             }
         }
         if context.showsQuota, session?.status.state != "running", let limits = try? client.limits() {
-            let role = session.flatMap { ModelRole(rawValue: $0.role) } ?? context.role
-            update.quotaDeadline = quotaWait(chain: context.chains[role] ?? [], depletedUntil: limits, now: Date())
+            update.quotaDeadline = quotaWait(chain: context.chains[context.role] ?? [], depletedUntil: limits, now: Date())
         }
         return update
     }
