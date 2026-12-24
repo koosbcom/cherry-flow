@@ -134,10 +134,11 @@ func sentBackHere(_ s: SentBack, board: String, builder: String?) -> Bool {
 
 /// `t3ctl status --thread <id> --json` after `t3ctl stop`: the builder is stopped when no run is going and nothing queued
 /// can start by itself (stop holds the queue). Anything unreadable is not stopped.
+/// "waiting" (an open question or approval) is stopped: t3ctl says it only when the thread has no active run.
 public func builderStopped(statusJSON: String) -> Bool {
     struct S: Decodable { var state: String; var queued: Int?; var queueHeld: Bool? }
     guard let s = try? JSONDecoder().decode(S.self, from: Data(statusJSON.utf8)) else { return false }
-    return !["running", "waiting"].contains(s.state) && ((s.queued ?? 0) == 0 || s.queueHeld == true)
+    return s.state != "running" && ((s.queued ?? 0) == 0 || s.queueHeld == true)
 }
 
 public func builderStopArgs(t3ctl: String, thread: String) -> [String] { [t3ctl, "stop", "--thread", thread, "--reason", "Cherry Flow: card marked delivered"] }
