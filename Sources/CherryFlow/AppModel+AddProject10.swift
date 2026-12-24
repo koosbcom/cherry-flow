@@ -75,7 +75,7 @@ extension AppModel {
         return ProcessRunner(environment: env)
     }
 
-    var t3ctlPath: String? { appSettings.upkeep.t3ctlPath.flatMap { $0.isEmpty ? nil : $0 } ?? helper?.t3ctl }
+    var t3ctlPath: String? { appSettings.upkeep.t3ctlPath.flatMap { $0.isEmpty ? nil : $0 } ?? helper.map(\.t3ctl).flatMap { $0.isEmpty ? nil : $0 } }
 
     /// Repos (and their business) config.json serves, for the sheet's clash checks.
     private func configRepoBusinesses() -> [String: String] {
@@ -263,44 +263,45 @@ extension AppModel {
         }
     }
 
-    /// While T3 waits for a person in the interviewer's thread, the busy line says so (and where to answer).
-    private func waitingNote(_ what: String?) {
+    private func interviewAnswer(_ thread: String) async throws -> String {
+        try await awaitHelperAnswer(client: helperClient, thread: thread) { [weak self] status in
+            await self?.showInterviewStatus(status)
+        }
+    }
+
+    private func showInterviewStatus(_ status: HelperSessionStatus) {
         guard projectBusy != nil else { return }
-        // Helper.swift names what T3 waits for in English ("an answer", "an approval"); shown in his language.
-        let waitsFor = what.map { $0 == "an answer" ? String(localized: "an answer", table: "AddProject", bundle: .cherry) : $0 == "an approval" ? String(localized: "an approval", table: "AddProject", bundle: .cherry) : $0 }
-        projectBusy = waitsFor.map { String(localized: "T3 is waiting for \($0) in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")", table: "AddProject", bundle: .cherry) }
-            ?? String(localized: "The interviewer is thinking", table: "AddProject", bundle: .cherry)
+        projectBusy = status.state == "waiting"
+            ? String(localized: "CherryAgent is waiting for input from the interview session.", table: "AddProject", bundle: .cherry)
+            : String(localized: "The interviewer is thinking", table: "AddProject", bundle: .cherry)
     }
 
     private func interviewTurn(first: String?, next: String?) async throws -> ProjectInterviewTurn {
-        guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AddProject", bundle: .cherry)) }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AddProject", bundle: .cherry)) }
-        // An existing T3 project runs the interviewer (read-only, given the new folders' paths): the new one may not exist yet.
-        guard let repo = taskRepos.first(where: { helper.repos[$0] != nil }), let host = helper.repos[repo] else {
-            throw Problem(description: String(localized: "The dispatcher has no T3 project to run the interviewer in", table: "AddProject", bundle: .cherry))
-        }
-        let name = projectDraft?.sheet?.name ?? "project"
-        let repos = projectDraft?.sheet?.repos.map(\.github) ?? []
-        var thread = projectDraft?.thread, turn = 1
-        if let next, let t = thread {
-            turn = ((await readTalk(t))?.turns.count ?? 0) + 1
-            _ = try await node.run(prompt: next) { helperSend(helper, thread: t, promptFile: $0) }
+        let draft = projectDraft
+        let name = draft?.sheet?.name ?? "project"
+        let repos = draft?.sheet?.repos.map(\.github) ?? []
+        let client = helperClient
+        let thread: String
+        if let next, let previous = draft?.thread, previous.hasPrefix("cf-") {
+            try await client.send(next, to: previous)
+            thread = previous
         } else {
-            let said = try await withAppPick(.interviewer, repo: repo, project: name) { pick in
-                try await node.run(prompt: first ?? "") { [helper.t3ctl, "new", "--project", host.project, "--title", "Cherry Flow add project \(name) interviewer"]
-                    + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", "claude-opus-5-5"]) + ["--prompt-file", $0] }
+            var prompt = first ?? ""
+            if let next, let draft, let sheet = draft.sheet {
+                let setup = projectInterviewPrompt(sheet: sheet, detected: draft.detected, language: draft.language ?? .en)
+                prompt = ([setup] + draft.answers.dropLast() + [next]).joined(separator: "\n\n")
             }
-            guard let t = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AddProject", bundle: .cherry)) }
-            changeProjectDraft { $0.thread = t }
-            thread = t
+            thread = try await withAppPick(.interviewer, repo: repos.first, project: name) { pick in
+                let request = projectInterviewStart(cwd: nil, title: name, prompt: prompt, pick: pick)
+                return try await startHelperSession(request, client: client)
+            }
+            changeProjectDraft { $0.thread = thread }
         }
-        guard let thread else { throw Problem(description: String(localized: "The interviewer has no thread", table: "AddProject", bundle: .cherry)) }
-        let reply = try await featureAnswer(in: thread, turn: turn, waiting: waitingNote)
+        let reply = try await interviewAnswer(thread)
         if let parsed = parseProjectTurn(reply, repos: repos) { return parsed }
         let problem = projectTurnProblem(reply, repos: repos) ?? "the reply could not be read"
-        let fixTurn = ((await readTalk(thread))?.turns.count ?? turn) + 1
-        _ = try await node.run(prompt: projectTurnFix(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
-        let again = try await featureAnswer(in: thread, turn: fixTurn, waiting: waitingNote)
+        try await client.send(projectTurnFix(problem), to: thread)
+        let again = try await interviewAnswer(thread)
         guard let parsed = parseProjectTurn(again, repos: repos) else {
             let why = projectTurnProblem(again, repos: repos) ?? problem
             // `why` is the parser's English note, also sent to the interviewer as the fix request: shown only in English.

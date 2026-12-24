@@ -254,29 +254,15 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
 
     // MARK: Starting threads
 
-    @Test("M13 starts keep today's arguments without a pick and take the pick's model and effort with one") func starts() throws {
-        let setup = HelperSetup(t3ctl: "/t3/t3ctl", repos: ["acme/garden": .init(project: "garden-proj", folder: nil)])
-        func value(_ a: [String], _ flag: String) -> String? { a.firstIndex(of: flag).map { a[$0 + 1] } }
-        // Without a pick: exactly as before.
-        #expect(helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p") == helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: nil))
-        #expect(helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p") == ["/t3/t3ctl", "new", "--project", "garden-proj", "--title", "Cherry Flow CF-1 question", "--provider", "claudeAgent", "--model", "claude-sonnet-5-5", "--prompt-file", "/p"])
-        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p") == ["/t3/t3ctl", "new", "--project", "garden-proj", "--title", "Cherry Flow CF-1 brief", "--provider", "claudeAgent", "--model", "claude-haiku-5-5", "--effort", "low", "--prompt-file", "/p"])
-        #expect(featureStart(setup, role: .refuter, repo: "acme/garden", title: "T", promptFile: "/p") == ["/t3/t3ctl", "new", "--project", "garden-proj", "--title", "Cherry Flow feature T refuter", "--provider", "claudeAgent", "--model", "claude-sonnet-5-5", "--prompt-file", "/p"])
-        #expect(taskStart(setup, repo: "acme/garden", promptFile: "/p") == ["/t3/t3ctl", "new", "--project", "garden-proj", "--title", "Cherry Flow new task", "--provider", "claudeAgent", "--model", "claude-sonnet-5-5", "--prompt-file", "/p"])
-        // With a pick.
-        let h = try #require(helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: pick("codex", "gpt-6.2-sol", .high)))
-        #expect(value(h, "--provider") == "codex" && value(h, "--model") == "gpt-6.2-sol" && value(h, "--effort") == "high" && h.last == "/p" && value(h, "--title") == "Cherry Flow CF-1 question")
-        let b = try #require(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: pick("claudeAgent", "sonnet", .medium)))
-        #expect(value(b, "--model") == "claude-sonnet-5-5" && value(b, "--effort") == "medium")
-        // The retry without effort drops the pick's effort too.
-        let plain = try #require(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", effort: nil, pick: pick("claudeAgent", "sonnet", .medium)))
-        #expect(!plain.contains("--effort") && value(plain, "--model") == "claude-sonnet-5-5")
-        let f = try #require(featureStart(setup, role: .interviewer, repo: "acme/garden", title: "T", promptFile: "/p", pick: pick("claudeAgent", "fable")))
-        #expect(value(f, "--model") == "claude-fable-5-2" && !f.contains("--effort"))
-        let t = try #require(taskStart(setup, repo: "acme/garden", promptFile: "/p", pick: neon))
-        #expect(value(t, "--provider") == "antigravity" && value(t, "--model") == "gemini-4-neon")
-        // Unknown repo: nil, with or without a pick.
-        #expect(helperStart(setup, repo: "x/y", link: "A", promptFile: "/p", pick: opus) == nil && taskStart(setup, repo: "x/y", promptFile: "/p") == nil)
+    @Test("M13 session requests use the configured model and effort") func starts() {
+        let h = helperStart(cwd: nil, link: "Example", prompt: "Explain this", pick: pick("codex", "gpt-6.2-sol", .high))
+        #expect(h.provider == "codex" && h.model == "gpt-6.2-sol" && h.effort == .high && h.prompt == "Explain this")
+        let b = briefStart(cwd: nil, link: "Example", prompt: "Explain this", pick: pick("claudeAgent", "sonnet", .medium))
+        #expect(b.model == "claude-sonnet-5-5" && b.effort == .medium)
+        let f = featureStart(role: .interviewer, cwd: nil, title: "Example", prompt: "Plan this", pick: pick("claudeAgent", "fable"))
+        #expect(f.model == "claude-fable-5-2" && f.effort == nil)
+        let t = taskStart(cwd: URL(fileURLWithPath: "/w/garden"), prompt: "Build this", pick: neon)
+        #expect(t.provider == "antigravity" && t.model == "gemini-4-neon")
         #expect(FeatureRole.allCases.map(\.modelRole) == [.interviewer, .researcher, .planner, .refuter])
     }
 
@@ -424,16 +410,14 @@ private let known: [String: [String]] = ["claudeAgent": ["claude-opus-5-5", "cla
     }
 
     @Test("M24 Settings' defaults start every helper exactly as before step 9") func defaultsUnchanged() {
-        let setup = HelperSetup(t3ctl: "/t3/t3ctl", repos: ["acme/garden": .init(project: "gp", folder: nil)])
         var q = QuotaRouter(); let s = AppSettings()
         func p(_ role: ModelRole) -> ModelPick? { q.route(role, chain: modelChain(role, settings: s, project: ProjectStep9(), repo: "acme/garden"), band: s.quota, now: noon) }
         for role in FeatureRole.allCases {
-            #expect(featureStart(setup, role: role, repo: "acme/garden", title: "T", promptFile: "/p", pick: p(role.modelRole)) == featureStart(setup, role: role, repo: "acme/garden", title: "T", promptFile: "/p"))
+            #expect(featureStart(role: role, cwd: nil, title: "Example", prompt: "Plan this", pick: p(role.modelRole)) == featureStart(role: role, cwd: nil, title: "Example", prompt: "Plan this"))
         }
-        #expect(helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: p(.question)) == helperStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p"))
-        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", pick: p(.brief)) == briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p"))
-        #expect(briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", effort: nil, pick: p(.brief)) == briefStart(setup, repo: "acme/garden", link: "CF-1", promptFile: "/p", effort: nil))
-        #expect(taskStart(setup, repo: "acme/garden", promptFile: "/p", pick: p(.newTask)) == taskStart(setup, repo: "acme/garden", promptFile: "/p"))
+        #expect(helperStart(cwd: nil, link: "Example", prompt: "Explain this", pick: p(.question)) == helperStart(cwd: nil, link: "Example", prompt: "Explain this"))
+        #expect(briefStart(cwd: nil, link: "Example", prompt: "Explain this", pick: p(.brief)) == briefStart(cwd: nil, link: "Example", prompt: "Explain this"))
+        #expect(newTaskStart(cwd: nil, prompt: "Draft this", pick: p(.newTask)) == newTaskStart(cwd: nil, prompt: "Draft this"))
     }
 }
 

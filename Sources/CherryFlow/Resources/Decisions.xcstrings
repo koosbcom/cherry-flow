@@ -1420,22 +1420,22 @@
         }
       }
     },
-    "The helper gave no answer. Ask again, or look at it in T3." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O ajudante não deu nenhuma resposta. Pergunte de novo, ou veja no T3."
+    "The helper gave no answer. Ask again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O ajudante não respondeu. Pergunte de novo."
           }
         }
       }
     },
-    "The helper gave no explanation. Ask again, or look at it in T3." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O ajudante não deu nenhuma explicação. Pergunte de novo, ou veja no T3."
+    "The helper gave no explanation. Ask again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O ajudante não explicou. Pergunte de novo."
           }
         }
       }
@@ -1460,12 +1460,12 @@
         }
       }
     },
-    "The helper stopped before it answered. Ask again, or look at it in T3." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O ajudante parou antes de responder. Pergunte de novo, ou veja no T3."
+    "The helper stopped before it answered. Ask again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O ajudante parou antes de responder. Pergunte de novo."
           }
         }
       }
@@ -1480,18 +1480,12 @@
         }
       }
     },
-    "The helper's reply could not be shown. Ask again, or look at it in T3." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The helper's reply could not be shown. Ask again, or look at it in T3."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível mostrar a resposta do ajudante. Pergunte de novo ou veja no T3."
+    "The helper's reply could not be shown. Ask again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível mostrar a resposta do ajudante. Pergunte de novo."
           }
         }
       }

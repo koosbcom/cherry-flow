@@ -306,8 +306,8 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         let config = json(#"{"t3ctl": "/d/t3ctl.mjs", "repos": {"acme/shop": {"t3Project": "p-shop", "localPath": "/w/shop"}}}"#)
         let projects = ["Garden": added("garden", ["acme/garden-app", "acme/shop"]), "Old": added("old", ["acme/old"], building: false)]
         let setup = try #require(loadHelperSetup(config, added: addedRepos(projects)))
-        #expect(setup.repos["acme/garden-app"] == HelperSetup.Repo(project: "t3-acme/garden-app", folder: "/w/acme/garden-app"))
-        #expect(setup.repos["acme/shop"] == HelperSetup.Repo(project: "p-shop", folder: "/w/shop")) // config.json wins
+        #expect(setup.repos["acme/garden-app"] == HelperSetup.Repo(folder: "/w/acme/garden-app"))
+        #expect(setup.repos["acme/shop"] == HelperSetup.Repo(folder: "/w/shop")) // config.json wins
         #expect(setup.repos["acme/old"] == nil)
         #expect(loadHelperSetup(config, added: [:]) == loadHelperSetup(config))
     }

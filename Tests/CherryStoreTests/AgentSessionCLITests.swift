@@ -52,6 +52,36 @@ import Testing
         #expect(try fixture.object(["status", "--thread", id])["settled"] as? Bool == true)
     }
 
+    @Test("Socket helper keeps its directory during a timeout, then releases it on idle or error")
+    func helperLifecycle() async throws {
+        let fixture = try SessionCLIFixture()
+        defer { fixture.close() }
+        let client = fixture.helperClient
+        let request = helperStart(cwd: nil, link: "Example", prompt: "Explain this", card: "example-card")
+        let id = try await startHelperSession(request, client: client)
+        let cwd = try #require(await fixture.driver.cwd)
+        defer { try? FileManager.default.removeItem(at: cwd) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: cwd.path).isEmpty)
+
+        await #expect(throws: HelperSessionError("The helper did not answer in time.")) {
+            try await awaitHelperAnswer(client: client, thread: id, timeout: 0.05)
+        }
+        #expect(FileManager.default.fileExists(atPath: cwd.path))
+
+        await fixture.driver.emit(.turnEnded(isError: false, text: "Read this first."))
+        try await fixture.until { try await client.status(id).state == "idle" }
+        #expect(try await client.last(id) == "Read this first.")
+        #expect(!FileManager.default.fileExists(atPath: cwd.path))
+
+        try await client.send("And then?", to: id)
+        #expect(await fixture.driver.sent == "And then?")
+        #expect(FileManager.default.fileExists(atPath: cwd.path))
+        #expect(try await client.last(id) == nil)
+        await fixture.driver.emit(.error("The provider stopped."))
+        try await fixture.until { try await client.status(id).state == "error" }
+        #expect(!FileManager.default.fileExists(atPath: cwd.path))
+    }
+
     @Test("S3 status, pending, answer and stop follow the driver")
     func conversation() async throws {
         let fixture = try SessionCLIFixture()
@@ -152,6 +182,7 @@ private final class SessionCLIFixture: @unchecked Sendable {
     private let done = DispatchSemaphore(value: 0)
     private var stopped = false
     private var socket: String { folder.appendingPathComponent("a.sock").path }
+    var helperClient: SocketAgentSessionClient { .init(socket: socket) }
 
     init() throws {
         let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

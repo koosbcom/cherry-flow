@@ -1,27 +1,25 @@
 import Foundation
 
-// A separate agent that explains a decision to the user. It runs in its own T3 thread, and nothing it says reaches Trello or the builder.
-
-/// What the dispatcher's `config.json` says about starting threads.
+/// Repositories from the dispatcher settings and completed Add project setups.
 public struct HelperSetup: Equatable, Sendable {
-    public struct Repo: Equatable, Sendable { public var project: String; public var folder: String? }
+    public struct Repo: Equatable, Sendable { public var folder: String? }
+    // Legacy builder commands still use this path.
     public var t3ctl: String
     public var repos: [String: Repo]
 }
 
-public func loadHelperSetup(_ config: Data) -> HelperSetup? {
-    struct File: Decodable { struct R: Decodable { var t3Project, localPath: String? }; var t3ctl: String; var repos: [String: R] }
-    guard let f = try? JSONDecoder().decode(File.self, from: config) else { return nil }
-    return HelperSetup(t3ctl: f.t3ctl, repos: f.repos.compactMapValues { r in r.t3Project.map { HelperSetup.Repo(project: $0, folder: r.localPath) } })
-}
-
-/// Step 10: config.json's repos plus those Add project… added (`addedRepos`, building only), so helpers start for them too.
-/// config.json wins a repo both name; an added repo without a T3 project yet is left out.
-public func loadHelperSetup(_ config: Data, added: [String: AddedRepo]) -> HelperSetup? {
-    struct Keys: Decodable { struct R: Decodable {}; var repos: [String: R] }
-    guard var setup = loadHelperSetup(config), let own = try? JSONDecoder().decode(Keys.self, from: config) else { return nil }
-    for (repo, r) in added where own.repos[repo] == nil && !r.t3Project.isEmpty { setup.repos[repo] = HelperSetup.Repo(project: r.t3Project, folder: r.localPath) }
-    return setup
+public func loadHelperSetup(_ config: Data, added: [String: AddedRepo] = [:]) -> HelperSetup? {
+    struct File: Decodable {
+        struct Repo: Decodable { var localPath: String? }
+        var t3ctl: String?
+        var repos: [String: Repo]
+    }
+    guard let file = try? JSONDecoder().decode(File.self, from: config) else { return nil }
+    var repos = file.repos.mapValues { HelperSetup.Repo(folder: $0.localPath) }
+    for (repo, value) in added where repos[repo] == nil {
+        repos[repo] = HelperSetup.Repo(folder: value.localPath)
+    }
+    return HelperSetup(t3ctl: file.t3ctl ?? "", repos: repos)
 }
 
 /// The material for one decision.
@@ -123,20 +121,28 @@ let helperVerbatim = ["block `type` values", "`state`, `tone` and `kind` values"
 /// How a helper's answer is shaped, so the app can draw it.
 let replyShape = "Reply with one JSON object {\"blocks\": [...]} between a line `\(replyStart)` and a line `\(replyEnd)`."
 
-/// Arguments for `node`. `pick` is the model Settings chose for the role (step 9); nil keeps Sonnet. Nil if the dispatcher has no T3
-/// project for this repo.
-public func helperStart(_ setup: HelperSetup, repo: String, link: String, promptFile: String, pick: ModelPick? = nil) -> [String]? {
-    setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow \(link) question"]
-        + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", "claude-sonnet-5-5"]) + ["--prompt-file", promptFile] }
+public func helperStart(cwd: URL?, link: String, prompt: String, card: String? = nil, pick: ModelPick? = nil) -> AgentStartRequest {
+    AgentStartRequest(role: .question, title: "Cherry Flow \(link) question", cwd: cwd,
+                      pick: pick ?? ModelPick(provider: "claudeAgent", model: "claude-sonnet-5-5"),
+                      access: .readOnly, prompt: prompt, card: card)
 }
-/// Arguments for the thread that starts with a brief: a small model at low effort, since a brief retells the card and should take
-/// seconds, not minutes (Sergio, 2026-12-10). `effort: nil` leaves the setting out, for a T3 that refuses it. Follow-up questions go
-/// to the same thread. Nil if the dispatcher has no T3 project for this repo.
-/// `pick` is the model Settings chose for the role (step 9), with its own effort; `effort: nil` still leaves the effort out.
-public func briefStart(_ setup: HelperSetup, repo: String, link: String, promptFile: String, effort: String? = "low", pick: ModelPick? = nil) -> [String]? {
-    let model = pick.map { modelArguments($0, effort: effort != nil) }
-        ?? ["--provider", "claudeAgent", "--model", "claude-haiku-5-5"] + (effort.map { ["--effort", $0] } ?? [])
-    return setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow \(link) brief"] + model + ["--prompt-file", promptFile] }
+
+public func briefStart(cwd: URL?, link: String, prompt: String, card: String? = nil, pick: ModelPick? = nil) -> AgentStartRequest {
+    AgentStartRequest(role: .brief, title: "Cherry Flow \(link) brief", cwd: cwd,
+                      pick: pick ?? ModelPick(provider: "claudeAgent", model: "claude-haiku-5-5", effort: .low),
+                      access: .readOnly, prompt: prompt, card: card)
+}
+
+public func digestStart(cwd: URL?, link: String, prompt: String, card: String, pick: ModelPick? = nil) -> AgentStartRequest {
+    AgentStartRequest(role: .digest, title: "Cherry Flow \(link) digest", cwd: cwd,
+                      pick: pick ?? ModelPick(provider: "claudeAgent", model: "claude-haiku-5-5", effort: .low),
+                      access: .readOnly, prompt: prompt, card: card)
+}
+
+public func newTaskStart(cwd: URL?, prompt: String, pick: ModelPick? = nil) -> AgentStartRequest {
+    AgentStartRequest(role: .newTask, title: "Cherry Flow task draft", cwd: cwd,
+                      pick: pick ?? ModelPick(provider: "claudeAgent", model: "claude-sonnet-5-5"),
+                      access: .readOnly, prompt: prompt)
 }
 
 public func helperSend(_ setup: HelperSetup, thread: String, promptFile: String) -> [String] { [setup.t3ctl, "send", "--thread", thread, "--prompt-file", promptFile] }
@@ -181,13 +187,17 @@ public struct HelperTalk: Equatable, Sendable {
 /// sent is matched to the n-th run.
 public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
     guard let t = T3Snapshot(data) else { return nil }
+    return decodeTalk(messages: t.messages, runs: t.runs, hitQuota: t.latestRunHitQuota, pending: t.pending, options: options)
+}
+
+func decodeTalk(messages: [(user: Bool, text: String)], runs: [String], hitQuota: Bool, pending: [String] = [], options: [String]) -> HelperTalk {
     enum Target { case brief, turn(Int) }
     enum Kind { case brief, turn(Int), fix(Target?) }
     var talk = HelperTalk()
-    talk.waitingFor = t.pending.first.map { $0.contains("input") || $0.contains("question") ? "an answer" : "an approval" }
+    talk.waitingFor = pending.first.map { $0.contains("input") || $0.contains("question") ? "an answer" : "an approval" }
     var said: [(kind: Kind, replies: [String])] = []
     var shown: Target?
-    for m in t.messages {
+    for m in messages {
         let text = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !m.user {
             if !said.isEmpty { said[said.count - 1].replies.append(m.text) }
@@ -224,14 +234,14 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
         }
     }
     let busy: Set<String> = ["queued", "preparing", "starting", "running", "waiting"], broke: Set<String> = ["failed", "interrupted", "cancelled", "error"]
-    if t.runs.count >= said.count, let status = t.runs.last, broke.contains(status) {
+    if runs.count >= said.count, let status = runs.last, broke.contains(status) {
         // T3 can publish a provider limit as its own final message instead of a run error.
-        talk.hitQuotaLimit = t.latestRunHitQuota || said.last?.replies.contains {
+        talk.hitQuotaLimit = hitQuota || said.last?.replies.contains {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).contains(/(?i)^(?:you've hit your (?:weekly|daily|monthly|[0-9]+[- ]hour) limit|usage limit reached\b)/)
         } == true
     }
     for (n, s) in said.enumerated() {
-        let status = n < t.runs.count ? t.runs[n] : ""
+        let status = n < runs.count ? runs[n] : ""
         let reply = s.replies.last { hasReplyMarkers($0) } ?? s.replies.last
         let newest = n == said.count - 1
         switch s.kind {
@@ -249,18 +259,18 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
                 if aboutBrief { talk.briefing = true } else { talk.working = true }
             } else if broke.contains(status) {
                 put(nil, on: target)
-                talk.problem = aboutBrief ? coreText("The helper stopped before it explained this.", table: "Decisions") : coreText("The helper stopped before it answered. Ask again, or look at it in T3.", table: "Decisions")
+                talk.problem = aboutBrief ? coreText("The helper stopped before it explained this.", table: "Decisions") : coreText("The helper stopped before it answered. Ask again.", table: "Decisions")
             } else {
                 put(reply, on: target)
-                if reply == nil { talk.problem = aboutBrief ? coreText("The helper gave no explanation. Ask again, or look at it in T3.", table: "Decisions") : coreText("The helper gave no answer. Ask again, or look at it in T3.", table: "Decisions") }
+                if reply == nil { talk.problem = aboutBrief ? coreText("The helper gave no explanation. Ask again.", table: "Decisions") : coreText("The helper gave no answer. Ask again.", table: "Decisions") }
             }
         }
     }
     // A newer run whose message has not shown up yet. A question waits for it as before; the brief and fixed replies stay.
-    if t.runs.count > said.count, let status = t.runs.last, busy.contains(status) || broke.contains(status) {
+    if runs.count > said.count, let status = runs.last, busy.contains(status) || broke.contains(status) {
         let lastIsTurn: Int? = { if case .turn(let i) = said[said.count - 1].kind { return i }; return nil }()
         if let i = lastIsTurn { put(nil, on: .turn(i)); talk.problem = nil }
-        if busy.contains(status) { talk.working = true } else { talk.problem = coreText("The helper stopped before it answered. Ask again, or look at it in T3.", table: "Decisions") }
+        if busy.contains(status) { talk.working = true } else { talk.problem = coreText("The helper stopped before it answered. Ask again.", table: "Decisions") }
     }
     return talk
 }
@@ -269,7 +279,7 @@ public func decodeTalk(_ data: Data, options: [String] = []) -> HelperTalk? {
 /// before them, or a short note when there is none. JSON and marker lines never reach the screen.
 public func shownText(_ reply: String) -> String {
     guard hasReplyMarkers(reply) else { return reply }
-    return readablePart(reply) ?? coreText("The helper's reply could not be shown. Ask again, or look at it in T3.", table: "Decisions")
+    return readablePart(reply) ?? coreText("The helper's reply could not be shown. Ask again.", table: "Decisions")
 }
 
 private func hasReplyMarkers(_ text: String) -> Bool {
