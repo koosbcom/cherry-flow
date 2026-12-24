@@ -623,46 +623,74 @@ final class AppModel {
 
     private func readT3(initialVersion: Int? = nil) async {
         t3ReadVersion += 1
-        let version = t3ReadVersion, startedAt = now
+        let version = t3ReadVersion, boardVersion = boardReadVersion, startedAt = now
+        func current() -> Bool { version == t3ReadVersion && currentBoardRead(initialVersion ?? boardVersion) }
         if initialVersion == nil { nextT3 = startedAt.addingTimeInterval(30) }
+        defer {
+            if initialVersion != nil, current() { nextT3 = startedAt.addingTimeInterval(30) }
+        }
+        let native = await readNativeActivity()
+        guard current() else { return }
+        guard needsLegacyT3 else { t3 = Source(value: native); return }
+        guard var legacy = await readLegacyT3(whileCurrent: current), current() else { return }
+        legacy.value = mergedActivity(t3: legacy.value, native: native)
+        t3 = legacy
+    }
+
+    private func readLegacyT3(whileCurrent current: () -> Bool) async -> Source<T3Activity>? {
         if t3Token == nil {
             let found = try? await Keychain.read(service: "cherry-flow", account: "t3-token")
-            guard version == t3ReadVersion, initialVersion.map(currentBoardRead) ?? true else { return }
+            guard current() else { return nil }
             if t3Token == nil { t3Token = found }
         }
-        defer {
-            if version == t3ReadVersion, let initialVersion, currentBoardRead(initialVersion) { nextT3 = startedAt.addingTimeInterval(30) }
+        let lastGood = t3.lastGood
+        guard let token = t3Token else {
+            return Source(lastGood: lastGood, problem: String(localized: "Connect T3 in Settings to see stuck tasks", table: "AppMessages", bundle: .cherry))
         }
-        guard let token = t3Token else { t3.problem = String(localized: "Connect T3 in Settings to see stuck tasks", table: "AppMessages", bundle: .cherry); return }
-        guard let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { t3 = Source(lastGood: t3.lastGood, problem: t3Problem(status: nil)); return }
+        guard let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else {
+            return Source(lastGood: lastGood, problem: t3Problem(status: nil))
+        }
         let r = await Web.load(t3ShellRequest(base: base, token: token))
-        guard version == t3ReadVersion, initialVersion.map(currentBoardRead) ?? true else { return }
+        guard current() else { return nil }
         // Old activity would make every running task look stuck, so a failed read clears it.
-        if r.status == 401 || r.status == 403 { t3Token = nil } // it may have been replaced in the Keychain
-        if let problem = t3Problem(status: r.status) { t3 = Source(lastGood: t3.lastGood, problem: problem); return }
-        do { t3 = Source(value: try decodeShell(r.data), lastGood: now) }
-        catch T3SelfTest.missing(let field) { t3 = Source(lastGood: t3.lastGood, problem: String(localized: "This T3 version is not supported yet (no \(field))", table: "AppMessages", bundle: .cherry)) }
-        catch { t3 = Source(lastGood: t3.lastGood, problem: String(localized: "This T3 version is not supported yet", table: "AppMessages", bundle: .cherry)) }
+        if r.status == 401 || r.status == 403 { t3Token = nil }
+        if let problem = t3Problem(status: r.status) { return Source(lastGood: lastGood, problem: problem) }
+        do { return Source(value: try decodeShell(r.data), lastGood: now) }
+        catch T3SelfTest.missing(let field) {
+            return Source(lastGood: lastGood, problem: String(localized: "This T3 version is not supported yet (no \(field))", table: "AppMessages", bundle: .cherry))
+        } catch {
+            return Source(lastGood: lastGood, problem: String(localized: "This T3 version is not supported yet", table: "AppMessages", bundle: .cherry))
+        }
     }
 
     /// The card shows only the start of a review. The rest is in the reviewer's thread. True if something new was found.
     private func readReviews(initialVersion: Int?) async -> Bool {
-        guard t3.value != nil, let token = t3Token, let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { return false }
+        let version = initialVersion ?? boardReadVersion
         let wanted = Set(snapshot.decisions.filter { $0.kind == .reviewFailed }.compactMap { $0.card.flatMap { files.value?.cards[$0.id]?.verifier } })
         verdicts = verdicts.filter { wanted.contains($0.key) }
         verdictsTried = verdictsTried.filter { wanted.contains($0.key) }
         var found = false
         for thread in wanted where verdicts[thread] == nil && now.timeIntervalSince(verdictsTried[thread] ?? .distantPast) > 120 {
-            verdictsTried[thread] = now
-            let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread))
-            guard initialVersion.map(currentBoardRead) ?? true else { return false }
-            guard r.status == 200 else { continue }
-            let data = r.data // a whole thread can be large, so it is not read on the main thread
-            let text = await Task.detached { decodeFailedVerdict(data) }.value
-            guard initialVersion.map(currentBoardRead) ?? true else { return false }
+            let text = await readReviewVerdict(thread)
+            guard currentBoardRead(version) else { return false }
             if let text { verdicts[thread] = text; found = true }
         }
         return found
+    }
+
+    private func readReviewVerdict(_ thread: String) async -> String? {
+        if thread.hasPrefix("cf-") {
+            verdictsTried[thread] = now
+            guard let data = await readNativeSession("/agent/sessions/\(thread)/last?assistant=1") else { return nil }
+            return nativeVerdict(lastJSON: data)
+        }
+        guard needsLegacyT3, t3.lastGood != nil, t3.problem == nil, let token = t3Token,
+              let runtime = T3.runtime(), let base = try? t3BaseURL(runtimeJSON: runtime) else { return nil }
+        verdictsTried[thread] = now
+        let r = await Web.load(t3ThreadRequest(base: base, token: token, thread: thread))
+        guard r.status == 200 else { return nil }
+        let data = r.data // a whole thread can be large, so it is not read on the main thread
+        return await Task.detached { decodeFailedVerdict(data) }.value
     }
 
     func connectT3() async {
@@ -810,7 +838,7 @@ final class AppModel {
         func line(_ name: String, _ problem: String?, _ good: Date?) -> String? {
             problem.map { p in good.map { String(localized: "\(name): \(p). Last read \($0.formatted(date: .omitted, time: .shortened))", table: "AppMessages", bundle: .cherry) } ?? "\(name): \(p)" }
         }
-        return warnings + [cliLink16, line(String(localized: "Dispatcher", table: "AppMessages", bundle: .cherry), files.problem, files.lastGood), line(storeName, trello.problem, trello.lastGood), line("T3", t3.problem, t3.lastGood)].compactMap { $0 }
+        return warnings + [cliLink16, line(String(localized: "Dispatcher", table: "AppMessages", bundle: .cherry), files.problem, files.lastGood), line(storeName, trello.problem, trello.lastGood), needsLegacyT3 ? line("T3", t3.problem, t3.lastGood) : nil].compactMap { $0 }
     }
 
     // MARK: Asking the helper
