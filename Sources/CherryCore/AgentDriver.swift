@@ -25,7 +25,7 @@ public protocol AgentDriver: Sendable {
     func start(prompt: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent>
     func send(_ text: String) async throws
     func answer(requestId: String, text: String) async throws
-    /// Interrupts the active provider process with SIGINT.
+    /// Interrupts the active provider turn.
     func interrupt() async
     func resume(sessionID: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent>
 }
@@ -39,7 +39,12 @@ public func agentDriver(for provider: AgentProvider) -> any AgentDriver {
         UnavailableDriver(provider: .claudeAgent)
         #endif
     case .codex: UnavailableDriver(provider: .codex)
-    case .antigravity: UnavailableDriver(provider: .antigravity)
+    case .antigravity:
+        #if os(macOS) || os(Linux)
+        AntigravityDriver()
+        #else
+        UnavailableDriver(provider: .antigravity)
+        #endif
     }
 }
 

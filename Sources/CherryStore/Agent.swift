@@ -537,3 +537,18 @@ public final class Housekeeping {
         }
     }
 }
+
+/// Gives the serve process a supervisor whose work can run while the socket is blocked in poll.
+public func startAgentSessions(databasePath: String, log: @escaping @Sendable (String) -> Void) throws -> AgentSessions {
+    let sessions = try AgentSessions(databasePath: databasePath, log: log)
+    Task.detached {
+        do { try await sessions.recover() } catch { log("agent session startup recovery failed") }
+    }
+    Task.detached { [weak sessions] in
+        while let sessions {
+            do { try await sessions.cleanUp() } catch { log("agent conversation cleanup failed") }
+            do { try await Task.sleep(for: .seconds(3_600)) } catch { return }
+        }
+    }
+    return sessions
+}

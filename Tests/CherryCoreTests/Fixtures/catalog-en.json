@@ -965,6 +965,35 @@
    "-": "English"
   }
  },
+ "AntigravityDriver": {
+  "Antigravity returned an invalid ACP response.": {
+   "-": "Antigravity returned an invalid ACP response."
+  },
+  "Install the Antigravity CLI to start a session.": {
+   "-": "Install the Antigravity CLI to start a session."
+  },
+  "The Antigravity CLI exited (status %lld).": {
+   "-": "The Antigravity CLI exited (status %lld)."
+  },
+  "The Antigravity session is already open.": {
+   "-": "The Antigravity session is already open."
+  },
+  "This Antigravity question is no longer pending.": {
+   "-": "This Antigravity question is no longer pending."
+  },
+  "Tool": {
+   "-": "Tool"
+  },
+  "Wait for the Antigravity session to open.": {
+   "-": "Wait for the Antigravity session to open."
+  },
+  "Wait for the current Antigravity turn to finish.": {
+   "-": "Wait for the current Antigravity turn to finish."
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
  "AppMessages": {
   "%@ deleted: %lld cards moved to Discarded": {
    "plural.one": "%@ deleted: %lld card moved to Discarded",
