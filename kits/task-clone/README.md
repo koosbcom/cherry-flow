@@ -27,6 +27,12 @@ The engine posts the CLI's retention note once for that round. A correction
 calls create again before the builder receives work. The existing cleanup for
 old worktrees runs after Done and PR merge under its original protections.
 
+Removal has a time limit, because the dispatcher waits for it and no other
+card moves meanwhile. The CLI gives each git command 60 seconds and keeps the
+clone when one runs out. The engine stops a removal after 5 minutes. Both
+cases are tried again on the next tick. Set `cloneRemoveTimeoutMs` in
+`config.json` to change the engine's limit.
+
 ## Removed repositories
 
 Each tick reads `added.removedRepos` in `dispatcher-overrides.json`. When the

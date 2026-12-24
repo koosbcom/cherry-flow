@@ -21,7 +21,7 @@ async function dispatcher(t) {
   const stub = join(root, "clone-cli.mjs");
   writeFileSync(stub, `
 export const calls = [];
-export function execFile(_cli, args, callback) {
+export function execFile(_cli, args, _options, callback) {
   calls.push(args);
   const reads = {};
   for (let i = 0; i < args.length; i++) {

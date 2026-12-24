@@ -408,21 +408,43 @@ const failureEdits = [
   },
 ];
 
+const timeoutEdits = [
+  {
+    name: "limit clone removal",
+    before: String.raw`    let stdout;
+    try { ({ stdout } = await execClone(cloneCLI, ["clone", ...args])); }
+    catch (error) {
+`,
+    after: String.raw`    let stdout;
+    // Every card waits for this command. Create has its own limits in the CLI; a removal must not run on forever.
+    const limit = args[0] === "remove" ? { timeout: cfg.cloneRemoveTimeoutMs ?? 5 * 60_000, killSignal: "SIGKILL" } : {};
+    try { ({ stdout } = await execClone(cloneCLI, ["clone", ...args], limit)); }
+    catch (error) {
+      if (error.killed) throw new Error("cherry-flow clone " + args.join(" ") + " timed out after " + limit.timeout / 1000 + " s");
+`,
+  },
+];
+
+function limitRemoval(source) {
+  const installed = source.includes(timeoutEdits[0].after);
+  return replaceAnchors(source, timeoutEdits, installed);
+}
+
 export function patchEngine(source) {
   if (source.startsWith(currentImports)) {
     replaceAnchors(source, [...runEdits, ...failureEdits], true);
-    return source;
+    return limitRemoval(source);
   }
   if (source.startsWith(imports)) {
     replaceAnchors(source, runEdits, true);
-    return currentImports + replaceAnchors(source.slice(imports.length), failureEdits, false);
+    return limitRemoval(currentImports + replaceAnchors(source.slice(imports.length), failureEdits, false));
   }
   if (source.startsWith(legacyImports)) {
-    return currentImports + replaceAnchors(source.slice(legacyImports.length), [...runEdits, ...failureEdits], false);
+    return limitRemoval(currentImports + replaceAnchors(source.slice(legacyImports.length), [...runEdits, ...failureEdits], false));
   }
   const anchors = source.startsWith("// Reduced from the dispatcher engine.") ? [...edits, fixtureEdit] : [...edits, ...fullEngineEdits];
   const patched = replaceAnchors(source, anchors, false);
-  return currentImports + replaceAnchors(patched, [...runEdits, ...failureEdits], false);
+  return limitRemoval(currentImports + replaceAnchors(patched, [...runEdits, ...failureEdits], false));
 }
 
 function main([mode, engine, extra]) {
