@@ -312,7 +312,7 @@ private func fixture(_ path: String) throws -> String {
                 if !variants.isEmpty { now[table, default: [:]][key] = variants }
             }
         }
-        #expect(golden.count == 27) // Includes the AntigravityDriver table.
+        #expect(golden.count == 28) // Includes the Antigravity and Codex driver tables.
         for table in Set(golden.keys).union(now.keys).sorted() {
             let g = golden[table] ?? [:], n = now[table] ?? [:]
             let changed = Set(g.keys).union(n.keys).filter { g[$0] != n[$0] }.sorted()

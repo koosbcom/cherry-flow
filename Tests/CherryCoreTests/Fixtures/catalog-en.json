@@ -1359,6 +1359,44 @@
    "-": "English"
   }
  },
+ "CodexDriver": {
+  "Approved by Codex session access.": {
+   "-": "Approved by Codex session access."
+  },
+  "Codex is signed in with an API key. Sign in with your ChatGPT subscription.": {
+   "-": "Codex is signed in with an API key. Sign in with your ChatGPT subscription."
+  },
+  "Codex returned an invalid app-server response.": {
+   "-": "Codex returned an invalid app-server response."
+  },
+  "Denied by Codex session access.": {
+   "-": "Denied by Codex session access."
+  },
+  "Install the Codex CLI to start a session.": {
+   "-": "Install the Codex CLI to start a session."
+  },
+  "Sign in to Codex with your ChatGPT subscription.": {
+   "-": "Sign in to Codex with your ChatGPT subscription."
+  },
+  "The Codex CLI exited (status %lld).": {
+   "-": "The Codex CLI exited (status %lld)."
+  },
+  "The Codex session is already open.": {
+   "-": "The Codex session is already open."
+  },
+  "This Codex question is no longer pending.": {
+   "-": "This Codex question is no longer pending."
+  },
+  "Wait for the Codex session to open.": {
+   "-": "Wait for the Codex session to open."
+  },
+  "Wait for the Codex turn or question to finish.": {
+   "-": "Wait for the Codex turn or question to finish."
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
  "SinglePR": {
   "All tasks share one PR per repo; it is merged only at the production rollout.": {
    "-": "All tasks share one PR per repo; it is merged only at the production rollout."
