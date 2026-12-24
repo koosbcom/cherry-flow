@@ -91,7 +91,8 @@ public func findClaude(
     path: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
     exists: (String) -> Bool = agentExecutableExists
 ) -> String? {
-    locateAgentCLI(.claudeAgent, home: home, path: path, exists: exists)
+    // The legacy chat keeps its original search order.
+    locateAgentCLI(.claudeAgent, home: home, path: path, includeNpmGlobal: false, exists: exists)
 }
 
 /// The parsed result of one `claude -p --output-format json` turn.

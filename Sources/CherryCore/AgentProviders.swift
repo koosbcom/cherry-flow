@@ -38,7 +38,7 @@ public enum AgentProvider: String, CaseIterable, Sendable {
     }
 }
 
-private func agentSearchDirectories(home: String, path: String) -> [String] {
+private func agentSearchDirectories(home: String, path: String, includeNpmGlobal: Bool = true) -> [String] {
     func trimTrailingSlashes(_ dir: String) -> String {
         var result = dir
         while result.count > 1 && result.hasSuffix("/") {
@@ -54,7 +54,7 @@ private func agentSearchDirectories(home: String, path: String) -> [String] {
         directories.append("\(homePrefix)/.local/bin")
     }
     directories += ["/opt/homebrew/bin", "/usr/local/bin"]
-    if !trimmedHome.isEmpty {
+    if includeNpmGlobal && !trimmedHome.isEmpty {
         directories.append("\(homePrefix)/.npm-global/bin")
     }
     directories += path.split(separator: ":").map { trimTrailingSlashes(String($0)) }
@@ -71,8 +71,8 @@ func agentExecutableExists(_ candidate: String) -> Bool {
         && !isDirectory.boolValue && files.isExecutableFile(atPath: candidate)
 }
 
-private func locateExecutable(_ binary: String, home: String, path: String, exists: (String) -> Bool) -> String? {
-    for dir in agentSearchDirectories(home: home, path: path) {
+private func locateExecutable(_ binary: String, directories: [String], exists: (String) -> Bool) -> String? {
+    for dir in directories {
         let candidate = dir == "/" ? "/\(binary)" : "\(dir)/\(binary)"
         if exists(candidate) { return candidate }
     }
@@ -85,7 +85,18 @@ public func locateAgentCLI(
     path: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
     exists: (String) -> Bool = agentExecutableExists
 ) -> String? {
-    locateExecutable(provider.binary, home: home, path: path, exists: exists)
+    locateAgentCLI(provider, home: home, path: path, includeNpmGlobal: true, exists: exists)
+}
+
+func locateAgentCLI(
+    _ provider: AgentProvider,
+    home: String,
+    path: String,
+    includeNpmGlobal: Bool,
+    exists: (String) -> Bool
+) -> String? {
+    let directories = agentSearchDirectories(home: home, path: path, includeNpmGlobal: includeNpmGlobal)
+    return locateExecutable(provider.binary, directories: directories, exists: exists)
 }
 
 /// Returns an executable and its arguments. The caller decides whether to run the installer.
@@ -99,10 +110,11 @@ public func agentInstallCommand(
     case .claudeAgent:
         return ["/bin/bash", "-o", "pipefail", "-c", "/usr/bin/curl -fsSL https://claude.ai/install.sh | /bin/bash"]
     case .codex:
-        if let npm = locateExecutable("npm", home: home, path: path, exists: exists) {
+        let directories = agentSearchDirectories(home: home, path: path)
+        if let npm = locateExecutable("npm", directories: directories, exists: exists) {
             return [npm, "install", "-g", "@openai/codex"]
         }
-        if let brew = locateExecutable("brew", home: home, path: path, exists: exists) {
+        if let brew = locateExecutable("brew", directories: directories, exists: exists) {
             return [brew, "install", "--cask", "codex"]
         }
         return nil
