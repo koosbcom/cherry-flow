@@ -49,7 +49,7 @@ CherryAgent did not answer. # socket request did not return
 CherryAgent returned an invalid error response. # the socket error body could not be decoded
 cherry-flow agent new --prompt-file FILE --cwd DIR --provider NAME [--model NAME] [--effort LEVEL] # CLI help
 [--card ID] [--role ROLE] [--title TITLE] [--access full|readOnly] [--project PROJECT] # CLI help continuation
-cherry-flow agent send --thread ID --prompt-file FILE # CLI help
+cherry-flow agent send --thread ID --prompt-file FILE [--cwd DIR] # CLI help
 cherry-flow agent status|read|pending|stop|settle|model --thread ID # CLI help
 cherry-flow agent answer --thread ID --request REQUEST_ID (--prompt-file FILE | --text TEXT) # CLI help
 cherry-flow agent switch --thread ID --provider NAME [--model NAME] [--effort LEVEL] # CLI help

@@ -4,6 +4,7 @@ import CherryCore
 public struct AgentSessionStatus: Codable, Equatable, Sendable {
     public let state: String
     public let lastError: String?
+    public let lastReplyAt: String?
     public let queued: Int
     public let pendingRequests: Int
     public let settled: Bool
@@ -13,6 +14,7 @@ public struct AgentSessionStatus: Codable, Equatable, Sendable {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(state, forKey: .state)
         try values.encode(lastError, forKey: .lastError)
+        try values.encodeIfPresent(lastReplyAt, forKey: .lastReplyAt)
         try values.encode(queued, forKey: .queued)
         try values.encode(pendingRequests, forKey: .pendingRequests)
         try values.encode(settled, forKey: .settled)
@@ -145,15 +147,21 @@ public actor AgentSessions {
         return id
     }
 
-    public func send(_ id: String, text: String) async throws {
+    public func send(_ id: String, text: String, cwd: URL? = nil) async throws {
         try beginCommand(id)
         defer { busy.remove(id) }
         var row = try storage.read(id)
         try row.requireOpen()
         guard row.resetsAt == nil else { throw AgentSessionError.paused }
         guard row.pending.isEmpty else { throw AgentSessionError.waiting }
+        let moved = cwd.map { $0.path != row.config.cwd.path } ?? false
+        if let cwd, moved {
+            guard row.state != .running else { throw AgentSessionError.busy }
+            row.config.cwd = cwd
+        }
         row.run()
         try storage.write(row, event: .user(text), now: now())
+        if moved { await disconnect(id) }
         if live[id] == nil, row.providerID == nil {
             _ = try await connect(row, prompt: text)
         } else {
@@ -234,7 +242,10 @@ public actor AgentSessions {
         _ = try await connect(row, prompt: prompt)
     }
 
-    public func status(_ id: String) throws -> AgentSessionStatus { try storage.read(id).status }
+    public func status(_ id: String) throws -> AgentSessionStatus {
+        let row = try storage.read(id)
+        return row.status(lastReplyAt: row.state == .idle ? try storage.lastReplyAt(id) : nil)
+    }
     public func pending(_ id: String) throws -> [AgentPendingRequest] { try storage.read(id).pending }
 
     public func events(_ id: String, since: Int64) throws -> [AgentSessionEvent] {
@@ -263,7 +274,7 @@ public actor AgentSessions {
         try storage.sessions(card: card).map { row in
             let config = row.config
             return AgentSessionSummary(id: config.id, card: config.card, role: config.role, title: config.title,
-                                       provider: row.provider.rawValue, status: row.status)
+                                       provider: row.provider.rawValue, status: row.status())
         }
     }
 
@@ -384,7 +395,7 @@ public actor AgentSessions {
             let date = now()
             let paused = row.resetsAt != nil
             let reset = row.apply(event, now: date, delays: Self.quotaDelays)
-            try storage.write(row, event: .driver(event), now: date)
+            try storage.write(row, event: .driver(event, at: date, paused: paused), now: date)
             if let reset, !paused {
                 quota.markDepleted(row.provider.rawValue, until: reset)
                 scheduleRetry(id, at: reset)
@@ -462,12 +473,12 @@ private struct SessionConfig {
     let card: String
     let role: String
     let title: String
-    let cwd: URL
+    var cwd: URL
     let access: AgentAccess
 }
 
 private struct SessionRow {
-    let config: SessionConfig
+    var config: SessionConfig
     var provider: AgentProvider
     var model: String
     var effort: Effort
@@ -479,8 +490,8 @@ private struct SessionRow {
     var pending: [AgentPendingRequest] = []
     var settledAt: Date?
 
-    var status: AgentSessionStatus {
-        AgentSessionStatus(state: state.rawValue, lastError: lastError, queued: 0,
+    func status(lastReplyAt: String? = nil) -> AgentSessionStatus {
+        AgentSessionStatus(state: state.rawValue, lastError: lastError, lastReplyAt: lastReplyAt, queued: 0,
                            pendingRequests: pending.count, settled: settledAt != nil, model: model)
     }
 
@@ -543,6 +554,7 @@ private struct SessionEventPayload: Encodable {
     var name: String?
     var isError: Bool?
     var resetsAt: String?
+    var completedAt: String?
 
     static func user(_ text: String) -> Self { Self(type: "user", text: text) }
 
@@ -550,14 +562,16 @@ private struct SessionEventPayload: Encodable {
         Self(type: "answer", text: text, requestId: requestId)
     }
 
-    static func driver(_ event: AgentEvent) -> Self {
+    static func driver(_ event: AgentEvent, at date: Date, paused: Bool) -> Self {
         switch event {
         case .sessionID(let id): Self(type: "sessionID", sessionId: id)
         case .text(let text): Self(type: "text", text: text)
         case .question(let id, let text, let options):
             Self(type: "question", text: text, requestId: id, options: options)
         case .tool(let name, let summary): Self(type: "tool", text: summary, name: name)
-        case .turnEnded(let isError, let text): Self(type: "turnEnded", text: text, isError: isError)
+        case .turnEnded(let isError, let text):
+            Self(type: "turnEnded", text: text, isError: isError,
+                 completedAt: isError || paused ? nil : date.ISO8601Format(.init(includingFractionalSeconds: true)))
         case .quota(let resetsAt): Self(type: "quota", resetsAt: resetsAt.map(sessionISO))
         case .error(let text): Self(type: "error", text: text)
         }
@@ -599,13 +613,15 @@ private struct SessionStorage {
             try db.run("""
                 UPDATE agent_sessions
                 SET provider = ?, model = ?, effort = ?, provider_id = ?, state = ?, last_error = ?, resets_at = ?,
-                    quota_attempt = ?, pending = ?, settled = ?, settled_at = ?, updated_at = ?, last_event_at = COALESCE(?, last_event_at)
+                    quota_attempt = ?, pending = ?, settled = ?, settled_at = ?, updated_at = ?, cwd = ?,
+                    last_event_at = COALESCE(?, last_event_at)
                 WHERE id = ?
                 """, [
                     .text(row.provider.rawValue), .text(row.model), .text(row.effort.rawValue), row.providerID.map(Value.text) ?? .null,
                     .text(row.state.rawValue), row.lastError.map(Value.text) ?? .null, Self.date(row.resetsAt),
                     .int(Int64(row.quotaAttempt)), .text(pending), .int(row.settledAt == nil ? 0 : 1),
-                    Self.date(row.settledAt), Self.date(now), Self.date(event.map { _ in now }), .text(row.config.id)
+                    Self.date(row.settledAt), Self.date(now), .text(row.config.cwd.path),
+                    Self.date(event.map { _ in now }), .text(row.config.id)
                 ])
             if let event { try append(event, to: row.config.id) }
         }
@@ -680,6 +696,14 @@ private struct SessionStorage {
         return try db.query("""
             SELECT seq, type, text, json FROM agent_events WHERE session = ? \(assistant) ORDER BY seq DESC LIMIT 1
             """, [.text(id)]).first.map(decodeEvent)
+    }
+
+    func lastReplyAt(_ id: String) throws -> String? {
+        // A later user message or answer makes the previous reply stale.
+        try db.query("""
+            SELECT json_extract(json, '$.completedAt') FROM agent_events
+            WHERE session = ? AND type IN ('turnEnded', 'user', 'answer') ORDER BY seq DESC LIMIT 1
+            """, [.text(id)]).first?.first?.text
     }
 
     func recentMessages(_ id: String) throws -> [AgentSessionEvent] {

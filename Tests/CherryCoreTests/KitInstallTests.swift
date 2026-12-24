@@ -18,6 +18,24 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
 private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
 
 @Suite struct KitInstallTests {
+    @Test(.enabled(if: realNode != nil, "Node is required to exercise the real kit"))
+    func nativeAgentsPlanRecognizesMissingPendingAndInstalledDispatcher() throws {
+        try withFixture { fixture in
+            let kit = fixture.kit.deletingLastPathComponent().appendingPathComponent("native-agents")
+            let dispatcher = fixture.dispatcher
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
+            for name in ["dispatcher.mjs", "lib/overrides.mjs", "lib/providers.mjs", "lib/engine.mjs"] {
+                let installed = try Data(contentsOf: kit.appendingPathComponent("fixtures/" + name))
+                try installed.write(to: dispatcher.appendingPathComponent(name))
+            }
+            let node = try #require(realNode)
+            #expect(applyKit(dispatcher: dispatcher, kit: kit, node: node, runner: ProcessRunner()) == .applied)
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .alreadyApplied)
+            try FileManager.default.removeItem(at: dispatcher)
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .notInstalled)
+        }
+    }
+
     @Test func missingDispatcherDoesNotRunAnything() throws {
         try withFixture { fixture in
             let runner = FakeRunner()
