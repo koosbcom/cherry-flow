@@ -1324,7 +1324,7 @@ private struct AdvancedTab: View {
         Form {
             SettingsProblems()
             BuildSection()
-            T3Section()
+            if model.needsLegacyT3 { T3Section() }
             VaultSyncSection()
             PathsSection()
             UpkeepSection()

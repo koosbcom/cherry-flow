@@ -318,7 +318,8 @@ private extension Router {
         case ("GET", ["limits"]):
             return try await sessionJSON(sessions.limits())
         case ("GET", ["sessions"]):
-            guard let card = r.query["card"], !card.isEmpty else { throw BadRequest(message: "Send a card query parameter.") }
+            guard let card = r.query["card"] else { return try await sessionJSON(sessions.activity()) }
+            guard !card.isEmpty else { throw BadRequest(message: "Send a card query parameter.") }
             return try await sessionJSON(sessions.sessions(card: card))
         case ("POST", ["sessions"]):
             let body = try decode(SessionStartBody.self, r.body)
