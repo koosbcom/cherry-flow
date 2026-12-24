@@ -276,7 +276,8 @@ public func dispatcherOverrides(settings: AppSettings, projects: [String: Projec
         if ro != RepoOverride() { o.repos[repo] = ro }
     }
     var global: [String: ResolvedPick] = [:]
-    for role in dispatcherRoles {
+    let globalRoles = settings.connectedProviders?.isEmpty == false ? ModelRole.allCases : dispatcherRoles
+    for role in globalRoles {
         if let p = settings.models[role] { global[role.rawValue] = resolved(p) }
         if let list = settings.models.fallback[role.rawValue], !list.isEmpty { o.fallback[role.rawValue] = list.map(resolved) }
     }

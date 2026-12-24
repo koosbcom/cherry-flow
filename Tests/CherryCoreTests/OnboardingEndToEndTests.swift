@@ -98,6 +98,7 @@ private struct OnboardingCLIFixture: Sendable {
             },
             installCommand: { [scripts.appendingPathComponent("install").path, $0.binary] },
             risks: { apiKeyRisks(provider: $0, home: home.path) },
+            home: home,
             pause: { _ in try? await Task.sleep(for: .milliseconds(10)) }
         )
     }
@@ -106,7 +107,7 @@ private struct OnboardingCLIFixture: Sendable {
         let path = home.appendingPathComponent("settings.json")
         var settings = AppSettings()
         finishOnboarding(settings: &settings, connected: connected)
-        try JSONEncoder().encode(settings).write(to: path, options: .atomic)
+        try persistAppSettings(settings, at: path)
         return try JSONDecoder().decode(AppSettings.self, from: Data(contentsOf: path))
     }
 

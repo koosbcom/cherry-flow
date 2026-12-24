@@ -10,7 +10,7 @@ import Foundation
 public enum ModelRole: String, Codable, CaseIterable, Sendable {
     case interviewer, researcher, planner, refuter, question, brief, digest, newTask
     case builder, verifier, decider
-    /// Roles the dispatcher runs (written to the overrides file); the rest run inside the app.
+    /// Thread roles the dispatcher runs. The other roles run inside the app.
     public var isDispatcher: Bool { [.builder, .verifier, .decider].contains(self) }
 }
 
@@ -248,11 +248,11 @@ public struct DispatcherOverrides: Codable, Equatable, Sendable {
     public var repos: [String: RepoOverride] = [:]
     /// Per business, per dispatcher role ("builder", "verifier", "decider"): a project's model override. A repo override wins over it.
     public var businessModels: [String: [String: ResolvedPick]] = [:]
-    /// Fallback order per dispatcher role (resolved ids), replacing config.json's `fallback.<role>` when present.
+    /// Global fallback order per activity (resolved ids). For thread roles it replaces `fallback.<role>` in config.json.
     public var fallback: [String: [ResolvedPick]] = [:]
     /// Replaces config.json's `fallback.waitMinutes` (from `QuotaBand.coolDownMinutes`).
     public var fallbackWaitMinutes: Int?
-    /// Global builder/verifier/decider picks (resolved ids), under businessModels and repos. Nil (left out) when none is set.
+    /// Global picks per activity (resolved ids). Thread roles can be overridden per business or repo.
     public var models: [String: ResolvedPick]?
     public var connectedProviders: [String]?
     /// Step 10: businesses and repos Add project… registered. The dispatcher adds them only where config.json has no
@@ -365,3 +365,10 @@ public struct NudgeBook: Codable, Equatable, Sendable {
 }
 
 // `nudgesDue` and the book's upkeep are in Nudges.swift; feature-files cleanup and the tool check in Upkeep.swift.
+
+public func persistAppSettings(_ settings: AppSettings, at file: URL) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try encoder.encode(settings).write(to: file, options: .atomic)
+}

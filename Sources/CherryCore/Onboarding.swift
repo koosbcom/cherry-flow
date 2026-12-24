@@ -34,9 +34,10 @@ public struct Onboarding: Sendable {
         locate: @escaping @Sendable (AgentProvider) -> String? = { locateAgentCLI($0) },
         installCommand: @escaping @Sendable (AgentProvider) -> [String]? = { agentInstallCommand($0) },
         risks: @escaping @Sendable (AgentProvider) -> [String] = { apiKeyRisks(provider: $0) },
+        home: URL = defaultHome,
         pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     ) {
-        self.init(runner: { _ in runner }, locate: locate, installCommand: installCommand, risks: risks, pause: pause)
+        self.init(runner: { _ in runner }, locate: locate, installCommand: installCommand, risks: risks, home: home, pause: pause)
     }
 
     init(
@@ -44,6 +45,7 @@ public struct Onboarding: Sendable {
         locate: @escaping @Sendable (AgentProvider) -> String? = { locateAgentCLI($0) },
         installCommand: @escaping @Sendable (AgentProvider) -> [String]? = { agentInstallCommand($0) },
         risks: @escaping @Sendable (AgentProvider) -> [String] = { apiKeyRisks(provider: $0) },
+        home: URL = defaultHome,
         pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     ) {
         self.runner = runner
@@ -51,7 +53,7 @@ public struct Onboarding: Sendable {
         self.installCommand = installCommand
         self.risks = risks
         self.pause = pause
-        home = defaultHome
+        self.home = home
     }
 
     public func inspect(_ provider: AgentProvider, allowsAntigravity: Bool = false) -> OnboardingState {

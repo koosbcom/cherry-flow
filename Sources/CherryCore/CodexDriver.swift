@@ -65,7 +65,7 @@ public actor CodexDriver: AgentDriver {
         let effort: Effort
         let access: AgentAccess
         let resumeID: String?
-        let firstPrompt: String?
+        var firstPrompt: String?
         let process: LineProcess
         let events: AsyncStream<AgentEvent>.Continuation
     }
@@ -177,6 +177,12 @@ public actor CodexDriver: AgentDriver {
 
     public func send(_ text: String) async throws {
         guard markerID == nil else { throw DriverError.busy }
+        // The supervisor can send a continuation while app-server is reopening the thread.
+        if threadID == nil, connection?.resumeID != nil {
+            guard connection?.firstPrompt == nil else { throw DriverError.busy }
+            connection?.firstPrompt = text
+            return
+        }
         try startTurn(text)
     }
 
@@ -306,7 +312,10 @@ public actor CodexDriver: AgentDriver {
             }
             threadID = id
             emit(.sessionID(id))
-            if let prompt = connection?.firstPrompt { try startTurn(prompt) }
+            if let prompt = connection?.firstPrompt {
+                connection?.firstPrompt = nil
+                try startTurn(prompt)
+            }
         default:
             break
         }

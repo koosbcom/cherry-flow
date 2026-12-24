@@ -12,6 +12,8 @@ const repo = "example/garden";
 const codex = { provider: "codex", model: "default", effort: "medium" };
 const claude = { provider: "claudeAgent", model: "opus", effort: "medium" };
 const agy = { provider: "antigravity", model: "default", effort: "medium" };
+const activities = ["interviewer", "researcher", "planner", "refuter", "question", "brief", "digest", "newTask",
+  "builder", "verifier", "decider"];
 
 async function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), "cf-dispatcher-"));
@@ -46,7 +48,17 @@ case "$1" in
   status) printf '{"state":"idle"}\\n' ;;
   read) printf '{"text":"Native reply"}\\n' ;;
   model) printf '{"instanceId":"codex"}\\n' ;;
-  send) printf '{"ok":true}\\n' ;;
+  send)
+    shift
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = --prompt-file ]; then
+        [ "$(cat "$2")" = "Plant another row." ]
+        printf '{"ok":true}\\n'
+        exit
+      fi
+      shift
+    done
+    exit 2 ;;
   *) exit 2 ;;
 esac
 `, { mode: 0o700 });
@@ -97,8 +109,9 @@ test("S2 the dispatcher starts a Codex review of Codex's own work from the saved
   const f = await setup(t);
   const file = join(f.dir, "dispatcher-overrides.json");
   writeFileSync(file, JSON.stringify({
-    connectedProviders: ["codex"], models: { builder: codex, verifier: codex, decider: codex },
-    fallback: { builder: [codex], verifier: [codex], decider: [codex] },
+    connectedProviders: ["codex"],
+    models: Object.fromEntries(activities.map((activity) => [activity, codex])),
+    fallback: Object.fromEntries(activities.map((activity) => [activity, [codex]])),
   }));
   const { mergeOverrides, settingsFor, cardRc } = f.overrides;
   const merged = mergeOverrides({ repos: { [repo]: f.config.repo }, fallback: {} }, JSON.parse(readFileSync(file, "utf8")));

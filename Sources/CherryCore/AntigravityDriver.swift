@@ -188,6 +188,12 @@ public actor AntigravityDriver: AgentDriver {
 
     public func send(_ text: String) async throws {
         guard questions.isEmpty else { throw DriverError.busy }
+        // The supervisor can send a continuation while ACP is reopening the session.
+        if sessionID == nil, connection != nil, resumeID != nil {
+            guard firstPrompt == nil else { throw DriverError.busy }
+            firstPrompt = text
+            return
+        }
         try prompt(text)
     }
 
