@@ -1,5 +1,5 @@
 # CF-223: Add project… text that stays English. Each line: <string> # <reason>.
-Cherry Flow add project \() interviewer # the T3 thread title the interviewer runs in; the busy line quotes it so he can find the thread
+Cherry Flow add project \() interviewer # title sent to CherryAgent for the project interview session
 # CF-229: sentences in the CherryCore files this table covers that stay English.
 Upgrade to GitHub Pro # GitHub API message matched word for word when reading required checks; never shown
 Branch not protected # GitHub API message matched word for word when reading required checks; never shown

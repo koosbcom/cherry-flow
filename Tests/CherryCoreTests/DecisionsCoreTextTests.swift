@@ -305,7 +305,7 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         #expect(problems.allSatisfy { $0 != nil })
         #expect(Set(problems.compactMap { $0 }).count == 4)
         translated(problems.compactMap { $0 }, "decodeTalk")
-        #expect(decodeTalk(cases[3])?.problem == "The helper gave no answer. Ask again, or look at it in T3.")
+        #expect(decodeTalk(cases[3])?.problem == "The helper gave no answer. Ask again.")
     }
 
     // MARK: Counts (F5, F6)

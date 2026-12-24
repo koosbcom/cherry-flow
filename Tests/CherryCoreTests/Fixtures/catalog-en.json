@@ -236,6 +236,9 @@
   "Cherry Flow reads the folders, then drafts the sheet.": {
    "-": "Cherry Flow reads the folders, then drafts the sheet."
   },
+  "CherryAgent is waiting for input from the interview session.": {
+   "-": "CherryAgent is waiting for input from the interview session."
+  },
   "Choose": {
    "-": "Choose"
   },
@@ -614,14 +617,8 @@
   "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry": {
    "-": "T3 could not add %@: %@. Add the folder in T3 (Add project in its sidebar), then Retry"
   },
-  "T3 did not name the new thread": {
-   "-": "T3 did not name the new thread"
-  },
   "T3 has no project for %@ yet: finish its T3 step first.": {
    "-": "T3 has no project for %@ yet: finish its T3 step first."
-  },
-  "T3 is waiting for %@ in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")": {
-   "-": "T3 is waiting for %@ in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")"
   },
   "T3 project": {
    "-": "T3 project"
@@ -652,9 +649,6 @@
   },
   "The dispatcher gets the %@ business (WIP %lld).": {
    "-": "The dispatcher gets the %@ business (WIP %lld)."
-  },
-  "The dispatcher has no T3 project to run the interviewer in": {
-   "-": "The dispatcher has no T3 project to run the interviewer in"
   },
   "The dispatcher works on every card titled [%1$@], so it would start on these cards. Add them to the dispatcher on purpose instead.": {
    "-": "The dispatcher works on every card titled [%1$@], so it would start on these cards. Add them to the dispatcher on purpose instead."
@@ -820,12 +814,6 @@
   },
   "an AWS access key": {
    "-": "an AWS access key"
-  },
-  "an answer": {
-   "-": "an answer"
-  },
-  "an approval": {
-   "-": "an approval"
   },
   "another added project also has the business %@": {
    "-": "another added project also has the business %@"
@@ -1072,8 +1060,8 @@
    "plural.one": "It failed %lld review so far. What you untick is dropped: it becomes a follow-up task and no review may fail because of it. Untick all to accept the commit that was reviewed.",
    "plural.other": "It failed %lld reviews so far. What you untick is dropped: it becomes a follow-up task and no review may fail because of it. Untick all to accept the commit that was reviewed."
   },
-  "The helper's reply could not be shown. Ask again, or look at it in T3.": {
-   "-": "The helper's reply could not be shown. Ask again, or look at it in T3."
+  "The helper's reply could not be shown. Ask again.": {
+   "-": "The helper's reply could not be shown. Ask again."
   },
   "probe": {
    "-": "English"

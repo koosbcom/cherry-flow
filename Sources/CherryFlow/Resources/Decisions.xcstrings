@@ -1482,6 +1482,12 @@
     },
     "The helper's reply could not be shown. Ask again.": {
       "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The helper's reply could not be shown. Ask again."
+          }
+        },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
