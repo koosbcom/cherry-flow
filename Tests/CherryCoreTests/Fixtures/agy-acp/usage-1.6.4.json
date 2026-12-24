@@ -1,0 +1,18 @@
+{
+  "status": "SUCCESS",
+  "command": {
+    "name": "usage",
+    "data": {
+      "groups": [
+        {
+          "name": "Example models",
+          "buckets": [
+            {"id":"short","name":"Short window","window":"5h","remaining_fraction":0.25,"reset_time":"2026-12-24T16:00:00Z"},
+            {"id":"long","name":"Weekly window","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-28T12:00:00.000Z"},
+            {"id":"unavailable","name":"Unavailable window","window":"5h","disabled":true,"remaining_fraction":0,"reset_time":"2026-12-24T15:00:00Z"}
+          ]
+        }
+      ]
+    }
+  }
+}
