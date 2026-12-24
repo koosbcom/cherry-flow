@@ -1181,6 +1181,33 @@
   }
  },
  "Onboarding": {
+   "A Claude Code session ID is required to resume.": {
+    "-": "A Claude Code session ID is required to resume."
+   },
+   "This Claude Code question is no longer pending.": {
+    "-": "This Claude Code question is no longer pending."
+   },
+   "Claude Code already has an open session or an active turn.": {
+    "-": "Claude Code already has an open session or an active turn."
+   },
+   "Claude Code was not found. Install it to start a session.": {
+    "-": "Claude Code was not found. Install it to start a session."
+   },
+   "Open a Claude Code session before sending a message.": {
+    "-": "Open a Claude Code session before sending a message."
+   },
+   "Claude Code was interrupted.": {
+    "-": "Claude Code was interrupted."
+   },
+   "Claude Code exited without a turn result (exit status %lld).": {
+    "-": "Claude Code exited without a turn result (exit status %lld)."
+   },
+   "Open a valid task directory. Full access requires the root of its Git clone.": {
+    "-": "Open a valid task directory. Full access requires the root of its Git clone."
+   },
+   "Claude Code needs a subscription login with no API key.": {
+    "-": "Claude Code needs a subscription login with no API key."
+   },
   "%@ requires version %@ or later.": {
    "-": "%@ requires version %@ or later."
   },
