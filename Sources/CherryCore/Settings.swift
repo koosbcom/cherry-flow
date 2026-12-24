@@ -161,6 +161,10 @@ func decodeWholeSecondDate<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: 
 /// `settings.json` in Application Support.
 public struct AppSettings: Codable, Equatable, Sendable {
     public var models = RoleModels.defaults
+    /// Nil until onboarding records the connected provider IDs.
+    public var connectedProviders: [String]?
+    /// Nil or true allows automatic picks. A manual change sets this to false.
+    public var modelsAuto: Bool?
     public var quota = QuotaBand()
     public var nudges = NudgeSettings()
     public var vaultSync = VaultSyncSettings()
@@ -175,6 +179,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         models = try c.decodeIfPresent(RoleModels.self, forKey: .models) ?? .defaults
+        connectedProviders = try c.decodeIfPresent([String].self, forKey: .connectedProviders)
+        modelsAuto = try c.decodeIfPresent(Bool.self, forKey: .modelsAuto)
         quota = try c.decodeIfPresent(QuotaBand.self, forKey: .quota) ?? QuotaBand()
         nudges = try c.decodeIfPresent(NudgeSettings.self, forKey: .nudges) ?? NudgeSettings()
         vaultSync = try c.decodeIfPresent(VaultSyncSettings.self, forKey: .vaultSync) ?? VaultSyncSettings()

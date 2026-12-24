@@ -445,6 +445,13 @@ private struct PickControls: View {
 
     private var suggestions: some View {
         Menu {
+            if pick.provider != "claudeAgent", model.appSettings.connectedProviders?.contains(pick.provider) == true {
+                Button(coreText("Use the CLI's default model", table: "Settings")) {
+                    var n = pick
+                    n.model = "default"
+                    _ = change(n)
+                }
+            }
             ForEach(Providers.suggestions(pick.provider, known: model.modelIDs), id: \.self) { s in
                 Button(s) { var n = pick; n.model = s; _ = change(n) }
             }
@@ -539,6 +546,7 @@ private struct FallbackList: View {
     private func save(_ l: [ModelPick]) -> Bool {
         var n = model.appSettings
         n.models.fallback[role.rawValue] = l.isEmpty ? nil : l
+        n.modelsAuto = false
         return model.setAppSettings(n).isEmpty
     }
 }
@@ -556,6 +564,7 @@ private struct GlobalRole: View {
                     clear: role.isDispatcher ? String(localized: "Use config.json", table: "Settings", bundle: .cherry) : nil) { p in
                 var n = model.appSettings
                 n.models[role] = p
+                n.modelsAuto = false
                 return model.setAppSettings(n).isEmpty
             }
             FallbackList(role: role)
