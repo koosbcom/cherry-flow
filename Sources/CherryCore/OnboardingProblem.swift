@@ -33,7 +33,7 @@ public enum OnboardingProblem: String, Equatable, Sendable, CaseIterable {
         case .serviceBusy:
             coreText("The service did not respond right now. Wait a minute and click Try again.", table: "Onboarding")
         case .downloadDamaged:
-            coreText("The download arrived incomplete. Click Try again to download it once more.", table: "Onboarding")
+            coreText("The download came out damaged. Click Try again to download it once more.", table: "Onboarding")
         case .noSpace:
             coreText("Your Mac is out of space. Free up space and click Try again.", table: "Onboarding")
         case .appleToolsNotInstalled:
@@ -66,8 +66,8 @@ public enum OnboardingProblem: String, Equatable, Sendable, CaseIterable {
     /// Classifies a `curl` exit status. Nil for success and for statuses that are not one of these problems.
     public static func problem(curlExit status: Int32) -> OnboardingProblem? {
         switch status {
-        // Could not resolve host, could not connect, timed out, receive failure.
-        case 6, 7, 28, 56: .offline
+        // Could not resolve host, could not connect, timed out. A receive failure (56) is left out: the server can cut a transfer while the Mac is online.
+        case 6, 7, 28: .offline
         // The server answered with an HTTP error.
         case 22: .serviceBusy
         // Could not write the downloaded data to disk.
@@ -107,9 +107,10 @@ public let onboardingTechnicalWords = [
 ]
 
 /// The technical words in `text`, in the order of `onboardingTechnicalWords`, each once. Matches whole words, ignoring case,
-/// so other cards can check their own texts.
+/// so other cards can check their own texts. Accents match whether they are written precomposed or decomposed.
 public func technicalWords(in text: String) -> [String] {
-    onboardingTechnicalWords.filter { word in
+    let text = text.precomposedStringWithCanonicalMapping
+    return onboardingTechnicalWords.filter { word in
         let pattern = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: word) + #"(?![\p{L}\p{N}])"#
         return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }

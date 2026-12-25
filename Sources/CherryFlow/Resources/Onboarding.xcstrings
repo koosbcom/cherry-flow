@@ -833,18 +833,18 @@
         }
       }
     },
-    "The download arrived incomplete. Click Try again to download it once more." : {
+    "The download came out damaged. Click Try again to download it once more." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The download arrived incomplete. Click Try again to download it once more."
+            "value" : "The download came out damaged. Click Try again to download it once more."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O download chegou incompleto. Clique em Tentar de novo para baixar outra vez."
+            "value" : "O download veio com defeito. Clique em Tentar de novo para baixar outra vez."
           }
         }
       }

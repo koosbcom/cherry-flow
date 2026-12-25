@@ -57,6 +57,7 @@ private struct FakeProbe: ConnectivityProbe {
         #expect(OnboardingProblem.problem(curlExit: 22) == .serviceBusy)
         #expect(OnboardingProblem.problem(curlExit: 23) == .noSpace)
         #expect(OnboardingProblem.problem(curlExit: 0) == nil)
+        #expect(OnboardingProblem.problem(curlExit: 56) == nil) // the server can cut a transfer while the Mac is online
         #expect(OnboardingProblem.problem(posixErrno: ENOSPC) == .noSpace)
         #expect(OnboardingProblem.problem(posixErrno: EACCES) == nil)
     }
@@ -89,6 +90,10 @@ private struct FakeProbe: ConnectivityProbe {
         #expect(technicalWords(in: "Rode gh auth login e confira o código de saída") == ["gh", "código de saída"])
         #expect(technicalWords(in: "O login digital terminou; exits e paths não contam") == [])
         #expect(technicalWords(in: "Conecte o GitHub") == [])
+        // The same phrase with its accents decomposed (a letter followed by a combining acute accent, as macOS file names give it).
+        let decomposed = "Confira o co\u{301}digo de sai\u{301}da"
+        #expect(decomposed == "Confira o código de saída")
+        #expect(technicalWords(in: decomposed) == ["código de saída"])
     }
 
     @Test("CF-571 every English sentence in OnboardingProblem.swift is translated or machine-read") func machineRead() throws {

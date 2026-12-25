@@ -1150,8 +1150,8 @@
    "The service did not respond right now. Wait a minute and click Try again.": {
     "-": "The service did not respond right now. Wait a minute and click Try again."
    },
-   "The download arrived incomplete. Click Try again to download it once more.": {
-    "-": "The download arrived incomplete. Click Try again to download it once more."
+   "The download came out damaged. Click Try again to download it once more.": {
+    "-": "The download came out damaged. Click Try again to download it once more."
    },
    "Your Mac is out of space. Free up space and click Try again.": {
     "-": "Your Mac is out of space. Free up space and click Try again."
