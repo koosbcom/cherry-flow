@@ -107,11 +107,13 @@ extension AppModel {
 
     /// The commit this copy of the app was built from, written by build-app.sh.
     var builtCommit: String? { Bundle.main.object(forInfoDictionaryKey: "CherryFlowCommit") as? String }
-    /// The repo it was built from.
+    /// The repo it was built from: its git folder since CF-355, its work tree before.
     var builtRepo: String? { Bundle.main.object(forInfoDictionaryKey: "CherryFlowRepo") as? String }
 
-    /// True when the repo's `main` has moved past the commit this app was built from (the build is its ancestor).
-    var buildIsStale: Bool { CherryCore.buildIsStale(built: builtCommit, head: shipped13.mainHead, builtIsAncestor: shipped13.builtIsAncestor) }
+    /// True when the repo's main has commits this build lacks, unless main's tip is the merge that brought the build in.
+    var buildIsStale: Bool {
+        CherryCore.buildIsStale(built: builtCommit, head: shipped13.mainHead, mainInBuild: shipped13.mainInBuild, mergedByHead: shipped13.mergedByHead)
+    }
 
     /// UserDefaults key: the `main` head the stale banner was closed for, so it stays closed after a restart.
     static let dismissedStaleHeadKey = "dismissedStaleBuildHead"
@@ -129,7 +131,7 @@ extension AppModel {
         shipped13.dismissedHead = head
     }
 
-    /// Reads `main` of the repo the app was built from, at most every 5 minutes, off the main actor.
+    /// Reads main of the repo the app was built from at launch, then at most every 5 minutes, off the main actor.
     func checkBuild(now: Date = Date()) {
         guard !sample, let repo = builtRepo, builtCommit != nil, now.timeIntervalSince(shipped13.checkedAt) >= 300 else { return }
         shipped13.checkedAt = now
@@ -138,7 +140,8 @@ extension AppModel {
             let r = readMainForBuild(built: built, repo: URL(fileURLWithPath: repo), runner: ProcessRunner())
             await MainActor.run {
                 self.shipped13.mainHead = r.head
-                self.shipped13.builtIsAncestor = r.builtIsAncestor
+                self.shipped13.mainInBuild = r.mainInBuild
+                self.shipped13.mergedByHead = r.mergedByHead
             }
         }
     }
@@ -152,8 +155,10 @@ struct Shipped13State {
     /// Each one maps to when it was last read, so an incomplete one is read again after a pause.
     var askedRolloutMerged: [String: Date] = [:]
     var mainHead: String?
-    /// Whether the build commit is an ancestor of `mainHead`; nil when git could not say.
-    var builtIsAncestor: Bool?
+    /// Whether the build holds every commit of `mainHead`; nil when git could not say.
+    var mainInBuild: Bool?
+    /// Whether `mainHead` is the merge that brought the build in; nil when not asked or git could not say.
+    var mergedByHead: Bool?
     /// The head the banner was closed for this run; the observed copy of the UserDefaults value, so the view redraws.
     var dismissedHead: String?
     var checkedAt = Date.distantPast
