@@ -380,8 +380,9 @@ public actor AgentSessions {
     private func disconnect(_ id: String) async {
         retries.removeValue(forKey: id)?.task.cancel()
         if let current = live.removeValue(forKey: id) {
-            current.reader.cancel()
+            // A driver closes once nobody reads its events, and a closed driver has no turn left to interrupt.
             await current.driver.interrupt()
+            current.reader.cancel()
         }
     }
 
