@@ -195,7 +195,7 @@ private final class FakeCodex {
 
     func driver() -> CodexDriver {
         let executable = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/codex-app-server/fake-codex.py")
+            .appendingPathComponent("Fixtures/codex-app-server/fake-codex.sh")
         return CodexDriver(
             executable: executable.path,
             environment: [

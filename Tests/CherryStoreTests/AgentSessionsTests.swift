@@ -27,9 +27,13 @@ private actor SessionDriverFake: AgentDriver {
     private(set) var sent: [String] = []
     private(set) var answers: [String: String] = [:]
     private(set) var interrupts = 0
+    /// Whether the events were still being read when the interrupt came; the real drivers close once nobody reads them.
+    private(set) var readAtInterrupt = false
+    private let abandoned = Mutex(false)
 
     func start(prompt: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) -> AsyncStream<AgentEvent> {
         stream = AsyncStream.makeStream()
+        stream.continuation.onTermination = { [weak self] _ in self?.abandoned.withLock { $0 = true } }
         prompts.append(prompt)
         return stream.stream
     }
@@ -45,6 +49,7 @@ private actor SessionDriverFake: AgentDriver {
 
     func interrupt() {
         interrupts += 1
+        readAtInterrupt = !abandoned.withLock { $0 }
         stream.continuation.finish()
     }
 
@@ -129,6 +134,16 @@ private actor SessionDriverFake: AgentDriver {
         try await supervisor.stop(id)
         #expect(await claude.interrupts == 1)
         #expect(try await supervisor.status(id).state == "idle")
+    }
+
+    @Test("Stop interrupts the agent before it lets go of its events")
+    func stopInterruptsFirst() async throws {
+        let supervisor = try sessions()
+        let id = try await start(supervisor)
+        await claude.emit(.text("Digging."))
+        try await eventually { try await supervisor.last(id)?.type == "text" }
+        try await supervisor.stop(id)
+        #expect(await claude.readAtInterrupt)
     }
 
     @Test("S4 resets at the provider deadline and resumes with the original id")

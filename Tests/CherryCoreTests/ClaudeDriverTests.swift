@@ -191,7 +191,7 @@ struct ClaudeDriverTests {
             if [ . -ef "$HOME" ]; then printf task-root > "$HOME/cwd"; fi
             /bin/cat "$HOME/events.jsonl"
             if [ "\(waitForInterrupt)" = true ]; then
-                for tick in 1 2 3 4 5; do /bin/sleep 1; done
+                tick=0; while [ "$tick" -lt 60 ]; do /bin/sleep 1; tick=$((tick + 1)); done
                 exit 99
             fi
             """
