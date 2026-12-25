@@ -94,7 +94,7 @@ public actor SessionCloneRunner {
         var environment = tools.childEnvironment()
         environment["GIT_TERMINAL_PROMPT"] = "0"
         environment["SSH_ASKPASS_REQUIRE"] = "never"
-        self.cleanupRunner = cleanupRunner ?? ProcessRunner(environment: environment)
+        self.cleanupRunner = cleanupRunner ?? CloneCleanupRunner(environment: environment)
     }
 
     /// Pass only the returned paths to a prompt so a failed clone does not point the agent at a missing folder.

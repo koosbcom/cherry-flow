@@ -7,6 +7,8 @@ const parseResult = (reply) => {
   const url = /^RESULT: PR (\S+)/m.exec(reply)?.[1];
   if (url) return { kind: "pr", url };
   if (reply.includes("RESULT: STAGE READY")) return { kind: "none" };
+  const blocked = /^RESULT: BLOCKED ([a-z-]+): (.*)$/m.exec(reply);
+  if (blocked) return { kind: "blocked", reason: blocked[1], text: blocked[2] };
   return { kind: "none" };
 };
 const parseVerdict = (reply) => ({ kind: reply.includes("FAIL") ? "fail" : "pass", findings: "Fix the test." });
@@ -31,6 +33,7 @@ export function makeEngine(ctx) {
   const moveTo = async (card, list) => { if (!dry) card.list = list; };
   const enter = (s, phase) => { s.phase = phase; s.phaseAt = now(); s.nudges = 0; };
   const needSergio = async (card, s, ask) => { enter(s, "asking"); await say(card, ask); };
+  const blocked = async (_, s, reason, text) => { s.blockedOn = `${reason}: ${text}`; enter(s, "waiting"); };
   const stageReady = (reply) => reply.includes("RESULT: STAGE READY");
   const cardNote = () => "";
   const prRepo = (url) => new URL(url).pathname.split("/").slice(1, 3).join("/");

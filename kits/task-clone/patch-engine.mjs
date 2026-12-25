@@ -408,21 +408,84 @@ const failureEdits = [
   },
 ];
 
+const timeoutEdits = [
+  {
+    name: "limit clone removal",
+    before: String.raw`    let stdout;
+    try { ({ stdout } = await execClone(cloneCLI, ["clone", ...args])); }
+    catch (error) {
+`,
+    after: String.raw`    let stdout;
+    // Every card waits for this command. Create has its own limits in the CLI; a removal must not run on forever.
+    const limit = args[0] === "remove" ? { timeout: cfg.cloneRemoveTimeoutMs ?? 5 * 60_000, killSignal: "SIGKILL" } : {};
+    try { ({ stdout } = await execClone(cloneCLI, ["clone", ...args], limit)); }
+    catch (error) {
+      if (error.killed) throw new Error("cherry-flow clone " + args.join(" ") + " timed out after " + limit.timeout / 1000 + " s");
+`,
+  },
+];
+
+const ownPrEdits = [
+  {
+    name: "read a wait for the card's own PR as done",
+    before: "  async function cloneCommand(args) {\n",
+    after: String.raw`  // task-clone kit revision 3
+  // A builder that waits for its own pull request to merge has finished: only the review gets it merged. Parked, it would wait
+  // forever, or ask for a merge nobody reviewed.
+  async function builderResult(s, reply) {
+    const r = parseResult(reply);
+    if (r.kind !== "blocked" || r.reason !== "dependency" || s.promote || s.stage || /\bapprov/i.test(r.text)) return r;
+    const named = [...r.text.matchAll(/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)|(?:\bPR\s*#?|#)(\d+)\b/gi)]
+      .map(([, repo, number, short]) => "https://github.com/" + (repo || s.repo) + "/pull/" + (number || short));
+    const url = named[0];
+    if (new Set(named).size !== 1 || prRepo(url).toLowerCase() !== s.repo.toLowerCase()) return r;
+    if (url !== s.pr) {
+      const { stdout } = await execClone("gh", ["pr", "view", url, "--json", "headRefName", "-q", ".headRefName"], { timeout: 30_000 });
+      if (stdout.trim() !== "dsp/" + s.shortLink) return r;
+    }
+    log({ card: s.shortLink, note: "waits for its own PR; sent to review: " + url });
+    return { kind: "pr", url };
+  }
+
+  async function cloneCommand(args) {
+`,
+  },
+  {
+    name: "builder result",
+    before: "      const r = parseResult(reply);\n      if (r.kind !== \"none\" && r.kind !== \"pr\" && s.cloneBuilder)",
+    after: "      const r = await builderResult(s, reply);\n      if (r.kind !== \"none\" && r.kind !== \"pr\" && s.cloneBuilder)",
+  },
+];
+
+// Added after the kit first shipped, so each one is put into engines that already have the rest.
+// A new edit here needs a higher revision above: the app compares it to know that an installed engine is behind.
+function addLater(source) {
+  for (const edit of [...timeoutEdits, ...ownPrEdits]) {
+    source = replaceAnchors(source, [edit], source.includes(edit.after));
+  }
+  return source;
+}
+
+// The native agents kit goes in after this one and adds the clone's folder to the correction. The rest of the engine must still match.
+const cloneSend = "t3.send(s.builder, checkout + prompt)";
+const nativeSend = "t3.send(s.builder, checkout + prompt, { cwd: s.cloneBuilder ? s.clone?.path : undefined })";
+const checkInstalled = (source, anchors) => replaceAnchors(source.replace(nativeSend, cloneSend), anchors, true);
+
 export function patchEngine(source) {
   if (source.startsWith(currentImports)) {
-    replaceAnchors(source, [...runEdits, ...failureEdits], true);
-    return source;
+    checkInstalled(source, [...runEdits, ...failureEdits]);
+    return addLater(source);
   }
   if (source.startsWith(imports)) {
-    replaceAnchors(source, runEdits, true);
-    return currentImports + replaceAnchors(source.slice(imports.length), failureEdits, false);
+    checkInstalled(source, runEdits);
+    return addLater(currentImports + replaceAnchors(source.slice(imports.length), failureEdits, false));
   }
   if (source.startsWith(legacyImports)) {
-    return currentImports + replaceAnchors(source.slice(legacyImports.length), [...runEdits, ...failureEdits], false);
+    return addLater(currentImports + replaceAnchors(source.slice(legacyImports.length), [...runEdits, ...failureEdits], false));
   }
   const anchors = source.startsWith("// Reduced from the dispatcher engine.") ? [...edits, fixtureEdit] : [...edits, ...fullEngineEdits];
   const patched = replaceAnchors(source, anchors, false);
-  return currentImports + replaceAnchors(patched, [...runEdits, ...failureEdits], false);
+  return addLater(currentImports + replaceAnchors(patched, [...runEdits, ...failureEdits], false));
 }
 
 function main([mode, engine, extra]) {
@@ -434,7 +497,8 @@ function main([mode, engine, extra]) {
   if (mode === "check" || source === patched) return;
 
   const backup = engine + ".before-task-clone";
-  if (!source.startsWith(legacyImports) && !source.startsWith(imports)) {
+  // An engine that already has the kit keeps the backup of the original.
+  if (![legacyImports, imports, currentImports].some((start) => source.startsWith(start))) {
     try { copyFileSync(engine, backup, constants.COPYFILE_EXCL); }
     catch (error) {
       if (error.code !== "EEXIST" || readFileSync(backup, "utf8") !== source) throw error;

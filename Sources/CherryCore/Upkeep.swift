@@ -72,11 +72,14 @@ public func graphifyPinned(config: Data?) -> String {
 #if os(macOS) || os(Linux)
 /// Runs a program directly, never asking for input. Nil when it did not finish within `timeout`: it is then stopped, killed a second
 /// later if it ignores that, with the process group it leads. Status 127 when it could not be started. Output still held open by a
-/// child it left behind is not waited for past two seconds.
-public func runTool(_ executable: String, _ arguments: [String], timeout: TimeInterval, environment: [String: String]? = nil) -> CommandResult? {
+/// child it left behind is not waited for past two seconds. With `wholeOutput` it is waited for until `timeout`, and nil means it
+/// never ended: a busy machine can need more than two seconds to read what the program already wrote.
+public func runTool(_ executable: String, _ arguments: [String], timeout: TimeInterval, environment: [String: String]? = nil,
+                    in directory: URL? = nil, wholeOutput: Bool = false) -> CommandResult? {
     let p = Process(), out = Pipe(), err = Pipe()
     p.executableURL = URL(fileURLWithPath: executable)
     p.arguments = arguments
+    if let directory { p.currentDirectoryURL = directory }
     var env = environment ?? ProcessInfo.processInfo.environment
     env["GIT_TERMINAL_PROMPT"] = "0"; env["GH_PROMPT_DISABLED"] = "1"
     p.environment = env
@@ -101,16 +104,18 @@ public func runTool(_ executable: String, _ arguments: [String], timeout: TimeIn
     do { try p.run() } catch { o.stop(oh); e.stop(eh); return CommandResult(status: 127, out: "", err: "") }
     let pid = p.processIdentifier
     func signal(_ sig: Int32) { _ = getpgid(pid) == pid ? kill(-pid, sig) : kill(pid, sig) }
-    guard finished.wait(timeout: .now() + timeout) == .success else {
+    let deadline = DispatchTime.now() + timeout
+    guard finished.wait(timeout: deadline) == .success else {
         signal(SIGTERM)
         if finished.wait(timeout: .now() + 1) != .success { signal(SIGKILL); p.waitUntilExit() }
         else { signal(SIGKILL) } // what it started
         o.stop(oh); e.stop(eh)
         return nil
     }
-    let limit = DispatchTime.now() + 2
-    _ = o.ended.wait(timeout: limit); _ = e.ended.wait(timeout: limit)
+    let limit = wholeOutput ? max(deadline, .now() + 2) : .now() + 2
+    let outEnded = o.ended.wait(timeout: limit) == .success, errEnded = e.ended.wait(timeout: limit) == .success
     o.stop(oh); e.stop(eh)
+    if wholeOutput, !(outEnded && errEnded) { return nil }
     return CommandResult(status: p.terminationStatus, out: o.text, err: e.text)
 }
 #endif

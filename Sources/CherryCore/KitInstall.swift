@@ -30,13 +30,20 @@ private func nativeAgentsInstalled(dispatcher: URL, kit: URL, files: FileManager
     }
 }
 
+/// The kit's own revision line. An engine without it has an earlier kit, whatever its first lines say.
+private func taskCloneRevision(_ kit: URL, _ files: FileManager) -> Substring? {
+    files.contents(atPath: kit.appendingPathComponent("patch-engine.mjs").path)
+        .flatMap { String(decoding: $0, as: UTF8.self).firstMatch(of: /\/\/ task-clone kit revision \d+/)?.output }
+}
+
 public func kitInstallPlan(dispatcher: URL, kit: URL, files: FileManager = .default) -> KitInstallStep {
     guard files.fileExists(atPath: dispatcher.path) else { return .notInstalled }
     if kit.lastPathComponent == "native-agents" {
         return nativeAgentsInstalled(dispatcher: dispatcher, kit: kit, files: files) ? .alreadyApplied : .apply
     }
     let engine = dispatcher.appendingPathComponent("lib/engine.mjs")
-    guard let source = files.contents(atPath: engine.path), source.starts(with: taskCloneMarker.utf8) else { return .apply }
+    guard let source = files.contents(atPath: engine.path), source.starts(with: taskCloneMarker.utf8),
+          let revision = taskCloneRevision(kit, files), String(decoding: source, as: UTF8.self).contains(revision + "\n") else { return .apply }
     let prompts = dispatcher.appendingPathComponent("prompts")
     let replacements = kit.appendingPathComponent("prompts")
     let promptsMatch = taskClonePrompts.allSatisfy { name in

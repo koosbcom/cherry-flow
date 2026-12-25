@@ -87,7 +87,7 @@ function installCLI({ root }) {
   return { clones, remote: join(tools, "fixture.git") };
 }
 
-function dispatcher(t, kit, { now, save } = {}) {
+function dispatcher(t, kit, { now, save, cloneRemoveTimeoutMs } = {}) {
   const originalHome = process.env.HOME;
   process.env.HOME = kit.root;
   t.after(() => {
@@ -101,6 +101,7 @@ function dispatcher(t, kit, { now, save } = {}) {
   const engine = kit.makeEngine({
     cfg: {
       overrides,
+      ...(cloneRemoveTimeoutMs ? { cloneRemoveTimeoutMs } : {}),
       repos: { [repo]: { t3Project: "empty-workspace", baseBranch: "main", localPath: "" } },
       maxCiFixes: 3,
       lists: { building: "Building", verifying: "Verifying" },

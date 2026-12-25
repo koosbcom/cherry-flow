@@ -111,7 +111,7 @@ private func cleanupTaskClones(root: URL, card: String?, keep: [String], tools: 
                                runner: CommandRunner?) -> (code: Int32, output: String) {
     var environment = tools.childEnvironment()
     environment["SSH_ASKPASS_REQUIRE"] = "never"
-    let runner = runner ?? ProcessRunner(environment: environment)
+    let runner = runner ?? CloneCleanupRunner(environment: environment)
 
     let results: [CloneRemoval]
     do {

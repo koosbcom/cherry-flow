@@ -220,6 +220,45 @@ import Testing
             #expect(!fixture.exists(clone))
         }
     }
+
+    @Test("a git fetch that never ends is stopped and keeps the clone") func hangingFetch() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            let git = try fixture.fakeGit("sleep 7.43")
+            let began = Date()
+            let result = removeClone(path: clone.path, root: fixture.root.path, tools: ToolPaths(roots: [git.path]),
+                                     runner: CloneCleanupRunner(timeout: 0.5))
+            #expect(result == .failed(path: clone.path, error: "git fetch timed out"))
+            #expect(Date().timeIntervalSince(began) < 5)
+            #expect(cloneNext(result) == .retry)
+            #expect(fixture.exists(clone.appendingPathComponent(".gitignore")))
+            #expect(runTool("/bin/sh", ["-c", "ps -eo args | grep '[s]leep 7.43' || true"], timeout: 2)?.out == "")
+        }
+    }
+
+    @Test("git output that may be cut off keeps the clone") func cutOffOutput() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            // What git started still holds the output open after git itself ended.
+            let git = try fixture.fakeGit("(sleep 9 &); exit 0")
+            let result = removeClone(path: clone.path, root: fixture.root.path, tools: ToolPaths(roots: [git.path]),
+                                     runner: CloneCleanupRunner(timeout: 4))
+            #expect(result == .failed(path: clone.path, error: "git fetch timed out"))
+            #expect(fixture.exists(clone))
+        }
+    }
+
+    @Test("the limited runner still removes a clean clone and keeps unsent work") func limitedRunner() throws {
+        try withClones { fixture in
+            let runner = CloneCleanupRunner()
+            let clean = try fixture.clone("cf-task-clean"), draft = try fixture.clone("cf-task-draft")
+            try fixture.write("draft.txt", in: draft)
+            #expect(removeClone(path: clean.path, root: fixture.root.path, tools: fixture.tools, runner: runner) == .removed(path: clean.path))
+            #expect(removeClone(path: draft.path, root: fixture.root.path, tools: fixture.tools, runner: runner)
+                == .unsent(path: draft.path, files: ["?? draft.txt"], commits: [], stashes: []))
+            #expect(fixture.exists(draft))
+        }
+    }
 }
 
 private func withClones(_ body: (CloneFixture) throws -> Void) throws {
@@ -251,6 +290,16 @@ private struct CloneFixture {
     func clone(_ name: String = "cf-task-storefront", in parent: URL? = nil) throws -> URL {
         let folder = (parent ?? root).appendingPathComponent(name)
         try git(["clone", "-q", remote.path, folder.path], in: root)
+        return folder
+    }
+
+    /// A folder with a `git` that only runs `script`.
+    func fakeGit(_ script: String) throws -> URL {
+        let folder = root.deletingLastPathComponent().appendingPathComponent("fake-tools")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let git = folder.appendingPathComponent("git")
+        try "#!/bin/sh\n\(script)\n".write(to: git, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: git.path)
         return folder
     }
 
