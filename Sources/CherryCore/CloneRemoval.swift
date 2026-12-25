@@ -11,6 +11,22 @@ public enum CloneRemoval: Equatable, Sendable {
 public let sessionClonePrefixes = ["cf-interview-", "cf-planner-", "cf-chat-"]
 public let taskClonePrefixes = ["cf-task-", "cf-read-"]
 
+#if os(macOS) || os(Linux)
+/// Runs the cleanup's git commands with a limit: a `git fetch` that never ended once held up every card.
+/// Output that may be cut off counts as a failure, because an empty answer here means nothing is unsent.
+public struct CloneCleanupRunner: CommandRunner {
+    public var environment: [String: String]?
+    public var timeout: TimeInterval
+    public init(environment: [String: String]? = nil, timeout: TimeInterval = 60) {
+        self.environment = environment; self.timeout = timeout
+    }
+    public func run(_ args: [String], in dir: URL) -> CommandResult {
+        runTool("/usr/bin/env", args, timeout: timeout, environment: environment, in: dir, wholeOutput: true)
+            ?? CommandResult(status: 124, out: "", err: "no answer within \(Int(timeout)) seconds")
+    }
+}
+#endif
+
 /// Removes a finished clone after checking what would disappear with it.
 public func removeClone(path: String, root: String, tools: ToolPaths, runner: CommandRunner) -> CloneRemoval {
     guard let base = cleanupPath(root), base.path != "/", let folder = cleanupPath(path),
@@ -139,5 +155,5 @@ private func cloneDirectoryIdentity(_ folder: URL) throws -> CloneDirectoryIdent
 }
 
 private func cloneGitFailure(_ path: String, _ command: String, _ result: CommandResult) -> CloneRemoval {
-    .failed(path: path, error: "git \(command) failed (exit \(result.status))")
+    .failed(path: path, error: result.status == 124 ? "git \(command) timed out" : "git \(command) failed (exit \(result.status))")
 }
