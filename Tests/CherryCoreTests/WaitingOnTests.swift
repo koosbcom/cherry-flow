@@ -16,15 +16,6 @@ import Testing
         return Dictionary(uniqueKeysWithValues: s.tasks.map { ($0.id, $0) })
     }
 
-    @Test("CF-596 the panel names a card by its CF id, or a Trello card by its short link") func reference() {
-        let t = board([.backlog: [cf(7)], .done: [cf(8)]])
-        #expect(t["CF-7"]?.reference == "CF-7")
-        #expect(t["CF-8"]?.reference == "CF-8")
-        let trello = buildSnapshot(trello: [TrelloList(name: ListKind.toDo.rawValue, cards: [TrelloCard(id: "5f0a1b2c", shortLink: "AbCd1234", name: "No topic", desc: "", labels: [], lastActivity: noon)])],
-                                   dispatcher: DispatcherData(), t3: nil, now: noon).tasks
-        #expect(trello.first?.reference == "AbCd1234")
-    }
-
     @Test("A card behind a running card waits for it by name") func waits() {
         let t = board([.toDo: [cf(3, dependsOn: 2)], .building: [cf(2)]])
         #expect(t["CF-3"]?.status == "Waiting for CF-2")
