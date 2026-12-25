@@ -21,7 +21,7 @@ import Testing
         }
         #expect(found == "/extra/agy")
         #expect(searched == [
-            "/invented/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy",
+            "/invented/Library/Application Support/Cherry Flow/tools/bin/agy", "/invented/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy",
             "/invented/.npm-global/bin/agy", "/extra/agy",
         ])
     }
@@ -42,7 +42,7 @@ import Testing
             #expect(environment[name] == nil)
         }
         #expect(environment["CLAUDE_CODE_RETRY_WATCHDOG"] == (provider == .claudeAgent ? "1" : nil))
-        #expect(environment["PATH"] == "/invented/.local/bin:/opt/homebrew/bin:/usr/local/bin:/invented/.npm-global/bin:/other")
+        #expect(environment["PATH"] == "/invented/Library/Application Support/Cherry Flow/tools/bin:/invented/.local/bin:/opt/homebrew/bin:/usr/local/bin:/invented/.npm-global/bin:/other:/usr/bin")
         #expect(environment["LANG"] == "en_US.UTF-8")
     }
 
@@ -105,7 +105,7 @@ import Testing
         try Data(#"{"apiKeyHelper":"invented-private-helper"}"#.utf8).write(to: settings)
         let risks = apiKeyRisks(provider: .claudeAgent, home: home.path)
         #expect(risks.count == 1)
-        #expect(risks.first?.contains("apiKeyHelper") == true)
+        #expect(risks.first?.contains("apiKeyHelper") == false)
         #expect(risks.first?.contains("invented-private-helper") == false)
 
         let agySettings = home.appendingPathComponent(".gemini/antigravity-cli/settings.json")

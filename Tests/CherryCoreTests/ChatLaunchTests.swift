@@ -282,7 +282,7 @@ private func evaluateProbeArgumentsInBash(from script: String, repo: String, ses
         #expect(claudeReady(versionOutput: "3.0.0", helpOutput: goodHelp) == nil)
     }
 
-    @Test("findClaude checks ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, then PATH and skips directories")
+    @Test("findClaude checks the app tools folder, ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, then PATH and skips directories")
     func findClaudeOrder() throws {
         var probed: [String] = []
         let missing = findClaude(
@@ -295,11 +295,13 @@ private func evaluateProbeArgumentsInBash(from script: String, repo: String, ses
         )
         #expect(missing == nil)
         #expect(probed == [
+            "/Users/ada/Library/Application Support/Cherry Flow/tools/bin/claude",
             "/Users/ada/.local/bin/claude",
             "/opt/homebrew/bin/claude",
             "/usr/local/bin/claude",
             "/custom/one/claude",
             "/custom/two/claude",
+            "/usr/bin/claude",
         ])
 
         let allSet: Set<String> = [

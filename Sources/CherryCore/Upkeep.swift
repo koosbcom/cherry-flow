@@ -159,14 +159,12 @@ public func ghReport(version: CommandResult?, auth: CommandResult?, timeout: Int
     guard let vr = version, vr.status == 0 else { return toolReport("gh", version, timeout: timeout) }
     let v = toolReport("gh", vr, timeout: timeout)
     guard let a = auth else { return "\(v), but gh auth status did not answer" }
-    return a.status == 0 ? v : "\(v), but not signed in: run gh auth login"
+    return a.status == 0 ? v : "\(v), but not signed in: connect GitHub in Provider setup"
 }
 
-/// Where tools are looked for: Homebrew, /usr/local, uv's ~/.local/bin, then PATH. An app opened from Finder has a short PATH.
+/// Where tools are looked for: `toolSearchRoots`, the app's tools folder first. An app opened from Finder has a short PATH.
 public func toolSearchDirs(home: String, path: String?) -> [String] {
-    var dirs = ["/opt/homebrew/bin", "/usr/local/bin", (home as NSString).appendingPathComponent(".local/bin")]
-    for d in (path ?? "").split(separator: ":").map(String.init) where !d.isEmpty && !dirs.contains(d) { dirs.append(d) }
-    return dirs
+    toolSearchRoots(home: home, path: path ?? "", includeNpmGlobal: false)
 }
 
 /// The path set in Settings (`~` expanded), else the first executable `name` in `dirs`.

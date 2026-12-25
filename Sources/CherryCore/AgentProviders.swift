@@ -36,31 +36,19 @@ public enum AgentProvider: String, CaseIterable, Sendable {
         case .codex, .antigravity: ["login"]
         }
     }
+
+    /// Nil when the provider has no sign-out command.
+    public var logoutArguments: [String]? {
+        switch self {
+        case .claudeAgent: ["auth", "logout"]
+        case .codex: ["logout"]
+        case .antigravity: nil
+        }
+    }
 }
 
 private func agentSearchDirectories(home: String, path: String, includeNpmGlobal: Bool = true) -> [String] {
-    func trimTrailingSlashes(_ dir: String) -> String {
-        var result = dir
-        while result.count > 1 && result.hasSuffix("/") {
-            result.removeLast()
-        }
-        return result
-    }
-
-    let trimmedHome = trimTrailingSlashes(home)
-    let homePrefix = trimmedHome == "/" ? "" : trimmedHome
-    var directories: [String] = []
-    if !trimmedHome.isEmpty {
-        directories.append("\(homePrefix)/.local/bin")
-    }
-    directories += ["/opt/homebrew/bin", "/usr/local/bin"]
-    if includeNpmGlobal && !trimmedHome.isEmpty {
-        directories.append("\(homePrefix)/.npm-global/bin")
-    }
-    directories += path.split(separator: ":").map { trimTrailingSlashes(String($0)) }
-
-    var seen = Set<String>()
-    return directories.filter { seen.insert($0).inserted }
+    toolSearchRoots(home: home, path: path, includeNpmGlobal: includeNpmGlobal)
 }
 
 @usableFromInline
@@ -197,40 +185,20 @@ public func loginState(provider: AgentProvider, statusOutput: String, exitCode: 
     return .unknown(coreText("Could not determine the CLI login method.", table: "Onboarding"))
 }
 
+/// Plain sentences for every setting that makes `provider` bill a paid key. Derived from `configIssues`, so both agree.
 public func apiKeyRisks(provider: AgentProvider, home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> [String] {
-    let directory = URL(fileURLWithPath: home, isDirectory: true)
-    switch provider {
-    case .claudeAgent:
-        struct ClaudeSettings: Decodable {
-            enum CodingKeys: String, CodingKey { case apiKeyHelper }
-            let hasHelper: Bool
-
-            init(from decoder: Decoder) throws {
-                hasHelper = try decoder.container(keyedBy: CodingKeys.self).contains(.apiKeyHelper)
-            }
-        }
-        let url = directory.appendingPathComponent(".claude/settings.json")
-        if let data = try? Data(contentsOf: url), (try? JSONDecoder().decode(ClaudeSettings.self, from: data))?.hasHelper == true {
-            return [coreText("Remove apiKeyHelper from your Claude Code settings to use your subscription.", table: "Onboarding")]
-        }
-    case .codex:
-        break
-    case .antigravity:
-        struct AntigravitySettings: Decodable { let modelProvider: String }
-        let url = directory.appendingPathComponent(".gemini/antigravity-cli/settings.json")
-        if let data = try? Data(contentsOf: url), (try? JSONDecoder().decode(AntigravitySettings.self, from: data))?.modelProvider == "gemini" {
-            return [coreText("Remove the Gemini model provider from your Antigravity settings to use your subscription.", table: "Onboarding")]
-        }
-    }
-    return []
+    configIssues(provider, home: URL(fileURLWithPath: home, isDirectory: true)).map(\.summary)
 }
 
+/// Environment variables that make a provider use a paid key or another billing account instead of the subscription.
+public let apiKeyEnvironmentNames = [
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY",
+    "GEMINI_API_KEY", "GOOGLE_API_KEY",
+]
+
 public func agentChildEnvironment(base: [String: String], provider: AgentProvider) -> [String: String] {
-    let removed = [
-        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
-        "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY",
-        "GEMINI_API_KEY", "GOOGLE_API_KEY", "CLAUDE_CODE_RETRY_WATCHDOG",
-    ]
+    let removed = apiKeyEnvironmentNames + ["CLAUDE_CODE_RETRY_WATCHDOG"]
     var environment = base
     for key in removed { environment.removeValue(forKey: key) }
     let home = base["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path

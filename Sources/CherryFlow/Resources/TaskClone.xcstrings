@@ -1,12 +1,32 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "A tool needed to copy repositories is missing. Open Provider setup and connect GitHub to install it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta uma ferramenta necessária para copiar repositórios. Abra a configuração dos provedores e conecte o GitHub para instalá-la."
+          }
+        }
+      }
+    },
     "Cloning %@ timed out after %@ seconds." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "O clone de %@ excedeu o limite de %@ segundos."
+          }
+        }
+      }
+    },
+    "Could not check the tool that copies repositories. Open Provider setup, connect GitHub again, then try again." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível verificar a ferramenta que copia repositórios. Abra a configuração dos provedores, conecte o GitHub outra vez e tente de novo."
           }
         }
       }
@@ -31,62 +51,32 @@
         }
       }
     },
-    "Git %@ is older than 2.50.1. Update Git to get the submodule security fix." : {
+    "GitHub is connected, but sending changes is not set up yet. Open Provider setup and connect GitHub again." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Git %@ é anterior à versão 2.50.1. Atualize o Git para obter a correção de segurança dos submódulos."
+            "value" : "O GitHub está conectado, mas o envio de alterações ainda não está configurado. Abra a configuração dos provedores e conecte o GitHub de novo."
           }
         }
       }
     },
-    "Git did not report its version. Check that git --version works, then try again." : {
+    "GitHub is not connected yet. Open Provider setup and connect GitHub to copy repositories." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Git não informou a versão. Confira se git --version funciona e tente de novo."
+            "value" : "O GitHub ainda não está conectado. Abra a configuração dos provedores e conecte o GitHub para copiar repositórios."
           }
         }
       }
     },
-    "Install Git to clone repositories." : {
+    "GitHub is not connected yet. Open Provider setup, connect GitHub, then try again." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Instale o Git para clonar repositórios."
-          }
-        }
-      }
-    },
-    "Install the GitHub CLI (gh) to clone repositories." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Instale a CLI do GitHub (gh) para clonar repositórios."
-          }
-        }
-      }
-    },
-    "Run gh auth setup-git so Git can use gh to authenticate pushes." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rode gh auth setup-git para que o Git use o gh para autenticar os pushes."
-          }
-        }
-      }
-    },
-    "Sign in to GitHub with gh auth login, then try again." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Entre no GitHub com gh auth login e tente de novo."
+            "value" : "O GitHub ainda não está conectado. Abra a configuração dos provedores, conecte o GitHub e tente de novo."
           }
         }
       }
@@ -123,6 +113,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "The tool that copies repositories (version %@) is out of date. Open Provider setup and connect GitHub to update it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A ferramenta que copia repositórios (versão %@) está desatualizada. Abra a configuração dos provedores e conecte o GitHub para atualizá-la."
           }
         }
       }
