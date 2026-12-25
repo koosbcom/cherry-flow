@@ -344,10 +344,12 @@ private func folded(_ s: String) -> String { collapsed(s).folding(options: [.cas
 
 extension FeatureDraft {
     /// The deliverable saved once its cards are created, with the language the feature started in. With stages, the rollout is
-    /// the last stage card that is on; without, it is `rollout`.
+    /// the last stage card that is on; without, it is `rollout`. Either way it keeps the plan's user flow.
     public func createdDeliverable(rollout: String?, stageCards: [StageKind: String], settings: ProjectSettings?, at: Date) -> Deliverable {
-        deliverable.stages == nil
+        var made = deliverable.stages == nil
             ? Deliverable(draft: deliverable, project: project, rollout: rollout, estimate: estimate, at: at, language: language)
             : Deliverable(draft: deliverable, project: project, rollout: nil, estimate: estimate, at: at, stageCards: stageCards, settings: settings, language: language)
+        made.userFlow = plan?.userFlow
+        return made
     }
 }
