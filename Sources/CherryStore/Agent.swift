@@ -111,8 +111,11 @@ public final class Router: @unchecked Sendable {
     /// The clock the snapshot reads, so tests can fix it.
     let now: () -> Date
     let sessions: AgentSessions?
+    /// How long a session command may hold up the other requests.
+    let sessionLimit: TimeInterval
 
-    public init(store: Store, dispatcher: @escaping () -> DispatcherData?, businesses: @escaping () -> Set<String>? = { nil }, devices: Devices? = nil, support: URL? = nil, now: @escaping () -> Date = Date.init, sessions: AgentSessions? = nil) {
+    public init(store: Store, dispatcher: @escaping () -> DispatcherData?, businesses: @escaping () -> Set<String>? = { nil }, devices: Devices? = nil, support: URL? = nil, now: @escaping () -> Date = Date.init, sessions: AgentSessions? = nil, sessionLimit: TimeInterval = 120) {
+        self.sessionLimit = sessionLimit
         self.store = store; self.dispatcher = dispatcher; self.businesses = businesses; self.devices = devices; self.support = support; self.now = now; self.sessions = sessions
     }
 
@@ -287,14 +290,26 @@ public final class Router: @unchecked Sendable {
     private func fail(_ status: Int, _ message: String) -> HTTPResponse { Router.failure(status, message) }
 }
 
+/// Runs session commands on Dispatch threads of their own.
+private final class SessionExecutor: TaskExecutor {
+    private let queue = DispatchQueue(label: "cherry-agent.sessions", attributes: .concurrent)
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        queue.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+    }
+}
+
+private let sessionExecutor = SessionExecutor()
+
 private extension Router {
-    // The socket serves on a blocking thread. The supervisor stays on the Swift executor.
+    // The socket serves on a blocking thread, one request at a time, so a session command gets a limit: past it the caller is told
+    // and the other requests go on. The command runs on its own queue, because a busy Swift pool must not keep it from starting.
     func handleAgentSession(_ request: HTTPRequest, path: [String]) -> HTTPResponse {
         if path.count > 2, !path[2].hasPrefix("cf-") { return fail(404, nonNativeSessionMessage) }
         guard let sessions else { return fail(503, "Native agent sessions are unavailable.") }
         let result = Mutex<HTTPResponse?>(nil)
         let ready = DispatchSemaphore(value: 0)
-        Task.detached {
+        Task.detached(executorPreference: sessionExecutor) {
             let reply: HTTPResponse
             do {
                 reply = try await self.sessionRoute(request, path: path, sessions: sessions)
@@ -309,7 +324,9 @@ private extension Router {
             result.withLock { $0 = reply }
             ready.signal()
         }
-        ready.wait()
+        guard ready.wait(timeout: .now() + sessionLimit) == .success else {
+            return fail(504, "The native agent command did not answer within \(Int(sessionLimit)) seconds. It may still finish: check the session before you try again.")
+        }
         return result.withLock { $0! }
     }
 

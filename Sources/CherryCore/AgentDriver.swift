@@ -122,7 +122,7 @@ public final class LineProcess: Sendable {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         #endif
-        try process.run()
+        try Self.run(process)
 
         self.process = process
         self.input = input
@@ -135,6 +135,18 @@ public final class LineProcess: Sendable {
         DispatchQueue.global(qos: .utility).async {
             Self.readLines(from: reader, into: output.continuation)
         }
+    }
+
+    /// On Linux a child inherits the caller's blocked signals, and Dispatch blocks them all on its threads: `interrupt()` then never
+    /// reaches the child. The Mac clears them itself.
+    private static func run(_ process: Process) throws {
+        #if os(Linux)
+        var none = sigset_t(), before = sigset_t()
+        sigemptyset(&none)
+        pthread_sigmask(SIG_SETMASK, &none, &before)
+        defer { pthread_sigmask(SIG_SETMASK, &before, nil) }
+        #endif
+        try process.run()
     }
 
     public func writeLine(_ line: String) throws {

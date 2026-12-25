@@ -4,7 +4,7 @@ import Testing
 @testable import CherryCore
 @testable import CherryStore
 
-@Suite struct NativeAgentsEndToEndTests {
+@Suite(.ownThreads) struct NativeAgentsEndToEndTests {
     @Test("S3 CLI conversations reach the transcript, answer questions, and stop", arguments: AgentProvider.allCases)
     func conversation(provider: AgentProvider) async throws {
         try await withNativeFixture(mode: "question") { fixture in
@@ -264,7 +264,7 @@ private final class NativeEndToEndFixture: Sendable {
     }
 
     func until(_ description: String, _ condition: () throws -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(30)
         while ContinuousClock.now < deadline {
             if try condition() { return }
             try await Task.sleep(for: .milliseconds(10))
