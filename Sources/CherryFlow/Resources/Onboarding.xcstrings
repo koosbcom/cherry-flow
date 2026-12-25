@@ -880,6 +880,22 @@
           }
         }
       }
+    },
+    "%@ changed while Cherry Flow was fixing it, so nothing was changed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ changed while Cherry Flow was fixing it, so nothing was changed."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ mudou enquanto o Cherry Flow corrigia, então nada foi alterado."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

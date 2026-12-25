@@ -1270,6 +1270,9 @@
   "Cherry Flow could not change %@.": {
    "-": "Cherry Flow could not change %@."
   },
+  "%@ changed while Cherry Flow was fixing it, so nothing was changed.": {
+   "-": "%@ changed while Cherry Flow was fixing it, so nothing was changed."
+  },
   "Sign in": {
    "-": "Sign in"
   },

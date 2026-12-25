@@ -5,13 +5,31 @@ import Testing
 private final class LogoutRunner: CommandRunner, @unchecked Sendable {
     var commands: [[String]] = []
     var status: Int32 = 0
+    var output = ""
+    var onRun: () -> Void = {}
     func run(_ args: [String], in dir: URL) -> CommandResult {
         commands.append(args)
-        return CommandResult(status: status, out: "", err: "")
+        onRun()
+        return CommandResult(status: status, out: output, err: output)
     }
 }
 
 private let secret = "sk-invented-0000"
+
+/// Everything written to this process's stdout and stderr while `body` runs.
+private func capturedOutput(_ body: () -> Void) throws -> String {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("provider-config-log-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let fd = open(file.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+    try #require(fd >= 0)
+    fflush(stdout); fflush(stderr)
+    let savedOut = dup(1), savedErr = dup(2)
+    dup2(fd, 1); dup2(fd, 2); close(fd)
+    body()
+    fflush(stdout); fflush(stderr)
+    dup2(savedOut, 1); dup2(savedErr, 2); close(savedOut); close(savedErr)
+    return try String(contentsOf: file, encoding: .utf8)
+}
 
 @Suite struct ProviderConfigFixTests {
     private let home: URL
@@ -135,8 +153,100 @@ private let secret = "sk-invented-0000"
         #expect(runner.commands.count == 1)
         #expect(runner.commands.first?.suffix(1) == ["logout"])
         let claudeRunner = LogoutRunner()
-        try backupAndFix([.loginUsesKey(.claudeAgent)], home: home, runner: claudeRunner)
+        let root = try backupAndFix([.loginUsesKey(.claudeAgent)], home: home, runner: claudeRunner)
         #expect(claudeRunner.commands.first?.suffix(2) == ["auth", "logout"])
+        // Nothing to copy: no empty dated folder.
+        #expect(root == providerConfigBackupRoot(.claudeAgent, home: home))
+    }
+
+    @Test("F1 o logout do Codex só roda depois da cópia do auth.json") func codexLogoutKeepsACopy() throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        let original = #"{"OPENAI_API_KEY":null,"tokens":{"id":"invented-id"}}"#
+        try put(original, at: codexAuth)
+        let runner = LogoutRunner()
+        let auth = codexAuth
+        runner.onRun = { try? FileManager.default.removeItem(at: auth) } // what `codex logout` does
+        let folder = try backupAndFix(configIssues(.codex, home: home, login: .apiKeyLogin), home: home, runner: runner)
+        #expect(runner.commands.count == 1)
+        #expect(try String(contentsOf: folder.appendingPathComponent("auth.json"), encoding: .utf8) == original)
+        #expect(try mode(folder.appendingPathComponent("auth.json")) == 0o600)
+
+        // With the key in auth.json, removing it is the sign-out: the file keeps its other fields and logout never runs.
+        try put(#"{"OPENAI_API_KEY":"\#(secret)","tokens":{"id":"invented-id"}}"#, at: codexAuth)
+        let combined = LogoutRunner()
+        combined.onRun = { try? FileManager.default.removeItem(at: auth) }
+        try backupAndFix(configIssues(.codex, home: home, login: .apiKeyLogin), home: home, runner: combined)
+        #expect(combined.commands.isEmpty)
+        let fixed = try json(codexAuth)
+        #expect(fixed["OPENAI_API_KEY"] == nil)
+        #expect(fixed["tokens"] as? [String: String] == ["id": "invented-id"])
+
+        // No copy, no sign-out.
+        try put(original, at: codexAuth)
+        let backups = home.appendingPathComponent("Library/Application Support/Cherry Flow/backups")
+        try FileManager.default.removeItem(at: backups)
+        try put("not a folder", at: backups)
+        let blocked = LogoutRunner()
+        #expect(throws: ConfigFixError.self) { try backupAndFix([.loginUsesKey(.codex)], home: home, runner: blocked) }
+        #expect(blocked.commands.isEmpty)
+        #expect(try String(contentsOf: codexAuth, encoding: .utf8) == original)
+    }
+
+    @Test("F2 config.toml com CRLF") func crlfConfig() throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        try put("model = \"o3\"\r\nforced_login_method = \"api\"\r\nweb = true\r\n", at: codexConfig)
+        #expect(configIssues(.codex, home: home) == [.tomlLine(.codex, file: codexConfig, key: "forced_login_method")])
+        try backupAndFix(configIssues(.codex, home: home), home: home, runner: LogoutRunner())
+        #expect(try Data(contentsOf: codexConfig) == Data("model = \"o3\"\r\nweb = true\r\n".utf8))
+    }
+
+    @Test("F3 linha dentro de string multilinha fica") func multilineString() throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        let basic = String(repeating: "\"", count: 3), literal = String(repeating: "'", count: 3)
+        let text = "notes = \(basic)\nforced_login_method = \"api\"\n\(basic)\nlit = \(literal)\npreferred_auth_method = \"apikey\"\n\(literal)\n"
+        try put(text, at: codexConfig)
+        #expect(configIssues(.codex, home: home).isEmpty)
+        try put(text + "forced_login_method = \"api\"\n", at: codexConfig)
+        #expect(configIssues(.codex, home: home).count == 1)
+        try backupAndFix(configIssues(.codex, home: home), home: home, runner: LogoutRunner())
+        #expect(try String(contentsOf: codexConfig, encoding: .utf8) == text)
+    }
+
+    @Test("F4 valor mudado depois da detecção fica") func revalidates() throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        try writeAll()
+        let issues = configIssues(.antigravity, home: home)
+        #expect(issues.count == 1)
+        let changed = #"{"modelProvider":"google","theme":"light"}"#
+        try put(changed, at: agyFile)
+        try backupAndFix(issues, home: home, runner: LogoutRunner())
+        #expect(try String(contentsOf: agyFile, encoding: .utf8) == changed)
+    }
+
+    @Test("F5 link simbólico continua link") func keepsSymlink() throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        let real = home.appendingPathComponent("dotfiles/agy.json")
+        try put(#"{"modelProvider":"gemini","theme":"light"}"#, at: real, mode: 0o640)
+        try FileManager.default.createDirectory(at: agyFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: agyFile, withDestinationURL: real)
+        try backupAndFix(configIssues(.antigravity, home: home), home: home, runner: LogoutRunner())
+        let type = try FileManager.default.attributesOfItem(atPath: agyFile.path)[.type] as? FileAttributeType
+        #expect(type == .typeSymbolicLink)
+        #expect(try json(real)["modelProvider"] == nil)
+        #expect(try json(real)["theme"] as? String == "light")
+        #expect(try mode(real) == 0o640)
+        #expect(configIssues(.antigravity, home: home).isEmpty)
+    }
+
+    @Test("F6 Claude conta chave presente mesmo nula") func claudeNullKeys() throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        try put(#"{"apiKeyHelper":null,"env":{"ANTHROPIC_API_KEY":null},"model":"opus"}"#, at: claudeFile)
+        #expect(configIssues(.claudeAgent, home: home) == [
+            .jsonKey(.claudeAgent, file: claudeFile, path: ["apiKeyHelper"]),
+            .jsonKey(.claudeAgent, file: claudeFile, path: ["env", "ANTHROPIC_API_KEY"]),
+        ])
+        try backupAndFix(configIssues(.claudeAgent, home: home), home: home, runner: LogoutRunner())
+        #expect(try json(claudeFile).keys.sorted() == ["model"])
     }
 
     @Test("sem cópia não corrige") func noBackupNoFix() throws {
@@ -158,19 +268,30 @@ private let secret = "sk-invented-0000"
         try writeAll()
         try put("forced_login_method = \"api\"\n", at: codexConfig)
         var seen: [String] = []
+        // The provider's own output carries the value; it must not reach any message or log.
         let runner = LogoutRunner()
         runner.status = 1
-        for provider in AgentProvider.allCases {
-            let issues = configIssues(provider, home: home, login: .apiKeyLogin)
-            seen += issues.map(\.summary) + [String(describing: issues), String(reflecting: issues)]
-            seen += apiKeyRisks(provider: provider, home: home.path)
-            do { try backupAndFix(issues, home: home, runner: runner) } catch { seen.append(String(describing: error)) }
+        runner.output = "Logged in using an API key - \(secret)"
+        let home = home
+        var failures: [String] = []
+        let log = try capturedOutput {
+            for provider in AgentProvider.allCases {
+                let issues = configIssues(provider, home: home, login: .apiKeyLogin)
+                seen += issues.map(\.summary) + [String(describing: issues), String(reflecting: issues)]
+                seen += apiKeyRisks(provider: provider, home: home.path)
+                do { try backupAndFix(issues, home: home, runner: runner) } catch { failures.append(String(describing: error)) }
+            }
+            do { try backupAndFix([.loginUsesKey(.codex)], home: home, runner: runner) } catch { failures.append(String(describing: error)) }
         }
         let backups = home.appendingPathComponent("Library/Application Support/Cherry Flow/backups")
         try FileManager.default.removeItem(at: backups)
         try put("not a folder", at: backups)
         try writeAll()
-        do { try backupAndFix(configIssues(.claudeAgent, home: home), home: home, runner: runner) } catch { seen.append(String(describing: error)) }
+        let log2 = try capturedOutput {
+            do { try backupAndFix(configIssues(.claudeAgent, home: home), home: home, runner: runner) } catch { failures.append(String(describing: error)) }
+        }
+        #expect(failures.count >= 3) // two sign-outs that fail and one copy that fails
+        seen += failures + [log, log2]
         seen += runner.commands.map { $0.joined(separator: " ") }
         #expect(seen.count > 10)
         #expect(!seen.contains { $0.contains(secret) })
