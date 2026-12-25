@@ -737,6 +737,166 @@
         }
       }
     },
+    "No internet connection. Check your Wi‑Fi and click Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No internet connection. Check your Wi‑Fi and click Try again."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sem conexão com a internet. Confira o Wi‑Fi e clique em Tentar de novo."
+          }
+        }
+      }
+    },
+    "Sign-in was cancelled. Click Try again when you want to sign in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-in was cancelled. Click Try again when you want to sign in."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O login foi cancelado. Clique em Tentar de novo quando quiser entrar."
+          }
+        }
+      }
+    },
+    "Sign-in took too long. Click Try again and finish signing in in the window." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-in took too long. Click Try again and finish signing in in the window."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O login demorou demais. Clique em Tentar de novo e termine de entrar na janela."
+          }
+        }
+      }
+    },
+    "Sign-in did not finish. Click Try again and sign in with your account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-in did not finish. Click Try again and sign in with your account."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O login não terminou. Clique em Tentar de novo e entre com a sua conta."
+          }
+        }
+      }
+    },
+    "The service did not respond right now. Wait a minute and click Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The service did not respond right now. Wait a minute and click Try again."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O serviço não respondeu agora. Espere um minuto e clique em Tentar de novo."
+          }
+        }
+      }
+    },
+    "The download came out damaged. Click Try again to download it once more." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The download came out damaged. Click Try again to download it once more."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O download veio com defeito. Clique em Tentar de novo para baixar outra vez."
+          }
+        }
+      }
+    },
+    "Your Mac is out of space. Free up space and click Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your Mac is out of space. Free up space and click Try again."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta espaço no Mac. Libere espaço e clique em Tentar de novo."
+          }
+        }
+      }
+    },
+    "The Apple tools installation did not finish. Click Try again, then Install in the Apple window." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Apple tools installation did not finish. Click Try again, then Install in the Apple window."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A instalação das ferramentas da Apple não terminou. Clique em Tentar de novo e depois em Instalar na janela da Apple."
+          }
+        }
+      }
+    },
+    "The installation did not finish. Click Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The installation did not finish. Click Try again."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A instalação não terminou. Clique em Tentar de novo."
+          }
+        }
+      }
+    },
+    "The settings could not be saved. Click Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The settings could not be saved. Click Try again."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível salvar os ajustes. Clique em Tentar de novo."
+          }
+        }
+      }
+    },
     "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription." : {
       "localizations" : {
         "en" : {

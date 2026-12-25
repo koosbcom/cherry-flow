@@ -195,10 +195,9 @@ public func backupAndFix(_ issues: [ConfigIssue], home: URL = defaultHome, now: 
     var files: [URL] = []
     for file in issues.compactMap(\.file) where !files.contains(file) { files.append(file) }
 
-    // Removing the key from Codex's auth.json already ends a key sign-in and keeps the other fields,
-    // while `codex logout` would delete the whole file.
-    let fixesCodexKey = issues.contains(.jsonKey(.codex, file: codexAuthFile(home), path: ["OPENAI_API_KEY"]))
-    let signsOut = issues.contains(.loginUsesKey(provider)) && provider.logoutArguments != nil && !(provider == .codex && fixesCodexKey)
+    // Order: dated folder, copies of every affected file (sign-out files included), key removal, sign-out last.
+    // `codex logout` can delete auth.json, so it is copied first even when the sign-in is the only issue.
+    let signsOut = issues.contains(.loginUsesKey(provider)) && provider.logoutArguments != nil
     var copied = files
     if signsOut {
         for file in signOutFiles(provider, home: home) where !copied.contains(file) && FileManager.default.fileExists(atPath: file.path) {

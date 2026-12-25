@@ -180,16 +180,6 @@ private func capturedOutput(_ body: () -> Void) throws -> String {
         #expect(try String(contentsOf: folder.appendingPathComponent("auth.json"), encoding: .utf8) == original)
         #expect(try mode(folder.appendingPathComponent("auth.json")) == 0o600)
 
-        // With the key in auth.json, removing it is the sign-out: the file keeps its other fields and logout never runs.
-        try put(#"{"OPENAI_API_KEY":"\#(secret)","tokens":{"id":"invented-id"}}"#, at: codexAuth)
-        let combined = LogoutRunner()
-        combined.onRun = { try? FileManager.default.removeItem(at: auth) }
-        try backupAndFix(configIssues(.codex, home: home, login: .apiKeyLogin), home: home, runner: combined)
-        #expect(combined.commands.isEmpty)
-        let fixed = try json(codexAuth)
-        #expect(fixed["OPENAI_API_KEY"] == nil)
-        #expect(fixed["tokens"] as? [String: String] == ["id": "invented-id"])
-
         // No copy, no sign-out.
         try put(original, at: codexAuth)
         let backups = home.appendingPathComponent("Library/Application Support/Cherry Flow/backups")
@@ -199,6 +189,52 @@ private func capturedOutput(_ body: () -> Void) throws -> String {
         #expect(throws: ConfigFixError.self) { try backupAndFix([.loginUsesKey(.codex)], home: home, runner: blocked) }
         #expect(blocked.commands.isEmpty)
         #expect(try String(contentsOf: codexAuth, encoding: .utf8) == original)
+    }
+
+    @Test("F1 chave no auth.json e login por chave: cópia, correção e logout por último") func codexKeyAndKeyLogin() throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        let original = #"{"OPENAI_API_KEY":"\#(secret)","tokens":{"id":"invented-id"}}"#
+        try put(original, at: codexAuth)
+        try put("# top\nmodel = \"o3\"\nforced_login_method = \"api\"\n[tools]\nweb = true\n", at: codexConfig)
+        let issues = configIssues(.codex, home: home, login: .apiKeyLogin)
+        #expect(issues == [
+            .jsonKey(.codex, file: codexAuth, path: ["OPENAI_API_KEY"]),
+            .tomlLine(.codex, file: codexConfig, key: "forced_login_method"),
+            .loginUsesKey(.codex),
+        ])
+        let runner = LogoutRunner()
+        let auth = codexAuth, config = codexConfig
+        var configAtLogout: String?
+        runner.onRun = { // what `codex logout` does, after the settings were fixed
+            configAtLogout = try? String(contentsOf: config, encoding: .utf8)
+            try? FileManager.default.removeItem(at: auth)
+        }
+        let folder = try backupAndFix(issues, home: home, runner: runner)
+        #expect(runner.commands.count == 1)
+        #expect(runner.commands.first?.suffix(1) == ["logout"])
+        let copy = folder.appendingPathComponent("auth.json")
+        #expect(try Data(contentsOf: copy) == Data(original.utf8))
+        #expect(try mode(folder) == 0o700)
+        #expect(try mode(copy) == 0o600)
+        let fixedConfig = "# top\nmodel = \"o3\"\n[tools]\nweb = true\n"
+        #expect(configAtLogout == fixedConfig)
+        #expect(try String(contentsOf: codexConfig, encoding: .utf8) == fixedConfig)
+
+        // The copy fails (folder not writable): nothing is rewritten and logout never runs.
+        try put(original, at: codexAuth)
+        let tomlBefore = "forced_login_method = \"api\"\nmodel = \"o3\"\n"
+        try put(tomlBefore, at: codexConfig)
+        let root = providerConfigBackupRoot(.codex, home: home)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
+        let blocked = LogoutRunner()
+        blocked.onRun = { try? FileManager.default.removeItem(at: auth) }
+        #expect(throws: ConfigFixError.self) {
+            try backupAndFix(configIssues(.codex, home: home, login: .apiKeyLogin), home: home, now: Date(timeIntervalSince1970: 1_900_000_000), runner: blocked)
+        }
+        #expect(blocked.commands.isEmpty)
+        #expect(try String(contentsOf: codexAuth, encoding: .utf8) == original)
+        #expect(try String(contentsOf: codexConfig, encoding: .utf8) == tomlBefore)
     }
 
     @Test("F2 config.toml com CRLF") func crlfConfig() throws {
