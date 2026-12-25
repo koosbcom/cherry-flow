@@ -91,43 +91,52 @@ import Testing
         #expect(releaseName("codex-package-aarch64-apple-darwin.tar.gz", tag: "rust-v0.1.2", arm64: true) == "codex-package-aarch64-apple-darwin.tar.gz")
     }
 
-    @Test func claudePrintsAndHandsOverTheURL() throws {
-        let printed = try #require(loginPrompt(in: fixture("claude-login.txt"), for: .claude))
-        #expect(printed.url.host == "claude.ai")
-        let browser = try #require(loginPrompt(in: fixture("claude-login-browser.txt"), for: .claude))
-        #expect(browser.url.host == "claude.com")
-        #expect(browser.url.absoluteString.contains("redirect_uri=http%3A%2F%2Flocalhost%3A"))
-        #expect(toolSource(.claude).login?.urlCapture == .browserEnv("BROWSER"))
+    /// The https URLs a recorded login output holds, in order.
+    private func pages(in text: String) -> [URL] {
+        text.matches(of: /https:\/\/[^\s"'<>]+/).compactMap { URL(string: String($0.output)) }
     }
 
-    @Test func codexPrintsTheURLAndUsesPort1455() throws {
-        let prompt = try #require(loginPrompt(in: fixture("codex-login.txt"), for: .codex))
-        #expect(prompt.url.host == "auth.openai.com")
-        #expect(prompt.url.absoluteString.contains("127.0.0.1%3A1455"))
-        #expect(prompt.code == nil)
-        #expect(toolSource(.codex).login?.callback == .localhost(port: 1455))
+    /// The fixture's sign-in page: the first https URL, which must be on one of the tool's allowed hosts.
+    private func page(_ name: String, for tool: ManagedTool) throws -> URL {
+        let url = try #require(pages(in: fixture(name)).first)
+        let hosts = toolSource(tool).login?.allowedHosts.compactMap(\.host) ?? []
+        #expect(hosts.contains(url.host ?? ""), "\(name) starts on \(url.host ?? "no host")")
+        return url
+    }
+
+    @Test func claudePrintsAndHandsOverTheURL() throws {
+        #expect(try page("claude-login.txt", for: .claude).host == "claude.ai")
+        let browser = try page("claude-login-browser.txt", for: .claude)
+        #expect(browser.host == "claude.com")
+        #expect(browser.absoluteString.contains("redirect_uri=http%3A%2F%2Flocalhost%3A"))
+        #expect(toolSource(.claude).login?.urlCapture == .browserEnv("BROWSER"))
+        #expect(toolSource(.claude).login?.callback == .localhostAnyPort)
+    }
+
+    @Test func codexUsesPort1455ThenFallsBackTo1457() throws {
+        #expect(toolSource(.codex).login?.callback == .localhost(ports: [1455, 1457]))
+        #expect(try page("codex-login.txt", for: .codex).absoluteString.contains("127.0.0.1%3A1455"))
+        #expect(try fixture("codex-login.txt").contains("http://localhost:1455."))
+        #expect(try page("codex-login-fallback.txt", for: .codex).absoluteString.contains("127.0.0.1%3A1457"))
+        #expect(try fixture("codex-login-fallback.txt").contains("http://localhost:1457."))
+        #expect(toolSource(.codex).login?.urlCapture == .outputLine)
     }
 
     @Test func agyPrintsAGoogleURL() throws {
-        let prompt = try #require(loginPrompt(in: fixture("agy-login.txt"), for: .agy))
-        #expect(prompt.url.host == "accounts.google.com")
+        #expect(try page("agy-login.txt", for: .agy).host == "accounts.google.com")
+        #expect(toolSource(.agy).login?.callback == .localhostAnyPort)
     }
 
     @Test func ghPrintsADeviceCode() throws {
-        let prompt = try #require(loginPrompt(in: fixture("gh-login.txt"), for: .gh))
-        #expect(prompt.url.absoluteString == "https://github.com/login/device")
-        #expect(prompt.code == "AB12-CD34")
-    }
-
-    @Test func refusesPagesOutsideTheAllowedHosts() {
-        #expect(loginPrompt(in: "visit https://example.com/login", for: .claude) == nil)
-        #expect(loginPrompt(in: "Open this URL: https://github.com/login/device", for: .gh) == nil)
-        #expect(loginPrompt(in: "https://github.com/login/device AB12-CD34", for: .git) == nil)
+        #expect(try page("gh-login.txt", for: .gh).absoluteString == "https://github.com/login/device")
+        #expect(try fixture("gh-login.txt").firstMatch(of: /One-time code \([A-Z0-9]{4}-[A-Z0-9]{4}\)/) != nil)
+        #expect(toolSource(.gh).login?.urlCapture == .deviceCode)
+        #expect(toolSource(.gh).login?.callback == LoginCallback.none)
     }
 
     @Test func fixturesHoldNoAccounts() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: testsFolder.appendingPathComponent("Fixtures/tool-sources").path)
-        #expect(names.count == 5)
+        #expect(names.count == 6)
         for name in names {
             let text = try fixture(name)
             #expect(text.firstMatch(of: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) == nil, "\(name) has an e-mail")

@@ -1,4 +1,4 @@
 Opening browser to sign in…
 If the browser didn't open, visit:
 https://claude.ai/oauth/authorize?invented-challenge-0000000000000000000000000
-Paste code here if prompted > 
+Paste code here if prompted >

@@ -47,7 +47,8 @@ public enum LoginURLCapture: Equatable, Sendable {
 
 /// Where the sign-in page sends the browser back once the user is done.
 public enum LoginCallback: Equatable, Sendable {
-    case localhost(port: Int)
+    /// Fixed ports, tried in order: the CLI moves to the next one when the first stays busy. The port in use is in `redirect_uri`.
+    case localhost(ports: [Int])
     /// A free port picked on each run; it is in the `redirect_uri` of the URL.
     case localhostAnyPort
     /// Device flow: the CLI polls the server and nothing comes back to this Mac.
@@ -124,7 +125,8 @@ public func toolSource(_ tool: ManagedTool) -> ToolSource {
                 urlCapture: .outputLine,
                 needsEnter: false,
                 opensSystemBrowser: true,
-                callback: .localhost(port: 1455),
+                // 1455 first; after 10 failed binds (about 2 s) it falls back to 1457 (`FALLBACK_PORT` in codex-rs/login/src/server.rs).
+                callback: .localhost(ports: [1455, 1457]),
                 allowedHosts: [https("auth.openai.com")],
                 window: .authSession
             )
@@ -182,23 +184,4 @@ public func releaseName(_ template: String, tag: String, arm64: Bool) -> String 
     return template
         .replacingOccurrences(of: "{version}", with: String(version))
         .replacingOccurrences(of: "{arch}", with: arm64 ? "arm64" : "amd64")
-}
-
-/// What a login run printed that the app needs to show its window.
-public struct LoginPrompt: Equatable, Sendable {
-    public let url: URL
-    public let code: String?
-}
-
-/// Reads the sign-in page (and the device code, for gh) from a login run's output. Nil when the page is not on an allowed host.
-public func loginPrompt(in output: String, for tool: ManagedTool) -> LoginPrompt? {
-    guard let login = toolSource(tool).login else { return nil }
-    let allowed = Set(login.allowedHosts.compactMap(\.host))
-    let url = output.matches(of: /https:\/\/[^\s"'<>]+/).lazy
-        .compactMap { URL(string: String($0.output)) }
-        .first { $0.host.map(allowed.contains) ?? false }
-    guard let url else { return nil }
-    guard login.urlCapture == .deviceCode else { return LoginPrompt(url: url, code: nil) }
-    guard let code = output.firstMatch(of: /\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/) else { return nil }
-    return LoginPrompt(url: url, code: String(code.output))
 }
