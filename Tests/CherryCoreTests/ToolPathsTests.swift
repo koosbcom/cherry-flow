@@ -81,4 +81,49 @@ private func tool(_ folder: String, _ name: String, executable: Bool = true) thr
         #expect(failed == "gh auth status: not logged in (exit 1)")
         #expect(!failed.contains("gho_"))
     }
+
+    // CF-568: one list of folders, the app's tools folder first.
+
+    @Test("pasta do app vem primeiro") func appFolderFirst() {
+        let home = "/Users/invented/"
+        let app = "/Users/invented/Library/Application Support/Cherry Flow/tools/bin"
+        #expect(appToolsDirectory(home: "/Users/invented").path == app)
+        let path = "/custom/one/:/opt/homebrew/bin::/usr/bin:/custom/two:/custom/one"
+        #expect(toolSearchRoots(home: home, path: path, includeNpmGlobal: true) == [
+            app, "/Users/invented/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/Users/invented/.npm-global/bin",
+            "/custom/one", "/usr/bin", "/custom/two",
+        ])
+        #expect(toolSearchRoots(home: home, path: "/custom/one", includeNpmGlobal: false) == [
+            app, "/Users/invented/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/custom/one", "/usr/bin",
+        ])
+    }
+
+    @Test("acha codex só na pasta do app") func codexInAppFolder() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("cf-home-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = appToolsDirectory(home: home.path)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try tool(folder.path, "codex")
+        #expect(locateAgentCLI(.codex, home: home.path, path: "") == folder.appendingPathComponent("codex").path)
+    }
+
+    @Test("acha gh só na pasta do app") func ghInAppFolder() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("cf-home-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folder = appToolsDirectory(home: home.path)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try tool(folder.path, "gh")
+        let tools = ToolPaths(home: home.path, path: "")
+        #expect(tools.gh == folder.appendingPathComponent("gh").path)
+        #expect(tools.roots.first == folder.path)
+    }
+
+    @Test("plist leva a pasta do app no PATH") func plistHasAppFolder() {
+        let home = "/Users/invented"
+        let plist = agentPlist(label: "dev.cherryflow.agent", program: "/x/cherry-agent", logs: "/l", home: home)
+        let path = ToolPaths.agentPath(home: home)
+        #expect(path.hasPrefix(appToolsDirectory(home: home).path + ":"))
+        #expect(path.hasSuffix(":/usr/bin:/bin"))
+        #expect(plist.contains("<key>PATH</key>\n\t\t<string>\(path)</string>"))
+    }
 }

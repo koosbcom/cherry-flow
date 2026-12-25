@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for name in ["task-clone", "native-agents"] {
                 guard let kit = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "kits") else { continue }
                 let result = await Task.detached(priority: .utility) {
-                    let node = ToolPaths.locate("node", in: ToolPaths.standardRoots)
+                    let node = ToolPaths.locate("node", in: toolSearchRoots(home: NSHomeDirectory(), path: "", includeNpmGlobal: false))
                     return applyKit(dispatcher: dispatcher, kit: kit, node: node, runner: ProcessRunner(environment: [:]))
                 }.value
                 let log = Logger(subsystem: "app.cherryflow.mac", category: name)

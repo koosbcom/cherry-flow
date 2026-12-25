@@ -48,28 +48,7 @@ public enum AgentProvider: String, CaseIterable, Sendable {
 }
 
 private func agentSearchDirectories(home: String, path: String, includeNpmGlobal: Bool = true) -> [String] {
-    func trimTrailingSlashes(_ dir: String) -> String {
-        var result = dir
-        while result.count > 1 && result.hasSuffix("/") {
-            result.removeLast()
-        }
-        return result
-    }
-
-    let trimmedHome = trimTrailingSlashes(home)
-    let homePrefix = trimmedHome == "/" ? "" : trimmedHome
-    var directories: [String] = []
-    if !trimmedHome.isEmpty {
-        directories.append("\(homePrefix)/.local/bin")
-    }
-    directories += ["/opt/homebrew/bin", "/usr/local/bin"]
-    if includeNpmGlobal && !trimmedHome.isEmpty {
-        directories.append("\(homePrefix)/.npm-global/bin")
-    }
-    directories += path.split(separator: ":").map { trimTrailingSlashes(String($0)) }
-
-    var seen = Set<String>()
-    return directories.filter { seen.insert($0).inserted }
+    toolSearchRoots(home: home, path: path, includeNpmGlobal: includeNpmGlobal)
 }
 
 @usableFromInline
