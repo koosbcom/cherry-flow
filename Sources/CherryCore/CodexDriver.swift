@@ -25,7 +25,7 @@ public actor CodexDriver: AgentDriver {
         case resolved = "serverRequest/resolved"
     }
 
-    private enum DriverError: LocalizedError {
+    private enum DriverError: AgentDriverProblem {
         case alreadyOpen, missingCLI, notReady, busy, noQuestion, invalidResponse, apiKey, needsChatGPT
 
         var errorDescription: String? {

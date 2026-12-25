@@ -182,6 +182,11 @@ struct ClaudeDriverTests {
                 exit 0
             fi
             if [ "$1" = auth ]; then
+                # What Claude Code 2.1.358 answers when a host says it manages the provider: the subscription login is ignored.
+                if [ -n "${CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST:-}" ]; then
+                    printf '%s\\n' '{"loggedIn":false,"authMethod":"none"}'
+                    exit 0
+                fi
                 printf '%s\\n' '{"loggedIn":true,"authMethod":"\(authMethod)"}'
                 exit 0
             fi

@@ -31,10 +31,11 @@ actor ClaudeDriver: AgentDriver {
         for key in [
             "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "CLAUDE_CODE_USE_MANTLE",
             "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+            // With this set Claude Code ignores the subscription login and answers that nobody is signed in.
+            "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST",
         ] {
             safe.removeValue(forKey: key)
         }
-        safe["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] = "1"
         self.environment = safe
     }
 
@@ -232,7 +233,7 @@ actor ClaudeDriver: AgentDriver {
     }
 }
 
-private struct ClaudeDriverProblem: LocalizedError {
+private struct ClaudeDriverProblem: AgentDriverProblem {
     let message: String
     var errorDescription: String? { message }
 

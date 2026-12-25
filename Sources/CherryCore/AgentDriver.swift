@@ -20,6 +20,9 @@ public enum AgentEvent: Equatable, Sendable {
     case error(String)
 }
 
+/// A driver's own refusal. Its text is written for the user and holds no CLI output, so a caller may show it.
+public protocol AgentDriverProblem: LocalizedError {}
+
 /// One driver per session. Start or resume returns its event stream for the lifetime of the session.
 public protocol AgentDriver: Sendable {
     func start(prompt: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent>
@@ -56,7 +59,7 @@ public func agentDriver(for provider: AgentProvider) -> any AgentDriver {
 private struct UnavailableDriver: AgentDriver {
     let provider: AgentProvider
 
-    private struct Unavailable: LocalizedError {
+    private struct Unavailable: AgentDriverProblem {
         let provider: AgentProvider
         var errorDescription: String? {
             coreText("The %@ session driver is not available yet.", table: "Onboarding", provider.displayName)
