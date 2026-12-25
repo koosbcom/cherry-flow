@@ -52,6 +52,15 @@ import Testing
         #expect(positions["lost"] == Cell(column: 0, row: 1))
     }
 
+    @Test("layout keeps the start's columns when an unreachable node points into it") func layoutAnchorsStart() {
+        let flow = UserFlow(nodes: [node("s", .start), node("e", .end), node("lost")],
+                            edges: [Edge(from: "s", to: "e"), Edge(from: "lost", to: "s")])
+        let positions = flow.layout().positions
+        #expect(positions["s"]?.column == 0)
+        #expect(positions["e"]?.column == 1)
+        #expect(positions["lost"] != nil)
+    }
+
     @Test("shortLabel") func shortLabels() {
         // Text that fits comes back the same, trimmed.
         #expect(shortLabel("  Picks a plan  ") == "Picks a plan")
@@ -59,8 +68,9 @@ import Testing
         // Cut on the last whole word that fits, with "…".
         #expect(shortLabel("Picks a plan and pays", max: 12) == "Picks a…")
         #expect(shortLabel("Picks a plan and pays", max: 13) == "Picks a plan…")
-        // One long word is cut inside it so it never passes max.
-        #expect(shortLabel("Supercalifragilistic", max: 8) == "Superca…")
+        // No whole word fits: only "…", never part of a word.
+        #expect(shortLabel("Supercalifragilistic", max: 8) == "…")
+        #expect(shortLabel("Supercalifragilistic later", max: 8) == "…")
         // Never longer than max, for any max.
         let long = "The visitor chooses between the basic and the full plan before paying"
         for max in 1...40 {

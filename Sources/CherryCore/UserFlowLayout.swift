@@ -45,6 +45,9 @@ extension UserFlow {
             onPath.remove(id)
             finished.append(id)
         }
+        for start in starts where !visited.contains(start) { visit(start) }
+        // What the start reaches keeps the columns its own paths give; a node it never reaches cannot push them right.
+        let anchored = visited
         for root in roots where !visited.contains(root) { visit(root) }
 
         // Longest path: reverse finishing order is a topological order of the forward arrows.
@@ -52,7 +55,9 @@ extension UserFlow {
         for id in finished.reversed() {
             let here = column[id] ?? 0
             column[id] = here
-            for to in forward[id] ?? [] { column[to] = max(column[to] ?? 0, here + 1) }
+            for to in forward[id] ?? [] where anchored.contains(id) || !anchored.contains(to) {
+                column[to] = max(column[to] ?? 0, here + 1)
+            }
         }
 
         // Order of arrival: breadth first over the forward arrows, roots in the same order as above.
@@ -91,10 +96,9 @@ public func shortLabel(_ text: String, max: Int = userFlowLabelMax) -> String {
     let room = whole.prefix(max - 1)
     let rest = whole.dropFirst(max - 1)
     var kept = Substring(room)
-    if let after = rest.first, !after.isWhitespace, let space = room.lastIndex(where: \.isWhitespace) {
-        kept = room[..<space]
+    if let after = rest.first, !after.isWhitespace {
+        // The cut falls inside a word: drop it. With no whole word that fits, only "…" is left.
+        kept = room.lastIndex(where: \.isWhitespace).map { room[..<$0] } ?? ""
     }
-    let words = kept.trimmingCharacters(in: .whitespacesAndNewlines)
-    // A single word longer than the room is cut inside it.
-    return (words.isEmpty ? String(room) : words) + "…"
+    return kept.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
 }
