@@ -1,6 +1,11 @@
 import Foundation
 import CherryCore
 
+struct ToolCheckResult: Sendable {
+    let text: String
+    let healthy: Bool
+}
+
 // Step 9, part 5: small read-only helpers the Settings window needs. No storage of its own: every change goes through
 // `setAppSettings` and `setStep9`.
 extension AppModel {
@@ -11,16 +16,14 @@ extension AppModel {
         return served.union(appSettings.repos.keys).sorted()
     }
 
+    func settingsModelProblems(_ settings: AppSettings, projects: [String: ProjectStep9]) -> [String] {
+        // CLI catalogs provide suggestions. An unlisted ID can still be entered by hand.
+        modelSettingsProblems(settings, projects: projects, known: nil, businessOf: projectBusiness(),
+                              configPicks: configPicks(), connectedProviders: settings.connectedProviders)
+    }
+
     /// The vault status line of one project, when its vault exists.
     func projectVaultStatus(_ project: String) -> VaultProjectStatus? { vaultStatus.first { $0.project == project } }
-
-    /// True when a `toolCheck` value is one of part 4's success lines (`toolReport`): a bare "x.y.z" version, or "works"
-    /// when the tool ran but printed no version (t3ctl). Anything else is a problem sentence.
-    func toolLooksFine(_ value: String) -> Bool {
-        if value == "works" { return true }
-        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
-        return parts.count == 3 && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }
-    }
 
     /// True when the dispatcher's config.json has a `graphify` key (`apply.sh graphify-on` ran); until then the per-project
     /// graphify switch has no effect on the dispatcher.

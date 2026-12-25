@@ -6,6 +6,10 @@ import SwiftUI
 /// Starts reading without waiting for a window, and stays quiet when macOS starts the app at login.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var onboardingWindow: OnboardingWindow?
+    private var startup: Task<Void, Never>?
+    private var checkedOnboarding = false
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let event = NSAppleEventManager.shared().currentAppleEvent
         let atLogin = event?.eventID == AEEventID(kAEOpenApplication) && event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
@@ -18,34 +22,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MenuBarItem.shared.install(model: AppModel.shared)
         if BoardPerf.active { NSApp.activate() }
         AppModel.shared.sweepSessionClonesAtLaunch()
-        AppModel.shared.start()
-        installTaskCloneKit()
+        startup = AppModel.shared.start()
+        let requested = CommandLine.arguments.contains("--onboarding")
+        if requested || !atLogin { openOnboardingIfNeeded(requested: requested) }
+        installDispatcherKits()
     }
 
-    private func installTaskCloneKit() {
+    private func openOnboardingIfNeeded(requested: Bool = false) {
         let model = AppModel.shared
-        guard !model.sample,
-              let kit = Bundle.main.url(forResource: "task-clone", withExtension: nil, subdirectory: "kits") else { return }
+        guard !checkedOnboarding, requested || !model.sample else { return }
+        checkedOnboarding = true
+        Task {
+            await startup?.value
+            startup = nil
+            if !requested {
+                guard await model.needsOnboarding() else { return }
+            }
+            let onboarding = OnboardingWindow(model: model)
+            onboardingWindow = onboarding
+            onboarding.show()
+        }
+    }
+
+    private func installDispatcherKits() {
+        let model = AppModel.shared
+        guard !model.sample else { return }
         let dispatcher = AppModel.support.appendingPathComponent("dispatcher", isDirectory: true)
         Task {
-            let result = await Task.detached(priority: .utility) {
-                let node = ToolPaths.locate("node", in: ToolPaths.standardRoots)
-                return applyKit(dispatcher: dispatcher, kit: kit, node: node, runner: ProcessRunner(environment: [:]))
-            }.value
-            let log = Logger(subsystem: "app.cherryflow.mac", category: "task-clone")
-            switch result {
-            case .notInstalled: log.info("Dispatcher not installed")
-            case .alreadyApplied: log.info("Task clone kit already applied")
-            case .applied: log.info("Task clone kit applied")
-            case .failed(let reason):
-                log.error("Task clone kit failed: \(reason)")
-                model.kitInstallWarning = reason
+            var warning: String?
+            for name in ["task-clone", "native-agents"] {
+                guard let kit = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "kits") else { continue }
+                let result = await Task.detached(priority: .utility) {
+                    let node = ToolPaths.locate("node", in: ToolPaths.standardRoots)
+                    return applyKit(dispatcher: dispatcher, kit: kit, node: node, runner: ProcessRunner(environment: [:]))
+                }.value
+                let log = Logger(subsystem: "app.cherryflow.mac", category: name)
+                switch result {
+                case .notInstalled: log.info("Dispatcher not installed")
+                case .alreadyApplied: log.info("Kit already applied")
+                case .applied: log.info("Kit applied")
+                case .failed(let reason):
+                    log.error("Kit failed: \(reason)")
+                    warning = reason
+                }
+                if warning != nil { break }
             }
+            model.kitInstallWarning = warning
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows { AppModel.shared.showWindow() }
+        openOnboardingIfNeeded()
         return hasVisibleWindows
     }
 }

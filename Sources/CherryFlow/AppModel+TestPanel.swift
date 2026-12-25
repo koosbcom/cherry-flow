@@ -295,9 +295,8 @@ extension AppModel {
                 let first = try await answer(in: started)
                 var read = parseTestWording(first, scenarios: ids, key: key)
                 if read.wording == nil, !read.problems.isEmpty {
-                    let turns = await readTalk(started)?.turns.count ?? 1
-                    try await sendToHelper(testWordingFixRequest(read.problems), thread: started)
-                    read = parseTestWording(try await nextAnswer(in: started, after: turns), scenarios: ids, key: key)
+                    try await helperClient.send(testWordingFixRequest(read.problems), to: started)
+                    read = parseTestWording(try await answer(in: started, timeout: 600), scenarios: ids, key: key)
                 }
                 if let wording = read.wording { edit { $0.setWording(id, wording) } }
                 else { failWording(id, key: key, shownTestWordingProblem(read.problems.first)) }
@@ -352,35 +351,7 @@ extension AppModel {
 
     // MARK: Helper threads
 
-    /// A Haiku thread at low effort, the way step 6 starts briefs; a T3 that refuses the effort gets the same request without it.
     private func startHaiku(_ prompt: String, cards: [HelperCard], title: String) async throws -> String {
-        guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AppMessages", bundle: .cherry)) }
-        guard let repo = cards.lazy.compactMap({ repoLine($0.desc) }).first(where: { helper.repos[$0] != nil }) else { throw Problem(description: String(localized: "None of its cards names a repo the dispatcher knows", table: "AppMessages", bundle: .cherry)) }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AppMessages", bundle: .cherry)) }
-        let project = cards.first.map { parseTitle($0.title).project }
-        let said: String
-        do { said = try await withAppPick(.brief, repo: repo, project: project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: title, promptFile: $0, pick: pick) ?? [] } } }
-        catch where !isQuotaProblem("\(error)") { said = try await withAppPick(.brief, repo: repo, project: project) { pick in try await node.run(prompt: prompt) { briefStart(helper, repo: repo, link: title, promptFile: $0, effort: nil, pick: pick) ?? [] } } }
-        guard let thread = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AppMessages", bundle: .cherry)) }
-        return thread
-    }
-
-    /// The one fix request, in the same thread.
-    private func sendToHelper(_ text: String, thread: String) async throws {
-        guard let helper, let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AppMessages", bundle: .cherry)) }
-        _ = try await node.run(prompt: text) { helperSend(helper, thread: thread, promptFile: $0) }
-    }
-
-    /// The answer of a turn after the first `turns`, once the helper is done. Gives up after ten minutes in all.
-    private func nextAnswer(in thread: String, after turns: Int) async throws -> String {
-        let begun = Date()
-        while Date().timeIntervalSince(begun) < 600 {
-            try? await Task.sleep(for: .seconds(4))
-            if let talk = await readTalk(thread), !talk.working, talk.turns.count > turns {
-                guard let answer = talk.turns.last?.answer else { throw Problem(description: talk.problem ?? String(localized: "the helper gave no answer to the fix request", table: "AppMessages", bundle: .cherry)) }
-                return answer
-            }
-        }
-        throw Problem(description: String(localized: "the helper did not answer the fix request in ten minutes", table: "AppMessages", bundle: .cherry))
+        try await startHelper(prompt, cards: cards, title: title, role: .brief)
     }
 }

@@ -141,7 +141,7 @@ extension AppModel {
         let hasGit = detected.contains { $0.isGit || $0.children.contains(where: \.isGit) }
         let existing: ExistingProject
         if hasGit {
-            existing = await existingHere(name: afterDetect, folders: detected.map(\.folder))
+            existing = existingHere(name: afterDetect, folders: detected.map(\.folder))
             guard repoRun == token, repoReadingProject != nil else { return }
         } else {
             existing = ExistingProject()
@@ -267,7 +267,7 @@ extension AppModel {
             return [missing]
         }
         let start = addRepoStart(d.repos, project: d.project, added: step9(d.project).added, configBusiness: configBusiness(d.project),
-                                 sample: sample, existing: d.existing, detected: d.detected, unpushed: unpushed,
+                                 sample: sample, unpushed: unpushed,
                                  allowUnregistered: allowUnregistered)
         if let refusal = start.refusal { return [refusal] }
         if !d.plainFolders.isEmpty { saveLinkedFolders(d.plainFolders, to: d.project) }
@@ -366,39 +366,11 @@ extension AppModel {
                 || FileManager.default.fileExists(atPath: URL(fileURLWithPath: r.folder).appendingPathComponent("scripts/check-private.sh").path)
             return try await Task.detached { try pushBase(folder: r.folder, repo: repo, branch: r.baseBranch, hasPrivacyCheck: check, runner: runner) }.value
 
-        case .t3Project, .t3Workspace:
-            let folder: String
-            if case .t3Project(let local) = kind { folder = local } else { folder = try gitHubWorkspace(d.project) }
-            guard let t3ctl = t3ctlPath else { throw Problem(description: String(localized: "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry.", table: "AddProject", bundle: .cherry)) }
-            let t3 = findTool("t3", path: runner.environment?["PATH"], home: FileManager.default.homeDirectoryForCurrentUser)
-            let added = d.t3Added.contains(folder)
-            let found: (id: String, done: String)
-            do { found = try await Task.detached { try addT3Project(folder: folder, t3: t3, t3ctl: t3ctl, runner: runner, alreadyAdded: added) }.value }
-            catch let f as SetupFailure {
-                if f.afterAdd { changeRepoDraft(draft) { $0.t3Added.insert(folder) } }
-                throw f
-            }
-            let detected = d.detected
-            changeRepoDraft(draft) { d in
-                d.t3Added.insert(folder)
-                // A repo with its own T3 project keeps it.
-                for i in d.repos.indices where d.repos[i].t3Project == nil {
-                    let local = d.repos[i].folder
-                    let inWorkspace = kind == .t3Workspace && local.isEmpty
-                    guard inWorkspace || local == folder || (!local.isEmpty && t3Folder(for: local, detected: detected) == folder) else { continue }
-                    d.repos[i].t3Project = found.id
-                }
-            }
-            return found.done
+        case .workspace, .t3Workspace, .t3Project:
+            return try createProjectWorkspace(d.project, support: AppModel.support)
 
         case .dispatcher:
-            // Rows with a T3 project from the plan (skipped step) keep it; the others got theirs from the T3 step.
-            var rows = d.repos
-            for i in rows.indices where rows[i].t3Project == nil && !rows[i].folder.isEmpty {
-                rows[i].t3Project = d.existing.t3Projects[rows[i].folder] ?? d.existing.t3Projects[t3Folder(for: rows[i].folder, detected: d.detected)]
-            }
-            let missing = rows.filter { $0.t3Project == nil }.map(\.github)
-            if !missing.isEmpty { throw Problem(description: String(localized: "T3 has no project for \(missing.joined(separator: ", ")) yet: finish its T3 step first.", table: "AddProject", bundle: .cherry)) }
+            let rows = d.repos
             // Every branch must be on GitHub: a push that failed, or a draft closed before it, must not register the repo. Asked
             // first, since it waits on the network; everything after it runs without waiting, on the state as it is then.
             let check = rows.map { ($0.github, $0.folder, $0.baseBranch) }
@@ -425,7 +397,7 @@ extension AppModel {
             if !pickProblems.isEmpty { throw Problem(description: pickProblems.joined(separator: " ")) }
             let business = s.added?.business ?? configBusiness(current.project) ?? addedBusinessName(current.project)
             // Merged into what the project has, never replacing it: its earlier repos, business and WIP stay.
-            let merged = addedWithNewRepos(rows, into: s.added, business: business, wip: s.wip ?? 2, existing: current.existing, settings: appSettings, configPicks: picks)
+            let merged = addedWithNewRepos(rows, into: s.added, business: business, wip: s.wip ?? 2, settings: appSettings, configPicks: picks)
             // The kit's checks for the new repos only: an earlier entry config.json now serves stays, and blocks nothing.
             var fresh = merged
             fresh.repos = merged.repos.filter { k, _ in rows.contains { $0.github == k } }
@@ -485,7 +457,7 @@ extension AppModel {
         if step.removedRepos?.isEmpty == true { step.removedRepos = nil }
         var projects = step9ByProject
         projects[draft.project] = step
-        let problems = modelSettingsProblems(appSettings, projects: projects, known: modelIDs, businessOf: projectBusiness(), configPicks: configPicks())
+        let problems = settingsModelProblems(appSettings, projects: projects)
         guard problems.isEmpty else { throw Problem(description: problems.joined(separator: " ")) }
         try saveGitHubRepoEdit(step, project: draft.project)
     }

@@ -60,10 +60,11 @@ extension FeatureRole {
     }
 }
 
-/// Arguments for the helper that drafts a new task. Without a pick, Sonnet as before. Nil if the dispatcher has no T3 project for this repo.
-public func taskStart(_ setup: HelperSetup, repo: String, promptFile: String, pick: ModelPick? = nil) -> [String]? {
-    setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow new task"]
-        + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", "claude-sonnet-5-5"]) + ["--prompt-file", promptFile] }
+/// A task that will change the repository uses its local checkout.
+public func taskStart(cwd: URL, prompt: String, card: String? = nil, pick: ModelPick? = nil) -> AgentStartRequest {
+    AgentStartRequest(role: .newTask, title: "Cherry Flow new task", cwd: cwd,
+                      pick: pick ?? ModelPick(provider: "claudeAgent", model: "claude-sonnet-5-5"),
+                      access: .full, prompt: prompt, card: card)
 }
 
 // MARK: - Problems
@@ -76,7 +77,10 @@ public func taskStart(_ setup: HelperSetup, repo: String, promptFile: String, pi
 /// has none (no decider). A role left on config.json counts as that pick in the reviewer check; when it is not empty, repos it
 /// does not list are skipped, and a repo with no decider there cannot get one here.
 public func modelSettingsProblems(_ settings: AppSettings, projects: [String: ProjectStep9], known: [String: [String]]?,
-                                  businessOf: ((String) -> String?)? = nil, configPicks: [String: [String: ModelPick]] = [:]) -> [String] {
+                                  businessOf: ((String) -> String?)? = nil, configPicks: [String: [String: ModelPick]] = [:],
+                                  connectedProviders: [String]? = nil) -> [String] {
+    let connected = Set(connectedProviders ?? settings.connectedProviders ?? [])
+    let singleProvider = connected.count == 1
     var problems: [String] = []
     func add(_ p: String) { if !problems.contains(p) { problems.append(p) } }
     let roleOrder = Dictionary(uniqueKeysWithValues: ModelRole.allCases.enumerated().map { ($1.rawValue, $0) })
@@ -97,9 +101,10 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
         add(coreText("%@ takes %@, not %@ (chosen for %@).", table: "Settings", p.provider, takes, effortWord(e), place))
     }
 
-    // Fallbacks: at most 3, each on a provider the chain does not use yet (a spent quota is per provider).
+    // Fallbacks use distinct providers when there is a choice (a spent quota is per provider).
     for (role, list) in sortedRoles(settings.models.fallback) {
         if list.count > 3 { add(coreText("The fallback order for the %@ lists %lld models; at most 3 are allowed.", table: "Settings", roleWord(role), list.count)) }
+        guard !singleProvider else { continue }
         var heads: [(String, ModelPick?)] = [("", settings.models.picks[role])]
         for (name, s) in named { if let p = s.models?[role] { heads.append((coreText(" in the project %@", table: "Settings", name), p)) } }
         if ModelRole(rawValue: role)?.isDispatcher == true { for (repo, r) in repos { if let p = r.models[role] { heads.append((coreText(" in %@", table: "Settings", repo), p)) } } }
@@ -119,7 +124,7 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
         for (repo, r) in repos { for (role, p) in sortedRoles(r.models) { picks.append((coreText("the %@ of %@", table: "Settings", roleWord(role), repo), p)) } }
         for (name, s) in named { for (role, p) in sortedRoles(s.models ?? [:]) { picks.append((coreText("the %@ of %@", table: "Settings", roleWord(role), name), p)) } }
         for (place, p) in picks {
-            guard let ids = known[p.provider] else { continue }
+            guard let ids = known[p.provider], p.model != "default" || !connected.contains(p.provider) else { continue }
             if !ids.contains(resolveModelID(p)) && !ids.contains(p.model) { add(coreText("%@ has no model \"%@\" (chosen for %@).", table: "Settings", p.provider, resolveModelID(p), place)) }
         }
     }
@@ -133,12 +138,12 @@ public func modelSettingsProblems(_ settings: AppSettings, projects: [String: Pr
     }
     if q.coolDownMinutes < 0 { add(coreText("The cool-down between switches cannot be negative.", table: "Settings")) }
 
-    // The dispatcher never lets an author review their own code, so a verifier on the builder's provider is refused up front:
+    // When more than one provider is available, the verifier needs a different provider from the builder:
     // globally, and for every repo with every project (a repo's pick wins over a project's, role by role).
     // A role left on config.json is config.json's pick for that repo; with config.json known, every scope is checked on each of its repos.
     let repoScopes: [String?] = configPicks.isEmpty ? [nil] + repos.map { Optional($0.key) } : configPicks.keys.sorted().map { Optional($0) }
     let projectScopes: [(String, ProjectStep9)?] = [nil] + named.map { Optional(($0.key, $0.value)) }
-    for repo in repoScopes {
+    for repo in repoScopes where !singleProvider {
         for project in projectScopes {
             func pick(_ role: ModelRole) -> ModelPick? {
                 modelPick(role, settings: settings, project: project?.1, repo: repo) ?? repo.flatMap { configPicks[$0]?[role.rawValue] }
@@ -271,11 +276,13 @@ public func dispatcherOverrides(settings: AppSettings, projects: [String: Projec
         if ro != RepoOverride() { o.repos[repo] = ro }
     }
     var global: [String: ResolvedPick] = [:]
-    for role in dispatcherRoles {
+    let globalRoles = settings.connectedProviders?.isEmpty == false ? ModelRole.allCases : dispatcherRoles
+    for role in globalRoles {
         if let p = settings.models[role] { global[role.rawValue] = resolved(p) }
         if let list = settings.models.fallback[role.rawValue], !list.isEmpty { o.fallback[role.rawValue] = list.map(resolved) }
     }
     o.models = global.isEmpty ? nil : global
+    o.connectedProviders = settings.connectedProviders
     // `fallbackWaitMinutes` stays nil: the dispatcher's wait means something else than the app's cool-down.
     return o
 }

@@ -250,12 +250,21 @@ import Testing
 
     @Test("the limited runner still removes a clean clone and keeps unsent work") func limitedRunner() throws {
         try withClones { fixture in
-            let runner = CloneCleanupRunner()
+            // On Linux, Foundation can miss a program's end until another one started at the same moment ends too. The dispatcher
+            // tries a removal that timed out again, so this does the same.
+            let runner = CloneCleanupRunner(timeout: 15)
+            func remove(_ clone: URL) -> CloneRemoval {
+                var result = CloneRemoval.notOurs(path: clone.path)
+                for _ in 0..<4 {
+                    result = removeClone(path: clone.path, root: fixture.root.path, tools: fixture.tools, runner: runner)
+                    guard case .failed(_, let error) = result, error.hasSuffix("timed out") else { break }
+                }
+                return result
+            }
             let clean = try fixture.clone("cf-task-clean"), draft = try fixture.clone("cf-task-draft")
             try fixture.write("draft.txt", in: draft)
-            #expect(removeClone(path: clean.path, root: fixture.root.path, tools: fixture.tools, runner: runner) == .removed(path: clean.path))
-            #expect(removeClone(path: draft.path, root: fixture.root.path, tools: fixture.tools, runner: runner)
-                == .unsent(path: draft.path, files: ["?? draft.txt"], commits: [], stashes: []))
+            #expect(remove(clean) == .removed(path: clean.path))
+            #expect(remove(draft) == .unsent(path: draft.path, files: ["?? draft.txt"], commits: [], stashes: []))
             #expect(fixture.exists(draft))
         }
     }

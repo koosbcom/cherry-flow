@@ -1,0 +1,7 @@
+# CLI status patterns stay in English. The onboarding core does not write logs or emit raw status output.
+api key configured # Codex status prefix for a configured API key
+logged in using an api key # Codex status prefix for API-key authentication
+logged in using api key # Codex status prefix for API-key authentication
+logged in using amazon bedrock api key # Codex status prefix for Bedrock API-key authentication
+logged in using chatgpt # Codex status line for a ChatGPT subscription
+not logged in # Codex status line when signed out

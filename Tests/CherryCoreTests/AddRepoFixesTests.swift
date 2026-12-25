@@ -4,8 +4,8 @@ import Testing
 
 // CF-422 round 1 (F1–F7): the verifier's findings on Add repo…. Every name here is invented.
 @Suite struct AddRepoFixesTests {
-    private func row(_ folder: String, _ github: String, create: Bool = false, t3: String? = nil, branch: String = "main") -> SheetRepo {
-        SheetRepo(folder: folder, github: github, createRemote: create, baseBranch: branch, requireCi: false, needsRequiredCheck: false, t3Project: t3)
+    private func row(_ folder: String, _ github: String, create: Bool = false, branch: String = "main") -> SheetRepo {
+        SheetRepo(folder: folder, github: github, createRemote: create, baseBranch: branch, requireCi: false, needsRequiredCheck: false)
     }
     private func settings() -> AppSettings {
         var s = AppSettings()
@@ -15,7 +15,7 @@ import Testing
     }
     private func step9(_ repos: [String: String], business: String) -> ProjectStep9 {
         var sheet = ProjectSheet(name: business, business: business)
-        sheet.repos = repos.map { row($0.value, $0.key, t3: "t3") }
+        sheet.repos = repos.map { row($0.value, $0.key) }
         var s = ProjectStep9(); s.added = addedProject(from: sheet, settings: settings(), configPicks: [:])
         return s
     }
@@ -43,17 +43,13 @@ import Testing
         #expect(list == [ProjectRepo(repo: "example-org/api", source: .config)])
     }
 
-    @Test("F2 in a folder of two repos, the one with its own T3 project keeps it and the other gets a T3 step")
-    func childT3Projects() {
+    @Test("F2 two repos in a folder share one project workspace")
+    func sharedProjectWorkspace() {
         let detected = [DetectedRepo(folder: "/w/mono", children: [DetectedRepo(folder: "/w/mono/a", github: "example-org/a", isGit: true),
                                                                     DetectedRepo(folder: "/w/mono/b", github: "example-org/b", isGit: true)])]
-        var e = ExistingProject(); e.t3Projects["/w/mono/a"] = "t3-a"
-        let rows = addRepoRows(detected: detected, existing: e, owner: "example-org")
-        #expect(rows.first { $0.github == "example-org/a" }?.t3Project == "t3-a")
-        #expect(rows.first { $0.github == "example-org/b" }?.t3Project == nil)
-        let steps = repoSetupPlan(rows, project: "Orchard", existing: e, detected: detected)
-        guard case .skipped? = steps.first(where: { $0.kind == .t3Project(folder: "/w/mono/a") })?.state else { Issue.record("\(steps)"); return }
-        #expect(steps.first { $0.kind == .t3Project(folder: "/w/mono") }?.state == .waiting)
+        let rows = addRepoRows(detected: detected, existing: ExistingProject(), owner: "example-org")
+        #expect(rows.map(\.github) == ["example-org/a", "example-org/b"])
+        #expect(repoSetupPlan(rows).map(\.kind) == [.workspace, .dispatcher, .onboardingCards])
     }
 
     @Test("F3 a repo the project already added is refused in any spelling, and the merge never overwrites it")
@@ -62,8 +58,7 @@ import Testing
                                 otherRepos: [:], configRepos: [], configTaken: [], ownRepos: ["example-org/api"])
         #expect(p["Example-Org/API"]?.contains { $0.contains("already one of Orchard's repos") } == true, "\(p)")
         let old = step9(["example-org/api": "/old"], business: "orchard").added
-        let merged = addedWithNewRepos([row("/new", "example-org/api", t3: "t3")], into: old, business: "orchard", wip: 2,
-                                       existing: ExistingProject(), settings: settings(), configPicks: [:])
+        let merged = addedWithNewRepos([row("/new", "example-org/api")], into: old, business: "orchard", wip: 2, settings: settings(), configPicks: [:])
         #expect(merged.repos["example-org/api"]?.localPath == "/old")
     }
 
@@ -78,7 +73,7 @@ import Testing
 
     @Test("F7 a repo whose branch GitHub lacks gets the push step again; ls-remote never prompts and must name the exact ref")
     func unpushedGetsPush() {
-        let steps = repoSetupPlan([row("/w/a", "example-org/a", t3: "t3")], project: "Orchard", existing: ExistingProject(), unpushed: ["example-org/a"])
+        let steps = repoSetupPlan([row("/w/a", "example-org/a")], unpushed: ["example-org/a"])
         #expect(steps.first?.kind == .push(repo: "example-org/a") && steps.first?.state == .needsApproval)
         let absent = Runner(2), offline = Runner(128)
         #expect(githubHasBranch(folder: "/w/a", repo: "example-org/a", branch: "main", runner: absent) == false)

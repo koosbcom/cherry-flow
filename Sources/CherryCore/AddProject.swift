@@ -9,7 +9,8 @@ import Foundation
 /// One repo Add project… registered. Field names match config.json's repo entries.
 public struct AddedRepo: Codable, Equatable, Sendable {
     public var business: String
-    public var t3Project: String
+    /// Kept for repos registered before native agents. New repos leave it unset.
+    public var t3Project: String?
     public var localPath: String
     public var baseBranch: String
     /// Always "C" from Add project… (only Sergio merges); kept as a field so the kit can refuse anything else.
@@ -26,7 +27,7 @@ public struct AddedRepo: Codable, Equatable, Sendable {
     public var authority: String = "technical"
     public var repoRules: String?
     public var verifierRules: String?
-    public init(business: String, t3Project: String, localPath: String, baseBranch: String, worktree: String? = nil, requireCi: Bool,
+    public init(business: String, t3Project: String? = nil, localPath: String, baseBranch: String, worktree: String? = nil, requireCi: Bool,
                 builder: ResolvedPick, verifier: ResolvedPick, decider: ResolvedPick? = nil) {
         self.business = business; self.t3Project = t3Project; self.localPath = localPath; self.baseBranch = baseBranch
         self.worktree = worktree; self.requireCi = requireCi; self.builder = builder; self.verifier = verifier; self.decider = decider
@@ -77,8 +78,7 @@ public struct DetectedRepo: Codable, Equatable, Sendable {
     public var planLimited: Bool = false
     /// The base branch has a commit here (a repo with no commit yet has nothing to push).
     public var baseHasCommits: Bool = true
-    /// The start of README and AGENTS.md / CLAUDE.md, so the interviewer needs no file access (it runs in another T3 project,
-    /// where opening these folders would wait for an approval). Optional so drafts saved before it still decode.
+    /// The start of README and AGENTS.md / CLAUDE.md, so the interviewer can work without opening the picked folders.
     public var excerpts: String?
     /// True when `requiredChecks` holds `unnamedRequiredWorkflowsName` as detection's stand-in (a ruleset requiring workflows it
     /// does not name), not as a check GitHub names. Nil in drafts saved before it.
@@ -104,7 +104,6 @@ public struct ExistingProject: Codable, Equatable, Sendable {
     public var vaultRepo: String?
     public var business: String?             // a config.json business, or one added before
     public var repos: [String] = []          // repos config.json or an earlier Add project… already serves for it
-    public var t3Projects: [String: String] = [:] // folder → T3 project id already in T3
     /// Repos in the picked folders that another business already has ("owner/name" → business).
     public var takenRepos: [String: String] = [:]
     public init() {}
@@ -122,16 +121,15 @@ public struct SheetRepo: Codable, Equatable, Sendable {
     /// True when GitHub showed no required check: an onboarding card asks for one.
     public var needsRequiredCheck: Bool
     /// An existing T3 project id for this folder; nil: one is created.
-    public var t3Project: String?
     public var worktree: String?
     public var repoRules: String
     public var verifierRules: String
     /// GitHub's plan can't require checks on this (private) repo: no required check, CI not required.
     public var planLimited: Bool = false
     public init(folder: String, github: String, createRemote: Bool, baseBranch: String, requireCi: Bool, needsRequiredCheck: Bool,
-                t3Project: String? = nil, worktree: String? = nil, repoRules: String = "", verifierRules: String = "", planLimited: Bool = false) {
+                worktree: String? = nil, repoRules: String = "", verifierRules: String = "", planLimited: Bool = false) {
         self.folder = folder; self.github = github; self.createRemote = createRemote; self.baseBranch = baseBranch; self.requireCi = requireCi
-        self.needsRequiredCheck = needsRequiredCheck; self.t3Project = t3Project; self.worktree = worktree; self.repoRules = repoRules; self.verifierRules = verifierRules
+        self.needsRequiredCheck = needsRequiredCheck; self.worktree = worktree; self.repoRules = repoRules; self.verifierRules = verifierRules
         self.planLimited = planLimited
     }
 
@@ -277,16 +275,13 @@ public func draftSheet(name: String, detected: [DetectedRepo], existing: Existin
     var sheet = ProjectSheet(name: name, business: existing.business ?? normalizedBusiness(name))
     sheet.vaultOwner = owner
     sheet.existing = existing
-    func t3(_ folder: String) -> String? {
-        existing.t3Projects[folder] ?? existing.t3Projects.first { $0.key.lowercased() == folder.lowercased() }?.value
-    }
-    let repos = detected.flatMap { d in d.isGit ? [(d, nil as String?)] : d.children.filter(\.isGit).map { ($0, d.folder as String?) } }
-    sheet.repos = repos.map { d, parent in
+    let repos = detected.flatMap { $0.isGit ? [$0] : $0.children.filter(\.isGit) }
+    sheet.repos = repos.map { d in
         let slug = shortName(d.folder).lowercased().replacingOccurrences(of: " ", with: "-")
         let create = d.github == nil, limited = d.planLimited || (create && ownerPlanLimited)
         return SheetRepo(folder: d.folder, github: d.github ?? (owner.map { "\($0)/\(slug)" } ?? slug), createRemote: create, baseBranch: d.baseBranch,
                          requireCi: !limited && !(d.requiredChecks ?? []).isEmpty, needsRequiredCheck: !limited && (create || d.requiredChecks == []),
-                         t3Project: t3(d.folder) ?? parent.flatMap(t3), worktree: nil,
+                         worktree: nil,
                          repoRules: defaultRepoRules, verifierRules: defaultVerifierRules, planLimited: limited)
     }
     // Filled now so he only checks and changes; the interviewer's draft replaces whatever he has not edited.
@@ -342,8 +337,10 @@ public enum SetupStepKind: Codable, Equatable, Hashable, Sendable {
     case vault                       // vault folder (existing kept) and its private repo offer (step 8 flow)
     case createRemote(repo: String)  // gh repo create --private (asks)
     case push(repo: String)          // add origin, push the base branch (asks; check-private first when present)
-    case t3Workspace                 // One shared T3 workspace for the GitHub repos
-    case t3Project(folder: String)   // `t3 project add <folder>`, then the id from `t3ctl projects`
+    case workspace                   // One local workspace for the project
+    // Legacy cases for decoding checklists saved before local workspaces.
+    case t3Workspace
+    case t3Project(folder: String)
     case dispatcher                  // ProjectStep9.added → overrides file
     case onboardingCards             // AGENTS.md / CLAUDE.md per repo, required check where missing
     case starterNote                 // vault "Project Overview.md"
@@ -361,8 +358,7 @@ public struct SetupStep: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// The steps a locked sheet needs, in order, skipping what already exists (part 2).
-/// `detected`: a repo inside a picked folder holding several gets that folder's one T3 project (`t3Folder`).
-public func setupPlan(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [SetupStep] {
+public func setupPlan(_ sheet: ProjectSheet) -> [SetupStep] {
     let e = sheet.existing
     var steps = [SetupStep(kind: .settings)]
     if let folder = e.vaultFolder, let repo = e.vaultRepo {
@@ -370,24 +366,13 @@ public func setupPlan(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [
     } else {
         steps.append(SetupStep(kind: .vault))
     }
-    if sheet.usesGitHubWorkspace {
-        steps.append(SetupStep(kind: .t3Workspace))
-    } else {
+    if !sheet.usesGitHubWorkspace {
         for r in sheet.repos where r.createRemote {
             steps.append(SetupStep(kind: .createRemote(repo: r.github), state: .needsApproval))
             steps.append(SetupStep(kind: .push(repo: r.github), state: .needsApproval))
         }
-        var folders: Set<String> = []
-        for r in sheet.repos where r.t3Project == nil {
-            let folder = t3Folder(for: r.folder, detected: detected)
-            guard folders.insert(folder).inserted else { continue }
-            if let id = e.t3Projects[folder] ?? e.t3Projects[r.folder] {
-                steps.append(SetupStep(kind: .t3Project(folder: folder), state: .skipped(coreText("T3 already has this folder as project %@.", table: "AddProject", id))))
-            } else {
-                steps.append(SetupStep(kind: .t3Project(folder: folder)))
-            }
-        }
     }
+    steps.append(SetupStep(kind: .workspace))
     let served = Set(e.repos)
     if let b = e.business, b.lowercased() == sheet.business.lowercased(), !sheet.repos.isEmpty, sheet.repos.allSatisfy({ served.contains($0.github) }) {
         steps.append(SetupStep(kind: .dispatcher, state: .skipped(coreText("The dispatcher already takes %@ cards for every repo.", table: "AddProject", b))))
@@ -397,6 +382,24 @@ public func setupPlan(_ sheet: ProjectSheet, detected: [DetectedRepo] = []) -> [
     steps.append(SetupStep(kind: .onboardingCards))
     steps.append(SetupStep(kind: .starterNote))
     return steps
+}
+
+/// Resume a saved checklist while preserving progress on steps still in use.
+public func resumedSetupSteps(_ steps: [SetupStep]) -> [SetupStep] {
+    var resumed = steps.compactMap { step -> SetupStep? in
+        switch step.kind {
+        case .t3Project, .t3Workspace: nil
+        default: step.state == .running ? SetupStep(kind: step.kind) : step
+        }
+    }
+    if !resumed.contains(where: { $0.kind == .workspace }),
+       let dispatcher = resumed.firstIndex(where: { $0.kind == .dispatcher }),
+       resumed.contains(where: {
+           switch $0.state { case .done, .skipped: false; default: true }
+       }) {
+        resumed.insert(SetupStep(kind: .workspace), at: dispatcher)
+    }
+    return resumed
 }
 
 /// Add project… as saved in Application Support (project-drafts.json), so a half-done setup survives a restart.
@@ -413,9 +416,8 @@ public struct ProjectDraft: Codable, Equatable, Sendable, Identifiable {
     /// Sheet fields he edited ("purpose", "risk", "stages", "devName", "prodName", "repos.<folder>.repoRules", …): the interviewer's
     /// proposal never overwrites them.
     public var edited: Set<String> = []
-    /// Repos Cherry Flow created on GitHub, and folders it asked T3 to add: a Retry trusts the first and only looks the second up.
+    /// Repos Cherry Flow created on GitHub, so a Retry can recognize them.
     public var createdRepos: Set<String> = []
-    public var t3Added: Set<String> = []
     /// The language the interviewer writes in, from the app's language when the sheet opened. Nil for older drafts: English.
     public var language: OutputLanguage?
     public var created: Date

@@ -1,0 +1,3 @@
+If you need a user answer and have no dedicated question request, end your message with a single line in the form QUESTION: <question>. # ACP agent prompt
+Recent conversation for context: # ACP agent prompt
+Method not supported # JSON-RPC error response

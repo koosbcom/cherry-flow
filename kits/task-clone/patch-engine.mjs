@@ -466,13 +466,18 @@ function addLater(source) {
   return source;
 }
 
+// The native agents kit goes in after this one and adds the clone's folder to the correction. The rest of the engine must still match.
+const cloneSend = "t3.send(s.builder, checkout + prompt)";
+const nativeSend = "t3.send(s.builder, checkout + prompt, { cwd: s.cloneBuilder ? s.clone?.path : undefined })";
+const checkInstalled = (source, anchors) => replaceAnchors(source.replace(nativeSend, cloneSend), anchors, true);
+
 export function patchEngine(source) {
   if (source.startsWith(currentImports)) {
-    replaceAnchors(source, [...runEdits, ...failureEdits], true);
+    checkInstalled(source, [...runEdits, ...failureEdits]);
     return addLater(source);
   }
   if (source.startsWith(imports)) {
-    replaceAnchors(source, runEdits, true);
+    checkInstalled(source, runEdits);
     return addLater(currentImports + replaceAnchors(source.slice(imports.length), failureEdits, false));
   }
   if (source.startsWith(legacyImports)) {

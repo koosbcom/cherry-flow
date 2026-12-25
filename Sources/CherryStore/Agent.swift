@@ -1,5 +1,6 @@
 import Foundation
 import CherryCore
+import Synchronization
 #if canImport(Glibc)
 import Glibc
 let streamType = Int32(SOCK_STREAM.rawValue)
@@ -79,7 +80,7 @@ public struct HTTPRequest: Sendable {
 public struct HTTPResponse: Equatable, Sendable {
     public var status: Int, body: Data
     func encoded() -> Data {
-        let reason = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 409: "Conflict", 500: "Internal Server Error"][status] ?? "Error"
+        let reason = [200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 409: "Conflict", 500: "Internal Server Error", 503: "Service Unavailable"][status] ?? "Error"
         return Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body
     }
 }
@@ -92,6 +93,8 @@ func formDecode(_ s: String) -> [String: String] {
     }
     return out
 }
+
+let nonNativeSessionMessage = "session is not from the native agent engine"
 
 private struct BadRequest: Error { var message: String }
 
@@ -107,9 +110,13 @@ public final class Router: @unchecked Sendable {
     let support: URL?
     /// The clock the snapshot reads, so tests can fix it.
     let now: () -> Date
+    let sessions: AgentSessions?
+    /// How long a session command may hold up the other requests.
+    let sessionLimit: TimeInterval
 
-    public init(store: Store, dispatcher: @escaping () -> DispatcherData?, businesses: @escaping () -> Set<String>? = { nil }, devices: Devices? = nil, support: URL? = nil, now: @escaping () -> Date = Date.init) {
-        self.store = store; self.dispatcher = dispatcher; self.businesses = businesses; self.devices = devices; self.support = support; self.now = now
+    public init(store: Store, dispatcher: @escaping () -> DispatcherData?, businesses: @escaping () -> Set<String>? = { nil }, devices: Devices? = nil, support: URL? = nil, now: @escaping () -> Date = Date.init, sessions: AgentSessions? = nil, sessionLimit: TimeInterval = 120) {
+        self.sessionLimit = sessionLimit
+        self.store = store; self.dispatcher = dispatcher; self.businesses = businesses; self.devices = devices; self.support = support; self.now = now; self.sessions = sessions
     }
 
     public func handle(_ r: HTTPRequest) -> HTTPResponse {
@@ -124,6 +131,9 @@ public final class Router: @unchecked Sendable {
 
     private func route(_ r: HTTPRequest) throws -> HTTPResponse {
         let p = Router.segments(r.path)
+        if p.starts(with: ["agent", "sessions"]) || p == ["agent", "limits"] {
+            return handleAgentSession(r, path: p)
+        }
         let form = r.isForm ? formDecode(String(decoding: r.body, as: UTF8.self)) : [:]
         func field(_ k: String) -> String? { r.query[k] ?? form[k] }
         func author() throws -> Author {
@@ -278,6 +288,158 @@ public final class Router: @unchecked Sendable {
     }
     private func ok(_ object: [String: Any]) throws -> HTTPResponse { HTTPResponse(status: 200, body: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) }
     private func fail(_ status: Int, _ message: String) -> HTTPResponse { Router.failure(status, message) }
+}
+
+/// Runs session commands on Dispatch threads of their own.
+private final class SessionExecutor: TaskExecutor {
+    private let queue = DispatchQueue(label: "cherry-agent.sessions", attributes: .concurrent)
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        queue.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+    }
+}
+
+private let sessionExecutor = SessionExecutor()
+
+private extension Router {
+    // The socket serves on a blocking thread, one request at a time, so a session command gets a limit: past it the caller is told
+    // and the other requests go on. The command runs on its own queue, because a busy Swift pool must not keep it from starting.
+    func handleAgentSession(_ request: HTTPRequest, path: [String]) -> HTTPResponse {
+        if path.count > 2, !path[2].hasPrefix("cf-") { return fail(404, nonNativeSessionMessage) }
+        guard let sessions else { return fail(503, "Native agent sessions are unavailable.") }
+        let result = Mutex<HTTPResponse?>(nil)
+        let ready = DispatchSemaphore(value: 0)
+        Task.detached(executorPreference: sessionExecutor) {
+            let reply: HTTPResponse
+            do {
+                reply = try await self.sessionRoute(request, path: path, sessions: sessions)
+            } catch let error as BadRequest {
+                reply = self.fail(400, error.message)
+            } catch let error as AgentSessionError {
+                let status = error == .notFound || error == .requestNotFound ? 404 : 409
+                reply = self.fail(status, error.localizedDescription)
+            } catch {
+                reply = self.fail(500, "The native agent command failed.")
+            }
+            result.withLock { $0 = reply }
+            ready.signal()
+        }
+        guard ready.wait(timeout: .now() + sessionLimit) == .success else {
+            return fail(504, "The native agent command did not answer within \(Int(sessionLimit)) seconds. It may still finish: check the session before you try again.")
+        }
+        return result.withLock { $0! }
+    }
+
+    func sessionRoute(_ r: HTTPRequest, path: [String], sessions: AgentSessions) async throws -> HTTPResponse {
+        switch (r.method, Array(path.dropFirst())) {
+        case ("GET", ["limits"]):
+            return try await sessionJSON(sessions.limits())
+        case ("GET", ["sessions"]):
+            guard let card = r.query["card"] else { return try await sessionJSON(sessions.activity()) }
+            guard !card.isEmpty else { throw BadRequest(message: "Send a card query parameter.") }
+            return try await sessionJSON(sessions.sessions(card: card))
+        case ("POST", ["sessions"]):
+            let body = try decode(SessionStartBody.self, r.body)
+            let model = try body.selection.validated()
+            guard body.cwd.hasPrefix("/"), !body.cwd.contains("\0") else {
+                throw BadRequest(message: "The session directory must be an absolute path.")
+            }
+            let access: AgentAccess
+            switch body.access ?? "readOnly" {
+            case "full": access = .full
+            case "readOnly": access = .readOnly
+            default: throw BadRequest(message: "Unknown agent access mode.")
+            }
+            let id = try await sessions.start(card: body.card ?? "", role: body.role ?? "", title: body.title ?? "",
+                                              provider: model.provider, model: model.name, effort: model.effort,
+                                              cwd: URL(fileURLWithPath: body.cwd, isDirectory: true), access: access, prompt: body.prompt)
+            return try sessionJSON(["thread": id])
+        default:
+            guard path.count == 3 || path.count == 4 else { return fail(404, "No such route.") }
+            return try await existingSessionRoute(r, id: path[2], action: path.count == 4 ? path[3] : "", sessions: sessions)
+        }
+    }
+
+    func existingSessionRoute(_ r: HTTPRequest, id: String, action: String, sessions: AgentSessions) async throws -> HTTPResponse {
+        switch (r.method, action) {
+        case ("GET", ""):
+            if r.query["model"] == "1" { return try await sessionJSON(sessions.modelSelection(id)) }
+            return try await sessionJSON(sessions.status(id))
+        case ("GET", "events"):
+            guard let since = Int64(r.query["since"] ?? "0"), since >= 0 else {
+                throw BadRequest(message: "The event cursor must be a nonnegative integer.")
+            }
+            return try await sessionJSON(sessions.events(id, since: since))
+        case ("GET", "last"):
+            return try await sessionJSON(sessions.last(id, assistantOnly: r.query["assistant"] == "1", currentTurn: r.query["current"] == "1"))
+        case ("GET", "pending"):
+            return try await sessionJSON(sessions.pending(id))
+        case ("POST", "send"):
+            let body = try decode(SessionTextBody.self, r.body)
+            let cwd = try body.cwd.map { path in
+                guard path.hasPrefix("/"), !path.contains("\0") else {
+                    throw BadRequest(message: "The session directory must be an absolute path.")
+                }
+                return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+            }
+            try await sessions.send(id, text: body.text, cwd: cwd)
+        case ("POST", "answer"):
+            let body = try decode(SessionAnswerBody.self, r.body)
+            try await sessions.answer(id, requestId: body.requestId, text: body.text)
+        case ("POST", "stop"):
+            try await sessions.stop(id)
+        case ("POST", "settle"):
+            try await sessions.settle(id)
+        case ("POST", "switch"):
+            let model = try decode(SessionModelBody.self, r.body).validated()
+            try await sessions.switchProvider(id, provider: model.provider, model: model.name, effort: model.effort)
+        default:
+            return fail(404, "No such route.")
+        }
+        return try sessionJSON(["ok": true])
+    }
+
+    func sessionJSON(_ value: some Encodable) throws -> HTTPResponse {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return HTTPResponse(status: 200, body: try encoder.encode(value))
+    }
+}
+
+private struct SessionStartBody: Decodable {
+    let cwd: String
+    let prompt: String
+    let provider: String
+    let model: String?
+    let effort: String?
+    let card: String?
+    let role: String?
+    let title: String?
+    let access: String?
+
+    var selection: SessionModelBody { SessionModelBody(provider: provider, model: model, effort: effort) }
+}
+
+private struct SessionTextBody: Decodable {
+    let text: String
+    let cwd: String?
+}
+
+private struct SessionAnswerBody: Decodable {
+    let requestId: String
+    let text: String
+}
+
+private struct SessionModelBody: Decodable {
+    let provider: String
+    let model: String?
+    let effort: String?
+
+    func validated() throws -> (provider: AgentProvider, name: String, effort: Effort) {
+        guard let provider = AgentProvider(rawValue: provider) else { throw BadRequest(message: "Unknown agent provider.") }
+        guard let effort = Effort(rawValue: effort ?? "medium") else { throw BadRequest(message: "Unknown agent effort.") }
+        return (provider, model ?? "default", effort)
+    }
 }
 
 /// HTTP on a Unix socket that only this user can open, and optionally on 127.0.0.1 for `tailscale serve` (CF-206). One request at a time.
@@ -536,4 +698,19 @@ public final class Housekeeping {
             do { try store.checkpoint(); log("wal checkpoint") } catch { log("wal checkpoint failed: \(error)") }
         }
     }
+}
+
+/// Gives the serve process a supervisor whose work can run while the socket is blocked in poll.
+public func startAgentSessions(databasePath: String, log: @escaping @Sendable (String) -> Void) throws -> AgentSessions {
+    let sessions = try AgentSessions(databasePath: databasePath, log: log)
+    Task.detached {
+        do { try await sessions.recover() } catch { log("agent session startup recovery failed") }
+    }
+    Task.detached { [weak sessions] in
+        while let sessions {
+            do { try await sessions.cleanUp() } catch { log("agent conversation cleanup failed") }
+            do { try await Task.sleep(for: .seconds(3_600)) } catch { return }
+        }
+    }
+    return sessions
 }

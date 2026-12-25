@@ -71,20 +71,22 @@ extension AppModel {
         if !due.isEmpty || !stopped.isEmpty || kept != before { saveNudgeBook() }
     }
 
-    /// Settings ▸ Advanced ▸ Check: t3ctl, graphify, git, gh, node — version or problem, into `toolCheck`. All at once, each on a
-    /// GCD thread (the calls block) with a 10-second limit.
+    /// Runs the Advanced checks off the main thread with a timeout per command.
     func checkTools() async {
-        let checks = ToolChecks(upkeep: appSettings.upkeep, config: try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")),
-                                node: Node.find(dispatcher: folder))
-        let found = await withTaskGroup(of: (String, String).self) { group -> [String: String] in
+        let config = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json"))
+        let checks = ToolChecks(upkeep: appSettings.upkeep, config: config)
+        toolCheck = await withTaskGroup(of: (String, ToolCheckResult).self) { group in
             for name in ToolChecks.names {
-                group.addTask { await withCheckedContinuation { done in DispatchQueue.global().async { done.resume(returning: (name, checks.line(name))) } } }
+                group.addTask {
+                    await withCheckedContinuation { done in
+                        DispatchQueue.global().async { done.resume(returning: (name, checks.line(name))) }
+                    }
+                }
             }
-            var all: [String: String] = [:]
-            for await (name, line) in group { all[name] = line }
+            var all: [String: ToolCheckResult] = [:]
+            for await (name, result) in group { all[name] = result }
             return all
         }
-        toolCheck = found
     }
 
     /// Removes feature-files/ drafts older than `upkeep.featureFilesDays` for features created or dropped. At most once a day;
@@ -110,45 +112,52 @@ extension AppModel {
 
 /// What Settings ▸ Advanced ▸ Check runs. Each `line` blocks while its tool runs.
 private struct ToolChecks: Sendable {
-    static let names = ["t3ctl", "graphify", "git", "gh", "node"]
+    static let names = AgentProvider.allCases.map(\.binary) + ["graphify", "git", "gh"]
     var upkeep: UpkeepSettings
     var config: Data?
-    var node: Node?
     let home = NSHomeDirectory()
     let dirs: [String]
     let environment: [String: String]
 
-    init(upkeep: UpkeepSettings, config: Data?, node: Node?) {
-        self.upkeep = upkeep; self.config = config; self.node = node
+    init(upkeep: UpkeepSettings, config: Data?) {
+        self.upkeep = upkeep
+        self.config = config
         let env = ProcessInfo.processInfo.environment
-        dirs = toolSearchDirs(home: home, path: [node?.path, env["PATH"], "/usr/bin:/bin"].compactMap { $0 }.joined(separator: ":"))
+        dirs = toolSearchDirs(home: home, path: [env["PATH"], "/usr/bin:/bin"].compactMap { $0 }.joined(separator: ":"))
         environment = env.merging(["PATH": dirs.joined(separator: ":")]) { $1 }
     }
 
-    func line(_ name: String) -> String {
-        switch name {
-        case "t3ctl": t3ctl()
+    func line(_ name: String) -> ToolCheckResult {
+        if let provider = AgentProvider.allCases.first(where: { $0.binary == name }) { return agent(provider) }
+        let text = switch name {
         case "graphify": graphify()
         case "gh": gh()
-        case "node": plain("node", at: node?.tool)
         default: plain(name)
         }
+        return ToolCheckResult(text: text, healthy: text == "works" || firstVersion(text) == text)
     }
 
     private func run(_ path: String, _ args: [String]) -> CommandResult? { runTool(path, args, timeout: 10, environment: environment) }
     private func missing(_ path: String) -> String? { FileManager.default.isExecutableFile(atPath: path) ? nil : String(localized: "Not found at \(path)", table: "Alerts", bundle: .cherry) }
 
-    private func t3ctl() -> String {
-        struct C: Decodable { var t3ctl: String? }
-        let fromConfig = config.flatMap { try? JSONDecoder().decode(C.self, from: $0) }?.t3ctl
-        let set = upkeep.t3ctlPath.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-        guard let path = findTool("t3ctl", configured: set ?? fromConfig, dirs: [], home: home) else { return String(localized: "Not set: the dispatcher's config.json names no t3ctl", table: "Alerts", bundle: .cherry) }
-        guard FileManager.default.fileExists(atPath: path) else { return String(localized: "Not found at \(path)", table: "Alerts", bundle: .cherry) }
-        guard let node else { return String(localized: "node was not found, and t3ctl runs on node", table: "Alerts", bundle: .cherry) }
-        var r = run(node.tool, [path, "--help"])
-        // Some versions print their usage and exit 1 on --help: it still ran.
-        if let got = r, got.status != 0, (got.out + got.err).lowercased().contains("usage") { r?.status = 0 }
-        return toolReport("t3ctl", r)
+    private func agent(_ provider: AgentProvider) -> ToolCheckResult {
+        guard let path = locateAgentCLI(provider, home: home, path: environment["PATH"] ?? "") else {
+            return ToolCheckResult(text: String(localized: "Not installed · Disconnected", table: "Alerts", bundle: .cherry), healthy: false)
+        }
+        let env = agentChildEnvironment(base: environment, provider: provider)
+        let version = runTool(path, provider.versionArguments, timeout: 10, environment: env)
+        let output = version.map { $0.out + "\n" + $0.err } ?? ""
+        let label = (version?.status == 0 ? firstVersion(output) : nil)
+            ?? String(localized: "Version unavailable", table: "Alerts", bundle: .cherry)
+        let status = runTool(path, provider.statusArguments, timeout: 10, environment: env)
+        let connected = status.map {
+            let report = provider == .claudeAgent ? $0.out : $0.out + "\n" + $0.err
+            return loginState(provider: provider, statusOutput: report, exitCode: $0.status) == .connected
+        } ?? false
+        let text = connected
+            ? String(localized: "\(label) · Connected", table: "Alerts", bundle: .cherry)
+            : String(localized: "\(label) · Disconnected", table: "Alerts", bundle: .cherry)
+        return ToolCheckResult(text: text, healthy: connected && version?.status == 0 && agentVersionIssue(provider, versionOutput: output) == nil)
     }
 
     private func graphify() -> String {
@@ -159,8 +168,8 @@ private struct ToolChecks: Sendable {
         return missing(path) ?? toolReport("graphify", run(path, ["--version"]), expected: pin)
     }
 
-    private func plain(_ name: String, at given: String? = nil) -> String {
-        guard let path = given ?? findTool(name, configured: nil, dirs: dirs, home: home) else { return String(localized: "Not found in \(dirs.prefix(3).joined(separator: ", ")) or PATH", table: "Alerts", bundle: .cherry) }
+    private func plain(_ name: String) -> String {
+        guard let path = findTool(name, configured: nil, dirs: dirs, home: home) else { return String(localized: "Not found in \(dirs.prefix(3).joined(separator: ", ")) or PATH", table: "Alerts", bundle: .cherry) }
         return missing(path) ?? toolReport(name, run(path, ["--version"]))
     }
 

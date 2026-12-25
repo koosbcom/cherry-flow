@@ -41,7 +41,7 @@ extension AppModel {
             // A step that was running when the app quit runs again. Changed on a copy: writing `projectDraft?.steps` from an
             // expression that reads `projectDraft` is an exclusivity conflict on the observed property (crashed at open).
             guard var d = saved.last else { return }
-            d.steps = d.steps.map { var s = $0; if s.state == .running { s.state = .waiting }; return s }
+            d.steps = resumedSetupSteps(d.steps)
             projectDraft = d
         } else { _ = keptAside(projectDraftsFile) }
     }
@@ -70,12 +70,9 @@ extension AppModel {
     var setupRunner: ProcessRunner {
         var env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path
-        let node = Node.find(dispatcher: folder)?.path
-        env["PATH"] = ([node, "/opt/homebrew/bin", "/usr/local/bin", home, env["PATH"] ?? "/usr/bin:/bin"] as [String?]).compactMap { $0 }.joined(separator: ":")
+        env["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", home, env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
         return ProcessRunner(environment: env)
     }
-
-    var t3ctlPath: String? { appSettings.upkeep.t3ctlPath.flatMap { $0.isEmpty ? nil : $0 } ?? helper?.t3ctl }
 
     /// Repos (and their business) config.json serves, for the sheet's clash checks.
     private func configRepoBusinesses() -> [String: String] {
@@ -106,7 +103,7 @@ extension AppModel {
         projectWork?.cancel()
         projectProblem = nil; projectRetry = nil; projectWarnings = []
         addingProject = true
-        var existing = sample ? ExistingProject() : await existingHere(name: name, folders: [])
+        var existing = sample ? ExistingProject() : existingHere(name: name, folders: [])
         guard owns(token) else { return }
         if !sample {
             let added = step9(name).added.flatMap { $0.building ? $0 : nil }
@@ -263,44 +260,45 @@ extension AppModel {
         }
     }
 
-    /// While T3 waits for a person in the interviewer's thread, the busy line says so (and where to answer).
-    private func waitingNote(_ what: String?) {
+    private func interviewAnswer(_ thread: String) async throws -> String {
+        try await awaitHelperAnswer(client: helperClient, thread: thread) { [weak self] status in
+            await self?.showInterviewStatus(status)
+        }
+    }
+
+    private func showInterviewStatus(_ status: HelperSessionStatus) {
         guard projectBusy != nil else { return }
-        // Helper.swift names what T3 waits for in English ("an answer", "an approval"); shown in his language.
-        let waitsFor = what.map { $0 == "an answer" ? String(localized: "an answer", table: "AddProject", bundle: .cherry) : $0 == "an approval" ? String(localized: "an approval", table: "AddProject", bundle: .cherry) : $0 }
-        projectBusy = waitsFor.map { String(localized: "T3 is waiting for \($0) in the interviewer's thread: answer it in T3 (\"Cherry Flow add project … interviewer\")", table: "AddProject", bundle: .cherry) }
-            ?? String(localized: "The interviewer is thinking", table: "AddProject", bundle: .cherry)
+        projectBusy = status.state == "waiting"
+            ? String(localized: "CherryAgent is waiting for input from the interview session.", table: "AddProject", bundle: .cherry)
+            : String(localized: "The interviewer is thinking", table: "AddProject", bundle: .cherry)
     }
 
     private func interviewTurn(first: String?, next: String?) async throws -> ProjectInterviewTurn {
-        guard let helper else { throw Problem(description: String(localized: "The dispatcher's settings could not be read", table: "AddProject", bundle: .cherry)) }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: String(localized: "The node command was not found", table: "AddProject", bundle: .cherry)) }
-        // An existing T3 project runs the interviewer (read-only, given the new folders' paths): the new one may not exist yet.
-        guard let repo = taskRepos.first(where: { helper.repos[$0] != nil }), let host = helper.repos[repo] else {
-            throw Problem(description: String(localized: "The dispatcher has no T3 project to run the interviewer in", table: "AddProject", bundle: .cherry))
-        }
-        let name = projectDraft?.sheet?.name ?? "project"
-        let repos = projectDraft?.sheet?.repos.map(\.github) ?? []
-        var thread = projectDraft?.thread, turn = 1
-        if let next, let t = thread {
-            turn = ((await readTalk(t))?.turns.count ?? 0) + 1
-            _ = try await node.run(prompt: next) { helperSend(helper, thread: t, promptFile: $0) }
+        let draft = projectDraft
+        let name = draft?.sheet?.name ?? "project"
+        let repos = draft?.sheet?.repos.map(\.github) ?? []
+        let client = helperClient
+        let thread: String
+        if let next, let previous = draft?.thread, previous.hasPrefix("cf-") {
+            try await client.send(next, to: previous)
+            thread = previous
         } else {
-            let said = try await withAppPick(.interviewer, repo: repo, project: name) { pick in
-                try await node.run(prompt: first ?? "") { [helper.t3ctl, "new", "--project", host.project, "--title", "Cherry Flow add project \(name) interviewer"]
-                    + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", "claude-opus-5-5"]) + ["--prompt-file", $0] }
+            var prompt = first ?? ""
+            if let next, let draft, let sheet = draft.sheet {
+                let setup = projectInterviewPrompt(sheet: sheet, detected: draft.detected, language: draft.language ?? .en)
+                prompt = ([setup] + draft.answers.dropLast() + [next]).joined(separator: "\n\n")
             }
-            guard let t = startedThread(said) else { throw Problem(description: String(localized: "T3 did not name the new thread", table: "AddProject", bundle: .cherry)) }
-            changeProjectDraft { $0.thread = t }
-            thread = t
+            thread = try await withAppPick(.interviewer, repo: repos.first, project: name) { pick in
+                let request = projectInterviewStart(cwd: nil, title: name, prompt: prompt, pick: pick)
+                return try await startHelperSession(request, client: client)
+            }
+            changeProjectDraft { $0.thread = thread }
         }
-        guard let thread else { throw Problem(description: String(localized: "The interviewer has no thread", table: "AddProject", bundle: .cherry)) }
-        let reply = try await featureAnswer(in: thread, turn: turn, waiting: waitingNote)
+        let reply = try await interviewAnswer(thread)
         if let parsed = parseProjectTurn(reply, repos: repos) { return parsed }
         let problem = projectTurnProblem(reply, repos: repos) ?? "the reply could not be read"
-        let fixTurn = ((await readTalk(thread))?.turns.count ?? turn) + 1
-        _ = try await node.run(prompt: projectTurnFix(problem)) { helperSend(helper, thread: thread, promptFile: $0) }
-        let again = try await featureAnswer(in: thread, turn: fixTurn, waiting: waitingNote)
+        try await client.send(projectTurnFix(problem), to: thread)
+        let again = try await interviewAnswer(thread)
         guard let parsed = parseProjectTurn(again, repos: repos) else {
             let why = projectTurnProblem(again, repos: repos) ?? problem
             // `why` is the parser's English note, also sent to the interviewer as the fix request: shown only in English.
@@ -314,12 +312,11 @@ extension AppModel {
 
     /// What would make the dispatcher kit drop this sheet's business or repos: WIP 1…5, a T3 project or folder config.json's repos
     /// use, a business config.json or another added project has (names normalised, with or without a final s), a repo config.json has
-    /// in any case. Repos config.json already serves are left out (upgrade in place). T3 projects still to be made are not checked here.
+    /// in any case. Repos config.json already serves are left out (upgrade in place).
     func addedProblems(sheet: ProjectSheet, configData: Data?) -> [String] {
         let own = Set(configRepoBusinesses().keys.map { $0.lowercased() })
         var added = mergedAdded(dispatcherRegistration(sheet, picks: configPicks()), into: step9(sheet.name).added)
         added.repos = added.repos.filter { !own.contains($0.key.lowercased()) }
-        for (k, r) in added.repos where r.t3Project.isEmpty { added.repos[k]?.t3Project = "to be made in T3" }
         return CherryCore.addedProblems(added, project: sheet.name, projects: step9ByProject,
                                         configBusinesses: configData.flatMap { dispatcherBusinesses(config: $0) } ?? [],
                                         configRepos: Set(configRepoBusinesses().keys), configTaken: configTaken(configData))
@@ -351,11 +348,6 @@ extension AppModel {
         if let own = sheet.existing.business { businesses.remove(addedBusinessName(own)); businesses.remove(own.lowercased()) }
         for r in sheet.existing.repos { repos[r] = nil }
         let detected = projectDraft?.detected ?? []
-        // A repo inside a folder holding several uses that folder's T3 project, when T3 already has it.
-        var sheet = sheet
-        for i in sheet.repos.indices where !sheet.usesGitHubWorkspace && sheet.repos[i].t3Project == nil {
-            sheet.repos[i].t3Project = sheet.existing.t3Projects[t3Folder(for: sheet.repos[i].folder, detected: detected)] ?? sheet.existing.t3Projects[sheet.repos[i].folder]
-        }
         let secrets = sheet.repos.flatMap { ruleSecrets($0.repoRules + "\n" + $0.verifierRules) }
             .map { String(localized: "The rules for agents hold what looks like a secret (\($0)). Take it out: rules go to the dispatcher and the vault.", table: "AddProject", bundle: .cherry) }
         var problems = sheetProblems(sheet, otherBusinesses: businesses, otherRepos: repos, detected: detected) + secrets
@@ -364,7 +356,7 @@ extension AppModel {
         guard problems.isEmpty else { return problems }
         projectWork?.cancel(); projectWork = nil
         if projectDraft == nil { projectDraft = ProjectDraft(id: UUID().uuidString, folders: sheet.repos.map(\.folder), created: Date()) }
-        changeProjectDraft { d in d.sheet = sheet; d.locked = true; d.steps = setupPlan(sheet, detected: detected) }
+        changeProjectDraft { d in d.sheet = sheet; d.locked = true; d.steps = setupPlan(sheet) }
         if let t = projectDraft?.thread, !sample { settleHelper(t) }
         return []
     }
@@ -417,8 +409,7 @@ extension AppModel {
         case .vault: String(localized: "the vault", table: "AddProject", bundle: .cherry)
         case .createRemote(let r): String(localized: "creating \(r)", table: "AddProject", bundle: .cherry)
         case .push(let r): String(localized: "pushing to \(r)", table: "AddProject", bundle: .cherry)
-        case .t3Workspace: String(localized: "the T3 workspace", table: "GitHubRepos", bundle: .cherry)
-        case .t3Project(let f): String(localized: "the T3 project for \(URL(fileURLWithPath: f).lastPathComponent)", table: "AddProject", bundle: .cherry)
+        case .workspace, .t3Workspace, .t3Project: String(localized: "the project workspace", table: "AddProject", bundle: .cherry)
         case .dispatcher: String(localized: "the dispatcher", table: "AddProject", bundle: .cherry)
         case .onboardingCards: String(localized: "onboarding cards", table: "AddProject", bundle: .cherry)
         case .starterNote: String(localized: "the starter note", table: "AddProject", bundle: .cherry)
@@ -532,39 +523,10 @@ extension AppModel {
                 || FileManager.default.fileExists(atPath: URL(fileURLWithPath: r.folder).appendingPathComponent("scripts/check-private.sh").path)
             return try await Task.detached { try pushBase(folder: r.folder, repo: repo, branch: r.baseBranch, hasPrivacyCheck: check, runner: runner) }.value
 
-        case .t3Project, .t3Workspace:
-            guard let t3ctl = t3ctlPath else { throw Problem(description: String(localized: "The dispatcher's t3ctl could not be found. Set it in Settings ▸ Advanced, then Retry.", table: "AddProject", bundle: .cherry)) }
-            let folder: String
-            if case .t3Project(let path) = kind {
-                folder = path
-            } else {
-                folder = try gitHubWorkspace(name)
-            }
-            let t3 = findTool("t3", path: runner.environment?["PATH"], home: FileManager.default.homeDirectoryForCurrentUser)
-            let added = d.t3Added.contains(folder)
-            let found: (id: String, done: String)
-            do { found = try await Task.detached { try addT3Project(folder: folder, t3: t3, t3ctl: t3ctl, runner: runner, alreadyAdded: added) }.value }
-            catch let f as SetupFailure {
-                if f.afterAdd, owns(token), projectDraft?.id == draft { changeProjectDraft { $0.t3Added.insert(folder) } } // a Retry only looks it up
-                throw f
-            }
-            // The folder's repos, and the repos inside a folder holding several, share this one T3 project.
-            guard owns(token), projectDraft?.id == draft else { return found.done }
-            let detected = d.detected
-            changeProjectDraft { d in
-                d.t3Added.insert(folder)
-                guard var s = d.sheet else { return }
-                for i in s.repos.indices where kind == .t3Workspace || t3Folder(for: s.repos[i].folder, detected: detected) == folder || s.repos[i].folder == folder {
-                    s.repos[i].t3Project = found.id
-                }
-                d.sheet = s
-            }
-            return found.done
+        case .workspace, .t3Workspace, .t3Project:
+            return try createProjectWorkspace(name, support: AppModel.support)
 
         case .dispatcher:
-            let detected = d.detected
-            let missing = sheet.repos.filter { ($0.t3Project ?? sheet.existing.t3Projects[$0.folder] ?? sheet.existing.t3Projects[t3Folder(for: $0.folder, detected: detected)]) == nil }.map(\.github)
-            if !missing.isEmpty { throw Problem(description: String(localized: "T3 has no project for \(missing.joined(separator: ", ")) yet: finish its T3 step first.", table: "AddProject", bundle: .cherry)) }
             let picks = configPicks(), data = configData
             let pickProblems = addedPicksProblems(settings: appSettings, configPicks: picks)
             if !pickProblems.isEmpty { throw Problem(description: pickProblems.joined(separator: " ")) }
@@ -623,19 +585,13 @@ extension AppModel {
         return made == cards.count ? addProjectCounted(made) { String(localized: "Created \(made) onboarding cards in To Do.", table: "AddProject", bundle: .cherry, locale: $0) } : addProjectCounted(made) { String(localized: "Created \(made) onboarding cards in To Do; the others were already there.", table: "AddProject", bundle: .cherry, locale: $0) }
     }
 
-    /// What already exists for the name (upgrade in place): the board, the vault and T3 here, worked out by `existingProject`.
-    func existingHere(name: String, folders: [String]) async -> ExistingProject {
+    /// What already exists for the name (upgrade in place): the board, the vault and registered repos.
+    func existingHere(name: String, folders: [String]) -> ExistingProject {
         let vault = vaultFolder(name)
-        var t3: [(id: String, title: String, root: String)] = []
-        if !folders.isEmpty, let t3ctl = t3ctlPath {
-            let runner = setupRunner
-            let out = await Task.detached { runner.run(["node", t3ctl, "projects"], in: FileManager.default.temporaryDirectory) }.value
-            t3 = parseT3Projects(out.out)
-        }
         var e = existingProject(name: name, cards: snapshot.tasks.filter { $0.project.caseInsensitiveCompare(name) == .orderedSame }.count,
                                 vaultFolder: FileManager.default.fileExists(atPath: vault.path) ? vault.path : nil,
                                 vaultRepo: vaultStatus.first { $0.project == name }?.repo,
-                                configData: configData, added: step9ByProject, t3Projects: t3, folders: folders)
+                                configData: configData, added: step9ByProject, folders: folders)
         if e.business == nil { e.business = projectBusiness()(name) }
         return e
     }

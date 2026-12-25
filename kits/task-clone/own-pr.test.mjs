@@ -69,3 +69,19 @@ test("the installed engine carries the kit's revision", () => {
   const engine = patchEngine(readFileSync(join(kit, "fixtures", "engine.mjs"), "utf8"));
   assert.ok(engine.includes(revision));
 });
+
+test("an earlier kit upgrades after the native agents kit changed its correction line", () => {
+  const cloneSend = "    await act(action, () => t3.send(s.builder, checkout + prompt));";
+  const nativeSend = "    await act(action, () => t3.send(s.builder, checkout + prompt, { cwd: s.cloneBuilder ? s.clone?.path : undefined }));";
+  const native = readFileSync(new URL("../native-agents/patch-dispatcher.mjs", import.meta.url), "utf8");
+  for (const line of [cloneSend, nativeSend]) assert.ok(native.includes(line), "the native agents kit no longer has this line");
+
+  const current = patchEngine(readFileSync(new URL("fixtures/engine.mjs", import.meta.url), "utf8")).replace(cloneSend, () => nativeSend);
+  assert.ok(current.includes(nativeSend));
+  const earlier = current.replace("  // task-clone kit revision 3\n", "")
+    .replace(/  \/\/ A builder that waits for its own pull request[\s\S]*?\n  }\n\n(?=  async function cloneCommand)/, "")
+    .replace("await builderResult(s, reply)", "parseResult(reply)");
+  assert.ok(!earlier.includes("builderResult"));
+  assert.equal(patchEngine(earlier), current);
+  assert.equal(patchEngine(current), current);
+});

@@ -18,17 +18,97 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
 private func ok(_ out: String = "") -> CommandResult { CommandResult(status: 0, out: out, err: "") }
 private func fail(_ err: String, out: String = "") -> CommandResult { CommandResult(status: 1, out: out, err: err) }
 
-private func repo(_ folder: String, _ github: String, create: Bool = false, t3: String? = nil) -> SheetRepo {
-    SheetRepo(folder: folder, github: github, createRemote: create, baseBranch: "main", requireCi: false, needsRequiredCheck: true, t3Project: t3)
+private func repo(_ folder: String, _ github: String, create: Bool = false) -> SheetRepo {
+    SheetRepo(folder: folder, github: github, createRemote: create, baseBranch: "main", requireCi: false, needsRequiredCheck: true)
 }
 
-@Suite struct ProjectSetupPlanTests {
+@Suite struct ProjectSetupTests {
     @Test func planOrderForANewProject() {
         var sheet = ProjectSheet(name: "Garden", business: "garden")
-        sheet.repos = [repo("/w/garden-app", "acme/garden-app", create: true), repo("/w/garden-api", "acme/garden-api", t3: "t3-api")]
+        sheet.repos = [repo("/w/garden-app", "acme/garden-app", create: true), repo("/w/garden-api", "acme/garden-api")]
         let kinds = setupPlan(sheet).map(\.kind)
         #expect(kinds == [.settings, .vault, .createRemote(repo: "acme/garden-app"), .push(repo: "acme/garden-app"),
-                          .t3Project(folder: "/w/garden-app"), .dispatcher, .onboardingCards, .starterNote])
+                          .workspace, .dispatcher, .onboardingCards, .starterNote])
+    }
+
+    @Test("S5 a new project prepares its local workspace without running T3")
+    func newProjectUsesLocalWorkspace() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let support = home.appendingPathComponent("Library/Application Support/Cherry Flow")
+        let runner = FakeRunner([(["gh", "repo", "view"], ok("PRIVATE")),
+                                 (["git", "remote", "get-url"], ok("https://github.com/acme/garden.git"))])
+        var sheet = ProjectSheet(name: "Garden Tools", business: "garden tools")
+        sheet.repos = [repo(home.path, "acme/garden", create: true)]
+        let kinds = setupPlan(sheet).map(\.kind)
+        for kind in kinds {
+            switch kind {
+            case .createRemote(let repo): _ = try createPrivateRepo(repo, runner: runner, createdByUs: true)
+            case .push(let repo): _ = try pushBase(folder: home.path, repo: repo, branch: "main", hasPrivacyCheck: false, runner: runner)
+            case .workspace: _ = try createProjectWorkspace(sheet.name, support: support)
+            case .t3Project, .t3Workspace: Issue.record("Unexpected T3 step")
+            default: break
+            }
+        }
+        #expect(runner.ran(["git", "push"]))
+        #expect(!runner.commands.flatMap { $0 }.contains { $0 == "node" || $0.contains("t3ctl") })
+        let directory = support.appendingPathComponent("workspaces/Garden Tools")
+        #expect(try directory.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true)
+        _ = try createProjectWorkspace(sheet.name, support: support)
+    }
+
+    @Test func aSavedChecklistReplacesT3StepsAndKeepsProgress() throws {
+        let saved: [SetupStep] = [
+            SetupStep(kind: .settings, state: .done("Saved")),
+            SetupStep(kind: .t3Workspace, state: .failed("T3 unavailable")),
+            SetupStep(kind: .t3Project(folder: "/w/garden")),
+            SetupStep(kind: .dispatcher, state: .running)
+        ]
+        let decoded = try JSONDecoder().decode([SetupStep].self, from: JSONEncoder().encode(saved))
+        #expect(resumedSetupSteps(decoded) == [saved[0], SetupStep(kind: .workspace), SetupStep(kind: .dispatcher)])
+    }
+
+    @Test func legacyOverridesRoundTripAndNewReposOmitT3() throws {
+        let data = Data(#"""
+        {
+          "version": 1, "wip": {"garden": 3}, "graphify": {"garden": false},
+          "vaults": {}, "repos": {}, "businessModels": {}, "fallback": {}, "reviewerFixes": false,
+          "added": {
+            "businesses": {"garden": 3},
+            "repos": {"acme/old": {
+              "business": "garden", "t3Project": "legacy-id", "localPath": "/w/old",
+              "baseBranch": "develop", "level": "C", "autoMerge": false, "converge": true,
+              "requireCi": true, "authority": "technical", "repoRules": "Run the tests",
+              "builder": {"provider": "codex", "model": "sample-model"},
+              "verifier": {"provider": "claudeAgent", "model": "sample-reviewer"}
+            }}
+          }
+        }
+        """#.utf8)
+        let decoder = JSONDecoder(), encoder = JSONEncoder()
+        let legacy = try decoder.decode(DispatcherOverrides.self, from: data)
+        let prior = try #require(legacy.added?.repos["acme/old"])
+        #expect(prior.t3Project == "legacy-id")
+        let roundTrip = try encoder.encode(legacy)
+        let originalJSON = try #require(JSONSerialization.jsonObject(with: data) as? NSDictionary)
+        let rewrittenJSON = try #require(JSONSerialization.jsonObject(with: roundTrip) as? NSDictionary)
+        #expect(originalJSON == rewrittenJSON)
+
+        var sheet = ProjectSheet(name: "Garden", business: "garden")
+        sheet.wip = 3
+        sheet.repos = [repo("/w/old", "acme/old"), repo("", "acme/new")]
+        let picks = ["acme/old": ["builder": ModelPick(provider: "codex", model: "sample-model"),
+                                 "verifier": ModelPick(provider: "claudeAgent", model: "sample-reviewer")]]
+        let registration = addedProject(from: sheet, settings: AppSettings(), configPicks: picks)
+        var project = ProjectStep9()
+        project.added = mergedAdded(registration, into: AddedProject(business: "garden", wip: 3, repos: ["acme/old": prior]))
+        let overrides = dispatcherOverrides(settings: AppSettings(), projects: ["Garden": project], vaultFolders: [:]) { _ in nil }
+        let json = try #require(JSONSerialization.jsonObject(with: encoder.encode(overrides)) as? [String: Any])
+        let repos = try #require((json["added"] as? [String: Any])?["repos"] as? [String: [String: Any]])
+        #expect(repos["acme/old"]?["t3Project"] as? String == "legacy-id")
+        let added = try #require(repos["acme/new"])
+        #expect(!added.keys.contains("t3Project"))
+        #expect(added["baseBranch"] as? String == "main")
     }
 
     @Test func gitHubStepsAskFirstAndTheRestWait() {
@@ -47,13 +127,10 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         sheet.repos = [repo("/w/garden-app", "acme/garden-app"), repo("/w/garden-api", "acme/garden-api")]
         sheet.existing.vaultFolder = "/v/Garden"; sheet.existing.vaultRepo = "acme/garden-vault"
         sheet.existing.business = "garden"; sheet.existing.repos = ["acme/garden-app", "acme/garden-api"]
-        sheet.existing.t3Projects = ["/w/garden-app": "t3-app"]
         let plan = setupPlan(sheet)
         func state(_ k: SetupStepKind) -> SetupStepState? { plan.first { $0.kind == k }?.state }
         guard case .skipped(let vault)? = state(.vault) else { Issue.record("vault not skipped"); return }
         #expect(vault.contains("already"))
-        guard case .skipped? = state(.t3Project(folder: "/w/garden-app")) else { Issue.record("existing T3 project not skipped"); return }
-        #expect(state(.t3Project(folder: "/w/garden-api")) == .waiting)
         guard case .skipped(let d)? = state(.dispatcher) else { Issue.record("dispatcher not skipped"); return }
         #expect(d.contains("garden"))
         #expect(state(.settings) == .waiting && state(.onboardingCards) == .waiting && state(.starterNote) == .waiting)
@@ -62,15 +139,15 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
 
     @Test func aVaultWithoutItsRepoStillRuns() {
         var sheet = ProjectSheet(name: "Garden", business: "garden")
-        sheet.repos = [repo("/w/g", "acme/g", t3: "x")]
+        sheet.repos = [repo("/w/g", "acme/g")]
         sheet.existing.vaultFolder = "/v/Garden"
         #expect(setupPlan(sheet).first { $0.kind == .vault }?.state == .waiting)
     }
 
-    @Test func oneT3StepPerFolder() {
+    @Test func oneWorkspaceStepPerProject() {
         var sheet = ProjectSheet(name: "Garden", business: "garden")
         sheet.repos = [repo("/w/g", "acme/a"), repo("/w/g", "acme/b")]
-        #expect(setupPlan(sheet).filter { $0.kind == .t3Project(folder: "/w/g") }.count == 1)
+        #expect(setupPlan(sheet).filter { $0.kind == .workspace }.count == 1)
     }
 }
 
@@ -165,53 +242,13 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         catch { #expect("\(error)".contains("rejected")) }
     }
 
-    @Test func addsTheT3ProjectAndFindsItsID() throws {
-        let list = "p-old  Storefront  /w/storefront\np-new  garden app  /w/garden-app\n"
-        var added = false
-        final class R: CommandRunner, @unchecked Sendable {
-            var list: String; var added: () -> Bool; var mark: () -> Void; var commands: [[String]] = []
-            init(list: String, added: @escaping () -> Bool, mark: @escaping () -> Void) { self.list = list; self.added = added; self.mark = mark }
-            func run(_ args: [String], in dir: URL) -> CommandResult {
-                commands.append(args)
-                if args.count > 2, args[1] == "project", args[2] == "add" { mark(); return ok() }
-                if args.last == "projects" { return ok(added() ? list : "p-old  Storefront  /w/storefront\n") }
-                return fail("unknown")
-            }
-        }
-        let r = R(list: list, added: { added }, mark: { added = true })
-        let found = try addT3Project(folder: "/w/garden-app/", t3: "/opt/homebrew/bin/t3", t3ctl: "/d/t3ctl.mjs", runner: r)
-        #expect(found.id == "p-new")
-        #expect(r.commands.contains(["/opt/homebrew/bin/t3", "project", "add", "/w/garden-app/"]))
-        #expect(r.commands.contains(["node", "/d/t3ctl.mjs", "projects"]))
-    }
-
-    @Test func anExistingT3ProjectIsNotAddedTwice() throws {
-        let r = FakeRunner([(["node"], ok("p-1  Garden  /w/garden-app\n"))])
-        let found = try addT3Project(folder: "/w/garden-app", t3: "/usr/local/bin/t3", t3ctl: "t3ctl.mjs", runner: r)
-        #expect(found.id == "p-1")
-        #expect(!r.commands.contains { $0.contains("add") })
-    }
-
-    @Test func withoutT3ItSaysWhatToDo() {
-        let r = FakeRunner([(["node"], ok("p-old  Storefront  /w/storefront\n"))])
-        do { _ = try addT3Project(folder: "/w/garden-app", t3: nil, t3ctl: "t3ctl.mjs", runner: r); Issue.record("no error") }
-        catch { #expect("\(error)" == "Add the folder in T3 (Add project in its sidebar), then Retry") }
-    }
-
-    @Test func findsT3OnTheUsualPaths() {
-        let home = URL(fileURLWithPath: "/Users/someone")
-        #expect(findTool("t3", path: "/usr/bin:/bin", home: home) { $0 == "/opt/homebrew/bin/t3" } == "/opt/homebrew/bin/t3")
-        #expect(findTool("t3", path: nil, home: home) { $0 == "/Users/someone/.local/bin/t3" } == "/Users/someone/.local/bin/t3")
-        #expect(findTool("t3", path: "/x/bin", home: home) { $0 == "/x/bin/t3" || $0 == "/usr/local/bin/t3" } == "/x/bin/t3")
-        #expect(findTool("t3", path: "/usr/bin", home: home) { _ in false } == nil)
-    }
 }
 
 @Suite struct AddedProjectTests {
     private func sheet() -> ProjectSheet {
         var s = ProjectSheet(name: "Garden", business: "garden")
         s.wip = 3
-        var a = repo("/w/garden-app", "acme/garden-app", t3: "t3-app"); a.requireCi = true; a.repoRules = "Stay out of infra/."; a.verifierRules = ""
+        var a = repo("/w/garden-app", "acme/garden-app"); a.requireCi = true; a.repoRules = "Stay out of infra/."; a.verifierRules = ""
         s.repos = [a]
         return s
     }
@@ -230,7 +267,7 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         #expect(r?.verifier == ResolvedPick(provider: "claudeAgent", model: "claude-opus-5-5"))
         #expect(r?.decider == ResolvedPick(provider: "claudeAgent", model: "claude-sonnet-5-5"))
         #expect(r?.authority == "technical" && r?.level == "C" && r?.autoMerge == false && r?.converge == true)
-        #expect(r?.requireCi == true && r?.t3Project == "t3-app" && r?.localPath == "/w/garden-app" && r?.baseBranch == "main")
+        #expect(r?.requireCi == true && r?.t3Project == nil && r?.localPath == "/w/garden-app" && r?.baseBranch == "main")
         #expect(r?.repoRules == "Stay out of infra/." && r?.verifierRules == nil)
     }
 
@@ -242,11 +279,6 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         #expect(r?.builder == ResolvedPick(provider: "claudeAgent", model: "claude-fable-5-2", effort: "high"))
         #expect(r?.verifier == ResolvedPick(provider: "codex", model: "gpt-y"))
         #expect(r?.decider == ResolvedPick(provider: "claudeAgent", model: "claude-sonnet-5-5")) // not set in Settings: config.json's most common
-    }
-
-    @Test func theT3ProjectFoundEarlierIsUsed() {
-        var s = sheet(); s.repos[0].t3Project = nil; s.existing.t3Projects = ["/w/garden-app": "t3-found"]
-        #expect(addedProject(from: s, settings: AppSettings(), configPicks: config).repos["acme/garden-app"]?.t3Project == "t3-found")
     }
 
     @Test func noPickAnywhereIsAProblem() {
@@ -306,8 +338,8 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         let config = json(#"{"t3ctl": "/d/t3ctl.mjs", "repos": {"acme/shop": {"t3Project": "p-shop", "localPath": "/w/shop"}}}"#)
         let projects = ["Garden": added("garden", ["acme/garden-app", "acme/shop"]), "Old": added("old", ["acme/old"], building: false)]
         let setup = try #require(loadHelperSetup(config, added: addedRepos(projects)))
-        #expect(setup.repos["acme/garden-app"] == HelperSetup.Repo(project: "t3-acme/garden-app", folder: "/w/acme/garden-app"))
-        #expect(setup.repos["acme/shop"] == HelperSetup.Repo(project: "p-shop", folder: "/w/shop")) // config.json wins
+        #expect(setup.repos["acme/garden-app"] == HelperSetup.Repo(folder: "/w/acme/garden-app"))
+        #expect(setup.repos["acme/shop"] == HelperSetup.Repo(folder: "/w/shop")) // config.json wins
         #expect(setup.repos["acme/old"] == nil)
         #expect(loadHelperSetup(config, added: [:]) == loadHelperSetup(config))
     }
@@ -367,42 +399,6 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         do { _ = try pushBase(folder: "/w/g", repo: "acme/a", branch: "main", hasPrivacyCheck: true, runner: r); Issue.record("pushed") }
         catch { #expect("\(error)".contains("main")) }
         #expect(!r.ran(["git", "push"]) && !r.ran(["bash"]))
-    }
-
-    @Test func aDownT3ctlFailsAndNeverAddsTwice() {
-        final class R: CommandRunner, @unchecked Sendable {
-            var adds = 0
-            func run(_ a: [String], in d: URL) -> CommandResult {
-                if a.first == "node" { return CommandResult(status: 1, out: "", err: "connect ECONNREFUSED") }
-                adds += 1; return ok()
-            }
-        }
-        let r = R()
-        #expect(throws: SetupFailure.self) { try addT3Project(folder: "/w/garden", t3: "/usr/local/bin/t3", t3ctl: "t3ctl.mjs", runner: r) }
-        #expect(r.adds == 0)
-        // Once `add` ran, a Retry only looks up.
-        #expect(throws: SetupFailure.self) { try addT3Project(folder: "/w/garden", t3: "/usr/local/bin/t3", t3ctl: "t3ctl.mjs", runner: r, alreadyAdded: true) }
-        #expect(r.adds == 0)
-    }
-
-    @Test func t3RootsAreComparedAsRealPaths() throws {
-        let base = FileManager.default.temporaryDirectory.appendingPathComponent("t3real-\(UUID().uuidString)")
-        let real = base.appendingPathComponent("real"), link = base.appendingPathComponent("link")
-        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
-        let r = FakeRunner([(["node"], ok("p-1  Garden  \(real.path)\n"))])
-        #expect(try addT3Project(folder: link.path, t3: nil, t3ctl: "x", runner: r).id == "p-1")
-        let spaces = FakeRunner([(["node"], ok("p-2  Garden  /Users/s/My  Code/garden\n"))])
-        #expect(try addT3Project(folder: "/Users/s/My  Code/garden", t3: nil, t3ctl: "x", runner: spaces).id == "p-2")
-    }
-
-    @Test func childrenShareTheParentFoldersT3Project() {
-        var sheet = ProjectSheet(name: "Garden", business: "garden")
-        sheet.repos = [repo("/w/garden/app", "acme/app"), repo("/w/garden/api", "acme/api")]
-        let plan = setupPlan(sheet, detected: [DetectedRepo(folder: "/w/garden", children: [DetectedRepo(folder: "/w/garden/app"), DetectedRepo(folder: "/w/garden/api")])])
-        #expect(plan.filter { if case .t3Project = $0.kind { true } else { false } }.map(\.kind) == [.t3Project(folder: "/w/garden")])
-        #expect(t3Folder(for: "/w/garden/api", detected: [DetectedRepo(folder: "/w/garden", children: [DetectedRepo(folder: "/w/garden/api")])]) == "/w/garden")
-        #expect(t3Folder(for: "/w/solo", detected: [DetectedRepo(folder: "/w/solo", isGit: true)]) == "/w/solo")
     }
 
     @Test func anExistingRepoCountsOnlyWhenOursOrEmpty() throws {
@@ -488,7 +484,7 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
     }
 
     @Test func servedReposAreOnlyThoseTheKitTakes() {
-        let projects = ["Garden": proj("garden", wip: 7, ["sergio/g": repoEntry("garden")]), "Tools": proj("tools", ["sergio/t": repoEntry("tools", t3: "t", path: "/t")])]
+        let projects = ["Garden": proj("garden", wip: 7, ["sergio/g": repoEntry("garden", path: "relative")]), "Tools": proj("tools", ["sergio/t": repoEntry("tools", t3: "t", path: "/t")])]
         #expect(Set(acceptedAddedRepos(projects, configBusinesses: [], configRepos: [], configTaken: []).keys) == ["sergio/t"])
     }
 }
@@ -501,18 +497,18 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         s.models[.verifier] = ModelPick(provider: "codex", model: "gpt-x")
         return s
     }
-    private func sheetWith(_ repos: [(String, String)], t3: String = "p1") -> ProjectSheet {
+    private func sheetWith(_ repos: [(String, String)]) -> ProjectSheet {
         var s = ProjectSheet(name: "Glass Orchard", business: "glass orchard")
-        s.repos = repos.map { SheetRepo(folder: $0.0, github: $0.1, createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: false, t3Project: t3) }
+        s.repos = repos.map { SheetRepo(folder: $0.0, github: $0.1, createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: false) }
         return s
     }
 
     @Test func aSecondAddKeepsTheEarlierRepos() {
         let first = addedProject(from: sheetWith([("/Users/s/a", "example-org/a")]), settings: settings(), configPicks: [:])
-        let second = addedProject(from: sheetWith([("/Users/s/b", "example-org/b")], t3: "p2"), settings: settings(), configPicks: [:])
+        let second = addedProject(from: sheetWith([("/Users/s/b", "example-org/b")]), settings: settings(), configPicks: [:])
         let merged = mergedAdded(second, into: first)
         #expect(Set(merged.repos.keys) == ["example-org/a", "example-org/b"])
-        #expect(merged.repos["example-org/b"]?.t3Project == "p2" && merged.building)
+        #expect(merged.repos["example-org/b"]?.t3Project == nil && merged.building)
         var stopped = first; stopped.building = false
         #expect(Set(mergedAdded(second, into: stopped).repos.keys) == ["example-org/b"]) // after Stop building, registered afresh
     }
@@ -522,13 +518,13 @@ private func repo(_ folder: String, _ github: String, create: Bool = false, t3: 
         s9.added = addedProject(from: sheetWith([("/Users/s/a", "example-org/a")]), settings: settings(), configPicks: [:])
         s9.added?.building = false
         let e = existingProject(name: "Glass Orchard", cards: 2, vaultFolder: nil, vaultRepo: nil, configData: nil, added: ["Glass Orchard": s9],
-                                t3Projects: [], folders: ["/Users/s/a"], home: URL(fileURLWithPath: "/Users/s"), ignoresCase: { _ in false })
+                                folders: ["/Users/s/a"], home: URL(fileURLWithPath: "/Users/s"), ignoresCase: { _ in false })
         #expect(e.business == nil && e.repos.isEmpty)
         let sheet = draftSheet(name: "Glass Orchard", detected: [DetectedRepo(folder: "/Users/s/a", github: "example-org/a", isGit: true, requiredChecks: ["b"])], existing: e, owner: "example-org")
         #expect(setupPlan(sheet).first { $0.kind == .dispatcher }?.state == .waiting)
         // Another project's stopped repo is not taken either.
         let other = existingProject(name: "Other", cards: 0, vaultFolder: nil, vaultRepo: nil, configData: nil, added: ["Glass Orchard": s9],
-                                    t3Projects: [], folders: ["/Users/s/a"], home: URL(fileURLWithPath: "/Users/s"), ignoresCase: { _ in false })
+                                    folders: ["/Users/s/a"], home: URL(fileURLWithPath: "/Users/s"), ignoresCase: { _ in false })
         #expect(other.takenRepos.isEmpty)
     }
 

@@ -826,13 +826,15 @@ public func featureHistory(deliverables: [Deliverable], cards: [TrelloCard], ans
     return render(d, a)
 }
 
-// MARK: - Starting a thread
+// MARK: - Starting a session
 
-/// Arguments for `node` to start a helper thread. Interview and planning need judgment, so they run on Opus;
-/// research and the check run on Sonnet (decision 20). `pick` is the model Settings chose for the role (step 9); nil keeps those.
-/// Nil if the dispatcher has no T3 project for this repo.
-public func featureStart(_ setup: HelperSetup, role: FeatureRole, repo: String, title: String, promptFile: String, pick: ModelPick? = nil) -> [String]? {
+public func featureStart(role: FeatureRole, cwd: URL?, title: String, prompt: String, pick: ModelPick? = nil) -> AgentStartRequest {
     let model = role == .interviewer || role == .planner ? "claude-opus-5-5" : "claude-sonnet-5-5"
-    return setup.repos[repo].map { [setup.t3ctl, "new", "--project", $0.project, "--title", "Cherry Flow feature \(title) \(role.rawValue)"]
-        + (pick.map { modelArguments($0) } ?? ["--provider", "claudeAgent", "--model", model]) + ["--prompt-file", promptFile] }
+    return AgentStartRequest(role: role.modelRole, title: "Cherry Flow feature \(title) \(role.rawValue)", cwd: cwd,
+                             pick: pick ?? ModelPick(provider: "claudeAgent", model: model), access: .readOnly, prompt: prompt)
+}
+
+public func projectInterviewStart(cwd: URL?, title: String, prompt: String, pick: ModelPick? = nil) -> AgentStartRequest {
+    AgentStartRequest(role: .interviewer, title: "Cherry Flow add project \(title) interviewer", cwd: cwd,
+                      pick: pick ?? ModelPick(provider: "claudeAgent", model: "claude-opus-5-5"), access: .readOnly, prompt: prompt)
 }

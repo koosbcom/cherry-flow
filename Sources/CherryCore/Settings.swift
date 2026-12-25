@@ -10,7 +10,7 @@ import Foundation
 public enum ModelRole: String, Codable, CaseIterable, Sendable {
     case interviewer, researcher, planner, refuter, question, brief, digest, newTask
     case builder, verifier, decider
-    /// Roles the dispatcher runs (written to the overrides file); the rest run inside the app.
+    /// Thread roles the dispatcher runs. The other roles run inside the app.
     public var isDispatcher: Bool { [.builder, .verifier, .decider].contains(self) }
 }
 
@@ -161,6 +161,10 @@ func decodeWholeSecondDate<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: 
 /// `settings.json` in Application Support.
 public struct AppSettings: Codable, Equatable, Sendable {
     public var models = RoleModels.defaults
+    /// Nil until onboarding records the connected provider IDs.
+    public var connectedProviders: [String]?
+    /// Nil or true allows automatic picks. A manual change sets this to false.
+    public var modelsAuto: Bool?
     public var quota = QuotaBand()
     public var nudges = NudgeSettings()
     public var vaultSync = VaultSyncSettings()
@@ -175,6 +179,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         models = try c.decodeIfPresent(RoleModels.self, forKey: .models) ?? .defaults
+        connectedProviders = try c.decodeIfPresent([String].self, forKey: .connectedProviders)
+        modelsAuto = try c.decodeIfPresent(Bool.self, forKey: .modelsAuto)
         quota = try c.decodeIfPresent(QuotaBand.self, forKey: .quota) ?? QuotaBand()
         nudges = try c.decodeIfPresent(NudgeSettings.self, forKey: .nudges) ?? NudgeSettings()
         vaultSync = try c.decodeIfPresent(VaultSyncSettings.self, forKey: .vaultSync) ?? VaultSyncSettings()
@@ -242,12 +248,13 @@ public struct DispatcherOverrides: Codable, Equatable, Sendable {
     public var repos: [String: RepoOverride] = [:]
     /// Per business, per dispatcher role ("builder", "verifier", "decider"): a project's model override. A repo override wins over it.
     public var businessModels: [String: [String: ResolvedPick]] = [:]
-    /// Fallback order per dispatcher role (resolved ids), replacing config.json's `fallback.<role>` when present.
+    /// Global fallback order per activity (resolved ids). For thread roles it replaces `fallback.<role>` in config.json.
     public var fallback: [String: [ResolvedPick]] = [:]
     /// Replaces config.json's `fallback.waitMinutes` (from `QuotaBand.coolDownMinutes`).
     public var fallbackWaitMinutes: Int?
-    /// Global builder/verifier/decider picks (resolved ids), under businessModels and repos. Nil (left out) when none is set.
+    /// Global picks per activity (resolved ids). Thread roles can be overridden per business or repo.
     public var models: [String: ResolvedPick]?
+    public var connectedProviders: [String]?
     /// Step 10: businesses and repos Add project… registered. The dispatcher adds them only where config.json has no
     /// business or repo of that name (config.json always wins). Nil (left out) when there is none.
     public var added: AddedSection?
@@ -358,3 +365,10 @@ public struct NudgeBook: Codable, Equatable, Sendable {
 }
 
 // `nudgesDue` and the book's upkeep are in Nudges.swift; feature-files cleanup and the tool check in Upkeep.swift.
+
+public func persistAppSettings(_ settings: AppSettings, at file: URL) throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try encoder.encode(settings).write(to: file, options: .atomic)
+}

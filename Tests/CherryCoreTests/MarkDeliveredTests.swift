@@ -156,8 +156,9 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         #expect(builderStopArgs(t3ctl: "/t/t3ctl", thread: "thread-build-7") == ["/t/t3ctl", "stop", "--thread", "thread-build-7", "--reason", "Cherry Flow: card marked delivered"])
         #expect(builderStatusArgs(t3ctl: "/t/t3ctl", thread: "thread-build-7") == ["/t/t3ctl", "status", "--thread", "thread-build-7", "--json"])
         let glue = try sourceLines("Sources/CherryFlow/AppModel+Delivered16.swift").joined(separator: "\n")
-        #expect(glue.contains("guard case .success(let state) = read else { return failed(") && glue.contains("node.run(builderStopArgs(t3ctl: helper.t3ctl, thread: builder))"))
-        #expect(glue.contains("builderStopped(statusJSON: out) { return nil }") && !glue.contains("deliveryWaitForBuilder"))
+        #expect(glue.contains("guard case .success(let state) = read else { return failed("))
+        #expect(glue.contains("if try await stopAndConfirmThread(builder, native: commands.native, runner: commands.runner, t3: commands.t3) { return nil }"))
+        #expect(!glue.contains("deliveryWaitForBuilder"))
     }
 
     @Test("F8 a builder with an open question or approval has no run going, so it counts as stopped") func waitingBuilderIsStopped() {
@@ -232,9 +233,10 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         // The click needs the board on screen read from the current folder and store; the folder is pinned with the store.
         #expect(glue.contains("sample || (snapshotStore == store && snapshotFolder == folder && boardReadBegun != nil)"))
         #expect(glue.contains("guard case .cherry = pinned, snapshotStore == pinned, snapshotFolder == folder,"))
-        #expect(glue.contains("let id = card.id, folder = folder, helper = helper, node = Node.find(dispatcher: folder)"))
+        #expect(glue.contains("let id = card.id, folder = folder, helper = helper"))
         // The stop reads that pinned folder's state; the write goes to that pinned store.
         #expect(glue.contains("Result { try readDispatcherState(folder) }") && glue.contains("since: since, comment: text), store: pinned)"))
+        #expect(glue.contains("AppThreadCommands(thread: builder, store: pinned, helper: helper, dispatcher: folder)"))
         let model = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
         #expect(model.contains("readBegun = begun; readFolder = from") && model.contains("if files.problem == nil { filesFolder = folder }"))
     }

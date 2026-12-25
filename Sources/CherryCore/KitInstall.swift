@@ -14,6 +14,22 @@ import { renameSync as cloneRename, rmSync as cloneRemove, writeFileSync as clon
 """
 private let taskClonePrompts = ["builder.md", "existingPr.md", "stage.md", "verifier.md", "verifierRecheck.md"]
 
+private let nativeAgentsMarkers = [
+    ("dispatcher.mjs", "t3: routedAgents({ native: agentCli(), legacy: t3Cli({ t3ctl: cfg.t3ctl }) })"),
+    ("lib/providers.mjs", "async function refreshLimits()"),
+    ("lib/overrides.mjs", "out.soleProvider = o.connectedProviders[0]"),
+    ("lib/engine.mjs", "async function waitForQuota(card, role, until)")
+]
+
+private func nativeAgentsInstalled(dispatcher: URL, kit: URL, files: FileManager) -> Bool {
+    guard let adapter = files.contents(atPath: kit.appendingPathComponent("agents.mjs").path),
+          files.contents(atPath: dispatcher.appendingPathComponent("lib/agents.mjs").path) == adapter else { return false }
+    return nativeAgentsMarkers.allSatisfy { file, marker in
+        guard let data = files.contents(atPath: dispatcher.appendingPathComponent(file).path) else { return false }
+        return data.range(of: Data(marker.utf8)) != nil
+    }
+}
+
 /// The kit's own revision line. An engine without it has an earlier kit, whatever its first lines say.
 private func taskCloneRevision(_ kit: URL, _ files: FileManager) -> Substring? {
     files.contents(atPath: kit.appendingPathComponent("patch-engine.mjs").path)
@@ -22,6 +38,9 @@ private func taskCloneRevision(_ kit: URL, _ files: FileManager) -> Substring? {
 
 public func kitInstallPlan(dispatcher: URL, kit: URL, files: FileManager = .default) -> KitInstallStep {
     guard files.fileExists(atPath: dispatcher.path) else { return .notInstalled }
+    if kit.lastPathComponent == "native-agents" {
+        return nativeAgentsInstalled(dispatcher: dispatcher, kit: kit, files: files) ? .alreadyApplied : .apply
+    }
     let engine = dispatcher.appendingPathComponent("lib/engine.mjs")
     guard let source = files.contents(atPath: engine.path), source.starts(with: taskCloneMarker.utf8),
           let revision = taskCloneRevision(kit, files), String(decoding: source, as: UTF8.self).contains(revision + "\n") else { return .apply }
@@ -46,8 +65,9 @@ public func applyKit(
 
     let engine = ("patch-engine.mjs", dispatcher.appendingPathComponent("lib/engine.mjs"))
     let prompts = ("install-prompts.mjs", dispatcher.appendingPathComponent("prompts"))
+    let commands = kit.lastPathComponent == "native-agents" ? [("patch-dispatcher.mjs", dispatcher)] : [engine, prompts]
     for mode in ["check", "apply"] {
-        for (script, target) in [engine, prompts] {
+        for (script, target) in commands {
             let command = [node, kit.appendingPathComponent(script).path, mode, target.path]
             let result = runner.run(command, in: dispatcher)
             guard result.status == 0 else {

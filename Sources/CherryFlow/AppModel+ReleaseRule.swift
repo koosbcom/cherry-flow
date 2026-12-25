@@ -33,7 +33,6 @@ private enum ReleaseComments { case due, answered, unread }
 /// The agent's thread for one job: the first prompt starts it, later ones go to the same thread.
 @MainActor private final class ReleaseThread {
     var id: String?
-    var turn = 0
 }
 
 extension AppModel {
@@ -261,18 +260,15 @@ extension AppModel {
     /// card, so it stays English (ReleaseRule.txt).
     private func askReleaseAgent(_ prompt: String, repo: String, project: String, link: String, thread: ReleaseThread) async throws -> String {
         guard let helper else { throw Problem(description: "the dispatcher's settings could not be read") }
-        guard helper.repos[repo] != nil else { throw Problem(description: "the dispatcher has no T3 project for \(repo)") }
-        guard let node = Node.find(dispatcher: folder) else { throw Problem(description: "the node command was not found") }
+        guard helper.repos[repo] != nil else { throw Problem(description: "the dispatcher does not know the repo \(repo)") }
         if let id = thread.id {
-            thread.turn += 1
-            _ = try await node.run(prompt: prompt) { helperSend(helper, thread: id, promptFile: $0) }
-            return try await featureAnswer(in: id, turn: thread.turn)
+            try await helperClient.send(prompt, to: id)
+            return try await answer(in: id)
         }
-        let said = try await withAppPick(.question, repo: repo, project: project) { pick in
-            try await node.run(prompt: prompt) { helperStart(helper, repo: repo, link: link, promptFile: $0, pick: pick) ?? [] }
+        let id = try await withAppPick(.question, repo: repo, project: project) { pick in
+            try await startHelperSession(helperStart(cwd: nil, link: link, prompt: prompt, pick: pick), client: helperClient)
         }
-        guard let id = startedThread(said) else { throw Problem(description: "T3 did not name the new thread") }
-        thread.id = id; thread.turn = 1
-        return try await featureAnswer(in: id, turn: 1)
+        thread.id = id
+        return try await answer(in: id)
     }
 }

@@ -96,11 +96,11 @@ import Testing
         var sheet = ProjectSheet(name: "Shop", business: "shop")
         sheet.repos = [SheetRepo(folder: "/w/a", github: "acme/a", createRemote: false, baseBranch: "main", requireCi: false, needsRequiredCheck: false)]
         sheet.existing.vaultFolder = "/v/Shop"; sheet.existing.vaultRepo = "acme/shop-vault"
-        sheet.existing.t3Projects = ["/w/a": "t3-a"]; sheet.existing.business = "shop"; sheet.existing.repos = ["acme/a"]
+        sheet.existing.business = "shop"; sheet.existing.repos = ["acme/a"]
         let reasons: [String] = withCoreText(Self.pt) {
             setupPlan(sheet).compactMap { if case .skipped(let why) = $0.state { why } else { nil } }
         }
-        #expect(reasons.count == 3)
+        #expect(reasons.count == 2)
         #expect(Self.untranslated(reasons) == [], "\(reasons)")
     }
 
@@ -173,24 +173,13 @@ import Testing
         #expect(shown[1].contains("PT:no branch"))
     }
 
-    @Test("CF-223 what adding the T3 project says goes through coreText") func t3() {
-        let list = ["node", "/t3ctl", "projects"]
-        let here = FileManager.default.temporaryDirectory.path
-        func add(_ rules: [([String], CommandResult)], t3: String? = "/t3", already: Bool = false) -> String {
-            Self.said { try addT3Project(folder: here, t3: t3, t3ctl: "/t3ctl", runner: Runner(rules), alreadyAdded: already).done }
+    @Test("Workspace setup messages go through coreText") func workspace() {
+        let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: support) }
+        let shown = withCoreText(Self.pt) {
+            [Self.said { try createProjectWorkspace("Garden", support: support) },
+             Self.said { try createProjectWorkspace("../Garden", support: support) }]
         }
-        let shown: [String] = withCoreText(Self.pt) {
-            [
-                add([(list, Self.fail("down"))]),
-                add([(list, Self.ok("t3-1  App  \(here)"))]),
-                add([(list, Self.ok("t3-1  App  \(here)"))], already: true),
-                add([(list, Self.ok(""))], already: true),
-                add([(list, Self.ok(""))], t3: nil),
-                add([(list, Self.ok("")), (["/t3"], Self.fail("no"))]),
-                add([(list, Self.ok(""))]),
-            ]
-        }
-        #expect(shown.count == 7)
         #expect(Self.untranslated(shown) == [], "\(shown)")
     }
 

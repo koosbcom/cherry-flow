@@ -1,7 +1,7 @@
 import Foundation
 
 // CF-422: Settings › Projects › <project> › Repos › Add repo…. A project that already exists gets one more repo through the
-// per-repo steps of Add project… only (create, push, T3 project, dispatcher, onboarding cards). Vault, interview, settings and the
+// per-repo steps of Add project… only (create, push, workspace, dispatcher, onboarding cards). Vault, interview, settings and the
 // starter note belong to the project and are left alone.
 
 // MARK: - Which repos a project has
@@ -215,8 +215,8 @@ public func addRepoProblems(_ rows: [SheetRepo], project: String, detected: [Det
         let own = all.filter { $0.folder == r.folder }
         let projectWide = Set(sheetProblems(ProjectSheet(name: project, business: business), otherBusinesses: [], otherRepos: [:]))
         for p in sheetProblems(sheet, otherBusinesses: [], otherRepos: otherRepos, detected: own) where !projectWide.contains(p) { add(r.github, p) }
-        // Picks and the T3 project come later (Settings ▸ Models and the T3 step): stand-ins keep their checks out of the row.
-        let stand = AddedRepo(business: business, t3Project: r.t3Project ?? "to be made in T3", localPath: r.folder, baseBranch: r.baseBranch,
+        // Model picks come from Settings, so stand-ins keep their checks out of the row.
+        let stand = AddedRepo(business: business, localPath: r.folder, baseBranch: r.baseBranch,
                               requireCi: r.requireCi, builder: ResolvedPick(provider: "claudeAgent", model: "builder"),
                               verifier: ResolvedPick(provider: "codex", model: "verifier"))
         for p in repoProblems(r.github, stand, configRepos: configRepos, configTaken: configTaken, others: []) {
@@ -280,12 +280,8 @@ func lsRemoteHasRef(_ out: String, _ ref: String) -> Bool {
 
 // MARK: - The plan and the merge
 
-/// Only the per-repo steps of `setupPlan`, in its order: create and push (each asks), the T3 project (skipped when T3 has the
-/// folder), the dispatcher, onboarding cards. Never settings, vault or the starter note: those are the project's.
-/// `unpushed`: repos with an origin whose base branch origin does not have yet (a push that never happened): they get the push step too.
-/// A repo with its own T3 project keeps it; the others of a folder holding several share one step for that folder.
-public func repoSetupPlan(_ repos: [SheetRepo], project: String, existing: ExistingProject, detected: [DetectedRepo] = [],
-                          unpushed: Set<String> = []) -> [SetupStep] {
+/// The repo setup checklist: create and push when needed, prepare the workspace, register, then add onboarding cards.
+public func repoSetupPlan(_ repos: [SheetRepo], unpushed: Set<String> = []) -> [SetupStep] {
     var steps: [SetupStep] = []
     for r in repos where r.createRemote {
         steps.append(SetupStep(kind: .createRemote(repo: r.github), state: .needsApproval))
@@ -294,20 +290,7 @@ public func repoSetupPlan(_ repos: [SheetRepo], project: String, existing: Exist
     for r in repos where !r.folder.isEmpty && !r.createRemote && unpushed.contains(r.github) {
         steps.append(SetupStep(kind: .push(repo: r.github), state: .needsApproval))
     }
-    if repos.contains(where: { $0.folder.isEmpty && $0.t3Project == nil }) {
-        steps.append(SetupStep(kind: .t3Workspace))
-    }
-    var folders: Set<String> = []
-    for r in repos where !r.folder.isEmpty {
-        let id = r.t3Project ?? existing.t3Projects[r.folder]
-        let folder = id != nil ? r.folder : t3Folder(for: r.folder, detected: detected)
-        guard folders.insert(folder).inserted else { continue }
-        if let id = id ?? existing.t3Projects[folder] {
-            steps.append(SetupStep(kind: .t3Project(folder: folder), state: .skipped(coreText("T3 already has this folder as project %@.", table: "AddProject", id))))
-        } else {
-            steps.append(SetupStep(kind: .t3Project(folder: folder)))
-        }
-    }
+    steps.append(SetupStep(kind: .workspace))
     steps.append(SetupStep(kind: .dispatcher))
     if repos.contains(where: { !$0.folder.isEmpty }) { steps.append(SetupStep(kind: .onboardingCards)) }
     return steps
@@ -315,23 +298,22 @@ public func repoSetupPlan(_ repos: [SheetRepo], project: String, existing: Exist
 
 /// The plan when Add repo… may run, else its refusal and no steps.
 public func addRepoStart(_ repos: [SheetRepo], project: String, added: AddedProject?, configBusiness: String?, sample: Bool,
-                         existing: ExistingProject, detected: [DetectedRepo] = [], unpushed: Set<String> = [],
+                         unpushed: Set<String> = [],
                          allowUnregistered: Bool = false) -> (steps: [SetupStep], refusal: String?) {
     let gate = addRepoGate(project: project, added: added, configBusiness: configBusiness, sample: sample, allowUnregistered: allowUnregistered)
     if let refusal = addRepoRefusal(gate, project: project) { return ([], refusal) }
-    return (repoSetupPlan(repos, project: project, existing: existing, detected: detected, unpushed: unpushed), nil)
+    return (repoSetupPlan(repos, unpushed: unpushed), nil)
 }
 
 /// The project's `added` section with the new repos merged in (never replaced): the repos are made as Add project… makes them,
 /// under the project's existing business and WIP. `old` nil: a config.json project gets a section holding only its repos.
-public func addedWithNewRepos(_ repos: [SheetRepo], into old: AddedProject?, business: String, wip: Int, existing: ExistingProject,
+public func addedWithNewRepos(_ repos: [SheetRepo], into old: AddedProject?, business: String, wip: Int,
                               settings: AppSettings, configPicks: [String: [String: ModelPick]]) -> AddedProject {
     var sheet = ProjectSheet(name: business, business: old?.business ?? business)
     sheet.wip = old?.wip ?? wip
     // A repo the project already has keeps its entry: Add repo… only adds.
     let had = Set((old?.building == true ? old?.repos.keys.map { $0.lowercased() } : nil) ?? [])
     sheet.repos = repos.filter { !had.contains($0.github.lowercased()) }
-    sheet.existing = existing
     return mergedAdded(addedProject(from: sheet, settings: settings, configPicks: configPicks), into: old)
 }
 
@@ -355,7 +337,6 @@ public struct RepoDraft: Codable, Equatable, Sendable, Identifiable {
     public var githubEditSaved: Bool?
     public var replacingGitHubRepo: String?
     public var createdRepos: Set<String> = []
-    public var t3Added: Set<String> = []
     public var created: Date
     public init(id: String, project: String, folders: [String], created: Date) { self.id = id; self.project = project; self.folders = folders; self.created = created }
 }

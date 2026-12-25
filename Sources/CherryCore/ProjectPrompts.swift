@@ -42,7 +42,6 @@ private func existingText(_ e: ExistingProject) -> String {
     if let r = e.vaultRepo { out.append("vault repo \(r)") }
     if let b = e.business { out.append("dispatcher business \(b)") }
     if !e.repos.isEmpty { out.append("repos the dispatcher already serves: \(e.repos.joined(separator: ", "))") }
-    for (folder, id) in e.t3Projects.sorted(by: { $0.key < $1.key }) { out.append("T3 project \(id) for \(folder)") }
     return out.isEmpty ? "Nothing yet: this is a new project." : out.joined(separator: "\n")
 }
 

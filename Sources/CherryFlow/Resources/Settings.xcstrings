@@ -1135,6 +1135,16 @@
         }
       }
     },
+    "Fallback %lld": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reserva %lld"
+          }
+        }
+      }
+    },
     "First after": {
       "localizations": {
         "pt-BR": {
@@ -1615,6 +1625,16 @@
         }
       }
     },
+    "No providers connected.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum provedor conectado."
+          }
+        }
+      }
+    },
     "No repos yet: they come from the dispatcher's config.json.": {
       "localizations": {
         "pt-BR": {
@@ -2025,12 +2045,12 @@
         }
       }
     },
-    "Refresh the list of models from t3ctl": {
+    "Refresh models from provider CLIs": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Atualizar a lista de modelos pelo t3ctl"
+            "value": "Atualizar modelos pelos CLIs dos provedores"
           }
         }
       }
@@ -3041,6 +3061,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Usar o config.json"
+          }
+        }
+      }
+    },
+    "Use the CLI's default model": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usar o modelo padrão da CLI"
           }
         }
       }
