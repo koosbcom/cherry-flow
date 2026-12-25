@@ -1,5 +1,9 @@
+import { createHash } from "node:crypto";
 import { constants, copyFileSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+
+// Adapters an earlier kit installed. Such a file is replaced; any other is left alone.
+const previousAdapterHashes = ["308c430c97d0347b55416e45a43cf03ecade6718bd81caebaae22ff1cf66c853"];
 
 const dispatcher = [
   ['import { makeEngine } from "./lib/engine.mjs";',
@@ -189,12 +193,14 @@ function main([mode, dir, extra]) {
   const adapter = join(dir, "lib/agents.mjs");
   const adapterSource = readFileSync(new URL("agents.mjs", import.meta.url), "utf8");
   const existingAdapter = readIfPresent(adapter);
-  if (existingAdapter !== undefined && existingAdapter !== adapterSource) {
+  const earlierAdapter = existingAdapter !== undefined &&
+    previousAdapterHashes.includes(createHash("sha256").update(existingAdapter).digest("hex"));
+  if (existingAdapter !== undefined && existingAdapter !== adapterSource && !earlierAdapter) {
     throw new Error("lib/agents.mjs already exists with different contents");
   }
 
   const changes = [];
-  if (existingAdapter === undefined) changes.push({ path: adapter, output: adapterSource, mode: 0o644 });
+  if (existingAdapter === undefined || earlierAdapter) changes.push({ path: adapter, output: adapterSource, mode: 0o644 });
   for (const [file, edits] of [
     ["lib/overrides.mjs", overrides],
     ["lib/providers.mjs", providers],

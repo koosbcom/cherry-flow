@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -45,6 +45,23 @@ test("check refuses a missing anchor without writing and apply is idempotent", (
     assert.throws(() => runPatch(mode, broken), { status: 1 });
     assert.deepEqual(snapshot(broken), before);
   }
+});
+
+test("apply upgrades the adapter an earlier kit installed and refuses any other", (t) => {
+  const dir = setup(t);
+  runPatch("apply", dir);
+  const adapter = join(dir, "lib/agents.mjs");
+  const current = readFileSync(adapter, "utf8");
+  const earlier = current
+    .replace("import { mkdir, mkdtemp,", "import { mkdtemp,")
+    .replace(/      \/\/ A project without task clones[^\n]*\n      if \(clone == null\)[^\n]*\n/, "");
+  writeFileSync(adapter, earlier);
+  runPatch("check", dir);
+  assert.equal(readFileSync(adapter, "utf8"), earlier);
+  runPatch("apply", dir);
+  assert.equal(readFileSync(adapter, "utf8"), current);
+  writeFileSync(adapter, current + "// edited by hand\n");
+  assert.throws(() => runPatch("apply", dir), /already exists with different contents/);
 });
 
 test("S2 a sole provider can review, and an available second provider keeps review independent", async (t) => {
@@ -136,6 +153,9 @@ test("corrections pass the new task clone directory on to the agent", async (t) 
 test("S5 existing IDs use fake t3ctl and all starts use fake cherry-flow", async (t) => {
   const dir = setup(t);
   const { agentCli, routedAgents } = await import("./agents.mjs");
+  const home = process.env.HOME;
+  t.after(() => { process.env.HOME = home; });
+  process.env.HOME = dir; // the adapter makes the project's workspace under the home folder
   const fake = (name, source) => {
     const path = join(dir, name);
     writeFileSync(path, `#!${process.execPath}\n${source}`, { mode: 0o700 });
@@ -147,6 +167,8 @@ if (verb !== "agent") process.exit(1);
 if (cmd === "new") {
   require("node:assert/strict").equal(args[args.indexOf("--cwd") + 1], args.find((arg) => arg.startsWith("--title=")).slice("--title=".length));
   require("node:assert/strict").equal(require("node:fs").readFileSync(args[args.indexOf("--prompt-file") + 1], "utf8"), "Plant thyme");
+  // CherryAgent refuses a folder that is not there.
+  if (!args.find((arg) => arg.startsWith("--title=")).endsWith("task clone")) require("node:assert/strict").ok(require("node:fs").statSync(args[args.indexOf("--cwd") + 1]).isDirectory());
 }
 console.log(JSON.stringify(({ new: {thread: "cf-new"}, status: {state: "idle"}, read: {text: "native reply"}, limits: [{id: "cf-new"}] })[cmd] ?? {args}));
 `);
@@ -173,6 +195,8 @@ console.log(cmd === "read" ? "legacy reply" : JSON.stringify({state: "running"})
       workspaceProject: "Garden Office", clone: checkout, title, prompt: "Plant thyme", provider: "codex",
     }), "cf-new");
   }
+  assert.ok(statSync(fallback).isDirectory());
+  assert.throws(() => statSync(clone.path), { code: "ENOENT" }, "a missing task clone is never replaced by an empty folder");
   assert.equal(await routed.read("cf-new"), "native reply");
   assert.deepEqual(await routed.status("cf-new"), { state: "idle" });
   assert.deepEqual(await routed.limits(), [{ id: "cf-new" }]);
