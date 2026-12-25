@@ -6,6 +6,8 @@ struct GitHubRepoPicker: View {
     let state: GitHubPickerState
     @Binding var selection: [GitHubRepo]
     var excludedNames: Set<String> = []
+    /// Opens Provider setup, where GitHub gets connected.
+    var connect: () -> Void = { AppModel.shared.showProviderSetup() }
     let reload: () -> Void
     @State private var query = ""
 
@@ -40,14 +42,22 @@ struct GitHubRepoPicker: View {
                 ProgressView().controlSize(.small)
                 Text("Loading GitHub repositories…", tableName: "GitHubRepos", bundle: .cherry)
             }
-        case .ghMissing:
-            Text("Install the GitHub CLI, then reload repositories.", tableName: "GitHubRepos", bundle: .cherry)
-                .foregroundStyle(Color.amber)
-        case .notLoggedIn:
-            Text("Sign in with gh auth login, then reload repositories.", tableName: "GitHubRepos", bundle: .cherry)
-                .foregroundStyle(Color.amber)
+        case .ghMissing, .notLoggedIn:
+            VStack(alignment: .leading, spacing: 8) {
+                Text("GitHub is not connected yet.", tableName: "GitHubRepos", bundle: .cherry)
+                    .foregroundStyle(Color.amber)
+                HStack {
+                    Button(action: connect) {
+                        Text("Connect GitHub", tableName: "GitHubRepos", bundle: .cherry)
+                    }
+                    tryAgain
+                }
+            }
         case .failed(let message):
-            Text(verbatim: message).foregroundStyle(Color.amber).textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: message).foregroundStyle(Color.amber).textSelection(.enabled)
+                tryAgain
+            }
         case .repos(let available):
             let repos = available.filter { !excludedNames.contains($0.fullName.lowercased()) }
             let matches = filterGitHubRepos(repos, query: query)
@@ -65,6 +75,12 @@ struct GitHubRepoPicker: View {
                 }
                 .frame(minHeight: 120, maxHeight: 320)
             }
+        }
+    }
+
+    private var tryAgain: some View {
+        Button(action: reload) {
+            Text("Try again", tableName: "GitHubRepos", bundle: .cherry)
         }
     }
 

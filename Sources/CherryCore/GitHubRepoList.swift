@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(os)
+import os
+#endif
 
 public struct GitHubRepo: Decodable, Equatable, Sendable {
     public let fullName: String
@@ -42,10 +45,12 @@ public enum GitHubRepoListResult: Equatable, Sendable {
 }
 
 /// Load once per picker opening. Successful loads send any SSO notices alongside the available repos.
+/// `log` gets the technical detail in English; the person only sees the plain sentence.
 public func loadGitHubRepos(
     tools: ToolPaths,
     runner: (any CommandRunner)? = nil,
-    onSSOHints: ([String]) -> Void = { _ in }
+    onSSOHints: ([String]) -> Void = { _ in },
+    log: (String) -> Void = logGitHubRepoProblem
 ) -> GitHubRepoListResult {
     guard let gh = tools.gh else { return .ghMissing }
     let runner = runner ?? ProcessRunner(environment: tools.childEnvironment())
@@ -62,8 +67,9 @@ public func loadGitHubRepos(
     let repos = decodeRepoPages(result.out, ssoHeaders: &ssoHeaders)
     let notices = ssoNotices(stderr: result.err, headers: ssoHeaders)
     guard result.status == 0 else {
+        log("gh api user/repos failed with exit status \(result.status)")
         return .failed(notices.isEmpty
-            ? coreText("GitHub CLI could not load repositories (exit %lld).", table: "GitHubRepos", Int64(result.status))
+            ? coreText("Could not load your repositories right now. Click Try again.", table: "GitHubRepos")
             : notices.joined(separator: "\n"))
     }
     guard let repos else {
@@ -76,6 +82,13 @@ public func loadGitHubRepos(
         if $0.isArchived != $1.isArchived { return !$0.isArchived }
         return $0.fullName.lowercased() < $1.fullName.lowercased()
     })
+}
+
+/// Writes to the system log on Apple platforms, where Console shows it; elsewhere it is dropped.
+public func logGitHubRepoProblem(_ message: String) {
+    #if canImport(os)
+    Logger(subsystem: "app.cherryflow.mac", category: "github-repos").error("\(message, privacy: .public)")
+    #endif
 }
 
 /// Match every whitespace-separated term against owner/name without reloading GitHub.
@@ -122,7 +135,7 @@ private func ssoNotices(stderr: String, headers: [String]) -> [String] {
     let required = headers.filter { $0.lowercased().hasPrefix("required;") }
     let organizations = uniqueOrganizations(ssoHints(stderr: stderr) + required.flatMap { organizationsInSSOURLs($0) })
     var notices = organizations.map {
-        coreText("Authorize your GitHub token for the organization %@ to see its repositories.", table: "GitHubRepos", $0)
+        coreText("Allow access to the organization %@ on GitHub to see its repositories.", table: "GitHubRepos", $0)
     }
 
     let partial = headers.filter { $0.lowercased().hasPrefix("partial-results") }
@@ -135,12 +148,12 @@ private func ssoNotices(stderr: String, headers: [String]) -> [String] {
     }
     for id in uniqueOrganizations(ids) {
         notices.append(coreText(
-            "Authorize your GitHub token for the organization with ID %@ to see its repositories.", table: "GitHubRepos", id
+            "Allow access to the organization with ID %@ on GitHub to see its repositories.", table: "GitHubRepos", id
         ))
     }
     if notices.isEmpty && (hasSAMLWarning(stderr) || !required.isEmpty || !partial.isEmpty) {
         notices.append(coreText(
-            "Authorize your GitHub token for your SAML organizations to see their repositories.", table: "GitHubRepos"
+            "Allow access to your organizations on GitHub to see their repositories.", table: "GitHubRepos"
         ))
     }
     return notices

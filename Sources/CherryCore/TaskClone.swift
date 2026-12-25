@@ -93,17 +93,17 @@ public enum ClonePreflightIssue: Equatable, Sendable {
     public var message: String {
         switch self {
         case .missingGH:
-            coreText("Install the GitHub CLI (gh) to clone repositories.", table: "TaskClone")
+            coreText("GitHub is not connected yet. Open Provider setup and connect GitHub to copy repositories.", table: "TaskClone")
         case .missingGit:
-            coreText("Install Git to clone repositories.", table: "TaskClone")
+            coreText("A tool needed to copy repositories is missing. Open Provider setup and connect GitHub to install it.", table: "TaskClone")
         case .notLoggedIn:
-            coreText("Sign in to GitHub with gh auth login, then try again.", table: "TaskClone")
+            coreText("GitHub is not connected yet. Open Provider setup, connect GitHub, then try again.", table: "TaskClone")
         case .missingHelper:
-            coreText("Run gh auth setup-git so Git can use gh to authenticate pushes.", table: "TaskClone")
+            coreText("GitHub is connected, but sending changes is not set up yet. Open Provider setup and connect GitHub again.", table: "TaskClone")
         case .gitVersionUnavailable:
-            coreText("Git did not report its version. Check that git --version works, then try again.", table: "TaskClone")
+            coreText("Could not check the tool that copies repositories. Open Provider setup, connect GitHub again, then try again.", table: "TaskClone")
         case .oldGit(let version):
-            coreText("Git %@ is older than 2.50.1. Update Git to get the submodule security fix.", table: "TaskClone", version)
+            coreText("The tool that copies repositories (version %@) is out of date. Open Provider setup and connect GitHub to update it.", table: "TaskClone", version)
         }
     }
 }
