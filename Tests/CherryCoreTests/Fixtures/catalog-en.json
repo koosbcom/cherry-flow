@@ -1240,11 +1240,35 @@
   "Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry.": {
    "-": "Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry."
   },
-  "Remove apiKeyHelper from your Claude Code settings to use your subscription.": {
-   "-": "Remove apiKeyHelper from your Claude Code settings to use your subscription."
-  },
   "Remove the Gemini model provider from your Antigravity settings to use your subscription.": {
    "-": "Remove the Gemini model provider from your Antigravity settings to use your subscription."
+  },
+  "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription.": {
+   "-": "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription."
+  },
+  "Antigravity is set to use a paid Gemini key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings.": {
+   "-": "Antigravity is set to use a paid Gemini key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings."
+  },
+  "%@ is using a paid key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings.": {
+   "-": "%@ is using a paid key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings."
+  },
+  "There is nothing to fix.": {
+   "-": "There is nothing to fix."
+  },
+  "Fix one provider at a time.": {
+   "-": "Fix one provider at a time."
+  },
+  "Cherry Flow could not sign %@ out. Try again.": {
+   "-": "Cherry Flow could not sign %@ out. Try again."
+  },
+  "Cherry Flow could not read %@, so nothing was changed.": {
+   "-": "Cherry Flow could not read %@, so nothing was changed."
+  },
+  "Cherry Flow could not save a copy of %@, so nothing was changed.": {
+   "-": "Cherry Flow could not save a copy of %@, so nothing was changed."
+  },
+  "Cherry Flow could not change %@.": {
+   "-": "Cherry Flow could not change %@."
   },
   "Sign in": {
    "-": "Sign in"
