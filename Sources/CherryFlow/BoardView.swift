@@ -376,6 +376,9 @@ struct TaskDetail: View {
                     }
                 }
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
+                if let reason = task.groomFailureReason {
+                    Text(verbatim: reason).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
                 if let cause = task.cloneFailureCause {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(task.status).foregroundStyle(Color.amber).fontWeight(.medium)

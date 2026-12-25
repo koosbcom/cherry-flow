@@ -55,6 +55,8 @@ public struct TaskItem: Equatable, Identifiable, Sendable {
     /// CF-495: when the card finished, if the dispatcher recorded it.
     public var doneAt: Date? = nil
     public var cloneFailureCause: String? = nil
+    /// CF-594: why the groomer failed to start, as the dispatcher wrote it, while the failure holds.
+    public var groomFailureReason: String? = nil
 }
 
 public struct Column: Equatable, Sendable {
@@ -217,12 +219,14 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
             }
             if list != .done && list != .discarded { for d in Set(dependencies(card.desc)) { freedBy[d, default: 0] += 1 } }
             let cloneFailure = dispatcher.activeCloneFailure(for: card, in: list)
-            let stuck = cloneFailure == nil ? stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock) : nil
+            let groomFailure = dispatcher.activeGroomFailure(for: card, in: list, clock: &clock)
+            let groomFailed = groomFailure.map { groomFailedText(retryAt: $0.retryAt) }
+            let stuck = cloneFailure == nil ? stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock) ?? groomFailed : nil
             let active = state.map { isActive($0.phase) } ?? false
             let retryingReview = state?.head != nil && state?.head == state?.verifiedHead
             let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
             let status = cloneFailure != nil ? coreText("Clone failed", table: "Shell")
-                : ignored ? notPickedUp : taskStatus(state?.phase, in: list, waitingForReviewer: state?.waitingForReviewer == true, retryingReview: retryingReview)
+                : groomFailed ?? (ignored ? notPickedUp : taskStatus(state?.phase, in: list, waitingForReviewer: state?.waitingForReviewer == true, retryingReview: retryingReview))
             snapshot.tasks.append(TaskItem(
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features),
                 list: cloneFailure == nil ? list : .needsYou, phase: state?.phase, status: status,
@@ -230,7 +234,7 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
                 stuck: stuck, since: cloneFailure?.attentionSince ?? state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
                 standalone: standalone, cardRepo: repoLine(card.desc), cardRepos: cardRepos(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: cardDependencies(card.desc), refactorOf: refactorOfLine(card.desc),
-                created: card.created, lintSetup: lintSetupRepo(card.desc) != nil, doneAt: state?.doneAt, cloneFailureCause: cloneFailure?.shownCause))
+                created: card.created, lintSetup: lintSetupRepo(card.desc) != nil, doneAt: state?.doneAt, cloneFailureCause: cloneFailure?.shownCause, groomFailureReason: groomFailure?.reason))
         }
     }
     snapshot.tasks = withWaits(snapshot.tasks)

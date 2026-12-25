@@ -2172,6 +2172,16 @@
         }
       }
     },
+    "Preparation failed. Retrying at %@.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A preparação falhou. Tenta de novo às %@."
+          }
+        }
+      }
+    },
     "Preparing another review": {
       "localizations": {
         "pt-BR": {

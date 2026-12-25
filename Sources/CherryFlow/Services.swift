@@ -112,7 +112,9 @@ func readDispatcherState(_ folder: String) throws -> DispatcherData {
     guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("state.json")) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
     guard let cards = try? loadState(data), let readiness = try? loadReadiness(data),
           let cloneFailures = try? loadCloneFailures(data) else { throw Problem(description: String(localized: "state.json could not be understood", table: "AppMessages", bundle: .cherry)) }
-    return DispatcherData(cards: cards, readiness: readiness, cloneFailures: cloneFailures)
+    // An odd groom entry must not hide the Board; the failure notice is only extra.
+    let groomFailures = (try? loadGroomFailures(data)) ?? [:]
+    return DispatcherData(cards: cards, readiness: readiness, cloneFailures: cloneFailures, groomFailures: groomFailures)
 }
 
 /// T3 Code on this Mac, read-only.

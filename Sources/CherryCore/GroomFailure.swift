@@ -1,0 +1,49 @@
+import Foundation
+
+/// The dispatcher waits this long before it starts a failed groomer again.
+let groomRetryInterval: TimeInterval = 3600
+
+/// When the groomer last failed to start, by card id. A groomer that is deciding again has no failure.
+public func loadGroomFailures(_ data: Data) throws -> [String: Date] {
+    struct File: Decodable { struct G: Decodable { var phase: String?; var failedAt: Double? }; var groom: [String: G]? }
+    return (try JSONDecoder().decode(File.self, from: data).groom ?? [:]).compactMapValues { g in
+        guard g.phase != "deciding", let at = g.failedAt else { return nil }
+        return Date(timeIntervalSince1970: at / 1000)
+    }
+}
+
+/// The latest `groom:` error of each card in the event log, by the card named on the line. Half-written lines are skipped.
+public func loadGroomReasons(_ data: Data) -> [String: String] {
+    struct Line: Decodable { var card, error: String? }
+    let decoder = JSONDecoder(), marker = Data(#""groom: "#.utf8), prefix = "groom: "
+    var reasons: [String: String] = [:]
+    for line in data.split(separator: UInt8(ascii: "\n")) where line.range(of: marker) != nil {
+        guard let e = try? decoder.decode(Line.self, from: line), let card = e.card, let text = e.error, text.hasPrefix(prefix) else { continue }
+        let reason = text.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !reason.isEmpty { reasons[card] = reason }
+    }
+    return reasons
+}
+
+extension DispatcherData {
+    /// Reads what the Board needs from events.jsonl. A missing log means no events, not an unreadable folder.
+    public mutating func readEvents(_ log: Data?) {
+        let log = log ?? Data()
+        events = loadEvents(log)
+        groomReasons = loadGroomReasons(log)
+    }
+
+    /// A To Do card whose groomer failed less than an hour ago: when it tries again, and why it failed if the log says.
+    func activeGroomFailure(for card: TrelloCard, in list: ListKind, clock: inout BoardRefreshClock) -> (retryAt: Date, reason: String?)? {
+        guard list == .toDo, cards[card.id] == nil, let failed = groomFailures[card.id] else { return nil }
+        let retryAt = failed.addingTimeInterval(groomRetryInterval)
+        guard clock.now < retryAt else { return nil }
+        clock.changes(at: retryAt)
+        return (retryAt, groomReasons[card.shortLink] ?? groomReasons[card.id])
+    }
+}
+
+/// What the Board says about a card whose preparation failed.
+func groomFailedText(retryAt: Date) -> String {
+    coreText("Preparation failed. Retrying at %@.", table: "Shell", retryAt.formatted(date: .omitted, time: .shortened))
+}

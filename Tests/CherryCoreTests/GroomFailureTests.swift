@@ -1,0 +1,124 @@
+import Foundation
+import Testing
+@testable import CherryCore
+
+// CF-594: a To Do card whose groomer failed to start says so, with the next try, instead of "Getting ready". Every sample is invented.
+@Suite struct GroomFailureTests {
+    private func cf(_ n: Int, dependsOn: Int? = nil) -> TrelloCard {
+        TrelloCard(id: "CF-\(n)", shortLink: "CF-\(n)", name: "[Storefront] Task \(n)",
+                   desc: "Repo: acme/shop\nDepends on: \(dependsOn.map { "D1 CF-\($0)" } ?? "none")", labels: [], lastActivity: noon)
+    }
+
+    private func state(_ groom: String) -> Data { json(#"{"cards":{},"groom":\#(groom)}"#) }
+    private func ms(_ date: Date) -> Int { Int(date.timeIntervalSince1970 * 1000) }
+    private func failedLine(_ card: String, _ why: String, at: Date = ago(30)) -> String {
+        #"{"t":"\#(ISO8601DateFormatter().string(from: at))","card":"\#(card)","error":"groom: \#(why)"}"#
+    }
+    private func retry(_ failedAt: Date) -> String {
+        "Preparation failed. Retrying at \(failedAt.addingTimeInterval(3600).formatted(date: .omitted, time: .shortened))."
+    }
+
+    private func board(_ lists: [ListKind: [TrelloCard]], groom: String = "{}", log: Data? = Data(), now: Date = noon) throws -> BoardSnapshot {
+        var data = DispatcherData()
+        data.groomFailures = try loadGroomFailures(state(groom))
+        data.readEvents(log)
+        return buildSnapshot(trello: lists.map { TrelloList(name: $0.key.rawValue, cards: $0.value) }, dispatcher: data, t3: nil, now: now)
+    }
+    private func task(_ s: BoardSnapshot, _ id: String) throws -> TaskItem { try #require(s.tasks.first { $0.id == id }) }
+
+    @Test("AC1 a To Do card that failed under an hour ago shows the failure and the next try")
+    func showsFailure() throws {
+        let s = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(40)))}}"#)
+        let t = try task(s, "CF-1")
+        #expect(t.status == retry(ago(40)))
+        #expect(t.stuck == retry(ago(40)))
+        #expect(t.status != "Getting ready")
+        #expect(!t.running)
+    }
+
+    @Test("AC2 the card detail shows the reason from the event log, the last groom line winning")
+    func showsReason() throws {
+        let log = json([failedLine("CF-1", "older reason", at: ago(200)),
+                        #"{"t":"2026-12-08T11:30:00Z","card":"CF-1","note":"waiting on CF-9 (To Do)"}"#,
+                        failedLine("CF-2", "someone else"),
+                        failedLine("CF-1", "spawn t3ctl ENOENT")].joined(separator: "\n") + "\n")
+        let s = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(30)))}}"#, log: log)
+        #expect(try task(s, "CF-1").groomFailureReason == "spawn t3ctl ENOENT")
+    }
+
+    @Test("AC2 without a reason the card shows only the failure and the time")
+    func noReason() throws {
+        let s = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(30)))}}"#)
+        let t = try task(s, "CF-1")
+        #expect(t.groomFailureReason == nil)
+        #expect(t.stuck == retry(ago(30)))
+    }
+
+    @Test("AC3 the Overview counts the card among stuck tasks")
+    func countsAsStuck() throws {
+        let s = try board([.toDo: [cf(1), cf(2)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(10)))}}"#)
+        #expect(s.stuck().map(\.id) == ["CF-1"])
+        #expect(s.stuck(project: "Storefront").count == 1)
+    }
+
+    @Test("AC4 the warning goes once the hour is up")
+    func expires() throws {
+        let s = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(61)))}}"#)
+        #expect(try task(s, "CF-1").status == "Getting ready")
+        #expect(s.stuck().isEmpty)
+    }
+
+    @Test("AC4 the snapshot is rebuilt when the hour runs out")
+    func refreshesAtRetry() throws {
+        var data = DispatcherData()
+        data.groomFailures = try loadGroomFailures(state(#"{"CF-1":{"failedAt":\#(ms(ago(50)))}}"#))
+        var clock = BoardRefreshClock(now: noon)
+        _ = buildSnapshot(trello: [TrelloList(name: "To Do", cards: [cf(1)])], dispatcher: data, t3: nil, comments: [:], unread: [], repos: nil,
+                          features: [:], resolvedCards: [], clock: &clock)
+        #expect(clock.nextChange == ago(50).addingTimeInterval(3600))
+    }
+
+    @Test("AC4 the warning goes when failedAt leaves the state or the groomer is deciding")
+    func clears() throws {
+        let gone = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{}}"#)
+        #expect(try task(gone, "CF-1").status == "Getting ready")
+        let deciding = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"phase":"deciding","failedAt":\#(ms(ago(10)))}}"#)
+        #expect(try task(deciding, "CF-1").status == "Getting ready")
+        #expect(deciding.stuck().isEmpty)
+    }
+
+    @Test("AC4 the warning goes when the card leaves To Do", arguments: [ListKind.ready, .backlog, .needsYou])
+    func leavesToDo(_ list: ListKind) throws {
+        let s = try board([list: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(10)))}}"#)
+        let t = try task(s, "CF-1")
+        #expect(t.stuck == nil)
+        #expect(t.groomFailureReason == nil)
+        #expect(t.status == taskStatus(nil, in: list))
+    }
+
+    @Test("AC5 a card waiting for another still says so, and one with no failure is getting ready")
+    func unchanged() throws {
+        let s = try board([.toDo: [cf(3, dependsOn: 2), cf(4)], .building: [cf(2)]], groom: #"{"CF-9":{"failedAt":\#(ms(ago(10)))}}"#)
+        #expect(try task(s, "CF-3").status == "Waiting for CF-2")
+        #expect(try task(s, "CF-4").status == "Getting ready")
+        #expect(s.stuck().isEmpty)
+    }
+
+    @Test("AC6 a missing or half-written event log still loads the Board")
+    func tolerantLog() throws {
+        let missing = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(5)))}}"#, log: nil)
+        #expect(try task(missing, "CF-1").stuck == retry(ago(5)))
+        #expect(try task(missing, "CF-1").groomFailureReason == nil)
+        let cut = json(failedLine("CF-1", "first") + "\n" + #"{"t":"2026-12-08T11:58:00Z","card":"CF-1","error":"groom: sec"#)
+        let s = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(5)))}}"#, log: cut)
+        #expect(try task(s, "CF-1").groomFailureReason == "first")
+    }
+
+    @Test("Readiness and failures read the same groom map without getting in each other's way")
+    func loaders() throws {
+        let data = state(#"{"CF-1":{"failedAt":\#(ms(ago(5)))},"CF-2":{"phase":"escalated","askAt":\#(ms(ago(3))),"escalated":[{}]},"CF-3":{"phase":"deciding"}}"#)
+        #expect(try loadGroomFailures(data) == ["CF-1": Date(timeIntervalSince1970: Double(ms(ago(5))) / 1000)])
+        #expect(try loadReadiness(data).keys.sorted() == ["CF-2"])
+        #expect(try loadGroomFailures(json(#"{"cards":{}}"#)).isEmpty)
+    }
+}
