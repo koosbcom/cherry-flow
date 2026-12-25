@@ -96,6 +96,16 @@ private struct FakeProbe: ConnectivityProbe {
         #expect(technicalWords(in: decomposed) == ["código de saída"])
     }
 
+    @Test("CF-571 F1 a decomposed código de saída is a technical word, in any case and mixed with precomposed accents")
+    func decomposedAccents() {
+        let decomposed = "co\u{301}digo de sai\u{301}da"
+        #expect(Array(decomposed.unicodeScalars).count == Array("código de saída".unicodeScalars).count + 2)
+        #expect(technicalWords(in: "Veja o \(decomposed) no log") == ["código de saída"])
+        #expect(technicalWords(in: "CO\u{301}DIGO DE SAI\u{301}DA") == ["código de saída"])
+        #expect(technicalWords(in: "código de sai\u{301}da") == ["código de saída"])
+        #expect(technicalWords(in: "Abra o Terminal e veja o \(decomposed)") == ["Terminal", "código de saída"])
+    }
+
     @Test("CF-571 every English sentence in OnboardingProblem.swift is translated or machine-read") func machineRead() throws {
         let found = untranslatedSentences(in: try sourceLines("Sources/CherryCore/OnboardingProblem.swift"), allow: "Onboarding")
         #expect(found == [], "\(found.joined(separator: "\n"))")

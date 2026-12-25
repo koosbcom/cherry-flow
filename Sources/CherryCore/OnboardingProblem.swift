@@ -109,8 +109,10 @@ public let onboardingTechnicalWords = [
 /// The technical words in `text`, in the order of `onboardingTechnicalWords`, each once. Matches whole words, ignoring case,
 /// so other cards can check their own texts. Accents match whether they are written precomposed or decomposed.
 public func technicalWords(in text: String) -> [String] {
+    // Both sides go to the same precomposed form, so "ó" typed as "o" plus a combining accent still matches.
     let text = text.precomposedStringWithCanonicalMapping
     return onboardingTechnicalWords.filter { word in
+        let word = word.precomposedStringWithCanonicalMapping
         let pattern = #"(?<![\p{L}\p{N}])"# + NSRegularExpression.escapedPattern(for: word) + #"(?![\p{L}\p{N}])"#
         return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
