@@ -11,6 +11,11 @@ const originalHashes = {
   "stage.md": "4d624df916fea084844bcb5b7b28183f3d23db172865672407baeecb014a4979",
 };
 
+// Prompts an earlier kit installed. Such a file is upgraded in place; its backup keeps the original.
+const previousKitHashes = {
+  "stage.md": ["8e3303704ae1aaac375c34925f5dc8893a5c736d33fd4f0f40f6f65b3613439d"],
+};
+
 const digest = (contents) => createHash("sha256").update(contents).digest("hex");
 
 function readPrompt(path, { optional = false } = {}) {
@@ -26,12 +31,16 @@ function checkPrompt(folder, name, originalHash) {
   const original = readPrompt(path);
   const replacement = readFileSync(new URL("prompts/" + name, import.meta.url));
   const installed = original.contents.equals(replacement);
-  if (!installed && digest(original.contents) !== originalHash) {
+  const earlierKit = !installed && (previousKitHashes[name] ?? []).includes(digest(original.contents));
+  if (!installed && !earlierKit && digest(original.contents) !== originalHash) {
     throw new Error(`${name} does not match the task-clone anchor (original SHA-256)`);
   }
   const backup = readPrompt(backupPath, { optional: true });
   if (backup && digest(backup.contents) !== originalHash) {
     throw new Error(`${name}.before-task-clone does not match the task-clone anchor (original SHA-256)`);
+  }
+  if (earlierKit && !backup) {
+    throw new Error(`${name} comes from an earlier task-clone kit but ${name}.before-task-clone is missing`);
   }
   return { path, backupPath, original, replacement, installed, backup };
 }
