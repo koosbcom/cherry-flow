@@ -181,6 +181,20 @@ import Testing
         #expect(next.handle(HTTPRequest(method: "GET", path: "/agent/sessions", query: ["card": "other"])).status == 200)
     }
 
+    @Test("a driver's refusal reaches the caller in its own words, and any other failure stays generic")
+    func refusalIsNamed() throws {
+        func reply(_ error: any Error) throws -> String {
+            let sessions = try AgentSessions(databasePath: ":memory:", driver: { _ in RefusingDriver(error: error) })
+            let router = try Router(store: Store(path: ":memory:"), dispatcher: { nil }, sessions: sessions)
+            let body = try JSONSerialization.data(withJSONObject: ["provider": "claudeAgent", "cwd": "/tmp", "prompt": "Plan the garden."])
+            let reply = router.handle(HTTPRequest(method: "POST", path: "/agent/sessions", body: body))
+            #expect(reply.status >= 400)
+            return String(decoding: reply.body, as: UTF8.self)
+        }
+        #expect(try reply(GardenClosed()).contains("The garden is closed."))
+        #expect(try reply(CocoaError(.fileNoSuchFile)).contains("The native agent command failed."))
+    }
+
     @Test("the executable lists the agent verb in --help")
     func help() throws {
         let fixture = try SessionCLIFixture()
@@ -189,6 +203,20 @@ import Testing
         #expect(result.status == 0)
         #expect(result.out.contains("cherry-flow agent new"))
     }
+}
+
+private struct GardenClosed: AgentDriverProblem {
+    var errorDescription: String? { "The garden is closed." }
+}
+
+private struct RefusingDriver: AgentDriver {
+    let error: any Error
+
+    func start(prompt: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent> { throw error }
+    func resume(sessionID: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent> { throw error }
+    func send(_ text: String) async throws { throw error }
+    func answer(requestId: String, text: String) async throws { throw error }
+    func interrupt() async {}
 }
 
 /// Takes a start and never answers it.

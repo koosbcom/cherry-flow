@@ -52,7 +52,7 @@ public func agyQuota(usageJSON: String) -> AgyQuota? {
 public actor AntigravityDriver: AgentDriver {
     private typealias Object = [String: Any]
 
-    private enum DriverError: LocalizedError {
+    private enum DriverError: AgentDriverProblem {
         case alreadyOpen, notReady, busy, noQuestion, missingCLI, invalidResponse
 
         var errorDescription: String? {

@@ -318,6 +318,8 @@ private extension Router {
             } catch let error as AgentSessionError {
                 let status = error == .notFound || error == .requestNotFound ? 404 : 409
                 reply = self.fail(status, error.localizedDescription)
+            } catch let error as any AgentDriverProblem {
+                reply = self.fail(409, error.localizedDescription)
             } catch {
                 reply = self.fail(500, "The native agent command failed.")
             }
