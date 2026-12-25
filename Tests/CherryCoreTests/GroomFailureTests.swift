@@ -170,6 +170,22 @@ import Testing
         #expect(s.stuck().map(\.id) == ["CF-3"])
     }
 
+    @Test("Decider: a failed card behind CF-2 and a missing CF-7 keeps both dependency messages and still counts as stuck")
+    func failureNextToBothDependencyMessages() throws {
+        let failed = TrelloCard(id: "CF-3", shortLink: "CF-3", name: "[Storefront] Task 3",
+                                desc: "Repo: acme/shop\nDepends on: D1 CF-2, D2 CF-7", labels: [], lastActivity: noon)
+        let s = try board([.toDo: [failed], .building: [cf(2)]], groom: #"{"CF-3":{"failedAt":\#(ms(ago(20)))}}"#)
+        let t = try task(s, "CF-3")
+        let missing = "Depends on a card that was not found"
+        // Board: the wait on CF-2 and the warning about CF-7.
+        #expect(t.boardLine == "Waiting for CF-2\n\(missing)")
+        // Detail: the CF-7 warning is still there, next to the failure and its retry time.
+        #expect(t.dependencyWarning == missing)
+        #expect(t.groomFailure == retry(ago(20)))
+        // Overview: counted among stuck tasks.
+        #expect(s.stuck().map(\.id) == ["CF-3"])
+    }
+
     @Test("AC6 a missing or half-written event log still loads the Board")
     func tolerantLog() throws {
         let missing = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(5)))}}"#, log: nil)

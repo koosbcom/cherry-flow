@@ -377,8 +377,9 @@ struct TaskDetail: View {
                         Text(verbatim: headerRepos.joined(separator: ", ")).foregroundStyle(Color.soft).textSelection(.enabled)
                     }
                 }
+                if let warning = task.dependencyWarning { Text(warning).foregroundStyle(Color.amber).fontWeight(.medium) }
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
-                if task.groomFailure != nil, task.boardLine != task.stuck { Text(task.boardLine).foregroundStyle(Color.soft) }
+                if let failure = task.groomFailure, task.status != failure { Text(task.status).foregroundStyle(Color.soft) }
                 if let reason = task.groomFailureReason {
                     Text(verbatim: reason).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }

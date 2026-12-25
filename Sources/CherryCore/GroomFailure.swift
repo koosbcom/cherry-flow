@@ -49,3 +49,19 @@ extension DispatcherData {
 func groomFailedText(retryAt: Date) -> String {
     coreText("Preparation failed. Retrying at %@.", table: "Shell", retryAt.formatted(date: .omitted, time: .shortened))
 }
+
+/// Runs after `withWaits`, which is left as it is. On a card whose preparation failed, the dependency warning moves to its own
+/// field, a card it waits for is still named even next to that warning, and the failure becomes the stuck reason the Overview counts.
+func withGroomFailures(_ tasks: [TaskItem]) -> [TaskItem] {
+    let waits = CardWaits(tasks)
+    return tasks.map { t in
+        guard let failure = t.groomFailure else { return t }
+        var t = t
+        t.dependencyWarning = t.stuck
+        if t.dependencyWarning != nil, let wait = waits.wait(for: t), wait.parked == nil, let first = wait.on.first {
+            t.status = coreText("Waiting for %@", table: "Shell", first.reference)
+        }
+        t.stuck = failure
+        return t
+    }
+}
