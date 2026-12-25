@@ -55,6 +55,9 @@ It saves each original it replaces as `*.before-task-clone`. If a check fails,
 Overview shows the reason. Opening the app again after a successful install
 leaves the engine, prompts and backups untouched. The kit has a revision
 number: an engine with an earlier one is upgraded.
+A prompt an earlier kit installed is replaced too, when `install-prompts.mjs`
+lists its SHA-256 in `previousKitHashes`; its `*.before-task-clone` backup keeps
+the original. A change to a prompt adds the hash of the version it replaces.
 
 The builder, verifier and stage use the engine's `clone_path` for repository
 work. They treat `read_paths` as read-only and leave clone cleanup to the engine.

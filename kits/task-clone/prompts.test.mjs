@@ -39,6 +39,8 @@ const prompt = (name) => readFileSync(new URL("prompts/" + name, import.meta.url
 const installer = fileURLToPath(new URL("install-prompts.mjs", import.meta.url));
 const install = (mode, folder) => spawnSync(process.execPath, [installer, mode, folder], { encoding: "utf8" });
 const backup = (name) => name + ".before-task-clone";
+// stage.md as the kit installed it before CF-566.
+const earlierStage = readFileSync(new URL("fixtures/stage-kit-revision-3.md", import.meta.url), "utf8");
 
 function fixture(t) {
   const folder = mkdtempSync(join(tmpdir(), "task-clone prompts "));
@@ -78,6 +80,18 @@ test("the builder can continue a PR when D6 fills the nested template without cl
   assert.doesNotMatch(existing, /cd\s+`{2}|\{\{/);
 });
 
+test("stage steps work after the task clone is deleted", () => {
+  const rendered = fill(prompt("stage.md"), samples);
+  const steps = rendered.slice(rendered.indexOf("Steps:"), rendered.indexOf("\n   Pinned:"));
+  assert.match(steps, /task clone is deleted as soon as this stage ends/);
+  assert.match(steps, /no Steps: command may use the task clone path/);
+  assert.ok(steps.includes("(" + samples.clone_path + ")"));
+  assert.match(steps, /first command downloads the repo into a new folder outside the task clone/);
+  assert.match(steps, /checks out the commit from Pinned:/);
+  assert.match(steps, /other commands use that folder/);
+  assert.ok(steps.includes("/tmp/" + samples.card_id + "-"));
+});
+
 test("check is read-only and apply backs up originals once", (t) => {
   const folder = fixture(t);
   const before = snapshot(folder);
@@ -99,6 +113,32 @@ test("check is read-only and apply backs up originals once", (t) => {
   const repeatedApply = install("apply", folder);
   assert.equal(repeatedApply.status, 0, repeatedApply.stderr);
   assert.deepEqual(snapshot(folder), after);
+});
+
+test("apply upgrades the stage prompt an earlier kit installed and keeps the original backup", (t) => {
+  const folder = fixture(t);
+  assert.equal(install("apply", folder).status, 0);
+  writeFileSync(join(folder, "stage.md"), earlierStage);
+
+  const check = install("check", folder);
+  assert.equal(check.status, 0, check.stderr);
+  const applied = install("apply", folder);
+  assert.equal(applied.status, 0, applied.stderr);
+  const after = snapshot(folder);
+  assert.equal(after["stage.md"].text, prompt("stage.md"));
+  assert.equal(after[backup("stage.md")].text, originals["stage.md"]);
+});
+
+test("an earlier kit prompt without its backup is refused before writing any file", (t) => {
+  const folder = fixture(t);
+  writeFileSync(join(folder, "stage.md"), earlierStage);
+  const before = snapshot(folder);
+  for (const mode of ["check", "apply"]) {
+    const result = install(mode, folder);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /stage\.md\.before-task-clone is missing/);
+    assert.deepEqual(snapshot(folder), before);
+  }
 });
 
 test("check and apply refuse a changed anchor before writing any file", (t) => {
