@@ -44,7 +44,7 @@ public enum GitHubRepoListResult: Equatable, Sendable {
     case failed(String)
 }
 
-/// Load once per picker opening. Any SSO notices go to `onSSOHints`, whether the load worked or failed.
+/// Load once per picker opening. Successful loads send any SSO notices alongside the available repos; a failure puts them after the Try again sentence.
 /// `log` gets the technical detail in English; the person only sees the plain sentence.
 public func loadGitHubRepos(
     tools: ToolPaths,
@@ -66,17 +66,17 @@ public func loadGitHubRepos(
     var ssoHeaders: [String] = []
     let repos = decodeRepoPages(result.out, ssoHeaders: &ssoHeaders)
     let notices = ssoNotices(stderr: result.err, headers: ssoHeaders)
-    // Every failure shows the same Try again sentence; organization access hints travel as extra notices.
-    let tryAgain = coreText("Could not load your repositories right now. Click Try again.", table: "GitHubRepos")
+    // Every failure leads with the same Try again sentence; organization access guidance follows it, technical detail only goes to the log.
+    let failed = GitHubRepoListResult.failed(([
+        coreText("Could not load your repositories right now. Click Try again.", table: "GitHubRepos")
+    ] + notices).joined(separator: " "))
     guard result.status == 0 else {
         log("gh api user/repos failed with exit status \(result.status)")
-        if !notices.isEmpty { onSSOHints(notices) }
-        return .failed(tryAgain)
+        return failed
     }
     guard let repos else {
         log("gh api user/repos returned an unreadable repository list")
-        if !notices.isEmpty { onSSOHints(notices) }
-        return .failed(tryAgain)
+        return failed
     }
     if !notices.isEmpty { onSSOHints(notices) }
 

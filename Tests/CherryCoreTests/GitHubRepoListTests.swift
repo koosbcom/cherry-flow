@@ -112,13 +112,16 @@ private func repo(_ owner: String, _ name: String, archived: Bool = false) -> St
                 ("pt-BR", "Não foi possível carregar seus repositórios agora. Clique em Tentar de novo.",
                  "Permita o acesso à organização acme-labs no GitHub para ver seus repositórios."),
             ] {
-                var notices: [String] = []
+                var logged: [String] = []
                 let result = withCoreText(try catalogHook(language)) {
-                    loadGitHubRepos(tools: tools, runner: runner, onSSOHints: { notices = $0 }, log: { _ in })
+                    loadGitHubRepos(tools: tools, runner: runner, log: { logged.append($0) })
                 }
-                // CF-574 F1: the Try again sentence, with the organization hint as an extra notice.
-                #expect(result == .failed(sentence))
-                #expect(notices == [notice])
+                // CF-574 F1: the Try again sentence first, then the organization guidance, with nothing technical.
+                #expect(result == .failed("\(sentence) \(notice)"))
+                guard case .failed(let message) = result else { continue }
+                #expect(message.contains(sentence))
+                #expect(technicalWords(in: message) == [], "\(language): \(message)")
+                #expect(logged == ["gh api user/repos failed with exit status 1"])
             }
         }
     }
@@ -165,6 +168,8 @@ private func repo(_ owner: String, _ name: String, archived: Bool = false) -> St
                     loadGitHubRepos(tools: tools, runner: runner, log: { logged.append($0) })
                 }
                 #expect(result == .failed(sentence))
+                guard case .failed(let message) = result else { continue }
+                #expect(technicalWords(in: message) == [], "\(language): \(message)")
                 #expect(logged == ["gh api user/repos returned an unreadable repository list"])
             }
         }
