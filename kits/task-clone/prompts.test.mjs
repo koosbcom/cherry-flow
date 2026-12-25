@@ -78,6 +78,18 @@ test("the builder can continue a PR when D6 fills the nested template without cl
   assert.doesNotMatch(existing, /cd\s+`{2}|\{\{/);
 });
 
+test("stage steps work after the task clone is deleted", () => {
+  const rendered = fill(prompt("stage.md"), samples);
+  const steps = rendered.slice(rendered.indexOf("Steps:"), rendered.indexOf("\n   Pinned:"));
+  assert.match(steps, /task clone is deleted as soon as this stage ends/);
+  assert.match(steps, /no Steps: command may use the task clone path/);
+  assert.ok(steps.includes("(" + samples.clone_path + ")"));
+  assert.match(steps, /first command downloads the repo into a new folder outside the task clone/);
+  assert.match(steps, /checks out the commit from Pinned:/);
+  assert.match(steps, /other commands use that folder/);
+  assert.ok(steps.includes("/tmp/" + samples.card_id + "-"));
+});
+
 test("check is read-only and apply backs up originals once", (t) => {
   const folder = fixture(t);
   const before = snapshot(folder);

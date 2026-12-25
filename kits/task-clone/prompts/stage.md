@@ -24,6 +24,7 @@ How to work:
    Link: <where he opens it>
    Needs: <one thing he must have or do before trying, such as "Tailscale on, on the Mac and the iPad">   (one line each; leave the line out when nothing is needed)
    Steps: <numbered steps to try it>. Put every command he must run in its own backticks, whole and ready to paste in Terminal: absolute paths, no placeholders, no prose inside the backticks. Step 1 is the command that starts the test, when there is one.
+   The task clone is deleted as soon as this stage ends, before Sergio tries the steps, so no Steps: command may use the task clone path ({{clone_path}}) or anything inside it. When the steps need the code, the first command downloads the repo into a new folder outside the task clone and checks out the commit from Pinned: (git clone into a fresh absolute path such as /tmp/{{card_id}}-<repo>, then git checkout of the Pinned: sha, written out in full in one command), and the other commands use that folder.
    Pinned: <owner/repo>@<full or 7+ character commit sha>   (one line per repo)
    Then for each scenario, in order (S1, S2…):
    Try: S1: <what to do, in his words>
