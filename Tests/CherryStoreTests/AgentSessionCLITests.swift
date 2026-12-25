@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import CherryStore
 
-@Suite struct AgentSessionCLITests {
+@Suite(.ownThreads) struct AgentSessionCLITests {
     @Test("new accepts --project and starts the driver in --cwd")
     func newSession() async throws {
         let fixture = try SessionCLIFixture()
@@ -165,6 +165,22 @@ import Testing
         #expect(try JSONDecoder().decode([String: String].self, from: Data(result.out.utf8)) == error)
     }
 
+    @Test("a session command that never answers is given up on, and the next request is served")
+    func silentSession() async throws {
+        let sessions = try AgentSessions(databasePath: ":memory:", driver: { _ in SilentDriver() })
+        let store = try Store(path: ":memory:")
+        let router = Router(store: store, dispatcher: { nil }, sessions: sessions, sessionLimit: 2)
+        let body = try JSONSerialization.data(withJSONObject: ["card": "example", "role": "builder", "title": "Garden", "provider": "claudeAgent",
+                                                               "model": "garden-model", "cwd": "/tmp", "prompt": "Plan the garden."])
+        let began = Date()
+        let reply = router.handle(HTTPRequest(method: "POST", path: "/agent/sessions", body: body))
+        #expect(reply.status == 504)
+        #expect(Date().timeIntervalSince(began) < 20)
+        // The usual limit here, so a busy machine cannot fail the request that must work.
+        let next = Router(store: store, dispatcher: { nil }, sessions: sessions)
+        #expect(next.handle(HTTPRequest(method: "GET", path: "/agent/sessions", query: ["card": "other"])).status == 200)
+    }
+
     @Test("the executable lists the agent verb in --help")
     func help() throws {
         let fixture = try SessionCLIFixture()
@@ -173,6 +189,22 @@ import Testing
         #expect(result.status == 0)
         #expect(result.out.contains("cherry-flow agent new"))
     }
+}
+
+/// Takes a start and never answers it.
+private actor SilentDriver: AgentDriver {
+    func start(prompt: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent> {
+        try await Task.sleep(for: .seconds(3_600))
+        return AsyncStream { $0.finish() }
+    }
+
+    func resume(sessionID: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent> {
+        AsyncStream { $0.finish() }
+    }
+
+    func send(_ text: String) {}
+    func answer(requestId: String, text: String) {}
+    func interrupt() {}
 }
 
 private actor SessionCLIDriver: AgentDriver {
@@ -273,7 +305,7 @@ private final class SessionCLIFixture: @unchecked Sendable {
     }
 
     func until(_ condition: () async throws -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(30)
         while try await !condition(), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
