@@ -127,8 +127,10 @@ actor ClaudeDriver: AgentDriver {
         interrupted = false
         session?.questionID = nil
         session?.acceptsRestoredAnswer = false
+        // A read-only helper answers in the shape its prompt asks for; no screen shows a question it asks on its own.
+        let asks = session?.access == .full
         Task { [weak self] in
-            var turn = ClaudeTurn()
+            var turn = ClaudeTurn(asks: asks)
             for await line in process.lines {
                 let events = turn.receive(line)
                 if turn.refused { process.interrupt() }
@@ -156,7 +158,7 @@ actor ClaudeDriver: AgentDriver {
             close()
         } else if let result = turn.result {
             if result.isError, !turn.reportedQuota, isQuotaProblem(result.result) { publish(.quota(resetsAt: nil)) }
-            let (text, question) = ClaudeTurn.splitQuestion(result.result)
+            let (text, question) = turn.splitQuestion(result.result)
             if !interrupted, !result.isError, let question {
                 publish(.question(id: UUID().uuidString, text: question, options: []))
             }
@@ -229,7 +231,7 @@ actor ClaudeDriver: AgentDriver {
             ]
         }
         denied.append("AskUserQuestion")
-        return args + ["--disallowedTools", denied.joined(separator: ","), "--", prompt + "\n\n" + ClaudeTurn.questionInstruction]
+        return args + ["--disallowedTools", denied.joined(separator: ","), "--", session.access == .full ? prompt + "\n\n" + ClaudeTurn.questionInstruction : prompt]
     }
 }
 
@@ -253,6 +255,7 @@ private struct ClaudeDriverProblem: AgentDriverProblem {
 private struct ClaudeTurn {
     static let questionInstruction = "If you need a reply from the user, end this turn with a single plain-text line in the form QUESTION: followed by your question."
 
+    let asks: Bool
     private(set) var refused = false
     private(set) var reportedQuota = false
     private(set) var result: ChatResult?
@@ -277,7 +280,7 @@ private struct ClaudeTurn {
         case "assistant":
             let message = event["message"] as? [String: Any]
             let content = message?["content"] as? [[String: Any]] ?? []
-            return content.compactMap(Self.contentEvent)
+            return content.compactMap(contentEvent)
         case "system" where subtype == "api_retry":
             guard let limit = event["usage_limit"] as? [String: Any] else { return [] }
             reportedQuota = true
@@ -294,7 +297,10 @@ private struct ClaudeTurn {
         }
     }
 
-    static func splitQuestion(_ text: String) -> (text: String, question: String?) {
+    init(asks: Bool) { self.asks = asks }
+
+    func splitQuestion(_ text: String) -> (text: String, question: String?) {
+        guard asks else { return (text, nil) }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lastLine = trimmed.split(whereSeparator: \.isNewline).last ?? ""
         guard lastLine.hasPrefix("QUESTION:") else { return (text, nil) }
@@ -304,7 +310,7 @@ private struct ClaudeTurn {
         return (body, question)
     }
 
-    private static func contentEvent(_ block: [String: Any]) -> AgentEvent? {
+    private func contentEvent(_ block: [String: Any]) -> AgentEvent? {
         switch block["type"] as? String {
         case "text":
             guard let original = block["text"] as? String else { return nil }

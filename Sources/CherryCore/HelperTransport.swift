@@ -124,6 +124,9 @@ public func awaitHelperAnswer(
                 throw HelperSessionError(coreText("The helper gave no answer.", table: "AppMessages"))
             }
             return answer
+        case "waiting":
+            // Nobody sees a helper's own question. Hand back what it wrote, so the caller's one repair request reaches it.
+            return try await client.last(thread) ?? ""
         case "error":
             throw HelperSessionError(status.lastError ?? coreText("The helper stopped before it answered.", table: "AppMessages"))
         default:
@@ -165,6 +168,8 @@ public struct SocketAgentSessionClient: AgentSessionClient {
         let address = try target(thread)
         let status = try await status(thread)
         let events: [Event] = try await call("GET", address + "/events")
+        // A helper waiting on its own question has finished its turn.
+        let state = status.state == "waiting" ? "idle" : status.state
         var messages: [(user: Bool, text: String)] = []
         var runs: [String] = []
         for event in events {
@@ -178,10 +183,10 @@ public struct SocketAgentSessionClient: AgentSessionClient {
             default: break
             }
         }
-        if !runs.isEmpty { runs[runs.count - 1] = status.state }
+        if !runs.isEmpty { runs[runs.count - 1] = state }
         var talk = decodeTalk(messages: messages, runs: runs, hitQuota: status.lastError.map(isQuotaProblem) == true, options: options)
         if status.state == "error" { talk.problem = status.lastError ?? coreText("The helper stopped before it answered.", table: "AppMessages") }
-        if status.state == "idle", talk.problem != nil { talk.problem = coreText("The helper gave no answer.", table: "AppMessages") }
+        if state == "idle", talk.problem != nil { talk.problem = coreText("The helper gave no answer.", table: "AppMessages") }
         return talk
     }
 

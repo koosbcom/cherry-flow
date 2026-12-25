@@ -148,11 +148,18 @@ public actor AgentSessions {
     }
 
     public func send(_ id: String, text: String, cwd: URL? = nil) async throws {
+        // No screen shows a helper's own question, so the app's next message is the only answer it can get.
+        let open = try storage.read(id)
+        if open.config.access == .readOnly, live[id] != nil, cwd == nil, let asked = open.pending.first {
+            return try await reply(id, requestId: asked.requestId, text: text, event: .user(text))
+        }
         try beginCommand(id)
         defer { busy.remove(id) }
         var row = try storage.read(id)
         try row.requireOpen()
         guard row.resetsAt == nil else { throw AgentSessionError.paused }
+        // After a restart the driver no longer holds a helper's question, so the message goes in as a new turn.
+        if row.config.access == .readOnly, live[id] == nil { row.pending = [] }
         guard row.pending.isEmpty else { throw AgentSessionError.waiting }
         let moved = cwd.map { $0.path != row.config.cwd.path } ?? false
         if let cwd, moved {
@@ -174,6 +181,10 @@ public actor AgentSessions {
     }
 
     public func answer(_ id: String, requestId: String, text: String) async throws {
+        try await reply(id, requestId: requestId, text: text, event: .answer(requestId: requestId, text: text))
+    }
+
+    private func reply(_ id: String, requestId: String, text: String, event: SessionEventPayload) async throws {
         try beginCommand(id)
         defer { busy.remove(id) }
         var row = try storage.read(id)
@@ -187,7 +198,7 @@ public actor AgentSessions {
         row.pending.removeAll { $0.requestId == requestId }
         row.state = row.pending.isEmpty ? .running : .waiting
         row.lastError = nil
-        try storage.write(row, event: .answer(requestId: requestId, text: text), now: now())
+        try storage.write(row, event: event, now: now())
         do {
             try await driver.answer(requestId: requestId, text: text)
         } catch {

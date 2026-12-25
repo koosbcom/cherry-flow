@@ -89,6 +89,28 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: cwd.path))
     }
 
+    @Test("a helper stuck on its own question gets the app's next message as the answer")
+    func helperQuestion() async throws {
+        let fixture = try SessionCLIFixture()
+        defer { fixture.close() }
+        let client = fixture.helperClient
+        let id = try await startHelperSession(helperStart(cwd: fixture.cwd, link: "Example", prompt: "Explain this"), client: client)
+        await fixture.driver.emit(.question(id: "choice", text: "Which bed?", options: []))
+        await fixture.driver.emit(.turnEnded(isError: false, text: ""))
+        try await fixture.until { try await client.status(id).state == "waiting" }
+        #expect(try await awaitHelperAnswer(client: client, thread: id, timeout: 5) == "")
+        #expect(try await client.talk(id).working == false)
+
+        try await client.send("Use the shape I asked for.", to: id)
+        #expect(await fixture.driver.answer == "Use the shape I asked for.")
+        #expect(try await client.status(id).state == "running")
+        #expect(try await client.last(id) == nil)
+        await fixture.driver.emit(.turnEnded(isError: false, text: "In shape."))
+        try await fixture.until { try await client.status(id).state == "idle" }
+        #expect(try await awaitHelperAnswer(client: client, thread: id, timeout: 5) == "In shape.")
+        #expect(try await client.talk(id).turns.last?.answer == "In shape.")
+    }
+
     @Test("S3 status, pending, answer and stop follow the driver")
     func conversation() async throws {
         let fixture = try SessionCLIFixture()

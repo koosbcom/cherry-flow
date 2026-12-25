@@ -80,7 +80,7 @@ struct ClaudeDriverTests {
         let cli = try FakeClaude("question-doc")
         defer { cli.cleanUp() }
         let driver = cli.driver()
-        let stream = try await driver.start(prompt: "Start.", cwd: cli.root, model: "", effort: .low, access: .readOnly)
+        let stream = try await driver.start(prompt: "Start.", cwd: cli.root, model: "", effort: .low, access: .full)
         var events = stream.makeAsyncIterator()
         #expect(await events.next() == .sessionID(sessionID))
         #expect(await events.next() == .text("Preciso de uma resposta."))
@@ -88,17 +88,31 @@ struct ClaudeDriverTests {
             Issue.record("Expected the branch question")
             return
         }
-        let arguments = try cli.contents("arguments")
-        #expect(arguments.contains("--permission-mode\ndontAsk\n"))
-        #expect(arguments.contains("--tools\n\(chatBuiltInTools.joined(separator: ","))\n"))
-        #expect(arguments.contains("--allowedTools\n\(chatAllowedTools.joined(separator: ","))\n"))
-        #expect(arguments.contains("--disallowedTools\n\((chatDisallowedTools + ["AskUserQuestion"]).joined(separator: ","))\n"))
+        #expect(try cli.contents("arguments").contains("QUESTION:"))
         await #expect(throws: (any Error).self) { try await driver.answer(requestId: "other", text: "ignored") }
         try await driver.answer(requestId: id, text: "feature/exemplo")
         #expect(await events.next() == .turnEnded(isError: false, text: "Preciso de uma resposta."))
         #expect(await events.next() == .sessionID(sessionID))
         #expect(try cli.contents("arguments").contains("--resume\n\(sessionID)\n"))
         #expect(try cli.contents("arguments").contains("feature/exemplo"))
+    }
+
+    @Test("a read-only helper ends its turn whole, with no question that nobody can answer")
+    func helperNeverAsks() async throws {
+        let cli = try FakeClaude("question-doc")
+        defer { cli.cleanUp() }
+        let driver = cli.driver()
+        let whole = "Preciso de uma resposta.\nQUESTION: Qual branch?"
+        var events = try await driver.start(prompt: "Start.", cwd: cli.root, model: "", effort: .low, access: .readOnly).makeAsyncIterator()
+        #expect(await events.next() == .sessionID(sessionID))
+        #expect(await events.next() == .text(whole))
+        #expect(await events.next() == .turnEnded(isError: false, text: whole))
+        let arguments = try cli.contents("arguments")
+        #expect(!arguments.contains("QUESTION:"))
+        #expect(arguments.contains("--permission-mode\ndontAsk\n"))
+        #expect(arguments.contains("--tools\n\(chatBuiltInTools.joined(separator: ","))\n"))
+        #expect(arguments.contains("--allowedTools\n\(chatAllowedTools.joined(separator: ","))\n"))
+        #expect(arguments.contains("--disallowedTools\n\((chatDisallowedTools + ["AskUserQuestion"]).joined(separator: ","))\n"))
     }
 
     @Test func answersAPersistedQuestionAfterReconnecting() async throws {

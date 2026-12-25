@@ -328,7 +328,10 @@ public actor CodexDriver: AgentDriver {
             "sandbox": connection.access == .full ? "workspace-write" : "read-only",
         ]
         if connection.model != "default" { params["model"] = connection.model }
-        if supportsNativeQuestions {
+        // A read-only helper answers in the shape its prompt asks for; no screen shows a question it asks on its own.
+        if connection.access == .readOnly {
+            // Neither way of asking.
+        } else if supportsNativeQuestions {
             params["config"] = ["features.default_mode_request_user_input": true]
         } else {
             params["developerInstructions"] = "When you need a user decision, put QUESTION: <question> on the last line of your response."
@@ -540,7 +543,7 @@ public actor CodexDriver: AgentDriver {
         questionRequests.removeAll()
         if let detail, !finished.text.isEmpty { emit(.error(detail)) }
         emit(.turnEnded(isError: isError, text: finished.text.isEmpty ? detail ?? "" : finished.text))
-        guard allowMarker, !supportsNativeQuestions, !finished.askedNatively, let item = finished.lastMessageID,
+        guard allowMarker, connection?.access == .full, !supportsNativeQuestions, !finished.askedNatively, let item = finished.lastMessageID,
               let message = finished.messages[item] else { return }
         let prefix = "QUESTION:"
         let finalLine = message.split(whereSeparator: \.isNewline).reversed().lazy
