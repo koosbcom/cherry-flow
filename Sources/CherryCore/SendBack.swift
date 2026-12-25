@@ -108,6 +108,8 @@ public struct SendBackPlan: Equatable, Sendable, Codable {
     public var builderMessage: String
     /// The head the send-back was made for.
     public var head: String
+    /// Made by the app because checks failed (RedChecks.swift). Nil otherwise, and in files saved before.
+    public var forRedChecks: Bool?
     /// The approval ask the user saw is out of date: drop it.
     public var staleDecision: Bool { route == .later }
 }
@@ -336,6 +338,9 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
     /// CF-494: the PR and head each card was already auto-sent-back for because of merge conflicts, so a builder that stops
     /// without pushing never loops forever on the same PR commit.
     public var conflictAutoSent: [String: String] = [:]
+    /// The PR and head each card was already auto-sent-back for because of red checks: once per commit, then the approval
+    /// shows and the user decides.
+    public var redChecksSent: [String: String] = [:]
     /// CF-494 (F3): cards whose builder stopped without pushing while the PR still conflicts. Keeps the merge approval
     /// suspended and presents the structured conflict help request (conflicting files and both sides' intent) to the user.
     public var conflictHelp: [String: ConflictHelpState] = [:]
@@ -351,6 +356,12 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
     public var baseHeads: [String: String] = [:]
     public init() {}
 
+    /// Notes that a card was sent back by the app, so the same commit is not sent twice for the same reason.
+    public mutating func markAutoSent(_ card: String, pr: URL, plan: SendBackPlan) {
+        let marker = conflictSentMarker(pr: pr, head: plan.head)
+        if plan.forRedChecks == true { redChecksSent[card] = marker } else { conflictAutoSent[card] = marker }
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         followed = try c.decodeIfPresent([String: SentBack].self, forKey: .followed) ?? [:]
@@ -360,6 +371,7 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
         owed = try c.decodeIfPresent([String: [String]].self, forKey: .owed) ?? [:]
         handled = try c.decodeIfPresent([String: TrelloComment].self, forKey: .handled) ?? [:]
         conflictAutoSent = try c.decodeIfPresent([String: String].self, forKey: .conflictAutoSent) ?? [:]
+        redChecksSent = try c.decodeIfPresent([String: String].self, forKey: .redChecksSent) ?? [:]
         conflictHelp = try c.decodeIfPresent([String: ConflictHelpState].self, forKey: .conflictHelp) ?? [:]
         verifiedApprovals = try c.decodeIfPresent([String: ApprovalVerification].self, forKey: .verifiedApprovals) ?? [:]
         baseHeads = try c.decodeIfPresent([String: String].self, forKey: .baseHeads) ?? [:]

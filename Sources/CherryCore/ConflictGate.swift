@@ -353,14 +353,16 @@ public enum ConflictSendBackResult: Equatable, Sendable {
 
 /// Checks a PR's mergeable state, validates PR and approval-ask identity before triggering the builder (F5), and either
 /// confirms mergeability, returns the card to the builder, or escalates a persistent conflict with real conflicting
-/// files and both sides' intent.
+/// files and both sides' intent. A mergeable PR with red checks goes back too, unless `redChecksSent` says it already did.
 public func performConflictSendBack(
     expectedPR: URL,
     ask: TrelloComment,
     alreadyAutoSent: Bool = false,
+    redChecksSent: Bool = false,
     board: String? = nil,
     steps: SendBackSteps,
     readLatestAsk: @escaping @Sendable () async -> Result<TrelloComment?, SendBackProblem>,
+    readRedChecks: @escaping @Sendable (_ pr: URL, _ head: String) async -> [RedCheck] = { _, _ in [] },
     inspectConflicts: @escaping @Sendable (_ pr: URL, _ current: PRMergeState) async -> [ConflictSideSummary] = { _, _ in [] }
 ) async -> Result<ConflictSendBackResult, SendBackProblem> {
     let current: PRMergeState
@@ -371,6 +373,23 @@ public func performConflictSendBack(
     let outcome = evaluatePRConflict(state: await steps.readState(), expectedPR: expectedPR, ask: ask.text,
                                      current: current, alreadyAutoSent: alreadyAutoSent)
     switch outcome {
+    case .mergeable where !redChecksSent:
+        let red = await readRedChecks(expectedPR, current.headRefOid)
+        guard !red.isEmpty else { return .success(.checked(outcome)) }
+        // As for conflicts (F5): the ask, PR, phase and head must still be the same before the builder is told.
+        let latest: TrelloComment?
+        switch await readLatestAsk() {
+        case .success(let c): latest = c
+        case .failure(let p): return .failure(p)
+        }
+        let state = await steps.readState()
+        guard sameApprovalAsk(latest, ask),
+              case .mergeable = evaluatePRConflict(state: state, expectedPR: expectedPR, ask: ask.text, current: current) else {
+            return .success(.checked(.staleHead(current.headRefOid)))
+        }
+        // Without a builder there is nobody to fix it: the approval shows, and its text names the failed checks.
+        guard let plan = redChecksPlan(pr: expectedPR, state: state, current: current, checks: red) else { return .success(.checked(outcome)) }
+        return await executeSendBackPlan(plan, steps: steps, expectedPR: expectedPR).map(ConflictSendBackResult.sent)
     case .mergeable, .unknown, .notOpen, .staleHead:
         return .success(.checked(outcome))
     case .sendBack:
