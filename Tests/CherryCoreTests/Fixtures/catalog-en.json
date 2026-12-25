@@ -1135,6 +1135,36 @@
   }
  },
  "Onboarding": {
+   "No internet connection. Check your Wi‑Fi and click Try again.": {
+    "-": "No internet connection. Check your Wi‑Fi and click Try again."
+   },
+   "Sign-in was cancelled. Click Try again when you want to sign in.": {
+    "-": "Sign-in was cancelled. Click Try again when you want to sign in."
+   },
+   "Sign-in took too long. Click Try again and finish signing in in the window.": {
+    "-": "Sign-in took too long. Click Try again and finish signing in in the window."
+   },
+   "Sign-in did not finish. Click Try again and sign in with your account.": {
+    "-": "Sign-in did not finish. Click Try again and sign in with your account."
+   },
+   "The service did not respond right now. Wait a minute and click Try again.": {
+    "-": "The service did not respond right now. Wait a minute and click Try again."
+   },
+   "The download arrived incomplete. Click Try again to download it once more.": {
+    "-": "The download arrived incomplete. Click Try again to download it once more."
+   },
+   "Your Mac is out of space. Free up space and click Try again.": {
+    "-": "Your Mac is out of space. Free up space and click Try again."
+   },
+   "The Apple tools installation did not finish. Click Try again, then Install in the Apple window.": {
+    "-": "The Apple tools installation did not finish. Click Try again, then Install in the Apple window."
+   },
+   "The installation did not finish. Click Try again.": {
+    "-": "The installation did not finish. Click Try again."
+   },
+   "The settings could not be saved. Click Try again.": {
+    "-": "The settings could not be saved. Click Try again."
+   },
    "A Claude Code session ID is required to resume.": {
     "-": "A Claude Code session ID is required to resume."
    },
