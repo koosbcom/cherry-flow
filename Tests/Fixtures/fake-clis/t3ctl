@@ -1,0 +1,8 @@
+#!/bin/sh
+. "$FAKE_CLIS/common.sh"
+case "$1" in
+    status) printf '{"state":"%s"}\n' "${FAKE_T3_STATE:-running}" ;;
+    read) printf 'Legacy reply\n' ;;
+    send|stop|settle) printf '{}\n' ;;
+    *) exit 2 ;;
+esac

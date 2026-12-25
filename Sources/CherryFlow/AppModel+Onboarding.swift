@@ -32,10 +32,7 @@ extension AppModel {
     }
 
     func persistAppSettingsFile(_ settings: AppSettings) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try FileManager.default.createDirectory(at: Self.support, withIntermediateDirectories: true)
-        try encoder.encode(settings).write(to: settingsFile, options: .atomic)
+        try persistAppSettings(settings, at: settingsFile)
     }
 }
 

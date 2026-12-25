@@ -1,0 +1,4 @@
+#!/bin/sh
+. "$FAKE_CLIS/common.sh"
+mkdir -p "$HOME/.local/bin"
+cp "$FAKE_CLIS/$1" "$HOME/.local/bin/$1"

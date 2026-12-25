@@ -36,8 +36,16 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now }) {
   async function tick() {
     const removedRepos = removedReposForTick();
     await riskHook.tick(state.cards);
-    const lists = [{ name: "Ready", cards: trello.ready }], cards = {}, L = { done: "Done", discarded: "Discarded" };
+    const lists = [
+      { name: "Ready", cards: trello.ready },
+      { name: "Building", cards: trello.building },
+      { name: "Done", cards: trello.done },
+    ], cards = {}, L = { done: "Done", discarded: "Discarded" };
     for (const l of lists) for (const c of l.cards || []) cards[c.id] = { ...c, list: l.name };
+    for (const card of trello.building || []) {
+      const thread = state.cards[card.id]?.builder;
+      if (thread && (await t3.status(thread)).state === "idle") await t3.read(thread);
+    }
     for (const card of trello.ready) {
       if (!state.cards[card.id]) await startCard(card);
     }

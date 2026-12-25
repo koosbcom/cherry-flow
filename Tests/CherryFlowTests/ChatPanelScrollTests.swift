@@ -57,8 +57,9 @@ import Testing
         return (window, hosting)
     }
 
-    private func pump(_ seconds: TimeInterval) {
-        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+    // Let SwiftUI and the scroll tracker finish their main-actor work between events.
+    private func pump(_ seconds: TimeInterval) async {
+        try? await Task.sleep(for: .seconds(seconds))
     }
 
     private func chatScrollView(in root: NSView, windowWidth: CGFloat) -> NSScrollView? {
@@ -87,8 +88,8 @@ import Testing
     }
 
     /// Trackpad scrolls carry a phase so SwiftUI can distinguish them from programmatic movement.
-    private func wheelScrollUp(_ scrollView: NSScrollView, deltaY: Int32 = 300, steps: Int = 20) throws {
-        func send(_ phase: CGScrollPhase, delta: Int32) throws {
+    private func wheelScrollUp(_ scrollView: NSScrollView, deltaY: Int32 = 300, steps: Int = 20) async throws {
+        func send(_ phase: CGScrollPhase, delta: Int32) async throws {
             let cg = try #require(CGEvent(
                 scrollWheelEvent2Source: nil,
                 units: .pixel,
@@ -99,14 +100,14 @@ import Testing
             ))
             cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
             scrollView.scrollWheel(with: try #require(NSEvent(cgEvent: cg)))
-            pump(0.02)
+            await pump(0.02)
         }
 
-        try send(.began, delta: 0)
+        try await send(.began, delta: 0)
         for _ in 0..<steps {
-            try send(.changed, delta: deltaY)
+            try await send(.changed, delta: deltaY)
         }
-        try send(.ended, delta: 0)
+        try await send(.ended, delta: 0)
     }
 
     @Test("CF-505 F1 returning from New Feature in a 26-turn chat lands at the bottom") func returnFromNewFeatureLandsAtBottom() async throws {
@@ -117,39 +118,39 @@ import Testing
 
         let (window, hosting) = hostRoot(model)
         defer { window.close() }
-        pump(1.0)
+        await pump(1.0)
 
         let scrollView = try #require(chatScrollView(in: hosting, windowWidth: window.frame.width))
         #expect(distanceFromBottom(scrollView) <= 1.0, "initial open gap=\(distanceFromBottom(scrollView))")
 
         // Scroll up to the top of the 26-turn conversation via real wheel events.
-        try wheelScrollUp(scrollView)
-        pump(0.4)
+        try await wheelScrollUp(scrollView)
+        await pump(0.4)
         #expect(distanceFromBottom(scrollView) > 1000, "expected scrolled up before opening New Feature")
 
         // Open New Feature and return to the chat with default animations enabled.
         model.openFeatureFlow()
         window.toolbar?.isVisible = false
-        pump(1.0)
+        await pump(1.0)
         #expect(model.featureOpen)
 
         model.closeFeatureFlow()
         window.toolbar?.isVisible = true
-        pump(2.0)
+        await pump(2.0)
 
         let finalScrollView = try #require(chatScrollView(in: hosting, windowWidth: window.frame.width))
         let finalGap = distanceFromBottom(finalScrollView)
         #expect(finalGap <= 1.0, "after returning from New Feature, gap from bottom was \(finalGap) pt")
 
         // Repeat a second scroll-up + New Feature return cycle to confirm repeated returns still land at the bottom.
-        try wheelScrollUp(finalScrollView, deltaY: 220, steps: 10)
-        pump(0.4)
+        try await wheelScrollUp(finalScrollView, deltaY: 220, steps: 10)
+        await pump(0.4)
         #expect(distanceFromBottom(finalScrollView) > 500, "expected scrolled up before second New Feature trip")
 
         model.openFeatureFlow()
-        pump(0.9)
+        await pump(0.9)
         model.closeFeatureFlow()
-        pump(1.5)
+        await pump(1.5)
 
         let secondGap = distanceFromBottom(finalScrollView)
         #expect(secondGap <= 1.0, "after second return from New Feature, gap from bottom was \(secondGap) pt")
@@ -163,17 +164,17 @@ import Testing
 
         let (window, hosting) = hostRoot(model)
         defer { window.close() }
-        pump(1.0)
+        await pump(1.0)
 
         let scrollView = try #require(chatScrollView(in: hosting, windowWidth: window.frame.width))
-        try wheelScrollUp(scrollView)
-        pump(0.4)
+        try await wheelScrollUp(scrollView)
+        await pump(0.4)
         #expect(distanceFromBottom(scrollView) > 1000)
 
         model.chatOpen = false
-        pump(0.6)
+        await pump(0.6)
         model.chatOpen = true
-        pump(1.5)
+        await pump(1.5)
 
         let reopenedScrollView = try #require(chatScrollView(in: hosting, windowWidth: window.frame.width))
         let finalGap = distanceFromBottom(reopenedScrollView)
@@ -188,10 +189,10 @@ import Testing
 
         let (window, hosting) = hostRoot(model)
         defer { window.close() }
-        pump(0.5)
+        await pump(0.5)
 
         model.chat = ChatSession(id: "sess-loaded", turns: makeTurns(count: 26), working: false)
-        pump(1.5)
+        await pump(1.5)
 
         let scrollView = try #require(chatScrollView(in: hosting, windowWidth: window.frame.width))
         let finalGap = distanceFromBottom(scrollView)
@@ -206,13 +207,13 @@ import Testing
 
         let (window, hosting) = hostRoot(model)
         defer { window.close() }
-        pump(1.2)
+        await pump(1.2)
 
         let scrollView = try #require(chatScrollView(in: hosting, windowWidth: window.frame.width))
         #expect(distanceFromBottom(scrollView) <= 1.0)
 
-        try wheelScrollUp(scrollView, deltaY: 200, steps: 8)
-        pump(1.2)
+        try await wheelScrollUp(scrollView, deltaY: 200, steps: 8)
+        await pump(1.2)
         #expect(distanceFromBottom(scrollView) > 500, "manual scroll up should stay above the bottom")
     }
 }
