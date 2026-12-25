@@ -81,22 +81,23 @@ private func rawLines(_ data: Data) -> [Data] {
 /// For each line, the auth-method key it sets when it is one of `codexKeyLoginLines` and starts outside a
 /// multi-line string; nil for every other line.
 private func codexKeyLoginKeys(_ lines: [Data]) -> [String?] {
-    var open: [Character]? // the delimiter of the multi-line string the next line starts in
+    var open: [Unicode.Scalar]? // the delimiter of the multi-line string the next line starts in
     return lines.map { raw in
         var text = String(decoding: raw, as: UTF8.self)
         if text.hasSuffix("\r") { text.removeLast() }
         let startsOutside = open == nil
-        open = tomlStringState(after: Array(text), startingIn: open)
+        open = tomlStringState(after: Array(text.unicodeScalars), startingIn: open)
         return startsOutside ? codexKeyLoginKey(text) : nil
     }
 }
 
-/// The multi-line string delimiter still open at the end of `line`, if any.
-private func tomlStringState(after line: [Character], startingIn start: [Character]?) -> [Character]? {
+/// The multi-line string delimiter still open at the end of `line`, if any. Works on Unicode scalars, not characters,
+/// so a combining mark after a quote cannot hide a delimiter.
+private func tomlStringState(after line: [Unicode.Scalar], startingIn start: [Unicode.Scalar]?) -> [Unicode.Scalar]? {
     var open = start
     var i = 0
-    func starts(_ token: [Character]) -> Bool { i + token.count <= line.count && Array(line[i..<i + token.count]) == token }
-    let basic: [Character] = ["\"", "\"", "\""], literal: [Character] = ["'", "'", "'"]
+    func starts(_ token: [Unicode.Scalar]) -> Bool { i + token.count <= line.count && Array(line[i..<i + token.count]) == token }
+    let basic: [Unicode.Scalar] = ["\"", "\"", "\""], literal: [Unicode.Scalar] = ["'", "'", "'"]
     while i < line.count {
         if let delimiter = open {
             if delimiter == basic && line[i] == "\\" { i += 2; continue }
@@ -184,8 +185,7 @@ public func providerConfigBackupRoot(_ provider: AgentProvider, home: URL = defa
 
 /// Copies every file named by `issues`, and every file a sign-out may touch, into a new backup folder (0700, files 0600).
 /// Then removes only the problem keys that are still there and signs out key logins. Nothing changes when the copy fails
-/// or a file changes after it was copied. Returns the backup folder; when nothing needed a copy, no dated folder is
-/// made and the provider's backup root is returned. Backups are never deleted.
+/// or a file changes after it was copied. Returns the new dated backup folder. Backups are never deleted.
 @discardableResult
 public func backupAndFix(_ issues: [ConfigIssue], home: URL = defaultHome, now: Date = Date(), runner: any CommandRunner) throws -> URL {
     guard let provider = issues.first?.provider else { throw ConfigFixError(message: coreText("There is nothing to fix.", table: "Onboarding")) }
@@ -212,10 +212,7 @@ public func backupAndFix(_ issues: [ConfigIssue], home: URL = defaultHome, now: 
     }
     let fixed = try zip(files, originals).map { file, data in try fixedContents(data, file: file, issues: issues.filter { $0.file == file }) }
     let root = providerConfigBackupRoot(provider, home: home)
-    guard !copied.isEmpty else {
-        if signsOut { try signOut(provider, home: home, runner: runner) }
-        return root
-    }
+    // Every run gets its own dated folder, made before any change or sign-out, even when nothing needs a copy.
     let folder = try makeBackupFolder(root, now: now)
     for (file, data) in zip(copied, originals) {
         try writeNew(folder.appendingPathComponent(file.lastPathComponent), data: data, mode: 0o600)

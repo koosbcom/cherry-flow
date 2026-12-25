@@ -153,10 +153,19 @@ private func capturedOutput(_ body: () -> Void) throws -> String {
         #expect(runner.commands.count == 1)
         #expect(runner.commands.first?.suffix(1) == ["logout"])
         let claudeRunner = LogoutRunner()
-        let root = try backupAndFix([.loginUsesKey(.claudeAgent)], home: home, runner: claudeRunner)
+        let folder = try backupAndFix([.loginUsesKey(.claudeAgent)], home: home, runner: claudeRunner)
         #expect(claudeRunner.commands.first?.suffix(2) == ["auth", "logout"])
-        // Nothing to copy: no empty dated folder.
-        #expect(root == providerConfigBackupRoot(.claudeAgent, home: home))
+        // Nothing to copy: the run still gets its own dated 0700 folder.
+        #expect(folder.deletingLastPathComponent().standardizedFileURL == providerConfigBackupRoot(.claudeAgent, home: home).standardizedFileURL)
+        #expect(try mode(folder) == 0o700)
+    }
+
+    @Test("F9 sem pasta datada não há logout") func noFolderNoSignOut() throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        try put("not a folder", at: home.appendingPathComponent("Library/Application Support/Cherry Flow/backups"))
+        let runner = LogoutRunner()
+        #expect(throws: ConfigFixError.self) { try backupAndFix([.loginUsesKey(.claudeAgent)], home: home, runner: runner) }
+        #expect(runner.commands.isEmpty)
     }
 
     @Test("F1 o logout do Codex só roda depois da cópia do auth.json") func codexLogoutKeepsACopy() throws {
@@ -210,6 +219,18 @@ private func capturedOutput(_ body: () -> Void) throws -> String {
         #expect(configIssues(.codex, home: home).count == 1)
         try backupAndFix(configIssues(.codex, home: home), home: home, runner: LogoutRunner())
         #expect(try String(contentsOf: codexConfig, encoding: .utf8) == text)
+    }
+
+    @Test("F3 acento combinante logo após as aspas não esconde a string") func combiningMarkAfterDelimiter() throws {
+        defer { try? FileManager.default.removeItem(at: home) }
+        let basic = String(repeating: "\"", count: 3)
+        // U+0301 right after the opening quotes joins them into one Character, but the string still opens there.
+        let text = "notes = \(basic)\u{0301}\nforced_login_method = \"api\"\n\(basic)\n"
+        try put(text, at: codexConfig)
+        #expect(configIssues(.codex, home: home).isEmpty)
+        try put(text + "forced_login_method = \"api\"\n", at: codexConfig)
+        try backupAndFix(configIssues(.codex, home: home), home: home, runner: LogoutRunner())
+        #expect(try Data(contentsOf: codexConfig) == Data(text.utf8))
     }
 
     @Test("F4 valor mudado depois da detecção fica") func revalidates() throws {
