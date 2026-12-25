@@ -577,22 +577,6 @@
         }
       }
     },
-    "Remove apiKeyHelper from your Claude Code settings to use your subscription." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remove apiKeyHelper from your Claude Code settings to use your subscription."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remova apiKeyHelper das configurações do Claude Code para usar sua assinatura."
-          }
-        }
-      }
-    },
     "Remove the Gemini model provider from your Antigravity settings to use your subscription." : {
       "localizations" : {
         "en" : {
@@ -909,6 +893,166 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Não foi possível salvar os ajustes. Clique em Tentar de novo."
+          }
+        }
+      }
+    },
+    "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O %@ está conectado com uma chave paga em vez da sua assinatura. O Cherry Flow pode desconectá-lo para você entrar com a sua assinatura."
+          }
+        }
+      }
+    },
+    "Antigravity is set to use a paid Gemini key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Antigravity is set to use a paid Gemini key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Antigravity está configurado para usar uma chave paga do Gemini em vez da sua assinatura. O Cherry Flow pode corrigir isso e guarda uma cópia da configuração atual."
+          }
+        }
+      }
+    },
+    "%@ is using a paid key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is using a paid key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O %@ está usando uma chave paga em vez da sua assinatura. O Cherry Flow pode corrigir isso e guarda uma cópia da configuração atual."
+          }
+        }
+      }
+    },
+    "There is nothing to fix." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There is nothing to fix."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não há nada para corrigir."
+          }
+        }
+      }
+    },
+    "Fix one provider at a time." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fix one provider at a time."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrija um provedor de cada vez."
+          }
+        }
+      }
+    },
+    "Cherry Flow could not sign %@ out. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cherry Flow could not sign %@ out. Try again."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cherry Flow não conseguiu desconectar o %@. Tente de novo."
+          }
+        }
+      }
+    },
+    "Cherry Flow could not read %@, so nothing was changed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cherry Flow could not read %@, so nothing was changed."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cherry Flow não conseguiu ler %@, então nada foi alterado."
+          }
+        }
+      }
+    },
+    "Cherry Flow could not save a copy of %@, so nothing was changed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cherry Flow could not save a copy of %@, so nothing was changed."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cherry Flow não conseguiu guardar uma cópia de %@, então nada foi alterado."
+          }
+        }
+      }
+    },
+    "Cherry Flow could not change %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cherry Flow could not change %@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Cherry Flow não conseguiu alterar %@."
+          }
+        }
+      }
+    },
+    "%@ changed while Cherry Flow was fixing it, so nothing was changed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ changed while Cherry Flow was fixing it, so nothing was changed."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ mudou enquanto o Cherry Flow corrigia, então nada foi alterado."
           }
         }
       }

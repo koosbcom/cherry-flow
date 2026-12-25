@@ -105,7 +105,7 @@ import Testing
         try Data(#"{"apiKeyHelper":"invented-private-helper"}"#.utf8).write(to: settings)
         let risks = apiKeyRisks(provider: .claudeAgent, home: home.path)
         #expect(risks.count == 1)
-        #expect(risks.first?.contains("apiKeyHelper") == true)
+        #expect(risks.first?.contains("apiKeyHelper") == false)
         #expect(risks.first?.contains("invented-private-helper") == false)
 
         let agySettings = home.appendingPathComponent(".gemini/antigravity-cli/settings.json")
