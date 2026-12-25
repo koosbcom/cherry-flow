@@ -94,6 +94,21 @@ import Testing
         #expect(problems { $0.nodes[1].label = " " }.contains("empty label: pick"))
         #expect(problems { $0.nodes[1].detail = String(repeating: "b", count: 401) }.contains("detail too long: pick (401 > 400)"))
 
+        // Arrow labels: nil is fine, empty or over the limit is not.
+        #expect(problems { $0.edges[0].label = nil }.isEmpty)
+        #expect(problems { $0.edges[2].label = "" }.contains("empty edge label: ok -> e"))
+        #expect(problems { $0.edges[2].label = long }.contains("edge label too long: ok -> e (33 > 32)"))
+        #expect(problems { $0.edges[2].label = String(repeating: "a", count: 32) }.isEmpty)
+
+        // Loose arrows don't count as paths: s -> ghost -> e leaves e unreachable.
+        let ghost = UserFlow(nodes: [
+            Node(id: "s", kind: .start, label: "Go", detail: ""),
+            Node(id: "e", kind: .end, label: "Done", detail: ""),
+        ], edges: [Edge(from: "s", to: "ghost"), Edge(from: "ghost", to: "e")]).validate()
+        #expect(ghost.contains("edge s -> ghost: unknown node ghost"))
+        #expect(ghost.contains("edge ghost -> e: unknown node ghost"))
+        #expect(ghost.contains("unreachable node: e"))
+
         let many = problems { flow in
             for i in 0..<9 {
                 let prev = i == 0 ? "pick" : "t\(i - 1)"

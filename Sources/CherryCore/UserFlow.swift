@@ -66,6 +66,13 @@ public struct UserFlow: Codable, Equatable, Sendable {
             for end in [edge.from, edge.to] where !seen.contains(end) {
                 problems.append("edge \(edge.from) -> \(edge.to): unknown node \(end)")
             }
+            if let label = edge.label {
+                if label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    problems.append("empty edge label: \(edge.from) -> \(edge.to)")
+                } else if label.count > userFlowLabelMax {
+                    problems.append("edge label too long: \(edge.from) -> \(edge.to) (\(label.count) > \(userFlowLabelMax))")
+                }
+            }
         }
 
         let starts = nodes.filter { $0.kind == .start }.map(\.id)
@@ -75,7 +82,9 @@ public struct UserFlow: Codable, Equatable, Sendable {
 
         // Reachability only means something once there is a start to walk from.
         if !starts.isEmpty {
-            let next = Dictionary(grouping: edges, by: \.from).mapValues { $0.map(\.to) }
+            // Only arrows whose two ends exist count: a loose arrow is no path.
+            let joined = edges.filter { seen.contains($0.from) && seen.contains($0.to) }
+            let next = Dictionary(grouping: joined, by: \.from).mapValues { $0.map(\.to) }
             var reached = Set(starts), queue = starts
             while let id = queue.popLast() {
                 for to in next[id] ?? [] where reached.insert(to).inserted { queue.append(to) }
