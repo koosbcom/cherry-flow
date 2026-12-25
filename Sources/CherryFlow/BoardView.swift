@@ -75,7 +75,9 @@ private struct CardView: View {
                 Text(task.title).font(.system(size: 14)).lineLimit(4).multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     if task.running { LiveDot(animated: false) }
-                    Text(task.stuck ?? task.status).lineLimit(2).multilineTextAlignment(.leading)
+                    // A failed preparation wraps freely so the retry time is never cut off.
+                    Text(task.boardLine).lineLimit(task.groomFailure == nil ? 2 : nil).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: task.groomFailure != nil)
                     Spacer(minLength: 4)
                     BoardCardAge(since: task.since).monospacedDigit()
                 }

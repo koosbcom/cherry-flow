@@ -104,6 +104,40 @@ import Testing
         #expect(s.stuck().isEmpty)
     }
 
+    @Test("AC5 a failed card that waits for another keeps the wait on the Board and still counts as stuck")
+    func waitAndFailureOnOneCard() throws {
+        let s = try board([.toDo: [cf(3, dependsOn: 2)], .building: [cf(2)]], groom: #"{"CF-3":{"failedAt":\#(ms(ago(10)))}}"#)
+        let t = try task(s, "CF-3")
+        #expect(t.boardLine == "Waiting for CF-2")
+        #expect(t.stuck == retry(ago(10)))
+        #expect(s.stuck().map(\.id) == ["CF-3"])
+    }
+
+    @Test("AC1 the Board line of a failed card carries the retry time")
+    func boardLine() throws {
+        let s = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(40)))}}"#)
+        #expect(try task(s, "CF-1").boardLine == retry(ago(40)))
+    }
+
+    @Test("AC2 a newer groom line without a reason clears the older one, and a reason keeps its own text")
+    func latestLineWins() throws {
+        let cleared = json([failedLine("CF-1", "older reason", at: ago(90)), failedLine("CF-1", "", at: ago(10))].joined(separator: "\n"))
+        #expect(loadGroomReasons(cleared)["CF-1"] == nil)
+        let kept = json(failedLine("CF-1", "  spawn failed\\n  exit 1 ") + "\n")
+        #expect(loadGroomReasons(kept)["CF-1"] == "  spawn failed\n  exit 1 ")
+    }
+
+    @Test("AC1 AC3 a leftover card state does not hide a recent groom failure", arguments: [Phase.stopped, .building])
+    func cardStateAndGroomFailure(_ phase: Phase) throws {
+        var data = DispatcherData(cards: ["CF-1": CardState(shortLink: "CF-1", phase: phase)])
+        data.groomFailures = try loadGroomFailures(state(#"{"CF-1":{"failedAt":\#(ms(ago(15)))}}"#))
+        let s = buildSnapshot(trello: [TrelloList(name: "To Do", cards: [cf(1)])], dispatcher: data, t3: nil, now: noon)
+        let t = try task(s, "CF-1")
+        #expect(t.boardLine == retry(ago(15)))
+        #expect(!t.running)
+        #expect(s.stuck().map(\.id) == ["CF-1"])
+    }
+
     @Test("AC6 a missing or half-written event log still loads the Board")
     func tolerantLog() throws {
         let missing = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(5)))}}"#, log: nil)

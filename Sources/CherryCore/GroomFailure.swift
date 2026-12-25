@@ -19,8 +19,9 @@ public func loadGroomReasons(_ data: Data) -> [String: String] {
     var reasons: [String: String] = [:]
     for line in data.split(separator: UInt8(ascii: "\n")) where line.range(of: marker) != nil {
         guard let e = try? decoder.decode(Line.self, from: line), let card = e.card, let text = e.error, text.hasPrefix(prefix) else { continue }
-        let reason = text.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !reason.isEmpty { reasons[card] = reason }
+        // The latest line wins: one without a reason clears an older one, and a reason is kept exactly as written.
+        let reason = String(text.dropFirst(prefix.count))
+        reasons[card] = reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : reason
     }
     return reasons
 }
@@ -35,7 +36,8 @@ extension DispatcherData {
 
     /// A To Do card whose groomer failed less than an hour ago: when it tries again, and why it failed if the log says.
     func activeGroomFailure(for card: TrelloCard, in list: ListKind, clock: inout BoardRefreshClock) -> (retryAt: Date, reason: String?)? {
-        guard list == .toDo, cards[card.id] == nil, let failed = groomFailures[card.id] else { return nil }
+        // The groom entry alone decides: a leftover entry in `cards` does not hide a recent failure.
+        guard list == .toDo, let failed = groomFailures[card.id] else { return nil }
         let retryAt = failed.addingTimeInterval(groomRetryInterval)
         guard clock.now < retryAt else { return nil }
         clock.changes(at: retryAt)

@@ -53,11 +53,12 @@ public struct CardWaits: Sendable {
 func withWaits(_ tasks: [TaskItem]) -> [TaskItem] {
     let waits = CardWaits(tasks)
     return tasks.map { t in
-        guard t.stuck == nil, let wait = waits.wait(for: t) else { return t }
+        // A failed preparation still counts as stuck, but the Board keeps naming the card it waits for.
+        guard t.stuck == nil || t.stuck == t.groomFailure, let wait = waits.wait(for: t) else { return t }
         var t = t
         if let parked = wait.parked {
             t.stuck = coreText("Blocked by %@, which is in %@", table: "Shell", parked.reference, parked.list.title)
-        } else if t.phase == nil, t.status != notPickedUp, let first = wait.on.first {
+        } else if t.phase == nil || t.groomFailure != nil, t.status != notPickedUp, let first = wait.on.first {
             t.status = coreText("Waiting for %@", table: "Shell", first.reference)
         }
         return t

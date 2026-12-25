@@ -57,6 +57,14 @@ public struct TaskItem: Equatable, Identifiable, Sendable {
     public var cloneFailureCause: String? = nil
     /// CF-594: why the groomer failed to start, as the dispatcher wrote it, while the failure holds.
     public var groomFailureReason: String? = nil
+    /// CF-594: "Preparation failed. Retrying at …" while the groomer's failure holds. Counts as stuck even when the Board line shows a wait.
+    public var groomFailure: String? = nil
+
+    /// The one line the Board card shows: a card waiting for another keeps saying so, even when its preparation failed.
+    public var boardLine: String {
+        if let stuck, stuck != groomFailure { return stuck }
+        return status
+    }
 }
 
 public struct Column: Equatable, Sendable {
@@ -230,11 +238,11 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
             snapshot.tasks.append(TaskItem(
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features),
                 list: cloneFailure == nil ? list : .needsYou, phase: state?.phase, status: status,
-                running: active && cloneFailure == nil && stuck == nil && ListKind.columns.contains(list) && list != .done,
+                running: active && cloneFailure == nil && groomFailed == nil && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: cloneFailure?.attentionSince ?? state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
                 standalone: standalone, cardRepo: repoLine(card.desc), cardRepos: cardRepos(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: cardDependencies(card.desc), refactorOf: refactorOfLine(card.desc),
-                created: card.created, lintSetup: lintSetupRepo(card.desc) != nil, doneAt: state?.doneAt, cloneFailureCause: cloneFailure?.shownCause, groomFailureReason: groomFailure?.reason))
+                created: card.created, lintSetup: lintSetupRepo(card.desc) != nil, doneAt: state?.doneAt, cloneFailureCause: cloneFailure?.shownCause, groomFailureReason: groomFailure?.reason, groomFailure: groomFailed))
         }
     }
     snapshot.tasks = withWaits(snapshot.tasks)
