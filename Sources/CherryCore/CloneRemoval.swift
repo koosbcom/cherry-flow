@@ -10,6 +10,8 @@ public enum CloneRemoval: Equatable, Sendable {
 
 public let sessionClonePrefixes = ["cf-interview-", "cf-planner-", "cf-chat-"]
 public let taskClonePrefixes = ["cf-task-", "cf-read-"]
+/// Shallow clones an agent only reads.
+private let readOnlyClonePrefixes = sessionClonePrefixes + ["cf-read-"]
 
 #if os(macOS) || os(Linux)
 /// Runs the cleanup's git commands with a limit: a `git fetch` that never ended once held up every card.
@@ -47,19 +49,32 @@ public func removeClone(path: String, root: String, tools: ToolPaths, runner: Co
             runner.run([git, "--git-dir=.git", "--work-tree=."] + args, in: folder)
         }
 
+        // Nothing is pushed from a read-only clone, so what it came with is enough to tell its own work apart. Fetching every
+        // branch of a large repository never fits the time limit.
+        let readOnly = readOnlyClonePrefixes.contains { folder.lastPathComponent.hasPrefix($0) }
         // Keep origin's tags separate so fetching cannot overwrite tags created by the task.
         let originTags = "refs/cherry-flow/origin-tags"
-        let fetch = runGit(["fetch", "--prune", "--no-tags", "origin",
-                            "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:\(originTags)/*"])
-        guard fetch.status == 0 else { return cloneGitFailure(path, "fetch", fetch) }
+        if !readOnly {
+            let fetch = runGit(["fetch", "--prune", "--no-tags", "origin",
+                                "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:\(originTags)/*"])
+            guard fetch.status == 0 else { return cloneGitFailure(path, "fetch", fetch) }
+        }
         let log = runGit(["log", "--format=%H", "--branches", "--tags", "HEAD", "--not", "--remotes=origin", "--glob=\(originTags)/*"])
         guard log.status == 0 else { return cloneGitFailure(path, "log", log) }
         // Compare tag objects too. An annotation can be unpublished even when its commit is on origin.
         let localTagRefs = runGit(["for-each-ref", "--format=%(objectname) %(refname:lstrip=2)", "refs/tags"])
         guard localTagRefs.status == 0 else { return cloneGitFailure(path, "for-each-ref", localTagRefs) }
-        let originTagRefs = runGit(["for-each-ref", "--format=%(objectname) %(refname:lstrip=3)", originTags])
-        guard originTagRefs.status == 0 else { return cloneGitFailure(path, "for-each-ref", originTagRefs) }
-        let publishedTags = Set(originTagRefs.out.split(separator: "\n"))
+        let publishedTags: Set<Substring>
+        if readOnly {
+            // The names and ids alone, and only when there is a tag to compare.
+            let listed = localTagRefs.out.isEmpty ? localTagRefs : runGit(["ls-remote", "--tags", "--refs", "origin"])
+            guard listed.status == 0 else { return cloneGitFailure(path, "ls-remote", listed) }
+            publishedTags = Set(listed.out.replacingOccurrences(of: "\trefs/tags/", with: " ").split(separator: "\n"))
+        } else {
+            let originTagRefs = runGit(["for-each-ref", "--format=%(objectname) %(refname:lstrip=3)", originTags])
+            guard originTagRefs.status == 0 else { return cloneGitFailure(path, "for-each-ref", originTagRefs) }
+            publishedTags = Set(originTagRefs.out.split(separator: "\n"))
+        }
         let tags = localTagRefs.out.split(separator: "\n").filter { !publishedTags.contains($0) }
             .map { String($0.drop(while: { $0 != " " }).dropFirst()) }
         let stash = runGit(["stash", "list"])
