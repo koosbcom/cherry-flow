@@ -221,7 +221,7 @@ import Testing
         }
     }
 
-    @Test("a read-only clone goes without downloading its origin again", arguments: ["cf-read-CARD-42-example-docs", "cf-chat-leftover"])
+    @Test("a read-only clone goes without downloading its origin again", .serialized, arguments: ["cf-read-CARD-42-example-docs", "cf-chat-leftover"])
     func readOnlyWithoutFetch(name: String) throws {
         try withClones { fixture in
             // Tags that came with the clone are not work of its own.
@@ -235,7 +235,7 @@ import Testing
         }
     }
 
-    @Test("a read-only clone with work of its own is kept", arguments: ["file", "commit", "detached", "stash", "tag"])
+    @Test("a read-only clone with work of its own is kept", .serialized, arguments: ["file", "commit", "detached", "stash", "tag"])
     func readOnlyWithWork(kind: String) throws {
         try withClones { fixture in
             let clone = try fixture.clone("cf-read-CARD-42-example-docs")
