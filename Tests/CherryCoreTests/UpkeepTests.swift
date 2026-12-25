@@ -109,11 +109,11 @@ private func folder(_ id: String, daysOld: Double) -> FeatureFilesFolder { Featu
 
     @Test("tools are looked for where Homebrew and uv put them, and a set path wins") func finding() {
         let dirs = toolSearchDirs(home: "/Users/me", path: "/usr/bin:/bin:/opt/homebrew/bin")
-        #expect(dirs == ["/opt/homebrew/bin", "/usr/local/bin", "/Users/me/.local/bin", "/usr/bin", "/bin"])
+        #expect(dirs == ["/Users/me/Library/Application Support/Cherry Flow/tools/bin", "/Users/me/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
         let present: Set<String> = ["/usr/local/bin/graphify", "/Users/me/.local/bin/graphify", "/opt/tools/graphify"]
-        #expect(findTool("graphify", configured: nil, dirs: dirs) { present.contains($0) } == "/usr/local/bin/graphify")
+        #expect(findTool("graphify", configured: nil, dirs: dirs) { present.contains($0) } == "/Users/me/.local/bin/graphify") // ~/.local/bin comes before Homebrew
         #expect(findTool("graphify", configured: "/opt/tools/graphify", dirs: dirs) { present.contains($0) } == "/opt/tools/graphify")
-        #expect(findTool("graphify", configured: "  ", dirs: dirs) { present.contains($0) } == "/usr/local/bin/graphify") // blank is unset
+        #expect(findTool("graphify", configured: "  ", dirs: dirs) { present.contains($0) } == "/Users/me/.local/bin/graphify") // blank is unset
         #expect(findTool("graphify", configured: "~/.local/bin/graphify", dirs: dirs, home: "/Users/me") { present.contains($0) } == "/Users/me/.local/bin/graphify")
         #expect(findTool("gh", configured: nil, dirs: dirs) { present.contains($0) } == nil)
     }
