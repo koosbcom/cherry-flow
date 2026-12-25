@@ -150,6 +150,14 @@ public enum AgentLoginState: Equatable, Sendable {
     case unknown(String)
 }
 
+/// Lowercased `codex login status` line starts that mean the CLI uses an API key, not a ChatGPT login.
+private let codexAPIKeyStatusPrefixes = [
+    "api key configured",
+    "logged in using an api key",
+    "logged in using api key",
+    "logged in using amazon bedrock api key",
+]
+
 /// The caller supplies captured status output (Codex writes on stderr). Never log or return the raw output.
 public func loginState(provider: AgentProvider, statusOutput: String, exitCode: Int32) -> AgentLoginState {
     switch provider {
@@ -177,8 +185,7 @@ public func loginState(provider: AgentProvider, statusOutput: String, exitCode: 
     case .codex:
         guard exitCode == 0 else { return .signedOut }
         let lines = statusOutput.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-        if lines.contains(where: { $0.hasPrefix("api key configured") || $0.hasPrefix("logged in using an api key") ||
-            $0.hasPrefix("logged in using api key") || $0.hasPrefix("logged in using amazon bedrock api key") }) {
+        if lines.contains(where: { line in codexAPIKeyStatusPrefixes.contains { line.hasPrefix($0) } }) {
             return .apiKeyLogin
         }
         if lines.contains("logged in using chatgpt") { return .connected }
