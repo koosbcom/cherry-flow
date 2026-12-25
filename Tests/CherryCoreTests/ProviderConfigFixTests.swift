@@ -22,11 +22,11 @@ private func capturedOutput(_ body: () -> Void) throws -> String {
     defer { try? FileManager.default.removeItem(at: file) }
     let fd = open(file.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
     try #require(fd >= 0)
-    fflush(stdout); fflush(stderr)
+    fflush(nil)
     let savedOut = dup(1), savedErr = dup(2)
     dup2(fd, 1); dup2(fd, 2); close(fd)
     body()
-    fflush(stdout); fflush(stderr)
+    fflush(nil)
     dup2(savedOut, 1); dup2(savedErr, 2); close(savedOut); close(savedErr)
     return try String(contentsOf: file, encoding: .utf8)
 }
