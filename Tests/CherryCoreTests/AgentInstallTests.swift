@@ -52,7 +52,7 @@ private let expectedPlist = """
 \t<key>EnvironmentVariables</key>
 \t<dict>
 \t\t<key>PATH</key>
-\t\t<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+\t\t<string>/Users/someone/Library/Application Support/Cherry Flow/tools/bin:/Users/someone/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
 \t</dict>
 \t<key>StandardOutPath</key>
 \t<string>/Users/someone/Library/Logs/Cherry Flow/agent.log</string>
@@ -96,7 +96,7 @@ private func tempHome(oldLabel: String? = nil) throws -> (home: URL, app: URL) {
         // Nothing loaded: copy, plist, bootstrap, kickstart.
         let fresh = installPlan(uid: 501, home: home, appAgent: appAgent, running: nil)
         #expect(fresh == freshSteps)
-        #expect(agentPlist(label: agentLabel, program: copy, logs: logs) == expectedPlist)
+        #expect(agentPlist(label: agentLabel, program: copy, logs: logs, home: home.path) == expectedPlist)
 
         // Another version loaded: bootout and wait for it first, then the same steps.
         let old = InstalledAgent(pid: 700, version: "0.0.9")
@@ -112,12 +112,12 @@ private func tempHome(oldLabel: String? = nil) throws -> (home: URL, app: URL) {
         let ownPlist = "/Users/someone/Library/LaunchAgents/dev.cherryflow.agent.test.plist"
         #expect(own.contains(.bootstrap(domain: "gui/501", plist: ownPlist)))
         #expect(own.contains(.kickstart("gui/501/dev.cherryflow.agent.test")))
-        #expect(own.contains(.writePlist(path: ownPlist, contents: agentPlist(label: "dev.cherryflow.agent.test", program: copy, logs: logs))))
+        #expect(own.contains(.writePlist(path: ownPlist, contents: agentPlist(label: "dev.cherryflow.agent.test", program: copy, logs: logs, home: home.path))))
     }
 
     @Test("T30 the plist escapes XML in paths")
     func plistEscapes() {
-        let text = agentPlist(label: "a&b", program: "/x/<y>", logs: "/l")
+        let text = agentPlist(label: "a&b", program: "/x/<y>", logs: "/l", home: "/h")
         #expect(text.contains("<string>a&amp;b</string>"))
         #expect(text.contains("<string>/x/&lt;y&gt;</string>"))
     }
@@ -148,7 +148,7 @@ private func tempHome(oldLabel: String? = nil) throws -> (home: URL, app: URL) {
         #expect(FileManager.default.isExecutableFile(atPath: copied.path))
         #expect(try Data(contentsOf: copied) == Data(contentsOf: app))
         let written = try String(contentsOf: h.appendingPathComponent("Library/LaunchAgents/dev.cherryflow.agent.plist"), encoding: .utf8)
-        #expect(written == agentPlist(label: agentLabel, program: copied.path, logs: h.appendingPathComponent("Library/Logs/Cherry Flow").path))
+        #expect(written == agentPlist(label: agentLabel, program: copied.path, logs: h.appendingPathComponent("Library/Logs/Cherry Flow").path, home: h.path))
         #expect(r.launchctl == [["/bin/launchctl", "bootstrap", "gui/501", h.appendingPathComponent("Library/LaunchAgents/dev.cherryflow.agent.plist").path],
                                 ["/bin/launchctl", "kickstart", "-k", "gui/501/dev.cherryflow.agent"]])
 
@@ -330,7 +330,7 @@ private func tempHome(oldLabel: String? = nil) throws -> (home: URL, app: URL) {
         #expect(!FileManager.default.fileExists(atPath: plistPath))
         // The write command carries the exact plist text.
         let write = try #require(r.commands.first { $0.first == "/bin/sh" })
-        #expect(write.contains(agentPlist(label: agentLabel, program: installedAgentPath(home: h), logs: h.appendingPathComponent("Library/Logs/Cherry Flow").path)))
+        #expect(write.contains(agentPlist(label: agentLabel, program: installedAgentPath(home: h), logs: h.appendingPathComponent("Library/Logs/Cherry Flow").path, home: h.path)))
     }
 
     @Test("T30 a relative or missing agent binary is refused before any job is stopped")

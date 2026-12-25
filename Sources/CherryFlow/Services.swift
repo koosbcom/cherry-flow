@@ -35,7 +35,8 @@ struct Node {
                   arguments.contains(folder + "/dispatcher.mjs"), let tool = arguments.first, files.isExecutableFile(atPath: tool) else { continue }
             return Node(tool: tool, path: agent.EnvironmentVariables?["PATH"] ?? "/usr/bin:/bin")
         }
-        let usual = ["/opt/homebrew/bin", "/usr/local/bin"].first { files.isExecutableFile(atPath: $0 + "/node") }
+        let roots = toolSearchRoots(home: files.homeDirectoryForCurrentUser.path, path: "", includeNpmGlobal: false)
+        let usual = roots.first { files.isExecutableFile(atPath: ($0 as NSString).appendingPathComponent("node")) }
         return usual.map { Node(tool: $0 + "/node", path: "\($0):/usr/bin:/bin") }
     }
 
