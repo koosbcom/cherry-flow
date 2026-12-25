@@ -29,6 +29,20 @@ import Testing
         #expect((answer["prompt"] as? [[String: String]])?.contains { $0["text"] == "Circle" } == true)
     }
 
+    @Test("a read-only helper is not told to ask and its marker is plain text")
+    func helperNeverAsks() async throws {
+        let agy = try FakeAgy("marker")
+        let driver = agy.driver()
+        defer { withExtendedLifetime(driver) {} }
+        let events = try await driver.start(prompt: "Pick a shape", cwd: agy.cwd, model: "", effort: .low, access: .readOnly)
+        let result = await collect(events, until: isTurnEnd)
+        #expect(result.last == .turnEnded(isError: false, text: "Pick a shape.\nQUESTION: Circle or square?\n\n"))
+        let prompt = try #require(agy.calls().last { $0["method"] as? String == "session/prompt" }?["params"] as? [String: Any])
+        #expect((prompt["prompt"] as? [[String: String]])?.contains { $0["text"]?.contains("QUESTION:") == true } == false)
+        // A pending question would refuse this.
+        try await driver.send("Continue")
+    }
+
     @Test func streamsToolUpdatesAndIgnoresMarkersBeforeTheFinalLine() async throws {
         let agy = try FakeAgy("tools")
         let driver = agy.driver()

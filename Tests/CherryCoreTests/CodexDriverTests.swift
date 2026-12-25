@@ -83,6 +83,20 @@ import Testing
         #expect((answer["input"] as? [[String: Any]])?.first?["text"] as? String == "Circle")
     }
 
+    @Test("a read-only helper is not told to ask and its marker is plain text")
+    func helperNeverAsks() async throws {
+        let fake = try FakeCodex("marker")
+        let driver = fake.driver()
+        var events = try await fake.start(driver, access: .readOnly).makeAsyncIterator()
+        for _ in 0..<3 { _ = await events.next() }
+        #expect(await events.next() == .turnEnded(isError: false, text: "Pick a shape.\nQUESTION: Circle or square?\n\n"))
+        let thread = try #require(fake.calls()[3]["params"] as? [String: Any])
+        #expect(thread["developerInstructions"] == nil && thread["config"] == nil)
+        // A pending question would refuse this.
+        try await driver.send("Continue")
+        #expect(await events.next() == .text("Working"))
+    }
+
     @Test(arguments: ["marker-middle", "marker-earlier-item"])
     func ignoresMarkersOutsideTheFinalAssistantLine(scenario: String) async throws {
         let fake = try FakeCodex(scenario)

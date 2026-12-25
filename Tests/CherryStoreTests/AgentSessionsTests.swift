@@ -136,6 +136,25 @@ private actor SessionDriverFake: AgentDriver {
         #expect(try await supervisor.status(id).state == "idle")
     }
 
+    @Test("after a restart a helper stuck on its own question takes the next message as a new turn")
+    func restoredHelperQuestion() async throws {
+        try await withDatabase { path in
+            let first = try sessions(path: path)
+            let id = try await start(first)
+            await claude.emit(.sessionID("garden-provider-id"))
+            await claude.emit(.question(id: "choice", text: "Which bed?", options: []))
+            try await eventually { try await first.status(id).state == "waiting" }
+
+            let restarted = try sessions(path: path)
+            try await restarted.send(id, text: "Use the shape I asked for.")
+            #expect(await claude.resumed == ["garden-provider-id"])
+            #expect(await claude.sent == ["Use the shape I asked for."])
+            #expect(await claude.answers.isEmpty)
+            #expect(try await restarted.pending(id).isEmpty)
+            #expect(try await restarted.status(id).state == "running")
+        }
+    }
+
     @Test("Stop interrupts the agent before it lets go of its events")
     func stopInterruptsFirst() async throws {
         let supervisor = try sessions()

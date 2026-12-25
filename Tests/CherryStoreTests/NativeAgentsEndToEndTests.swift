@@ -8,7 +8,9 @@ import Testing
     @Test("S3 CLI conversations reach the transcript, answer questions, and stop", arguments: AgentProvider.allCases)
     func conversation(provider: AgentProvider) async throws {
         try await withNativeFixture(mode: "question") { fixture in
-            let id = try fixture.start(provider)
+            // Only a session with full access may ask, and that needs the root of a Git clone.
+            try #require(ProcessRunner(environment: ["HOME": fixture.folder.path, "PATH": "/usr/bin:/bin"]).run(["git", "init", "-q"], in: fixture.folder).status == 0)
+            let id = try fixture.start(provider, access: "full")
             try await fixture.until("question from \(provider)") {
                 try !fixture.pending(id).isEmpty
             }
@@ -229,10 +231,10 @@ private final class NativeEndToEndFixture: Sendable {
         (try? String(contentsOf: folder.appendingPathComponent("\(binary).\(suffix)"), encoding: .utf8)) ?? ""
     }
 
-    func start(_ provider: AgentProvider) throws -> String {
+    func start(_ provider: AgentProvider, access: String = "readOnly") throws -> String {
         let started: [String: String] = try command(["new", "--prompt-file", folder.appendingPathComponent("prompt").path,
                                                      "--cwd", folder.path, "--provider", provider.rawValue,
-                                                     "--card", "garden", "--role", "builder"])
+                                                     "--card", "garden", "--role", "builder", "--access", access])
         let id = try #require(started["thread"])
         try #require(id.hasPrefix("cf-"))
         startedSessions.withLock { $0.append(id) }

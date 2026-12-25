@@ -22,6 +22,13 @@ import Testing
         #expect(await client.reads == 1)
     }
 
+    @Test("a helper waiting on its own question hands back what it wrote instead of hanging for 30 minutes")
+    func waiting() async throws {
+        let client = Client(states: [.init(state: "running"), .init(state: "waiting")])
+        let answer = try await awaitHelperAnswer(client: client, thread: "cf-example", timeout: 60, clock: TestClock().clock)
+        #expect(answer == "An answer")
+    }
+
     @Test("S5 reports the session error and times out a running session")
     func errors() async {
         let broken = Client(states: [.init(state: "error", lastError: "Provider stopped")])

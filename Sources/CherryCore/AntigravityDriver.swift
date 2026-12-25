@@ -232,7 +232,8 @@ public actor AntigravityDriver: AgentDriver {
         guard let sessionID else { throw DriverError.notReady }
         guard turn == nil else { throw DriverError.busy }
         var content: [[String: String]] = []
-        if !gaveQuestionInstruction {
+        // A read-only helper answers in the shape its prompt asks for; no screen shows a question it asks on its own.
+        if !gaveQuestionInstruction, connection?.access == .full {
             content.append(["type": "text", "text": "If you need a user answer and have no dedicated question request, end your message with a single line in the form QUESTION: <question>."])
         }
         if let recap {
@@ -438,7 +439,7 @@ public actor AntigravityDriver: AgentDriver {
         turn = nil
         questions.removeAll()
         if !finished.text.isEmpty { remember("Agent", text: finished.text) }
-        let question = allowMarker && !finished.askedNatively ? marker(in: finished.text) : nil
+        let question = allowMarker && connection?.access == .full && !finished.askedNatively ? marker(in: finished.text) : nil
         let markerID = "agy-marker-\(finished.id)"
         if question != nil { questions[markerID] = .marker }
         emit(.turnEnded(isError: isError, text: finished.text.isEmpty ? detail ?? "" : finished.text))
