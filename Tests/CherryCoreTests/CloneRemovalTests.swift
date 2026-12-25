@@ -221,6 +221,43 @@ import Testing
         }
     }
 
+    @Test("a read-only clone goes without downloading its origin again", .serialized, arguments: ["cf-read-CARD-42-example-docs", "cf-chat-leftover"])
+    func readOnlyWithoutFetch(name: String) throws {
+        try withClones { fixture in
+            // Tags that came with the clone are not work of its own.
+            try fixture.git(["-c", "tag.gpgSign=false", "tag", "-a", "v1", "-m", "First"], in: fixture.remote)
+            let clone = try fixture.clone(name)
+            let runner = RecordingRunner(inner: fixture.runner)
+            let result = removeClone(path: clone.path, root: fixture.root.path, tools: fixture.tools, runner: runner)
+            #expect(result == .removed(path: clone.path))
+            #expect(!runner.commands.contains { $0.contains("fetch") })
+            #expect(!fixture.exists(clone))
+        }
+    }
+
+    @Test("a read-only clone with work of its own is kept", .serialized, arguments: ["file", "commit", "detached", "stash", "tag"])
+    func readOnlyWithWork(kind: String) throws {
+        try withClones { fixture in
+            let clone = try fixture.clone("cf-read-CARD-42-example-docs")
+            switch kind {
+            case "file": try fixture.write("draft.txt", in: clone)
+            case "commit": try fixture.commit(in: clone)
+            case "detached":
+                try fixture.git(["checkout", "--detach"], in: clone)
+                try fixture.commit(in: clone)
+            case "stash":
+                try fixture.write("draft.txt", in: clone)
+                try fixture.git(["stash", "push", "-u", "-m", "draft"], in: clone)
+            default: try fixture.git(["-c", "tag.gpgSign=false", "tag", "-a", "draft", "-m", "Draft"], in: clone)
+            }
+            guard case .unsent = fixture.remove(clone) else {
+                Issue.record("Expected the \(kind) to keep the clone")
+                return
+            }
+            #expect(fixture.exists(clone))
+        }
+    }
+
     @Test("a git fetch that never ends is stopped and keeps the clone") func hangingFetch() throws {
         try withClones { fixture in
             let clone = try fixture.clone()
@@ -275,6 +312,16 @@ private func withClones(_ body: (CloneFixture) throws -> Void) throws {
     try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: temp) }
     try body(CloneFixture(temp: temp))
+}
+
+private final class RecordingRunner: CommandRunner, @unchecked Sendable {
+    let inner: ProcessRunner
+    var commands: [[String]] = []
+    init(inner: ProcessRunner) { self.inner = inner }
+    func run(_ args: [String], in dir: URL) -> CommandResult {
+        commands.append(args)
+        return inner.run(args, in: dir)
+    }
 }
 
 private struct CloneFixture {
