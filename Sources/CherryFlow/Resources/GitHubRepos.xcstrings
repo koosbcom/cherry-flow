@@ -141,16 +141,6 @@
         }
       }
     },
-    "GitHub returned an unreadable repository list.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O GitHub retornou uma lista de repositórios que não pôde ser lida."
-          }
-        }
-      }
-    },
     "Loading GitHub repositories…": {
       "localizations": {
         "pt-BR": {

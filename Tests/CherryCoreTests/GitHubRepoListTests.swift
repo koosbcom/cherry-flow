@@ -106,12 +106,20 @@ private func repo(_ owner: String, _ name: String, archived: Bool = false) -> St
                 err: "gh: Resource protected by organization SAML enforcement. (HTTP 403)",
                 status: 1
             )
-            let en = try catalogHook("en")
-            let ptBR = try catalogHook("pt-BR")
-            #expect(withCoreText(en) { loadGitHubRepos(tools: tools, runner: runner) } ==
-                .failed("Allow access to the organization acme-labs on GitHub to see its repositories."))
-            #expect(withCoreText(ptBR) { loadGitHubRepos(tools: tools, runner: runner) } ==
-                .failed("Permita o acesso à organização acme-labs no GitHub para ver seus repositórios."))
+            for (language, sentence, notice) in [
+                ("en", "Could not load your repositories right now. Click Try again.",
+                 "Allow access to the organization acme-labs on GitHub to see its repositories."),
+                ("pt-BR", "Não foi possível carregar seus repositórios agora. Clique em Tentar de novo.",
+                 "Permita o acesso à organização acme-labs no GitHub para ver seus repositórios."),
+            ] {
+                var notices: [String] = []
+                let result = withCoreText(try catalogHook(language)) {
+                    loadGitHubRepos(tools: tools, runner: runner, onSSOHints: { notices = $0 }, log: { _ in })
+                }
+                // CF-574 F1: the Try again sentence, with the organization hint as an extra notice.
+                #expect(result == .failed(sentence))
+                #expect(notices == [notice])
+            }
         }
     }
 
@@ -147,8 +155,18 @@ private func repo(_ owner: String, _ name: String, archived: Bool = false) -> St
     @Test func rejectsAnUnreadableLaterPage() throws {
         try withFakeGH { tools, _ in
             let runner = FakeRunner(out: "[\(repo("acme", "web-app"))] [")
-            #expect(loadGitHubRepos(tools: tools, runner: runner) ==
-                .failed("GitHub returned an unreadable repository list."))
+            // CF-574 F1: an unreadable list also shows the Try again sentence, in both languages.
+            for (language, sentence) in [
+                ("en", "Could not load your repositories right now. Click Try again."),
+                ("pt-BR", "Não foi possível carregar seus repositórios agora. Clique em Tentar de novo."),
+            ] {
+                var logged: [String] = []
+                let result = withCoreText(try catalogHook(language)) {
+                    loadGitHubRepos(tools: tools, runner: runner, log: { logged.append($0) })
+                }
+                #expect(result == .failed(sentence))
+                #expect(logged == ["gh api user/repos returned an unreadable repository list"])
+            }
         }
     }
 
