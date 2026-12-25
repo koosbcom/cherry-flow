@@ -378,6 +378,7 @@ struct TaskDetail: View {
                     }
                 }
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
+                if task.groomFailure != nil, task.boardLine != task.stuck { Text(task.boardLine).foregroundStyle(Color.soft) }
                 if let reason = task.groomFailureReason {
                     Text(verbatim: reason).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }

@@ -138,6 +138,38 @@ import Testing
         #expect(s.stuck().map(\.id) == ["CF-1"])
     }
 
+    @Test("AC1 AC3 a failed preparation outranks a leftover blocked builder")
+    func outranksBlockedBuilder() throws {
+        var data = DispatcherData(cards: ["CF-1": CardState(shortLink: "CF-1", phase: .building, blocked: 2)])
+        data.groomFailures = try loadGroomFailures(state(#"{"CF-1":{"failedAt":\#(ms(ago(15)))}}"#))
+        let s = buildSnapshot(trello: [TrelloList(name: "To Do", cards: [cf(1)])], dispatcher: data, t3: nil, now: noon)
+        let t = try task(s, "CF-1")
+        #expect(t.boardLine == retry(ago(15)))
+        #expect(t.stuck == retry(ago(15)))
+        #expect(s.stuck().map(\.id) == ["CF-1"])
+    }
+
+    @Test("AC5 with a leftover blocked builder, a failed card still names the card it waits for")
+    func waitOutranksLeftoverBlock() throws {
+        var data = DispatcherData(cards: ["CF-3": CardState(shortLink: "CF-3", phase: .building, blocked: 2)])
+        data.groomFailures = try loadGroomFailures(state(#"{"CF-3":{"failedAt":\#(ms(ago(15)))}}"#))
+        let s = buildSnapshot(trello: [TrelloList(name: "To Do", cards: [cf(3, dependsOn: 2)]), TrelloList(name: "Building", cards: [cf(2)])],
+                              dispatcher: data, t3: nil, now: noon)
+        let t = try task(s, "CF-3")
+        #expect(t.boardLine == "Waiting for CF-2")
+        #expect(t.stuck == retry(ago(15)))
+        #expect(s.stuck().map(\.id) == ["CF-3"])
+    }
+
+    @Test("AC5 a failed card whose dependency was not found keeps that notice on the Board")
+    func missingDependency() throws {
+        let s = try board([.toDo: [cf(3, dependsOn: 7)]], groom: #"{"CF-3":{"failedAt":\#(ms(ago(15)))}}"#)
+        let t = try task(s, "CF-3")
+        #expect(t.boardLine == "Depends on a card that was not found")
+        #expect(t.stuck == retry(ago(15)))
+        #expect(s.stuck().map(\.id) == ["CF-3"])
+    }
+
     @Test("AC6 a missing or half-written event log still loads the Board")
     func tolerantLog() throws {
         let missing = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(5)))}}"#, log: nil)

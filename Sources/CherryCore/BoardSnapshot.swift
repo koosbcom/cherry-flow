@@ -229,12 +229,15 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
             let cloneFailure = dispatcher.activeCloneFailure(for: card, in: list)
             let groomFailure = dispatcher.activeGroomFailure(for: card, in: list, clock: &clock)
             let groomFailed = groomFailure.map { groomFailedText(retryAt: $0.retryAt) }
-            let stuck = cloneFailure == nil ? stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock) ?? groomFailed : nil
+            let otherStuck = cloneFailure == nil ? stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock) : nil
+            // A failed preparation outranks leftovers of an earlier run (blocked builder, silent thread); a missing dependency stays on the Board line.
+            let missingDependency = list == .toDo && dependencies(card.desc).contains(where: { !known.contains($0) }) ? otherStuck : nil
+            let stuck = cloneFailure == nil ? groomFailed ?? otherStuck : nil
             let active = state.map { isActive($0.phase) } ?? false
             let retryingReview = state?.head != nil && state?.head == state?.verifiedHead
             let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
             let status = cloneFailure != nil ? coreText("Clone failed", table: "Shell")
-                : groomFailed ?? (ignored ? notPickedUp : taskStatus(state?.phase, in: list, waitingForReviewer: state?.waitingForReviewer == true, retryingReview: retryingReview))
+                : groomFailed.map { missingDependency ?? $0 } ?? (ignored ? notPickedUp : taskStatus(state?.phase, in: list, waitingForReviewer: state?.waitingForReviewer == true, retryingReview: retryingReview))
             snapshot.tasks.append(TaskItem(
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features),
                 list: cloneFailure == nil ? list : .needsYou, phase: state?.phase, status: status,
