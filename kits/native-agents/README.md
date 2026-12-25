@@ -6,7 +6,8 @@ Cherry Flow for IDs starting with `cf-` and to T3 for all other IDs.
 
 The CLI starts in the task clone if the engine has one. Otherwise it uses
 `~/Library/Application Support/Cherry Flow/workspaces/<project>`, where
-`<project>` is the Cherry Flow project name. The installed adapter calls the
+`<project>` is the Cherry Flow project name, and creates that empty folder when
+it is missing. The installed adapter calls the
 CLI at `~/Library/Application Support/Cherry Flow/bin/cherry-flow`. If the
 dispatcher creates a new clone for a correction, the native thread resumes the
 conversation in that clone.
@@ -30,7 +31,9 @@ node kits/native-agents/patch-dispatcher.mjs check "$dispatcher" &&
 ```
 
 The kit saves the original dispatcher, engine, providers, and overrides files with a
-`.before-native-agents` suffix. It also installs `lib/agents.mjs`. Running
+`.before-native-agents` suffix. It also installs `lib/agents.mjs`, replacing one from an earlier kit
+when `patch-dispatcher.mjs` lists its SHA-256 in `previousAdapterHashes`; a
+change to the adapter adds the hash of the version it replaces. Running
 `apply` again leaves matching files and backups untouched.
 
 ## Restore the previous dispatcher
