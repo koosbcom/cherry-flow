@@ -33,6 +33,12 @@ clone when one runs out. The engine stops a removal after 5 minutes. Both
 cases are tried again on the next tick. Set `cloneRemoveTimeoutMs` in
 `config.json` to change the engine's limit.
 
+A builder sometimes ends with `RESULT: BLOCKED dependency: <PR> merged` about
+the pull request it just opened. Nothing merges that PR before a review, so the
+engine takes it as finished and starts the review. It does this only when the
+text names one PR, in the card's repo, whose branch is `dsp/<card>`. Waits for
+other PRs, for approvals, and on stage or promote cards are unchanged.
+
 ## Removed repositories
 
 Each tick reads `added.removedRepos` in `dispatcher-overrides.json`. When the
@@ -47,7 +53,8 @@ and records the warning in dispatcher state so it survives restarts.
 engine and all five prompts in its dispatcher folder before writing any files.
 It saves each original it replaces as `*.before-task-clone`. If a check fails,
 Overview shows the reason. Opening the app again after a successful install
-leaves the engine, prompts and backups untouched.
+leaves the engine, prompts and backups untouched. The kit has a revision
+number: an engine with an earlier one is upgraded.
 
 The builder, verifier and stage use the engine's `clone_path` for repository
 work. They treat `read_paths` as read-only and leave clone cleanup to the engine.

@@ -99,6 +99,25 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
         }
     }
 
+    @Test("an engine with an earlier revision of the kit is upgraded, once", .enabled(if: realNode != nil, "Node is required to exercise the real kit"))
+    func earlierRevisionIsUpgraded() throws {
+        try withFixture { fixture in
+            let node = try #require(realNode)
+            #expect(fixture.install(ProcessRunner(), node: node) == .applied)
+            let current = try String(contentsOf: fixture.engine, encoding: .utf8)
+            // What the app installed before: the same first lines and prompts, without the waits this revision ends.
+            let start = try #require(current.range(of: "  // task-clone kit revision"))
+            let end = try #require(current.range(of: "  async function cloneCommand(args) {"))
+            let earlier = current.replacingCharacters(in: start.lowerBound..<end.lowerBound, with: "")
+                .replacingOccurrences(of: "const r = await builderResult(s, reply);", with: "const r = parseResult(reply);")
+            try earlier.write(to: fixture.engine, atomically: true, encoding: .utf8)
+            #expect(fixture.plan == .apply)
+            #expect(fixture.install(ProcessRunner(), node: node) == .applied)
+            #expect(try String(contentsOf: fixture.engine, encoding: .utf8) == current)
+            #expect(fixture.plan == .alreadyApplied)
+        }
+    }
+
     @Test(.enabled(if: realNode != nil, "Node is required to exercise the real kit"))
     func realPromptCheckRefusesToWriteAnEngineBackup() throws {
         try withFixture { fixture in
@@ -167,6 +186,8 @@ private struct KitFixture {
         import { randomUUID as cloneRunID } from "node:crypto";
         import { renameSync as cloneRename, rmSync as cloneRemove, writeFileSync as cloneWrite } from "node:fs";
         """
-        try Data(marker.utf8).write(to: engine)
+        let script = try String(contentsOf: kit.appendingPathComponent("patch-engine.mjs"), encoding: .utf8)
+        let revision = try #require(script.firstMatch(of: /\/\/ task-clone kit revision \d+/)?.output)
+        try Data((marker + "\n" + revision + "\n").utf8).write(to: engine)
     }
 }
