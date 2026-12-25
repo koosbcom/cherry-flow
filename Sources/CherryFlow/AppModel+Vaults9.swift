@@ -126,10 +126,11 @@ extension AppModel {
         }
     }
 
-    /// Git with Homebrew's folders on PATH (GUI apps get a short one).
+    /// Git with the `toolSearchRoots` folders on PATH (GUI apps get a short one).
     private static var vaultRunner: ProcessRunner {
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        env["PATH"] = toolSearchRoots(home: home, path: env["PATH"] ?? "/usr/bin:/bin", includeNpmGlobal: false).joined(separator: ":")
         return ProcessRunner(environment: env)
     }
 
