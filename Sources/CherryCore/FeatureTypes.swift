@@ -146,15 +146,19 @@ public struct FeaturePlan: Codable, Equatable, Sendable {
     public var checkChanges: [String]
     /// What the refuter still found after the last fix round. Shown in the review; creating then needs his confirmation.
     public var objections: [RefuterVerdict.Finding]
-    public init(cards: [CardDraft] = [], research: [ResearchNote] = [], checkChanges: [String] = [], objections: [RefuterVerdict.Finding] = []) {
-        self.cards = cards; self.research = research; self.checkChanges = checkChanges; self.objections = objections
+    /// The user's path through the feature, or nil when the planner drew none.
+    public var userFlow: UserFlow?
+    public init(cards: [CardDraft] = [], research: [ResearchNote] = [], checkChanges: [String] = [], objections: [RefuterVerdict.Finding] = [],
+                userFlow: UserFlow? = nil) {
+        self.cards = cards; self.research = research; self.checkChanges = checkChanges; self.objections = objections; self.userFlow = userFlow
     }
-    /// As synthesized, except that plans saved before `objections` existed load with none.
+    /// As synthesized, except that plans saved before `objections` or `userFlow` existed load with none.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         cards = try c.decode([CardDraft].self, forKey: .cards); research = try c.decode([ResearchNote].self, forKey: .research)
         checkChanges = try c.decode([String].self, forKey: .checkChanges)
         objections = try c.decodeIfPresent([RefuterVerdict.Finding].self, forKey: .objections) ?? []
+        userFlow = try c.decodeIfPresent(UserFlow.self, forKey: .userFlow)
     }
 }
 
