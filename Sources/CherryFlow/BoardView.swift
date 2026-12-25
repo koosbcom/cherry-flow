@@ -362,6 +362,9 @@ struct TaskDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 10) {
+                    // CF-596: the card's id as it stands, so it can be copied into a chat or a comment.
+                    Text(verbatim: task.reference).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(Color.soft)
+                        .lineLimit(1).fixedSize().textSelection(.enabled)
                     Text(task.project).font(.system(size: 13, weight: .semibold))
                     if let topic = task.topic { TopicTag(project: task.project, topic: topic, focusTip: true) }
                     Spacer()

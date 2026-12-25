@@ -17,7 +17,7 @@ private func isParked(_ t: TaskItem) -> Bool { t.list == .backlog || t.list == .
 
 extension TaskItem {
     /// How a person names the card: its CF id, or the short link of a Trello card.
-    var reference: String { id.uppercased().hasPrefix("CF-") || shortLink.isEmpty ? id : shortLink }
+    public var reference: String { id.uppercased().hasPrefix("CF-") || shortLink.isEmpty ? id : shortLink }
 }
 
 /// Finds what each card waits for. Built once per board, so a big board is indexed once.
