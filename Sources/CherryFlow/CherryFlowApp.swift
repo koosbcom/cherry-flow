@@ -6,7 +6,6 @@ import SwiftUI
 /// Starts reading without waiting for a window, and stays quiet when macOS starts the app at login.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var onboardingWindow: OnboardingWindow?
     private var startup: Task<Void, Never>?
     private var checkedOnboarding = false
 
@@ -38,9 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !requested {
                 guard await model.needsOnboarding() else { return }
             }
-            let onboarding = OnboardingWindow(model: model)
-            onboardingWindow = onboarding
-            onboarding.show()
+            model.showProviderSetup()
         }
     }
 

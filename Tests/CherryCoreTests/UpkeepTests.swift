@@ -97,9 +97,14 @@ private func folder(_ id: String, daysOld: Double) -> FeatureFilesFolder { Featu
         #expect(toolReport("node", r(127, "", "")) == "node could not be started")
         #expect(toolReport("t3ctl", r(0, "Usage: t3ctl <command>")) == "works")
         #expect(ghReport(version: r(0, "gh version 2.63.0 (2024-11-27)"), auth: r(0, "", "✓ Logged in to github.com account someone")) == "2.63.0")
-        #expect(ghReport(version: r(0, "gh version 2.63.0"), auth: r(1, "", "You are not logged into any GitHub hosts. To log in, run: gh auth login")) == "2.63.0, but not signed in: run gh auth login")
         #expect(ghReport(version: r(0, "gh version 2.63.0"), auth: nil) == "2.63.0, but gh auth status did not answer")
         #expect(ghReport(version: nil, auth: nil) == "gh did not answer within 10 seconds")
+    }
+
+    @Test("CF-574 gh sem login aponta para a configuração") func ghNotSignedInPointsToSetup() {
+        let version = CommandResult(status: 0, out: "gh version 2.63.0", err: "")
+        let auth = CommandResult(status: 1, out: "", err: "You are not logged into any GitHub hosts. To log in, run: gh auth login")
+        #expect(ghReport(version: version, auth: auth) == "2.63.0, but not signed in: connect GitHub in Provider setup")
     }
 
     @Test("tools are looked for where Homebrew and uv put them, and a set path wins") func finding() {

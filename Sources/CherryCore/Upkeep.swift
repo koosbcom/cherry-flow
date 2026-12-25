@@ -159,7 +159,7 @@ public func ghReport(version: CommandResult?, auth: CommandResult?, timeout: Int
     guard let vr = version, vr.status == 0 else { return toolReport("gh", version, timeout: timeout) }
     let v = toolReport("gh", vr, timeout: timeout)
     guard let a = auth else { return "\(v), but gh auth status did not answer" }
-    return a.status == 0 ? v : "\(v), but not signed in: run gh auth login"
+    return a.status == 0 ? v : "\(v), but not signed in: connect GitHub in Provider setup"
 }
 
 /// Where tools are looked for: `toolSearchRoots`, the app's tools folder first. An app opened from Finder has a short PATH.

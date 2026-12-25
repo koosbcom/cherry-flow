@@ -34,6 +34,19 @@ extension AppModel {
     func persistAppSettingsFile(_ settings: AppSettings) throws {
         try persistAppSettings(settings, at: settingsFile)
     }
+
+    /// Opens the Provider setup window, reusing the one already open so there is only ever one.
+    func showProviderSetup() {
+        let window = ProviderSetupWindow.current ?? OnboardingWindow(model: self)
+        ProviderSetupWindow.current = window
+        window.show()
+    }
+}
+
+/// Keeps the Provider setup window alive while it is open; AppModel's extensions cannot hold stored properties.
+@MainActor
+private enum ProviderSetupWindow {
+    static var current: OnboardingWindow?
 }
 
 @MainActor

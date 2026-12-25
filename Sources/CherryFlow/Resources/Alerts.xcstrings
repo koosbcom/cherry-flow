@@ -223,6 +223,16 @@
         }
       }
     },
+    "Not installed. Open Provider setup to install it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não instalado. Abra a configuração dos provedores para instalar."
+          }
+        }
+      }
+    },
     "Open Cherry Flow to answer them." : {
       "localizations" : {
         "pt-BR" : {

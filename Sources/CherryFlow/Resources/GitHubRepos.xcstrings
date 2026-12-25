@@ -11,42 +11,42 @@
         }
       }
     },
+    "Allow access to the organization %@ on GitHub to see its repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permita o acesso à organização %@ no GitHub para ver seus repositórios."
+          }
+        }
+      }
+    },
+    "Allow access to the organization with ID %@ on GitHub to see its repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permita o acesso à organização de ID %@ no GitHub para ver seus repositórios."
+          }
+        }
+      }
+    },
+    "Allow access to your organizations on GitHub to see their repositories.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permita o acesso às suas organizações no GitHub para ver os repositórios delas."
+          }
+        }
+      }
+    },
     "Archived": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
             "value": "Arquivado"
-          }
-        }
-      }
-    },
-    "Authorize your GitHub token for the organization %@ to see its repositories.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autorize o token do GitHub para a organização %@ para ver seus repositórios."
-          }
-        }
-      }
-    },
-    "Authorize your GitHub token for the organization with ID %@ to see its repositories.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autorize o token do GitHub para a organização de ID %@ para ver seus repositórios."
-          }
-        }
-      }
-    },
-    "Authorize your GitHub token for your SAML organizations to see their repositories.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autorize o token do GitHub para suas organizações com SAML para ver os repositórios."
           }
         }
       }
@@ -81,6 +81,26 @@
         }
       }
     },
+    "Connect GitHub": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectar o GitHub"
+          }
+        }
+      }
+    },
+    "Could not load your repositories right now. Click Try again.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível carregar seus repositórios agora. Clique em Tentar de novo."
+          }
+        }
+      }
+    },
     "Created the private vault repository %@/%@.": {
       "localizations": {
         "pt-BR": {
@@ -101,16 +121,6 @@
         }
       }
     },
-    "GitHub CLI could not load repositories (exit %lld).": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "O GitHub CLI não conseguiu carregar os repositórios (código %lld)."
-          }
-        }
-      }
-    },
     "GitHub could not create the private vault repository. %@": {
       "localizations": {
         "pt-BR": {
@@ -121,22 +131,12 @@
         }
       }
     },
-    "GitHub returned an unreadable repository list.": {
+    "GitHub is not connected yet.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O GitHub retornou uma lista de repositórios que não pôde ser lida."
-          }
-        }
-      }
-    },
-    "Install the GitHub CLI, then reload repositories.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Instale o GitHub CLI e recarregue os repositórios."
+            "value": "O GitHub ainda não está conectado."
           }
         }
       }
@@ -261,16 +261,6 @@
         }
       }
     },
-    "Sign in with gh auth login, then reload repositories.": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Entre com gh auth login e recarregue os repositórios."
-          }
-        }
-      }
-    },
     "The interviewer is drafting the project sheet": {
       "localizations": {
         "pt-BR": {
@@ -293,6 +283,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "English"
+          }
+        }
+      }
+    },
+    "Try again": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tentar de novo"
           }
         }
       }
