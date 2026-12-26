@@ -75,7 +75,9 @@ private struct CardView: View {
                 Text(task.title).font(.system(size: 14)).lineLimit(4).multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     if task.running { LiveDot(animated: false) }
-                    Text(task.stuck ?? task.status).lineLimit(2).multilineTextAlignment(.leading)
+                    // A failed preparation wraps freely so the retry time is never cut off.
+                    Text(task.boardLine).lineLimit(task.groomFailure == nil ? 2 : nil).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: task.groomFailure != nil)
                     Spacer(minLength: 4)
                     BoardCardAge(since: task.since).monospacedDigit()
                 }
@@ -377,7 +379,12 @@ struct TaskDetail: View {
                         Text(verbatim: headerRepos.joined(separator: ", ")).foregroundStyle(Color.soft).textSelection(.enabled)
                     }
                 }
+                if let warning = task.dependencyWarning { Text(warning).foregroundStyle(Color.amber).fontWeight(.medium) }
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
+                if let failure = task.groomFailure, task.status != failure { Text(task.status).foregroundStyle(Color.soft) }
+                if let reason = task.groomFailureReason {
+                    Text(verbatim: reason).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
                 if let cause = task.cloneFailureCause {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(task.status).foregroundStyle(Color.amber).fontWeight(.medium)
