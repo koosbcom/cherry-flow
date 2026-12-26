@@ -107,9 +107,13 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         let repo = try runBuildForReal(plan: plan, store: store, runner: runner)
         #expect(repo.fullName == "ana/como-uber-mas-para-cavalos")
         #expect(repo.owner == "ana" && repo.name == "como-uber-mas-para-cavalos" && repo.isPrivate)
-        #expect(runner.commands.prefix(3).map { Array($0.prefix(3)) } == [["gh", "repo", "view"], ["gh", "repo", "create"], ["gh", "repo", "view"]])
-        #expect(runner.commands.dropFirst(3).allSatisfy { !$0.starts(with: ["gh", "repo", "create"]) })
-        #expect(runner.commands[1] == ["gh", "repo", "create", "ana/como-uber-mas-para-cavalos", "--private"])
+        let repoName = "ana/como-uber-mas-para-cavalos"
+        #expect(runner.commands == [
+            ["gh", "repo", "view", repoName, "--json", "visibility", "-q", ".visibility"],
+            ["gh", "repo", "create", repoName, "--private"],
+            ["gh", "repo", "view", repoName, "--json", "visibility", "-q", ".visibility"],
+            ["gh", "api", "repos/\(repoName)", "--jq", ".default_branch"],
+        ])
         let saved = try #require(FirstRunStore(folder: folder).load())
         #expect(saved.repo == "ana/como-uber-mas-para-cavalos")
         #expect(saved.repoCreatedByUs == true)
@@ -252,6 +256,32 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         #expect(reopened.load()?.repoCreatedByUs == true)
     }
 
+    @Test("F2 a repository recorded as created is only checked, never created again, even when GitHub can't find it") func savedRepoMissing() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = FirstRunStore(folder: folder)
+        try store.save(FirstRunState(step: .preview, idea: "x", repo: "ana/x", repoCreatedByUs: true, startedAt: noon, updatedAt: noon))
+        let runner = FakeRunner([(["gh", "repo", "view"], [notFound]), branch])
+        #expect(throws: BuildForRealFailure.repository) { try runBuildForReal(plan: buildForRealPlan(idea: "x", owner: "ana", taken: []), store: store, runner: runner) }
+        #expect(!runner.ran(["gh", "repo", "create"]))
+        #expect(store.load()?.repo == "ana/x")
+    }
+
+    @Test("F3 a name left chosen but never created is not adopted: GitHub having it means it is taken") func pendingNotAdopted() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try storeAtPreview(folder)
+        // An earlier run chose the name, then stopped before its create worked; someone else made it meanwhile.
+        try saveBuildForRealProgress(BuildForRealProgress(repo: "ana/como-uber-mas-para-cavalos"), store: store)
+        let runner = FakeRunner([(["gh", "repo", "view", "ana/como-uber-mas-para-cavalos", "--json", "visibility"], [ok("PRIVATE")]),
+                                 (["gh", "repo", "view", "ana/como-uber-mas-para-cavalos", "--json", "isEmpty,owner"], [ok(#"{"isEmpty":true,"owner":{"login":"ana"}}"#)]),
+                                 (["gh", "repo", "view", "ana/como-uber-mas-para-cavalos-2"], [notFound, ok("PRIVATE")]), branch])
+        let repo = try runBuildForReal(plan: buildForRealPlan(idea: "Como Uber, mas para cavalos", owner: "ana", taken: []), store: store, runner: runner)
+        #expect(repo.fullName == "ana/como-uber-mas-para-cavalos-2")
+        #expect(!runner.ran(["gh", "repo", "view", "ana/como-uber-mas-para-cavalos", "--json", "isEmpty,owner"]))
+        #expect(store.load()?.repo == "ana/como-uber-mas-para-cavalos-2")
+    }
+
     @Test("F3 a fresh name taken meanwhile moves to the next suffix, never adopting it") func takenMeanwhile() throws {
         let folder = try tempFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -321,6 +351,32 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         #expect(loadBuildForRealProgress(FirstRunStore(folder: folder)) == BuildForRealProgress(repo: "ana/x", feature: "f1"))
     }
 
+    @Test("F5 only an interview with the same description and the same screens, still asking, is reopened") func featureReuse() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func file(_ name: String, _ text: String) throws -> FeatureFile {
+            let url = folder.appendingPathComponent(UUID().uuidString + "-" + name)
+            try Data(text.utf8).write(to: url)
+            return FeatureFile(name: name, path: url.path, bytes: Int64(text.utf8.count), addedAt: noon)
+        }
+        let old = [try file("home.html", "<p>a</p>"), try file("map.html", "<p>b</p>")]
+        var draft = FeatureDraft(id: "f1", project: "x", description: "Idea", attachments: [], at: noon, language: .en)
+        draft.files = old
+        let same = [try file("home.html", "<p>a</p>"), try file("map.html", "<p>b</p>")]
+        #expect(buildForRealFeatureReusable(draft, project: "x", description: "Idea", files: same))
+        #expect(!buildForRealFeatureReusable(draft, project: "y", description: "Idea", files: same))
+        #expect(!buildForRealFeatureReusable(draft, project: "x", description: "Other idea", files: same))
+        let changed = [try file("home.html", "<p>c</p>"), try file("map.html", "<p>b</p>")]
+        #expect(!buildForRealFeatureReusable(draft, project: "x", description: "Idea", files: changed))
+        #expect(!buildForRealFeatureReusable(draft, project: "x", description: "Idea", files: [same[0]]))
+        var locked = draft; locked.locked = true
+        #expect(!buildForRealFeatureReusable(locked, project: "x", description: "Idea", files: same))
+        var planning = draft; planning.phase = .cards
+        #expect(!buildForRealFeatureReusable(planning, project: "x", description: "Idea", files: same))
+        var archived = draft; archived.archivedAt = noon
+        #expect(!buildForRealFeatureReusable(archived, project: "x", description: "Idea", files: same))
+    }
+
     @Test("F5 the screens are taken when confirmed, and only the run's own feature is reopened") func screensBoundToRun() throws {
         let model = try sourceLines("Sources/CherryFlow/AppModel+BuildForReal18.swift").joined(separator: "\n")
         let start = try #require(model.range(of: "func buildForReal()"))
@@ -328,7 +384,8 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         let take = try #require(body.range(of: "buildForRealScreens("))
         let task = try #require(body.range(of: "Task {"))
         #expect(take.lowerBound < task.lowerBound)
-        #expect(model.contains("progress.feature"))
+        #expect(model.contains("buildForRealFeatureReusable("))
+        #expect(model.contains("progress.project"))
         #expect(!model.contains("$0.description == description"))
     }
 
