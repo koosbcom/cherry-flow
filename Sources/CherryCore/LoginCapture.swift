@@ -93,7 +93,7 @@ public final class LoginCapture: Sendable {
             return slot
         }
         previous?.stop(with: nil)
-        attempt.begin(target, tools: tools, status: status, pause: pause, now: now, deadline: deadline)
+        attempt.begin(target, tools: tools, status: status, pause: pause, now: now, deadline: deadline, after: previous)
         return stream
     }
 
@@ -118,6 +118,8 @@ private final class LoginAttempt: Sendable {
     }
 
     private let state: Mutex<State>
+    /// Set once `stop` has finished stopping the command, so a later attempt on the same process waits for it.
+    private let stopped = Mutex<(done: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
     private let process: any LoginProcess
     private let log: @Sendable (String) -> Void
 
@@ -133,9 +135,12 @@ private final class LoginAttempt: Sendable {
         status: @escaping @Sendable (LoginTarget) async -> AgentLoginState,
         pause: @escaping @Sendable (Duration) async -> Void,
         now: @escaping @Sendable () -> Duration,
-        deadline: Duration
+        deadline: Duration,
+        after previous: LoginAttempt?
     ) {
         let main = Task { [self] in
+            // The previous attempt may still be stopping the same process; launching first would let it stop ours.
+            await previous?.waitUntilStopped()
             await run(target, tools: tools, status: status, pause: pause, now: now, deadline: deadline)
         }
         let kept = state.withLock { current in
@@ -147,6 +152,16 @@ private final class LoginAttempt: Sendable {
 
     private var isFinished: Bool { state.withLock { $0.finished } }
 
+    func waitUntilStopped() async {
+        await withCheckedContinuation { continuation in
+            let done = stopped.withLock { current in
+                if !current.done { current.waiters.append(continuation) }
+                return current.done
+            }
+            if done { continuation.resume() }
+        }
+    }
+
     private func run(
         _ target: LoginTarget,
         tools: LoginTools,
@@ -156,9 +171,14 @@ private final class LoginAttempt: Sendable {
         deadline: Duration
     ) async {
         guard !isFinished else { return }
-        guard let cli = tools.path(target.tool), let source = tools.source(target.tool) else {
-            return stop(with: .problem(.loginFailed))
+        // Finding the CLI counts against the 5 minutes too.
+        let lookup = await beforeDeadline(deadline, pause: pause, now: now) { () -> (String, LoginSource)? in
+            guard let cli = tools.path(target.tool), let source = tools.source(target.tool) else { return nil }
+            return (cli, source)
         }
+        guard !isFinished else { return }
+        guard let found = lookup, now() < deadline else { return stop(with: .problem(.loginTimedOut)) }
+        guard let (cli, source) = found else { return stop(with: .problem(.loginFailed)) }
         var environment = tools.environment
         if case let .agent(provider) = target {
             environment = agentChildEnvironment(base: environment, provider: provider)
@@ -181,12 +201,14 @@ private final class LoginAttempt: Sendable {
             urlFile = file
         }
         // Launching under the lock means a cancel lands either before (no child at all) or after (the child is stopped).
-        let launched: AsyncStream<String>? = state.withLock { current in
-            guard !current.finished else { return nil }
+        // Never launch once the 5 minutes are over.
+        if now() >= deadline { return stop(with: .problem(.loginTimedOut)) }
+        let launched: AsyncStream<String>? = state.withLock { current -> AsyncStream<String>? in
+            guard !current.finished, now() < deadline else { return nil }
             current.launched = true
             return process.start([cli] + source.arguments, environment: environment)
         }
-        guard let lines = launched else { return }
+        guard let lines = launched else { return stop(with: .problem(.loginTimedOut)) }
         log("login started")
         let reader = Task { [self] in
             for await line in lines {
@@ -207,12 +229,14 @@ private final class LoginAttempt: Sendable {
             // An exit with an error before the check settles the attempt, whatever the status says afterwards.
             if let exit = process.exitStatus, exit != 0 { return stop(with: .problem(.loginFailed)) }
             if now() >= deadline { return stop(with: .problem(.loginTimedOut)) }
-            let checked = await statusBefore(deadline, target: target, status: status, pause: pause, now: now)
+            let checked = await beforeDeadline(deadline, pause: pause, now: now) { await status(target) }
             guard !isFinished, !Task.isCancelled else { return }
             // A confirmation that arrives after the 5 minutes is too late.
             guard let checked, now() < deadline else { return stop(with: .problem(.loginTimedOut)) }
             switch checked {
             case .connected:
+                // The command failing while the check ran still wins over the confirmation.
+                if let exit = process.exitStatus, exit != 0 { return stop(with: .problem(.loginFailed)) }
                 return stop(with: .connected)
             case .apiKeyLogin:
                 return stop(with: .problem(.loginFailed))
@@ -224,18 +248,17 @@ private final class LoginAttempt: Sendable {
 
     private static let pollInterval = LoginCapture.pollInterval
 
-    /// The status, or nil when the deadline passes first: a check that hangs cannot keep the attempt open.
-    private func statusBefore(
+    /// The operation's result, or nil when the deadline passes first: a lookup or check that hangs cannot keep the attempt open.
+    private func beforeDeadline<Value: Sendable>(
         _ deadline: Duration,
-        target: LoginTarget,
-        status: @escaping @Sendable (LoginTarget) async -> AgentLoginState,
         pause: @escaping @Sendable (Duration) async -> Void,
-        now: @escaping @Sendable () -> Duration
-    ) async -> AgentLoginState? {
+        now: @escaping @Sendable () -> Duration,
+        operation: @escaping @Sendable () async -> Value
+    ) async -> Value? {
         let race = Mutex<(done: Bool, tasks: [Task<Void, Never>])>((false, []))
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<AgentLoginState?, Never>) in
-                let finish: @Sendable (AgentLoginState?) -> Void = { result in
+            await withCheckedContinuation { (continuation: CheckedContinuation<Value?, Never>) in
+                let finish: @Sendable (Value?) -> Void = { result in
                     let others: [Task<Void, Never>]? = race.withLock { current in
                         guard !current.done else { return nil }
                         current.done = true
@@ -245,7 +268,7 @@ private final class LoginAttempt: Sendable {
                     for task in others { task.cancel() }
                     continuation.resume(returning: result)
                 }
-                let check = Task { finish(await status(target)) }
+                let work = Task { finish(await operation()) }
                 let timer = Task {
                     while !Task.isCancelled, now() < deadline {
                         await pause(max(deadline - now(), .zero))
@@ -253,10 +276,10 @@ private final class LoginAttempt: Sendable {
                     finish(nil)
                 }
                 let late = race.withLock { current -> Bool in
-                    current.tasks = [check, timer]
+                    current.tasks = [work, timer]
                     return current.done
                 }
-                if late { check.cancel(); timer.cancel() }
+                if late { work.cancel(); timer.cancel() }
             }
         } onCancel: {
             let tasks = race.withLock { $0.tasks }
@@ -335,6 +358,12 @@ private final class LoginAttempt: Sendable {
         if let event { snapshot.continuation?.yield(event) }
         snapshot.continuation?.finish()
         for task in snapshot.tasks { task.cancel() }
+        let waiters = stopped.withLock { current in
+            current.done = true
+            defer { current.waiters = [] }
+            return current.waiters
+        }
+        for waiter in waiters { waiter.resume() }
     }
 }
 

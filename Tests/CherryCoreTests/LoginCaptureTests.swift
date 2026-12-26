@@ -11,6 +11,8 @@ private final class FakeLoginProcess: LoginProcess {
         var environment: [String: String] = [:]
         var writes: [String] = []
         var terminated = false
+        var launches = 0
+        var terminating = false
         var exit: Int32?
         var continuation: AsyncStream<String>.Continuation?
     }
@@ -19,9 +21,12 @@ private final class FakeLoginProcess: LoginProcess {
     private let lines: [String]
     private let exit: Int32?
     private let onStart: @Sendable ([String: String]) -> Void
+    /// How long `terminate` takes before the child is gone, like a real child that needs a moment to exit.
+    let terminateDelay: Duration
 
-    init(lines: [String], exit: Int32? = nil, onStart: @escaping @Sendable ([String: String]) -> Void = { _ in }) {
+    init(lines: [String], exit: Int32? = nil, terminateDelay: Duration = .zero, onStart: @escaping @Sendable ([String: String]) -> Void = { _ in }) {
         self.lines = lines
+        self.terminateDelay = terminateDelay
         self.exit = exit
         self.onStart = onStart
     }
@@ -30,10 +35,14 @@ private final class FakeLoginProcess: LoginProcess {
 
     func start(_ args: [String], environment: [String: String]) -> AsyncStream<String> {
         let (stream, continuation) = AsyncStream<String>.makeStream()
+        // Like LiveLoginProcess, a new launch forgets the previous child.
         record.withLock {
             $0.args = args
             $0.environment = environment
             $0.continuation = continuation
+            $0.exit = nil
+            $0.terminated = false
+            $0.launches += 1
         }
         onStart(environment)
         for line in lines { continuation.yield(line) }
@@ -49,6 +58,8 @@ private final class FakeLoginProcess: LoginProcess {
     }
 
     func terminate() {
+        record.withLock { $0.terminating = true }
+        if terminateDelay > .zero { usleep(UInt32(terminateDelay.components.attoseconds / 1_000_000_000_000)) }
         let continuation = record.withLock { state -> AsyncStream<String>.Continuation? in
             state.terminated = true
             state.exit = 15
@@ -397,6 +408,57 @@ private final class Probe: Sendable {
         try? await Task.sleep(for: .milliseconds(50))
         #expect(process.record.withLock { $0.args }.isEmpty)
         #expect(!process.record.withLock { $0.terminated })
+    }
+
+    @Test("CLI encontrado depois do prazo não abre o processo")
+    func lookupPastDeadlineLaunchesNothing() async {
+        let probe = Probe()
+        let lateTools = LoginTools(path: { tool in
+            probe.waited.withLock { $0 += .seconds(301) }
+            return "/invented/bin/\(tool.binary)"
+        }, environment: [:])
+        let process = FakeLoginProcess(lines: [])
+        let events = await collect(
+            LoginCapture(log: probe.log).start(.agent(.codex), tools: lateTools, process: process, status: status(probe, connectedOn: 1), pause: pause(probe), now: probe.now)
+        )
+        #expect(events == [.problem(.loginTimedOut)])
+        #expect(process.record.withLock { $0.launches } == 0)
+    }
+
+    @Test("saída com erro durante a consulta vence a confirmação")
+    func failedExitDuringStatusCheck() async {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [])
+        let status: @Sendable (LoginTarget) async -> AgentLoginState = { _ in
+            process.record.withLock { $0.exit = 1 }
+            return .connected
+        }
+        let events = await collect(
+            LoginCapture(log: probe.log).start(.agent(.codex), tools: tools, process: process, status: status, pause: pause(probe), now: probe.now)
+        )
+        #expect(events == [.problem(.loginFailed)])
+    }
+
+    @Test("o fim da tentativa anterior não encerra o processo da nova")
+    func previousAttemptDoesNotStopTheRetry() async {
+        let probe = Probe()
+        let capture = LoginCapture(log: probe.log)
+        let process = FakeLoginProcess(lines: [], terminateDelay: .milliseconds(100))
+        let first = capture.start(.agent(.codex), tools: tools, process: process, status: status(probe), pause: pause(probe), now: probe.now)
+        while process.record.withLock({ $0.launches }) == 0 { try? await Task.sleep(for: .milliseconds(1)) }
+        // The first attempt is still stopping the shared process when the retry starts.
+        let cancelling = Task.detached { capture.cancel() }
+        while !process.record.withLock({ $0.terminating }) { try? await Task.sleep(for: .milliseconds(1)) }
+        // The retry confirms only after the slow stop of the first attempt would have landed.
+        let begun = ContinuousClock.now
+        let retryStatus: @Sendable (LoginTarget) async -> AgentLoginState = { _ in
+            ContinuousClock.now - begun >= .milliseconds(250) ? .connected : .signedOut
+        }
+        let retry = capture.start(.agent(.codex), tools: tools, process: process, status: retryStatus, pause: pause(probe), now: probe.now)
+        await cancelling.value
+        _ = await collect(first)
+        let events = await collect(retry)
+        #expect(events == [.connected])
     }
 
     @Test("primeira URL https da linha")
