@@ -357,6 +357,59 @@ private let deliverable = DeliverableDraft(feature: "Saved cart", name: "Saved c
         #expect(s.lowerBound < o.lowerBound)
     }
 
+    @Test("plan reply userFlow parsing") func planUserFlowParsing() throws {
+        let card = CardDraft(ref: "D1", title: "[Storefront] Save the cart", repo: "acme/storefront", desc: "Topic: Saved cart\nRepo: acme/storefront", scenarios: ["S1"], size: .small, lookAlikes: ["CF-12"])
+        func withFlow(_ flow: String) -> String { planJSON().replacingOccurrences(of: #""checkChanges""#, with: #""userFlow":\#(flow),"checkChanges""#) }
+        func plan(_ json: String) throws -> FeaturePlan {
+            guard case let .success(.plan(p)) = parseFeatureReply(reply(json), expecting: FeatureReplyKind.plan) else { throw ReplyProblem("not a plan") }
+            return p
+        }
+        // A valid flow.
+        let valid = #"{"nodes":[{"id":"n1","kind":"start","label":"Opens the cart","detail":"The shopper opens the cart page."},{"id":"n2","kind":"gateway","label":"Cart saved?","detail":"The shop looks for a saved cart."},{"id":"n3","kind":"end","label":"Sees the shoe","detail":"The saved shoe is in the cart."},{"id":"n4","kind":"end","label":"Empty cart","detail":"Nothing was saved."}],"edges":[{"from":"n1","to":"n2"},{"from":"n2","to":"n3","label":"yes"},{"from":"n2","to":"n4","label":"no"}]}"#
+        let expected = UserFlow(nodes: [
+            .init(id: "n1", kind: .start, label: "Opens the cart", detail: "The shopper opens the cart page."),
+            .init(id: "n2", kind: .gateway, label: "Cart saved?", detail: "The shop looks for a saved cart."),
+            .init(id: "n3", kind: .end, label: "Sees the shoe", detail: "The saved shoe is in the cart."),
+            .init(id: "n4", kind: .end, label: "Empty cart", detail: "Nothing was saved."),
+        ], edges: [.init(from: "n1", to: "n2"), .init(from: "n2", to: "n3", label: "yes"), .init(from: "n2", to: "n4", label: "no")])
+        let good = try plan(withFlow(valid))
+        #expect(good.userFlow == expected)
+        #expect(good.cards == [card])
+        // No flow.
+        let none = try plan(planJSON())
+        #expect(none.userFlow == nil)
+        #expect(none.cards == [card])
+        // A loose arrow, a duplicate id, and a flow of the wrong shape: the plan stays, without a diagram.
+        let loose = valid.replacingOccurrences(of: #"{"from":"n1","to":"n2"}"#, with: #"{"from":"n1","to":"n2"},{"from":"n3","to":"n9"}"#)
+        let duplicate = valid.replacingOccurrences(of: #""id":"n4""#, with: #""id":"n3""#)
+        for bad in [loose, duplicate, #""a diagram""#, #"{"nodes":[{"id":"n1","kind":"lane"}],"edges":[]}"#] {
+            let p = try plan(withFlow(bad))
+            #expect(p.userFlow == nil, "\(bad)")
+            #expect(p.cards == [card])
+        }
+    }
+
+    @Test("long label is shortened") func longLabelIsShortened() throws {
+        let long = String(repeating: "Opens the saved cart ", count: 3).prefix(60)
+        #expect(long.count == 60)
+        let flow = #"{"nodes":[{"id":"n1","kind":"start","label":"\#(long)","detail":"The shopper opens the cart."},{"id":"n2","kind":"end","label":"Done","detail":"The cart shows."}],"edges":[{"from":"n1","to":"n2"}]}"#
+        let json = planJSON().replacingOccurrences(of: #""checkChanges""#, with: #""userFlow":\#(flow),"checkChanges""#)
+        guard case let .success(.plan(p)) = parseFeatureReply(reply(json), expecting: FeatureReplyKind.plan) else { Issue.record("not a plan"); return }
+        let label = try #require(p.userFlow?.nodes.first?.label)
+        #expect(label.count <= 32)
+        #expect(label.hasSuffix("…"))
+    }
+
+    @Test("plannerPrompt asks for userFlow") func plannerPromptAsksForUserFlow() {
+        let p = plannerPrompt(deliverable: deliverable, research: [], repos: ["acme/storefront"], existing: [], history: [])
+        #expect(p.contains("userFlow"))
+        #expect(p.contains("32"))
+        #expect(p.contains("2 to 12"))
+        let revision = plannerRevision(findings: [.init(card: "D2", problem: "S2 has no test")])
+        #expect(revision.contains("userFlow"))
+        #expect(plannerRevision(request: "Merge D3 into D2.").contains("userFlow"))
+    }
+
     @Test("T1 prompt do planner teaches credentials by bare name and cherry-flow run") func plannerCredentials() throws {
         let prompts = [
             plannerPrompt(project: "Storefront", deliverable: deliverable, research: [], repos: ["acme/storefront"], existing: [], history: []),
