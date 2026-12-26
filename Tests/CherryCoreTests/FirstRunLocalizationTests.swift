@@ -57,4 +57,34 @@ import Testing
         let next = lines[(open + 1)...].firstIndex { $0.contains("case ") || $0.contains("default:") } ?? lines.endIndex
         #expect(!lines[open..<next].contains { $0.contains("openOnboardingIfNeeded") || $0.contains("OnboardingWindow(") })
     }
+
+    // Round 1 of the review. The SwiftUI app does not build in the test target, so these read its source.
+    static func body(_ lines: [String], from start: String) throws -> [String] {
+        let first = try #require(lines.firstIndex { $0.contains(start) })
+        let end = lines[(first + 1)...].firstIndex { $0.hasPrefix("    func ") || $0.hasPrefix("    private func ") || $0.hasPrefix("    /// ") } ?? lines.endIndex
+        return Array(lines[first..<end])
+    }
+
+    @Test("S3 ao iniciar com a sessão, .open fica para a primeira janela") func openKeptAtLogin() throws {
+        let lines = try sourceLines("Sources/CherryFlow/CherryFlowApp.swift")
+        let open = try #require(lines.first { $0.contains("case .open") })
+        #expect(!open.contains("atLogin"), "a login launch must keep the first run for the first window")
+        let block = try Self.body(lines, from: "case .open")
+        #expect(block.contains { $0.contains("checkedOnboarding = true") })
+        #expect(block.contains { $0.contains("if !atLogin") && $0.contains("showWindow()") })
+    }
+
+    @Test("S3 fechar tenta gravar de novo o que não foi gravado") func closeRetriesSave() throws {
+        let lines = try sourceLines("Sources/CherryFlow/AppModel+FirstRun18.swift")
+        let close = try Self.body(lines, from: "func closeFirstRun()")
+        #expect(close.contains { $0.contains("saveFailed") })
+        #expect(close.contains { $0.contains("saveFirstRun(") })
+    }
+
+    @Test("S5 a demonstração não lê o rascunho real") func sampleReadsNoRealFile() throws {
+        let source = try sourceLines("Sources/CherryFlow/AppModel+FirstRun18.swift").joined(separator: "\n")
+        #expect(source.contains("var firstRunStore: FirstRunStore? { sample ? nil : FirstRunStore(folder: AppModel.support) }"))
+        #expect(source.components(separatedBy: "FirstRunStore(folder:").count == 2)
+        #expect(!source.contains("firstRunStore.load()"), "every read goes through the optional store")
+    }
 }
