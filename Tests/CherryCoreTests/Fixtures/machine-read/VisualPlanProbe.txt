@@ -1,0 +1,17 @@
+# CF-591: VisualPlanProbe.swift text that stays English. Each line: <string> # <reason>.
+--visual-plan-probe needs --sample: it runs on the sample board only # --visual-plan-probe's command line error on stderr, read by a developer or a script
+--visual-plan-probe needs a folder for the screenshots # --visual-plan-probe's command line error on stderr, read by a developer or a script
+plan shows User flow, list \(), \() cards on screen # --visual-plan-probe's S1 result line on stdout, read by a developer or a script
+row opened: \(), cards: \(), editing \(), panel \() # --visual-plan-probe's S2 result line on stdout, read by a developer or a script
+deliverable shows User flow: \(), steps \(), Dev shown: \(), \() of \() scenario cards with a state # --visual-plan-probe's S3 result line on stdout, read by a developer or a script
+full text in the popover: box \(), step \(), card \() # --visual-plan-probe's S4 result line on stdout, read by a developer or a script
+\() without a flow: steps \() shown \(), \() of \() scenario cards, User flow shown: \() # --visual-plan-probe's S5 result line on stdout, read by a developer or a script
+shot \() # --visual-plan-probe's screenshot line on stdout, read by a developer or a script
+timed out waiting for \() (windows: \()) # --visual-plan-probe's timeout text, read by a developer or a script
+FAIL the sample feature did not lock: \() # --visual-plan-probe's error on stderr, read by a developer or a script; never shown in the app
+FAIL the sample feature has no plan # --visual-plan-probe's error on stderr, read by a developer or a script; never shown in the app
+FAIL the Create feature button was not found or did not press # --visual-plan-probe's error on stderr, read by a developer or a script; never shown in the app
+FAIL the sample board has no deliverable without a flow that has stages and scenarios # --visual-plan-probe's error on stderr, read by a developer or a script; never shown in the app
+Saved carts across devices # invented feature description the probe locks on the sample board; never shown outside the probe
+Saved carts, visual plan probe # invented feature name the probe locks on the sample board; never shown outside the probe
+No dev server for the probe # invented reason for the dev stage the probe turns off; never shown outside the probe

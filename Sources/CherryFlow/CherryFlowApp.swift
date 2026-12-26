@@ -19,10 +19,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         _ = FlyProbe.cards // a wrong --fly-probe command line stops here, before any data is read
         _ = DeliverableProbe.folder // likewise for --deliverable-probe
+        _ = VisualPlanProbe.folder // and for --visual-plan-probe
         MenuBarItem.shared.install(model: AppModel.shared)
         if BoardPerf.active { NSApp.activate() }
         AppModel.shared.sweepSessionClonesAtLaunch()
         startup = AppModel.shared.start()
+        VisualPlanProbe.start(model: AppModel.shared) // only with --visual-plan-probe (CF-591); it waits for the sample board
         let requested = CommandLine.arguments.contains("--onboarding")
         if requested || !atLogin { openOnboardingIfNeeded(requested: requested) }
         installDispatcherKits()
