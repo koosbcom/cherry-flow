@@ -42,8 +42,8 @@ private final class Mac: CommandRunner, Sendable {
         /// Signed in to a GitHub Enterprise host only: a status check for every host passes, one for github.com fails.
         var enterpriseOnly = false
         var setupGitExit: Int32 = 0
-        /// What `gh auth setup-git` left in git's config.
-        var gitUsesGH = false
+        /// The helper `gh auth setup-git` left in git's config, as gh writes it; nil before it ran.
+        var helper: String?
         var ghVersion = "2.63.0"
     }
 
@@ -66,16 +66,18 @@ private final class Mac: CommandRunner, Sendable {
             return signedIn ? ok : CommandResult(status: 1, out: "", err: "")
         }
         if args.contains("setup-git") {
+            let gh = args[args.firstIndex(of: "auth")! - 1]
             let exit = state.withLock { current in
-                if current.setupGitExit == 0 { current.gitUsesGH = true }
+                if current.setupGitExit == 0 { current.helper = "!'\(gh)' auth git-credential" }
                 return current.setupGitExit
             }
             return CommandResult(status: exit, out: "", err: "")
         }
-        if args.contains("--get-all") && args.last == "credential.https://github.com.helper" {
-            return state.withLock { $0.gitUsesGH }
-                ? CommandResult(status: 0, out: "\n!/invented/gh auth git-credential\n", err: "")
-                : CommandResult(status: 1, out: "", err: "")
+        if args.contains("--get-regexp") {
+            // `git config -z`: the blank reset gh writes first, then its helper.
+            let key = "credential.https://github.com.helper"
+            return state.withLock { $0.helper }.map { CommandResult(status: 0, out: "\(key)\n\0\(key)\n\($0)\0", err: "") }
+                ?? CommandResult(status: 1, out: "", err: "")
         }
         switch args.first {
         case "/usr/bin/shasum": return CommandResult(status: 0, out: "\(ghSum)  \(args.last!)\n", err: "")
@@ -165,6 +167,17 @@ private final class GitHubWorld: Sendable {
             home: home
         )
     }
+}
+
+/// A git that is not Apple's shortcut, for tests that run git for real; nil when this machine has none.
+private func realGit() -> String? {
+    #if os(macOS)
+    let candidates = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git",
+                      "/Applications/Xcode.app/Contents/Developer/usr/bin/git"]
+    #else
+    let candidates = ["/usr/bin/git", "/usr/local/bin/git"]
+    #endif
+    return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
 }
 
 private func label(_ state: OnboardingState) -> String {
@@ -332,6 +345,43 @@ private func label(_ state: OnboardingState) -> String {
         #expect(Array(args.prefix(4)) == ["/invented/gh", "auth", "login", "--web"])
         #expect(args.contains("--hostname") && args.contains("github.com"))
         #expect(args.contains("--clipboard") == clipboard)
+    }
+
+    @Test("F3 git's helper resets decide; only this gh counts", arguments: [
+        // (lines of ~/.gitconfig, Connected)
+        (["[credential \"https://github.com\"]", "\thelper =", "\thelper = !'GH' auth git-credential"], true),
+        (["[credential \"https://github.com\"]", "\thelper = !'GH' auth git-credential", "\thelper ="], false),
+        (["[credential]", "\thelper = !'GH' auth git-credential", "[credential \"https://github.com\"]", "\thelper ="], false),
+        (["[credential]", "\thelper =", "\thelper = !'GH' auth git-credential"], true),
+        (["[credential \"https://github.com\"]", "\thelper = !/invented/other/gh auth git-credential"], false),
+        (["[credential \"https://github.com\"]", "\thelper = !'GH' auth status"], false),
+        (["[credential \"https://gitlab.com\"]", "\thelper = !'GH' auth git-credential"], false),
+    ])
+    func helperResetsWithRealGit(lines: [String], connected: Bool) throws {
+        guard let git = realGit() else { return }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("cf-gh helper \(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let ghDir = home.appendingPathComponent("tools bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: ghDir, withIntermediateDirectories: true)
+        let gh = ghDir.appendingPathComponent("gh")
+        try Data("#!/bin/sh\nexit 1\n".utf8).write(to: gh)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+        let config = lines.joined(separator: "\n").replacingOccurrences(of: "GH", with: gh.path) + "\n"
+        try Data(config.utf8).write(to: home.appendingPathComponent(".gitconfig"))
+        let setup = GitHubSetup(
+            home: home.path, roots: [ghDir.path, (git as NSString).deletingLastPathComponent], runner: ProcessRunner(),
+            downloader: Downloads(), clock: fakeClock()
+        )
+        let github = GitHubOnboarding(setup: setup, loggedIn: { true })
+        #expect(github.gitUsesGH(environment: ["HOME": "/invented/elsewhere"]) == connected)
+    }
+
+    @Test func helperWordsFollowTheShell() {
+        #expect(GitHubOnboarding.shellWords("'/a b/gh' auth git-credential") == ["/a b/gh", "auth", "git-credential"])
+        #expect(GitHubOnboarding.shellWords(#""/a b/gh" auth  git-credential"#) == ["/a b/gh", "auth", "git-credential"])
+        #expect(GitHubOnboarding.shellWords(#"/a\ b/gh auth git-credential"#) == ["/a b/gh", "auth", "git-credential"])
+        #expect(GitHubOnboarding.shellWords("'/a b/gh auth") == nil)
+        #expect(GitHubOnboarding.effectiveHelpers(configZ: "credential.helper\nosxkeychain\0credential.https://github.com.helper\0") == [])
     }
 }
 

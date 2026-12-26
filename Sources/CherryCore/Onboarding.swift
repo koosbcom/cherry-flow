@@ -352,8 +352,6 @@ public struct GitHubOnboarding: Sendable {
     /// The first gh that knows `auth login --clipboard`; older ones stop at the unknown flag.
     static let clipboardGHVersion = [2, 79, 0]
     static let host = "github.com"
-    /// Where `gh auth setup-git` points git for github.com.
-    static let credentialHelperKey = "credential.https://github.com.helper"
 
     let setup: GitHubSetup
     let loggedIn: @Sendable () -> Bool
@@ -427,13 +425,16 @@ public struct GitHubOnboarding: Sendable {
         return result.status == 0
     }
 
-    /// True when the git that passed the check reads gh as its credential helper for github.com, as
-    /// `gh auth setup-git` leaves it. Read with the same home `finishGitHubLogin` writes to; output is read and dropped.
+    /// True when this gh is one of the credential helpers git really uses for https://github.com, as
+    /// `gh auth setup-git` leaves it. Git reads `credential.helper` and `credential.https://github.com.helper` in config
+    /// order and an empty value drops every helper before it, so a later empty entry undoes an earlier gh one.
+    /// Read with the same home `finishGitHubLogin` writes to; output is read and dropped.
     func gitUsesGH(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
-        guard let git = GitHubSetup.readyGit(tools: setup.tools, runner: setup.runner, in: setup.workDir) else { return false }
+        guard let gh = setup.tools.gh,
+              let git = GitHubSetup.readyGit(tools: setup.tools, runner: setup.runner, in: setup.workDir) else { return false }
         let home = setup.home
         let isolated = (home as NSString).standardizingPath != ((environment["HOME"] ?? NSHomeDirectory()) as NSString).standardizingPath
-        let read = [git, "config", "--get-all", Self.credentialHelperKey]
+        let read = [git, "config", "-z", "--get-regexp", #"^credential\..*helper$"#]
         let homeURL = URL(fileURLWithPath: home, isDirectory: true)
         let command = isolated ? [
             "/usr/bin/env", "-u", "GIT_CONFIG", "HOME=\(home)",
@@ -442,7 +443,55 @@ public struct GitHubOnboarding: Sendable {
         ] + read : read
         let result = setup.runner.run(command, in: setup.workDir)
         guard result.status == 0 else { return false }
-        return result.out.split(whereSeparator: \.isNewline).contains { $0.contains("auth git-credential") }
+        return Self.effectiveHelpers(configZ: result.out).contains { Self.isHelper($0, for: gh) }
+    }
+
+    /// The helpers git runs for https://github.com, from `git config -z --get-regexp` output (entries end in NUL, the
+    /// key and value are split by the first newline; a key with no value has no newline).
+    static func effectiveHelpers(configZ: String) -> [String] {
+        let applies: Set<String> = ["credential.helper", "credential.https://github.com.helper", "credential.https://github.com/.helper"]
+        var helpers: [String] = []
+        for entry in configZ.split(separator: "\0", omittingEmptySubsequences: true) {
+            let parts = entry.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let key = parts.first.map({ String($0).lowercased() }), applies.contains(key) else { continue }
+            let value = parts.count > 1 ? String(parts[1]) : ""
+            if value.isEmpty { helpers.removeAll() } else { helpers.append(value) }
+        }
+        return helpers
+    }
+
+    /// True for `!<gh> auth git-credential` (the path shell-quoted as gh writes it) naming this gh, through links.
+    static func isHelper(_ value: String, for gh: String) -> Bool {
+        guard value.hasPrefix("!"), let words = shellWords(String(value.dropFirst())), words.count == 3,
+              words[1] == "auth", words[2] == "git-credential" else { return false }
+        func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path }
+        return resolved(words[0]) == resolved(gh)
+    }
+
+    /// Splits a command line the way a POSIX shell does for plain words, single and double quotes and backslashes;
+    /// nil for an unfinished quote.
+    static func shellWords(_ line: String) -> [String]? {
+        var words: [String] = [], current = "", inWord = false
+        var quote: Character?
+        var escaped = false
+        for char in line {
+            if escaped {
+                current.append(char); escaped = false; inWord = true
+            } else if let open = quote {
+                if char == open { quote = nil } else if char == "\\" && open == "\"" { escaped = true } else { current.append(char) }
+            } else if char == "'" || char == "\"" {
+                quote = char; inWord = true
+            } else if char == "\\" {
+                escaped = true
+            } else if char == " " || char == "\t" {
+                if inWord { words.append(current); current = ""; inWord = false }
+            } else {
+                current.append(char); inWord = true
+            }
+        }
+        guard quote == nil, !escaped else { return nil }
+        if inWord { words.append(current) }
+        return words
     }
 
     /// Where GitHub stands without installing or signing in: git and a recent gh present, then gh's check for github.com,
