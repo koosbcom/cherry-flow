@@ -55,12 +55,12 @@ public struct LoginTools: Sendable {
 
 /// Runs a provider's or GitHub's official sign-in, hands the app its page (or GitHub's code) without the system browser,
 /// and says Connected only when the provider's own status check confirms it. The command's output is read and dropped:
-/// it is never kept or logged.
+/// it is never kept or logged. One instance runs one sign-in: Try again makes a new `LoginCapture` and a new process.
 public final class LoginCapture: Sendable {
     public static let loginTimeout: Duration = .seconds(300)
     public static let pollInterval: Duration = .seconds(2)
 
-    private let current = Mutex<LoginAttempt?>(nil)
+    private let attempt = Mutex<LoginAttempt?>(nil)
     private let log: @Sendable (String) -> Void
 
     public init(log: @escaping @Sendable (String) -> Void = logLoginLine) {
@@ -71,7 +71,8 @@ public final class LoginCapture: Sendable {
     public static func monotonicNow() -> Duration { ContinuousClock.now - clockOrigin }
     private static let clockOrigin = ContinuousClock.now
 
-    /// Starts the sign-in for `target`, ending any earlier attempt first. The stream ends after `.connected` or one `.problem`.
+    /// Starts the sign-in for `target`. The stream ends after `.connected` or one `.problem`. A second call on the same
+    /// instance launches nothing, leaves the first sign-in alone and returns a stream with only `.loginFailed`.
     /// `status` runs the provider's status check (`loginState`, or `gh auth status` for GitHub); `pause` waits and `now` reads
     /// the same clock, so the 5 minutes run from this call.
     public func start(
@@ -84,26 +85,31 @@ public final class LoginCapture: Sendable {
     ) -> AsyncStream<LoginEvent> {
         let deadline = now() + Self.loginTimeout
         let (stream, continuation) = AsyncStream<LoginEvent>.makeStream()
-        let attempt = LoginAttempt(continuation: continuation, process: process, log: log)
-        continuation.onTermination = { [weak attempt] reason in
-            if case .cancelled = reason { attempt?.stop(with: nil) }
+        let fresh = LoginAttempt(continuation: continuation, process: process, log: log)
+        let isFirst = attempt.withLock { slot in
+            guard slot == nil else { return false }
+            slot = fresh
+            return true
         }
-        let previous = current.withLock { slot in
-            defer { slot = attempt }
-            return slot
+        guard isFirst else {
+            continuation.yield(.problem(.loginFailed))
+            continuation.finish()
+            return stream
         }
-        previous?.stop(with: nil)
-        attempt.begin(target, tools: tools, status: status, pause: pause, now: now, deadline: deadline, after: previous)
+        continuation.onTermination = { [weak fresh] reason in
+            if case .cancelled = reason { fresh?.stop(with: nil) }
+        }
+        fresh.begin(target, tools: tools, status: status, pause: pause, now: now, deadline: deadline)
         return stream
     }
 
     /// Ends the sign-in on the person's request: the command stops and the stream ends with `.loginCancelled`.
     public func cancel() {
-        current.withLock { $0 }?.stop(with: .problem(.loginCancelled))
+        attempt.withLock { $0 }?.stop(with: .problem(.loginCancelled))
     }
 }
 
-/// One sign-in from `start` to its last event. Nothing it does reaches another attempt.
+/// The one sign-in of a `LoginCapture`, from `start` to its last event.
 private final class LoginAttempt: Sendable {
     private struct State {
         var continuation: AsyncStream<LoginEvent>.Continuation?
@@ -118,8 +124,6 @@ private final class LoginAttempt: Sendable {
     }
 
     private let state: Mutex<State>
-    /// Set once `stop` has finished stopping the command, so a later attempt on the same process waits for it.
-    private let stopped = Mutex<(done: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
     private let process: any LoginProcess
     private let log: @Sendable (String) -> Void
 
@@ -135,12 +139,9 @@ private final class LoginAttempt: Sendable {
         status: @escaping @Sendable (LoginTarget) async -> AgentLoginState,
         pause: @escaping @Sendable (Duration) async -> Void,
         now: @escaping @Sendable () -> Duration,
-        deadline: Duration,
-        after previous: LoginAttempt?
+        deadline: Duration
     ) {
         let main = Task { [self] in
-            // The previous attempt may still be stopping the same process; launching first would let it stop ours.
-            await previous?.waitUntilStopped()
             await run(target, tools: tools, status: status, pause: pause, now: now, deadline: deadline)
         }
         let kept = state.withLock { current in
@@ -151,16 +152,6 @@ private final class LoginAttempt: Sendable {
     }
 
     private var isFinished: Bool { state.withLock { $0.finished } }
-
-    func waitUntilStopped() async {
-        await withCheckedContinuation { continuation in
-            let done = stopped.withLock { current in
-                if !current.done { current.waiters.append(continuation) }
-                return current.done
-            }
-            if done { continuation.resume() }
-        }
-    }
 
     private func run(
         _ target: LoginTarget,
@@ -358,12 +349,6 @@ private final class LoginAttempt: Sendable {
         if let event { snapshot.continuation?.yield(event) }
         snapshot.continuation?.finish()
         for task in snapshot.tasks { task.cancel() }
-        let waiters = stopped.withLock { current in
-            current.done = true
-            defer { current.waiters = [] }
-            return current.waiters
-        }
-        for waiter in waiters { waiter.resume() }
     }
 }
 
@@ -416,11 +401,13 @@ public func logLoginLine(_ line: String) {
 
 #if os(macOS) || os(Linux)
 /// Runs the sign-in command with `Process`; stdout and stderr share one pipe, read line by line.
+/// One instance launches one child: its exit status, pipes and termination callback belong to that child alone.
 public final class LiveLoginProcess: LoginProcess {
     private struct State {
         var process: Process?
         var input: FileHandle?
         var exit: Int32?
+        var started = false
     }
 
     private let state = Mutex(State())
@@ -431,8 +418,15 @@ public final class LiveLoginProcess: LoginProcess {
 
     public func start(_ args: [String], environment: [String: String]) -> AsyncStream<String> {
         let (stream, continuation) = AsyncStream<String>.makeStream()
-        // A new launch forgets the previous child, its exit status included.
-        state.withLock { $0 = State() }
+        // A second start returns an ended stream and launches nothing.
+        let isFirst = state.withLock { current in
+            defer { current.started = true }
+            return !current.started
+        }
+        guard isFirst else {
+            continuation.finish()
+            return stream
+        }
         guard let executable = args.first else {
             state.withLock { $0.exit = 127 }
             continuation.finish()
@@ -469,11 +463,8 @@ public final class LiveLoginProcess: LoginProcess {
                 continuation.finish()
             }
         }
-        // Only the child this launch started may set the status, not one from an earlier launch.
         process.terminationHandler = { [weak self] ended in
-            self?.state.withLock { current in
-                if current.process === ended { current.exit = ended.terminationStatus }
-            }
+            self?.state.withLock { $0.exit = ended.terminationStatus }
         }
         #if canImport(Darwin)
         // A write after the child closed its input fails with EPIPE instead of killing the app.
@@ -489,7 +480,7 @@ public final class LiveLoginProcess: LoginProcess {
             try process.run()
         } catch {
             output.fileHandleForReading.readabilityHandler = nil
-            state.withLock { $0 = State(exit: 127) }
+            state.withLock { $0.exit = 127 }
             continuation.finish()
         }
         // These ends live on in the child only: the reader sees the end of output when it exits,
