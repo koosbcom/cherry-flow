@@ -68,6 +68,11 @@ class EdgeTemplateTests(unittest.TestCase):
         for attribute in alb["Properties"].get("LoadBalancerAttributes", []):
             self.assertFalse(attribute["Key"].startswith("access_logs") and attribute["Value"] == "true")
 
+    def test_alb_waits_for_the_internet_gateway(self):
+        _, alb = only("AWS::ElasticLoadBalancingV2::LoadBalancer")
+        depends = alb.get("DependsOn", [])
+        self.assertIn("GatewayAttachment", [depends] if isinstance(depends, str) else depends)
+
     def test_no_nat(self):
         self.assertEqual(of_type("AWS::EC2::NatGateway"), {})
         for route in of_type("AWS::EC2::Route").values():

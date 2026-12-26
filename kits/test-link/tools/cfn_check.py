@@ -28,15 +28,21 @@ class Unreadable(Exception):
     pass
 
 
+def reject_constant(name):
+    raise ValueError(f"{name} is not allowed in JSON")
+
+
 def load(path):
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise Unreadable(f"{path}: cannot read the file ({error.__class__.__name__}).") from None
     try:
-        data = json.loads(text)
+        data = json.loads(text, parse_constant=reject_constant)
     except json.JSONDecodeError as error:
         raise Unreadable(f"{path}: not valid JSON (line {error.lineno}, column {error.colno}: {error.msg}).") from None
+    except ValueError as error:
+        raise Unreadable(f"{path}: not valid JSON ({error}).") from None
     if not isinstance(data, dict):
         raise Unreadable(f"{path}: not a template (the top level must be a JSON object).")
     return data
@@ -79,25 +85,61 @@ def is_template(data):
     return isinstance(data, dict) and isinstance(data.get("Resources"), dict)
 
 
-def known_exports(root, given):
-    """Maps export name -> list of files that export it, over the kit folders plus the given templates."""
-    seen = {}
+def known_exports(root):
+    """Maps export name -> list of files that export it, over the templates in the contract folders only.
+
+    A template outside those folders never counts as an exporter, even when it is given on the command line."""
     found = {}
-    for path in list(template_paths(root)) + [Path(p) for p in given]:
-        real = path.resolve()
-        if real in seen:
-            continue
+    for path in template_paths(root):
         try:
             data = load(path)
         except Unreadable:
             continue
-        seen[real] = True
         if not is_template(data):
             continue
+        real = path.resolve()
         for _, name in exports_of(data):
             if isinstance(name, str):
                 found.setdefault(name, []).append(real)
     return found
+
+
+def constant_string(node):
+    """The string a value always resolves to, without deploying: a literal, or Fn::Sub / Fn::Join over constants.
+
+    Returns None when the value depends on a parameter, a resource or a pseudo parameter."""
+    if isinstance(node, str):
+        return node
+    if not isinstance(node, dict) or len(node) != 1:
+        return None
+    (function, argument), = node.items()
+    if function == "Fn::Join":
+        if not (isinstance(argument, list) and len(argument) == 2 and isinstance(argument[0], str)
+                and isinstance(argument[1], list)):
+            return None
+        parts = [constant_string(part) for part in argument[1]]
+        return None if any(part is None for part in parts) else argument[0].join(parts)
+    if function == "Fn::Sub":
+        if isinstance(argument, str):
+            text, values = argument, {}
+        elif (isinstance(argument, list) and len(argument) == 2 and isinstance(argument[0], str)
+              and isinstance(argument[1], dict)):
+            text, values = argument
+        else:
+            return None
+        out = []
+        for piece in re.split(r"(\$\{[^}]*\})", text):
+            if piece.startswith("${!"):
+                out.append("${" + piece[3:])
+            elif piece.startswith("${"):
+                value = constant_string(values.get(piece[2:-1]))
+                if value is None:
+                    return None
+                out.append(value)
+            else:
+                out.append(piece)
+        return "".join(out)
+    return None
 
 
 def check_template(path, template, exports):
@@ -105,6 +147,7 @@ def check_template(path, template, exports):
     params = set(section(template, "Parameters"))
     resources = section(template, "Resources")
     names = params | set(resources) | PSEUDO
+    rule_names = params | PSEUDO
 
     def say(sentence):
         problems.append(f"{path}: {sentence}")
@@ -119,16 +162,25 @@ def check_template(path, template, exports):
         policy = resource.get("DeletionPolicy")
         if isinstance(policy, str) and policy.startswith("Retain"):
             say(f"Resources.{logical_id} has DeletionPolicy {policy}; preview stacks must delete everything.")
-        depends = resource.get("DependsOn", [])
-        for target in [depends] if isinstance(depends, str) else depends:
-            if target not in resources:
-                say(f"Resources.{logical_id}.DependsOn names {target!r}, which is not a resource.")
+        if "DependsOn" in resource:
+            depends = resource["DependsOn"]
+            targets = [depends] if isinstance(depends, str) else depends
+            if not isinstance(targets, list) or not all(isinstance(t, str) for t in targets):
+                say(f"Resources.{logical_id}.DependsOn must be a resource name or a list of resource names, "
+                    f"not {depends!r}.")
+                continue
+            for target in targets:
+                if target not in resources:
+                    say(f"Resources.{logical_id}.DependsOn names {target!r}, which is not a resource.")
 
-    for where, function, argument in walk({k: template[k] for k in ("Resources", "Outputs", "Conditions")
+    for where, function, argument in walk({k: template[k] for k in ("Resources", "Outputs", "Conditions", "Rules")
                                            if k in template}, ""):
         where = where.lstrip(".")
         if function == "Ref":
-            if argument not in names:
+            if where.startswith("Rules"):
+                if not isinstance(argument, str) or argument not in rule_names:
+                    say(f"Ref {argument!r} in {where} points to no parameter (Rules can only use parameters).")
+            elif not isinstance(argument, str) or argument not in names:
                 say(f"Ref {argument!r} in {where} points to no parameter or resource.")
         elif function == "Fn::GetAtt":
             target = argument.split(".", 1)[0] if isinstance(argument, str) else (
@@ -146,11 +198,16 @@ def check_template(path, template, exports):
                 if target not in names or (target != var and target not in resources):
                     say(f"Fn::Sub variable ${{{var}}} in {where} points to no parameter or resource.")
         elif function == "Fn::ImportValue":
-            if not isinstance(argument, str):
-                say(f"Fn::ImportValue in {where} must be a literal export name so it can be checked.")
-            elif argument not in exports:
-                say(f"Fn::ImportValue {argument!r} in {where} is not exported by any template "
+            name = constant_string(argument)
+            if name is None:
+                say(f"Fn::ImportValue in {where} must be a literal export name (or Fn::Sub / Fn::Join over "
+                    f"constants) so it can be checked.")
+            elif name not in exports:
+                say(f"Fn::ImportValue {name!r} in {where} is not exported by any template "
                     f"in {' or '.join(EXPORT_DIRS)}.")
+            elif len(exports[name]) > 1:
+                say(f"Fn::ImportValue {name!r} in {where} is exported by more than one template: "
+                    f"{', '.join(str(f) for f in sorted(exports[name]))}.")
 
     own = {}
     for output_name, name in exports_of(template):
@@ -161,7 +218,7 @@ def check_template(path, template, exports):
             say(f"Outputs.{output_name} exports {name!r}, which does not start with {EXPORT_PREFIX}.")
         own[name] = own.get(name, 0) + 1
     for name, count in own.items():
-        files = set(exports.get(name, []))
+        files = set(exports.get(name, [])) | {Path(path).resolve()}
         if count > 1 or len(files) > 1:
             say(f"export {name!r} is defined more than once.")
     return problems
@@ -169,7 +226,7 @@ def check_template(path, template, exports):
 
 def check(paths, root=DEFAULT_ROOT):
     root = Path(root)
-    exports = known_exports(root, paths)
+    exports = known_exports(root)
     problems = []
     for path in paths:
         try:

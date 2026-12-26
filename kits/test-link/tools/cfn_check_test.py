@@ -170,12 +170,95 @@ class BrokenTemplateTests(CheckerTestCase):
         path = self.write("kits/test-link/shared-x.json", template)
         self.assertOneProblem(self.problems(path), "CherryPreview-Elsewhere")
 
+    def test_import_from_an_outside_exporter_given_on_the_command_line_fails(self):
+        outside = self.write("elsewhere/other.json", {"Resources": {}, "Outputs": {
+            "X": {"Value": "x", "Export": {"Name": "CherryPreview-Elsewhere"}}}})
+        template = valid_template()
+        template["Resources"]["Queue"]["Properties"]["QueueName"] = {"Fn::ImportValue": "CherryPreview-Elsewhere"}
+        path = self.write("kits/test-link/shared-x.json", template)
+        self.assertOneProblem(self.problems(path, outside), "Fn::ImportValue", "CherryPreview-Elsewhere")
+        self.assertEqual(self.run_tool(path, outside).returncode, 1)
+
+    def test_import_with_two_exporters_fails(self):
+        exporter = {"Resources": {}, "Outputs": {"X": {"Value": "x", "Export": {"Name": "CherryPreview-Twice"}}}}
+        self.write("kits/test-link/shared-a.json", exporter)
+        self.write("samples/test-link-app/infra/b.json", exporter)
+        template = valid_template()
+        template["Resources"]["Queue"]["Properties"]["QueueName"] = {"Fn::ImportValue": "CherryPreview-Twice"}
+        path = self.write("kits/test-link/shared-x.json", template)
+        self.assertOneProblem(self.problems(path), "Fn::ImportValue", "CherryPreview-Twice", "more than one")
+
+    def test_import_through_a_constant_sub_or_join_passes(self):
+        self.write("kits/test-link/shared-x.json", valid_template())
+        for name in (
+            {"Fn::Sub": "CherryPreview-TestTable"},
+            {"Fn::Sub": ["CherryPreview-${Kind}", {"Kind": "TestTable"}]},
+            {"Fn::Join": ["-", ["CherryPreview", "TestTable"]]},
+        ):
+            with self.subTest(name=name):
+                app = valid_template()
+                app["Outputs"] = {}
+                app["Resources"]["Queue"]["Properties"]["QueueName"] = {"Fn::ImportValue": name}
+                path = self.write("samples/test-link-app/infra/template.json", app)
+                self.assertEqual(self.problems(path), [])
+
+    def test_import_through_a_constant_sub_of_an_unknown_export_fails(self):
+        template = valid_template()
+        template["Resources"]["Queue"]["Properties"]["QueueName"] = {
+            "Fn::ImportValue": {"Fn::Sub": "CherryPreview-Nobody"}}
+        path = self.write("kits/test-link/shared-x.json", template)
+        self.assertOneProblem(self.problems(path), "Fn::ImportValue", "CherryPreview-Nobody")
+
     def test_computed_import_fails(self):
         template = valid_template()
         template["Resources"]["Queue"]["Properties"]["QueueName"] = {
             "Fn::ImportValue": {"Fn::Sub": "${Name}-Table"}}
         path = self.write("kits/test-link/shared-x.json", template)
         self.assertOneProblem(self.problems(path), "Fn::ImportValue", "literal")
+
+    def test_broken_ref_in_rules_fails(self):
+        template = valid_template()
+        template["Rules"] = {"NameSet": {"Assertions": [
+            {"Assert": {"Fn::Not": [{"Fn::Equals": [{"Ref": "Nmae"}, ""]}]}}]}}
+        path = self.write("kits/test-link/shared-x.json", template)
+        self.assertOneProblem(self.problems(path), "Ref", "Nmae", "Rules.NameSet")
+        self.assertEqual(self.run_tool(path).returncode, 1)
+
+    def test_ref_to_a_resource_in_rules_fails(self):
+        template = valid_template()
+        template["Rules"] = {"NameSet": {"Assertions": [
+            {"Assert": {"Fn::Not": [{"Fn::Equals": [{"Ref": "Table"}, ""]}]}}]}}
+        path = self.write("kits/test-link/shared-x.json", template)
+        self.assertOneProblem(self.problems(path), "Ref", "Table", "Rules.NameSet")
+
+    def test_valid_rules_pass(self):
+        template = valid_template()
+        template["Rules"] = {"NameSet": {"Assertions": [
+            {"Assert": {"Fn::Not": [{"Fn::Equals": [{"Ref": "Name"}, ""]}]}}]}}
+        path = self.write("kits/test-link/shared-x.json", template)
+        self.assertEqual(self.problems(path), [])
+
+    def test_non_standard_json_constants_fail(self):
+        for constant in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(constant=constant):
+                path = self.write("kits/test-link/bad.json",
+                                  '{"Resources": {"Q": {"Type": "AWS::SQS::Queue", '
+                                  '"Properties": {"DelaySeconds": %s}}}}' % constant)
+                self.assertOneProblem(self.problems(path), "not valid JSON", constant)
+                result = self.run_tool(path)
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_malformed_depends_on_fails_with_a_sentence(self):
+        for depends in (None, 3, {"Table": True}, ["Table", None], [["Table"]]):
+            with self.subTest(depends=depends):
+                template = valid_template()
+                template["Resources"]["Queue"]["DependsOn"] = depends
+                path = self.write("kits/test-link/shared-x.json", template)
+                self.assertOneProblem(self.problems(path), "Resources.Queue.DependsOn")
+                result = self.run_tool(path)
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn("Traceback", result.stderr)
 
     def test_retain_fails(self):
         template = valid_template()

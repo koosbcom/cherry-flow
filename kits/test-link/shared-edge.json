@@ -255,6 +255,7 @@
     },
     "Alb": {
       "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "DependsOn": "GatewayAttachment",
       "Properties": {
         "Type": "application",
         "Scheme": "internet-facing",

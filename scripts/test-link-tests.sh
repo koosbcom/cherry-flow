@@ -27,6 +27,22 @@ fi
 failed=0
 files=0
 
+work="$(mktemp -d)" || exit 1
+trap 'rm -rf "$work"' EXIT
+
+# node --test reports a file that declares no test as one test named after the file, so the TAP total cannot tell
+# "no tests" from "one test". This reporter sums the test:summary events that the file's own run emits (they carry
+# data.file); a file with no test, or one that fails to load, emits none and counts 0.
+cat > "$work/count-reporter.mjs" <<'EOF'
+export default async function* countReporter(source) {
+  let count = 0;
+  for await (const event of source) {
+    if (event.type === 'test:summary' && event.data.file) count += event.data.counts.tests;
+  }
+  yield `${count}\n`;
+}
+EOF
+
 # Prints the path relative to the repo when it is inside it.
 show() {
   case "$1" in
@@ -46,13 +62,11 @@ run_one() {
       count="$(printf '%s\n' "$out" | sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\} in .*/\1/p' | tail -n 1)"
       ;;
     *_test.mjs)
-      out="$(cd "$dir" && node --test --test-reporter=tap "./$base" 2>&1)"
+      rm -f "$work/count"
+      out="$(cd "$dir" && node --test --test-reporter=tap --test-reporter-destination=stdout \
+        --test-reporter="$work/count-reporter.mjs" --test-reporter-destination="$work/count" "./$base" 2>&1)"
       status=$?
-      count="$(printf '%s\n' "$out" | sed -n 's/^# tests \([0-9][0-9]*\)$/\1/p' | tail -n 1)"
-      # A file that declares no test (or fails to load) shows up as one top-level result named after the file.
-      if printf '%s\n' "$out" | grep -Eq "^(not )?ok [0-9]+ - (\./)?${base//./\\.}\$"; then
-        count=0
-      fi
+      count="$(tr -dc '0-9' < "$work/count" 2>/dev/null)"
       ;;
   esac
   printf '%s\n' "$out"
@@ -68,10 +82,16 @@ run_one() {
 }
 
 for folder in "${folders[@]}"; do
+  # A folder find cannot read could hide tests, so a find error fails the run instead of being skipped.
+  if ! find "$folder" -type d -name node_modules -prune -o -type f \( -name '*_test.py' -o -name '*_test.mjs' \) \
+      -print0 > "$work/found"; then
+    echo "FAIL could not list every test file under $(show "$folder")"
+    failed=1
+  fi
   while IFS= read -r -d '' file; do
     files=$((files + 1))
     run_one "$file"
-  done < <(find "$folder" -type d -name node_modules -prune -o -type f \( -name '*_test.py' -o -name '*_test.mjs' \) -print0 | sort -z)
+  done < <(sort -z "$work/found")
 done
 
 if [ "$files" -eq 0 ]; then
