@@ -226,9 +226,10 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
         #expect(moved15)
         let moved106 = d.markTestLinkDeleting()
         #expect(!moved106, "twice: no change")
-        let moved16 = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready)], now: noon)
-        #expect(!moved16)
+        _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready)], now: noon) // only notes that the list shows it
         #expect(d.stages[1].testLink?.state == .deleting)
+        let moved16 = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready)], now: noon)
+        #expect(!moved16, "the same stale status twice: no change")
         let moved17 = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .deleteFailed, failure: "Bucket not empty")], now: noon)
         #expect(moved17)
         #expect(d.stages[1].testLink?.state == .deleteFailed && d.stages[1].testLink?.failure == "Bucket not empty")
