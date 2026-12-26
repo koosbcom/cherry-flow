@@ -274,6 +274,73 @@ import Testing
         #expect(nextDriver.cwds == [folder])
     }
 
+    @MainActor @Test("CF-602 replacing an active run stops it first: its AI is interrupted exactly once before the new one begins")
+    func replacingAnActiveRun() async throws {
+        let support = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let folder = PreviewHistory.folder(support: support).appendingPathComponent("v1", isDirectory: true)
+        let gate = Gate()
+        let inner = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: false, write: [1])])
+        let nextDriver = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: true, write: [2, 3])])
+        var oldEvents: [PreviewEvent] = []
+        let old = PreviewRun(after: nil, make: generations([GatedInterruptDriver(inner, gate: gate)], folder: folder)) { oldEvents.append($0) }
+        old.start()
+        try await until { oldEvents.contains(.screenReady(index: 1, title: "Início")) }
+        // Closing or replacing calls stop() straight away, with no cancel() first.
+        var stopped = false
+        let stopping = Task { @MainActor in
+            await old.stop()
+            stopped = true
+        }
+        var events: [PreviewEvent] = []
+        let next = PreviewRun(after: stopping, make: generations([nextDriver], folder: folder)) { events.append($0) }
+        next.start()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        #expect(!stopped)
+        #expect(nextDriver.prompts.isEmpty, "the replacement began while the old AI was still being interrupted")
+        await gate.open()
+        try await until { events.contains(.finished) }
+        #expect(stopped)
+        #expect(inner.interrupts == 1)
+        #expect(nextDriver.cwds == [folder])
+        #expect(!oldEvents.contains(.cancelled), "a stopped run reports nothing more")
+    }
+
+    @MainActor @Test("CF-602 a run that ended lets go of its generation and driver, also when cancelled before it began")
+    func endedRunReleasesGeneration() async throws {
+        let support = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let folder = PreviewHistory.folder(support: support).appendingPathComponent("v1", isDirectory: true)
+        let clock = FakePreviewClock()
+        weak var failed: PreviewGeneration?
+        weak var failedDriver: FakePreviewDriver?
+        do {
+            let driver = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: false, write: [1])])
+            failedDriver = driver
+            var events: [PreviewEvent] = []
+            let run = PreviewRun(after: nil, make: generations([driver], folder: folder, clock: clock)) { events.append($0) }
+            run.start()
+            failed = run.generation
+            try await until { events.contains(.screenReady(index: 1, title: "Início")) }
+            clock.advance(by: 10 * 60 + 1)
+            try await until { events.contains(.failed(.timedOut)) }
+        }
+        try await until { failed == nil && failedDriver == nil }
+
+        weak var queued: PreviewGeneration?
+        let gate = Gate()
+        do {
+            let driver = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: true)])
+            let previous = Task { await gate.wait() }
+            let run = PreviewRun(after: previous, make: generations([driver], folder: folder)) { _ in }
+            run.start()
+            queued = run.generation
+            run.cancel()
+        }
+        await gate.open()
+        try await until { queued == nil }
+    }
+
     @MainActor @Test("CF-602 Try again after a failure runs to the end on a fresh stream, and the screen gets progress and the end")
     func runRetriesAfterFailure() async throws {
         let support = temporaryRoot()

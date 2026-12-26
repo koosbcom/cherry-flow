@@ -40,6 +40,8 @@ struct FirstRunPreviewUIState {
     var stopped = false
     /// The text of "What do you want to change?". Kept after a change fails, so pressing Change again tries it again.
     var request = ""
+    /// The request the running change was asked with; only that text is cleared when it goes through.
+    var submitted: String?
     var problem: FirstRunPreviewProblem?
 }
 
@@ -235,9 +237,10 @@ extension AppModel {
         // An edit is never retried from its draft, which is gone; Change starts again from the current version.
         firstRunPreview18.run = nil
         firstRunPreview18.runToken = nil
+        defer { firstRunPreview18.submitted = nil }
         switch outcome {
         case .applied:
-            firstRunPreview18.request = ""
+            if firstRunPreview18.request == firstRunPreview18.submitted { firstRunPreview18.request = "" }
         case .discarded(let failure?):
             firstRunPreview18.failure = failure
         case .discarded(nil):
@@ -284,6 +287,7 @@ extension AppModel {
             return
         }
         let prompt = previewChangePrompt(request: request, language: firstRunPreviewLanguage)
+        firstRunPreview18.submitted = firstRunPreview18.request
         launchFirstRun(folder: draft, prompt: prompt, editing: true) { $0.start() }
         if !firstRunPreview18.editing { try? FileManager.default.removeItem(at: draft) } // no AI chosen
     }

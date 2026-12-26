@@ -153,6 +153,7 @@ private struct FirstRunPreviewScreen: View {
                     .textFieldStyle(.plain)
                     .padding(10)
                     .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    .disabled(ui.running) // the request stays as sent while the change runs
                     .onSubmit(change)
                 Button(action: change) { Text("Change", tableName: "FirstRunPreview", bundle: .cherry).padding(.horizontal, 8) }
                     .buttonStyle(.glassProminent)

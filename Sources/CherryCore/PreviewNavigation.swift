@@ -129,6 +129,7 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
         } else {
             attempt?.cancel()
             running = false
+            endListener()
             onEvent(.cancelled)
         }
     }
@@ -141,8 +142,15 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
         await attempt?.value
         await cancelling?.value
         await generation?.cancel()
-        listener?.cancel()
+        endListener()
         running = false
+    }
+
+    /// Ends the current attempt's listener. Its stream gets nothing more, and the generation and its driver are no longer
+    /// held by a task still waiting on them.
+    private func endListener() {
+        listener?.cancel()
+        listener = nil
     }
 
     private func begin(_ call: @escaping @Sendable (PreviewGeneration) async -> Void) {
@@ -178,11 +186,14 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
     private func receive(_ event: PreviewEvent) {
         switch event {
         case .screenReady: break
-        case .finished, .failed: running = false
+        case .finished, .failed:
+            running = false
+            endListener() // the attempt is over; a retry gets a fresh generation and listener
         case .cancelled:
             // A cancel of an attempt that never began was reported already.
             guard running else { return }
             running = false
+            endListener()
         }
         onEvent(event)
     }
