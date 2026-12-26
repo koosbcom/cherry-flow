@@ -102,15 +102,18 @@ public struct AgentSetup: Sendable {
         return await install(provider, runner: runner)
     }
 
-    /// True only for the Claude the official script installed: the real path of `cli` sits under the real
-    /// `~/.local/share/claude/versions`, and that folder is a real folder, not a link (into npm's packages, say).
-    /// Anything else is unverified and gets the official installer, never `claude update`.
+    /// True only for the launcher the official script installs: `~/.local/bin/claude`, a link whose real path is a
+    /// plain file directly inside the real `~/.local/share/claude/versions` folder (not a link, not deeper, so an npm
+    /// prefix placed under `versions` never counts). Anything else gets the official installer, never `claude update`.
     func isNativeInstall(_ provider: AgentProvider, cli: String) -> Bool {
-        guard provider == .claudeAgent, let home = canonicalPath(home.path), let binary = canonicalPath(cli) else { return false }
+        guard provider == .claudeAgent, let home = canonicalPath(home.path) else { return false }
+        let launchers = [home, self.home.path].map { ($0 as NSString).appendingPathComponent(".local/bin/claude") }
+        guard launchers.contains(cli), let binary = canonicalPath(cli) else { return false }
         let versions = (home as NSString).appendingPathComponent(".local/share/claude/versions")
         var info = stat()
         guard lstat(versions, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, canonicalPath(versions) == versions else { return false }
-        return binary.hasPrefix(versions + "/")
+        guard (binary as NSString).deletingLastPathComponent == versions else { return false }
+        return lstat(binary, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
     }
 
     private func needsUpdate(_ provider: AgentProvider, cli: String, runner: any CommandRunner) async -> Bool {

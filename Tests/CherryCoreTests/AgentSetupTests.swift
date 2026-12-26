@@ -204,6 +204,28 @@ private final class Steps: Sendable {
         #expect(runner.commands.contains([claude, "update"]))
         #expect(runner.commands.contains { $0.first == "/usr/bin/curl" && $0.last == "https://claude.ai/install.sh" })
         #expect(runner.commands.contains { $0.first == "/bin/bash" })
+        // Still old after both: the person sees a failed install, never a CLI below the minimum.
+        #expect(result == .failure(.installFailed))
+    }
+
+    @Test("Claude do npm dentro de versions recebe o instalador oficial") func npmPrefixInsideVersionsGetsTheInstaller() async throws {
+        let (home, claude) = try claudeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let files = FileManager.default
+        // An npm prefix set to the versions folder: the launcher resolves to versions/lib/node_modules/…/cli.js.
+        let versions = home.appendingPathComponent(".local/share/claude/versions")
+        let package = versions.appendingPathComponent("lib/node_modules/@anthropic-ai/claude-code/cli.js")
+        try files.createDirectory(at: package.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: package)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: package.path)
+        try files.removeItem(atPath: claude)
+        try files.createSymbolicLink(atPath: claude, withDestinationPath: package.path)
+        let runner = FakeRunner()
+        let setup = setup(home, runner)
+        #expect(!setup.isNativeInstall(.claudeAgent, cli: claude))
+        #expect(await setup.ensureReady(.claudeAgent) { _ in } == .success(claude))
+        #expect(runner.commands.contains { $0.first == "/usr/bin/curl" && $0.last == "https://claude.ai/install.sh" })
+        #expect(!runner.commands.contains { $0.last == "update" })
     }
 
     @Test("Claude com versions ligado ao npm recebe o instalador oficial") func npmLinkedVersionsGetsTheInstaller() async throws {
