@@ -408,8 +408,10 @@ public func installRelease(
     guard current == nil || current == .typeRegular || current == .typeSymbolicLink else { return fail(.installFailed, .foldersRefused) }
     var backupNumber: Int?
     if current != nil {
-        // A stale `.previous` goes first, so `cp` never writes through a link left there.
+        // A stale `.previous` goes first, so `cp` never writes through a link left there. If anything is still there
+        // afterwards (a folder `rm -f` will not remove), nothing is copied: `cp` would write inside it.
         _ = runner.run(["/bin/rm", "-f", previous.path], in: bin)
+        guard itemType(previous) == nil else { return fail(.installFailed, .foldersRefused) }
         let copy = runner.run(["/bin/cp", "-P", "-p", entry.path, previous.path], in: bin)
         backupNumber = itemNumber(previous)
         guard copy.status == 0, itemType(previous) != .typeDirectory, backupNumber != nil else {

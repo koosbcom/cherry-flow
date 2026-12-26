@@ -289,6 +289,24 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         #expect(!FileManager.default.fileExists(atPath: codexPath(home)))
     }
 
+    @Test("F10 a folder at codex.previous is left untouched and nothing is copied into it") func previousFolderUntouched() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let bin = appToolsDirectory(home: home.path)
+        try FileManager.default.createDirectory(at: bin.appendingPathComponent("codex.previous"), withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: bin.appendingPathComponent("codex.previous/note"))
+        try Data("old codex".utf8).write(to: URL(fileURLWithPath: codexPath(home)))
+        let number = inode(codexPath(home))
+        let runner = FakeRunner()
+        #expect(await install(home, runner) == .failure(.installFailed))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: bin.appendingPathComponent("codex.previous").path) == ["note"])
+        #expect(try String(contentsOf: bin.appendingPathComponent("codex.previous/note"), encoding: .utf8) == "keep")
+        #expect(runner.index("/bin/cp") == nil && runner.index("/bin/mv") == nil)
+        #expect(inode(codexPath(home)) == number)
+        #expect(try String(contentsOfFile: codexPath(home), encoding: .utf8) == "old codex")
+        #expect(stagingIsEmpty(home))
+    }
+
     @Test("F5 two installs of one tool at once never mix their swaps") func overlappingInstalls() async throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
