@@ -19,10 +19,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         _ = FlyProbe.cards // a wrong --fly-probe command line stops here, before any data is read
         _ = DeliverableProbe.folder // likewise for --deliverable-probe
+        _ = VisualPlanProbe.folder // and for --visual-plan-probe
         MenuBarItem.shared.install(model: AppModel.shared)
         if BoardPerf.active { NSApp.activate() }
         AppModel.shared.sweepSessionClonesAtLaunch()
         startup = AppModel.shared.start()
+        VisualPlanProbe.start(model: AppModel.shared) // only with --visual-plan-probe (CF-591); it waits for the sample board
         let requested = CommandLine.arguments.contains("--onboarding")
         if requested || !atLogin { openOnboardingIfNeeded(requested: requested) }
         installDispatcherKits()
@@ -135,6 +137,13 @@ enum Launch {
             args["reduceMotion"] = true
             UserDefaults.standard.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
         }
+        // `--visual-plan-probe`: Reduce Transparency on for this process only, so the feature flow is drawn without glass and
+        // the probe's screenshots, which AppKit draws again, show it. The system setting is left alone (CF-591).
+        if CommandLine.arguments.contains("--visual-plan-probe") {
+            var args = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+            args["reduceTransparency"] = true
+            UserDefaults.standard.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
+        }
         if CommandLine.arguments.contains("--l10n-probe") {
             print(Localization.probe().joined(separator: "\n"))
             exit(0)
@@ -154,8 +163,9 @@ struct CherryFlowApp: App {
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1120, minHeight: 720)
         }
-        .defaultLaunchBehavior(BoardPerf.active ? .presented : .automatic)
-        .restorationBehavior(BoardPerf.active ? .disabled : .automatic)
+        // The probes need the window open at launch, whatever the last run left in the saved state.
+        .defaultLaunchBehavior(BoardPerf.active || VisualPlanProbe.on ? .presented : .automatic)
+        .restorationBehavior(BoardPerf.active || VisualPlanProbe.on ? .disabled : .automatic)
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
         .commands { GoCommands(model: model) }
