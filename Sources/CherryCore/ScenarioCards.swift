@@ -28,9 +28,19 @@ public func scenarioCards(plan: TestPlan, run: TestRun?) -> [ScenarioCard] {
         var parts = [text]
         if let look = present(item.lookFor ?? item.expect) { parts.append(coreText("Look for: %@", table: "ScenarioCards", look)) }
         if let saw = present(item.evidence) { parts.append(coreText("The agent saw: %@", table: "ScenarioCards", saw)) }
-        return ScenarioCard(id: item.id, short: shortLabel(text, max: scenarioCardLabelMax),
+        return ScenarioCard(id: item.id, short: shortLabel(withoutID(text, item.id), max: scenarioCardLabelMax),
                             full: parts.filter { !$0.isEmpty }.joined(separator: "\n\n"), result: result)
     }
+}
+
+/// The text without a leading copy of the scenario's id ("S1: …", "S1 - …", "S1. …", "S1 …"), so the card shows the id once.
+/// Text that is only the id, or where the id runs into more of a word ("S10" for S1), comes back unchanged.
+private func withoutID(_ text: String, _ id: String) -> String {
+    guard !id.isEmpty, text.hasPrefix(id) else { return text }
+    let rest = text.dropFirst(id.count)
+    guard let first = rest.first, first.isWhitespace || ":-.–—)".contains(first) else { return text }
+    let stripped = rest.drop { $0.isWhitespace || ":-.–—)".contains($0) }
+    return stripped.isEmpty ? text : String(stripped)
 }
 
 private func present(_ s: String?) -> String? {

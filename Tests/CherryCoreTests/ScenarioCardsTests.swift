@@ -52,6 +52,14 @@ import Testing
         #expect(cards[1].short.hasSuffix("…"))
     }
 
+    @Test("a scenario that starts with its own id shows it once") func leadingID() {
+        let items = [Item(id: "S1", text: "S1: Opens the shop"), Item(id: "S2", text: "S2 - Picks a plan"), Item(id: "S3", text: "S3. Pays"),
+                     Item(id: "S4", text: "S4 Goes back"), Item(id: "S5", text: "S10 is another scenario"), Item(id: "S6", text: "S6")]
+        let cards = scenarioCards(plan: plan(items), run: nil)
+        #expect(cards.map(\.short) == ["Opens the shop", "Picks a plan", "Pays", "Goes back", "S10 is another scenario", "S6"])
+        #expect(cards[0].full == "S1: Opens the shop")
+    }
+
     @Test("full has the whole text, what to look for and what the agent saw") func full() {
         let cards = scenarioCards(plan: plan(three), run: nil)
         #expect(cards[0].full == "Opens the shop and sees the plans")

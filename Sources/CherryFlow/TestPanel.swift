@@ -100,7 +100,8 @@ struct TestPanel: View {
             case .testing:
                 testing(plan, run)
             case .preview(let place):
-                if !place.isEmpty && !plan.items.isEmpty { TestPreview(place: testPlace(plan), plan: plan, run: run) }
+                // An accepted deliverable has no place left to test it, but its scenarios still show, read only.
+                if !plan.items.isEmpty { TestPreview(place: place.isEmpty ? nil : testPlace(plan), plan: plan, run: run) }
             }
         }
     }
@@ -203,7 +204,7 @@ private struct TestingPanel: View {
             if plan.items.contains(where: { $0.lookFor != nil }) {
                 Text("The “Look for” lines are worded by a helper.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
             }
-            if !plan.items.isEmpty && !suggested { ScenarioCardGrid(cards: scenarioCards(plan: plan, run: run), scrollTo: scrollTo) }
+            if !plan.items.isEmpty { ScenarioCardGrid(cards: scenarioCards(plan: plan, run: run), scrollTo: scrollTo) }
             ForEach(plan.items) { item in
                 ScenarioRow(deliverable: deliverable, item: item, check: run?.checks.first(where: { $0.scenario == item.id }),
                             sentence: item.suggested ? sentence(item) : nil)
@@ -840,16 +841,20 @@ private struct DecisionBar: View {
 
 // MARK: Preview
 
-/// Before a stage waits for him: the scenarios as cards, and where he will try them.
+/// Before a stage waits for him: the scenarios as cards, and where he will try them. Without a place (accepted), only the cards.
 private struct TestPreview: View {
-    let place: String
+    let place: String?
     let plan: TestPlan
     let run: TestRun?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("What you'll test", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
-            Text("When it's ready, you'll try these \(place).", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
+            if let place {
+                Text("What you'll test", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+                Text("When it's ready, you'll try these \(place).", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
+            } else {
+                Text("Scenarios", tableName: "ScenarioCards", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+            }
             ScenarioCardGrid(cards: scenarioCards(plan: plan, run: run))
         }
         .padding(16)
@@ -871,13 +876,14 @@ struct ScenarioCardGrid: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200))], alignment: .leading, spacing: 8) {
             ForEach(cards) { card in
                 let look = scenarioLook(card.result)
-                FullTextTile(label: "\(card.id) · \(card.short)", full: "\(card.id) · \(card.full)",
+                FullTextTile(label: "\(card.id) · \(card.short)", full: card.full.hasPrefix(card.id) ? card.full : "\(card.id) · \(card.full)",
                              max: scenarioCardLabelMax + card.id.count + 3, accent: look.color, symbol: look.symbol, spoken: look.word,
                              action: scrollTo.map { scrollTo in
                                  TileAction(title: String(localized: "Go to the test", table: "ScenarioCards", bundle: .cherry)) {
-                                     scrollTo(TestPanel.rowID(card.id))
+                                     // The caller turns the scenario's id into its row's id.
+                                     scrollTo(card.id)
                                  }
-                             })
+                             }, alwaysOpens: true)
             }
         }
         .accessibilityElement(children: .contain)

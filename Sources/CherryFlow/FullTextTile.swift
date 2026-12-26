@@ -19,6 +19,8 @@ struct FullTextTile: View {
     var spoken: String?
     /// A button under the full text in the popover; the popover closes before it runs.
     var action: TileAction?
+    /// Opens the popover even when the full text says no more than the label (a scenario card always opens).
+    var alwaysOpens = false
 
     @State private var showsFull = false
     @State private var hovering = false
@@ -26,7 +28,7 @@ struct FullTextTile: View {
 
     var body: some View {
         let text = tileText(label: label, full: full, max: max)
-        if text.opensFull {
+        if text.opensFull || alwaysOpens {
             Button { showsFull = true } label: { face(text) }
                 .buttonStyle(.plain)
                 .help(text.full)
@@ -54,7 +56,7 @@ struct FullTextTile: View {
                     .accessibilityHidden(true)
             }
             Text(verbatim: text.shown).lineLimit(1)
-            if text.opensFull {
+            if text.opensFull || alwaysOpens {
                 Spacer(minLength: 0)
                 Image(systemName: "ellipsis.circle").foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
