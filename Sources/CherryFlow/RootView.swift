@@ -23,7 +23,7 @@ struct RootView: View {
     @State private var zone: CGFloat = 0
 
     var body: some View {
-        let open = model.featureOpen || model.addingProject // New Feature and Add project… cover the window the same way
+        let open = model.featureOpen || model.addingProject || model.firstRunOpen // New Feature, Add project… and the first run cover the window the same way
         HStack(spacing: 0) {
             Sidebar()
             ZStack(alignment: .trailing) {
@@ -52,7 +52,11 @@ struct RootView: View {
         }
         .foregroundStyle(.white)
         .overlay {
-            if model.addingProject {
+            if model.firstRunOpen {
+                FirstRunView()
+                    .accessibilityAddTraits(.isModal)
+                    .transition(AnyTransition.opacity)
+            } else if model.addingProject {
                 AddProjectView()
                     .accessibilityAddTraits(.isModal)
                     .transition(still ? AnyTransition.opacity : AnyTransition.scale(scale: 0.97, anchor: .topLeading).combined(with: .opacity))
@@ -63,7 +67,7 @@ struct RootView: View {
             }
         }
         // One backdrop for the whole window; the flow has its own places for the spheres.
-        .background { Backdrop(place: open ? .feature(review: model.addingProject ? (model.projectDraft?.locked ?? false) : (model.shownFeature?.locked ?? false)) : .screen(model.screen)) }
+        .background { Backdrop(place: open ? .feature(review: model.firstRunOpen ? false : model.addingProject ? (model.projectDraft?.locked ?? false) : (model.shownFeature?.locked ?? false)) : .screen(model.screen)) }
         .animation(still ? nil : .cherrySpring, value: model.chatOpen)
         .animation(still ? nil : .cherrySpring, value: model.notice)
         .animation(still ? nil : .cherrySpring, value: model.repoBusy)

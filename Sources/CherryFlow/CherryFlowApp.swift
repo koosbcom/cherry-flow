@@ -23,8 +23,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if BoardPerf.active { NSApp.activate() }
         AppModel.shared.sweepSessionClonesAtLaunch()
         startup = AppModel.shared.start()
-        let requested = CommandLine.arguments.contains("--onboarding")
-        if requested || !atLogin { openOnboardingIfNeeded(requested: requested) }
+        // CF-600: the first run replaces the provider setup window; a Mac with a dispatcher or projects opens as before (S5).
+        let firstRun = AppModel.shared.loadFirstRunInputs()
+        let launch = firstRunLaunch(arguments: CommandLine.arguments, dispatcherInstalled: firstRun.dispatcherInstalled,
+                                    hasProjects: firstRun.hasProjects, state: firstRun.state)
+        AppModel.shared.showFirstRunLaunch(launch)
+        switch launch {
+        case .open(let step):
+            checkedOnboarding = true // the first run's own AI step stands in for it, so it never opens this session
+            AppModel.shared.prepareFirstRun(at: step)
+            AppModel.shared.firstRunOpen = true // at login it waits, and shows the first time the window opens
+            if !atLogin { AppModel.shared.showWindow() }
+        default:
+            let requested = CommandLine.arguments.contains("--onboarding")
+            if requested || !atLogin { openOnboardingIfNeeded(requested: requested) }
+        }
         installDispatcherKits()
     }
 
@@ -73,7 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows { AppModel.shared.showWindow() }
-        openOnboardingIfNeeded()
+        // A first run kept from a login launch shows in that window; the provider setup window stays shut (CF-600).
+        if !AppModel.shared.firstRunOpen { openOnboardingIfNeeded() }
         return hasVisibleWindows
     }
 }
@@ -174,6 +188,7 @@ private struct GoCommands: Commands {
         CommandMenu(Text("Go", tableName: "Shell", bundle: .cherry)) {
             ForEach(Array(Screen.allCases.enumerated()), id: \.element) { i, screen in
                 Button(screen.title) {
+                    guard model.closeFirstRun() else { return } // the first run covers every screen too; unsaved answers keep it open
                     model.closeFeatureFlow() // the flow covers every screen; its draft is kept
                     model.addingProject = false // so does Add project…; its draft is kept too
                     model.screen = screen
@@ -191,12 +206,16 @@ private struct GoCommands: Commands {
         // The standard Mac "new" place and shortcut. New task is gone, so ⌘N is free.
         CommandGroup(replacing: .newItem) {
             Button(String(localized: "New Feature…", table: "Shell", bundle: .cherry)) {
+                guard model.closeFirstRun() else { return }
                 model.showWindow()
                 model.openFeatureFlow()
             }
             .keyboardShortcut("n", modifiers: .command)
             .disabled(!model.canPlanFeatures)
-            Button(String(localized: "Add Project…", table: "Shell", bundle: .cherry)) { openAddProject(model) }
+            Button(String(localized: "Add Project…", table: "Shell", bundle: .cherry)) {
+                guard model.closeFirstRun() else { return }
+                openAddProject(model)
+            }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
         }
     }
