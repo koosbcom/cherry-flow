@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "region": "us-east-1",
+  "stacks": [
+    { "name": "network", "path": "infra/network" },
+    { "name": "app", "path": "infra/app" }
+  ],
+  "url": { "stack": "app", "output": "api_url" },
+  "functions": { "stack": "app", "output": "lambda_names" },
+  "load": { "command": ["k6", "run", "load/smoke.js"], "timeoutSeconds": 300 }
+}

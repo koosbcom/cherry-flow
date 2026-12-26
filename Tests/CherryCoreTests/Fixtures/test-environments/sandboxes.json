@@ -1,0 +1,6 @@
+{
+  "sandboxes": [
+    { "name": "sandbox-a", "accountId": "111122223333", "awsProfile": "sandbox-a" },
+    { "name": "sandbox-b", "accountId": "444455556666", "awsProfile": "sandbox-b" }
+  ]
+}
