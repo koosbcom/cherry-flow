@@ -172,7 +172,7 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
         let moved102 = d.startTestLink(id: "xyz234", url: "u2", mode: .link, emailCount: 0, pins: [], now: noon)
         #expect(!moved102, "already building")
         #expect(d.stages[1].testLink?.id == "abc234")
-        let moved8 = d.markTestLinkDeleting()
+        let moved8 = d.markTestLinkDeleting(now: noon)
         #expect(moved8)
         let moved103 = d.startTestLink(id: "xyz234", url: "u2", mode: .link, emailCount: 0, pins: [], now: noon)
         #expect(!moved103, "still deleting")
@@ -191,7 +191,7 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
         #expect(moved10)
         let l = d.stages[1].testLink
         #expect(l?.state == .building && l?.pins == ["acme/storefront@fff9999"] && l?.readyAt == nil && l?.cost == .pending && l?.deployedAt == noon && l?.deploy == 2)
-        _ = d.markTestLinkDeleting()
+        _ = d.markTestLinkDeleting(now: noon)
         _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", deploy: 2, state: .deleted)], now: noon)
         #expect(d.stages[1].testLink?.state == .deleted)
         let moved105 = d.startTestLink(id: "xyz234", url: "u2", mode: .link, emailCount: 0, pins: [], now: noon)
@@ -222,9 +222,9 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
     @Test("CF-622 a link being deleted never comes back from an older status, and ends deleted or deleteFailed") func deleting() {
         var d = staged()
         _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: ago(25))
-        let moved15 = d.markTestLinkDeleting()
+        let moved15 = d.markTestLinkDeleting(now: ago(5))
         #expect(moved15)
-        let moved106 = d.markTestLinkDeleting()
+        let moved106 = d.markTestLinkDeleting(now: ago(5))
         #expect(!moved106, "twice: no change")
         _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready)], now: noon) // only notes that the list shows it
         #expect(d.stages[1].testLink?.state == .deleting)
@@ -233,24 +233,24 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
         let moved17 = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .deleteFailed, failure: "Bucket not empty")], now: noon)
         #expect(moved17)
         #expect(d.stages[1].testLink?.state == .deleteFailed && d.stages[1].testLink?.failure == "Bucket not empty")
-        let moved107 = d.markTestLinkDeleting()
+        let moved107 = d.markTestLinkDeleting(now: noon.addingTimeInterval(60))
         #expect(moved107, "a failed delete may be tried again")
-        let moved108 = d.updateTestLink(from: SandboxList(statuses: [], complete: true), now: noon)
+        let moved108 = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: noon.addingTimeInterval(120)), now: noon.addingTimeInterval(120))
         #expect(moved108, "gone from the list while deleting: deleted")
         #expect(d.stages[1].testLink?.state == .deleted)
         let moved18 = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready)], now: noon)
         #expect(!moved18)
-        let moved19 = d.markTestLinkDeleting()
+        let moved19 = d.markTestLinkDeleting(now: noon)
         #expect(!moved19)
     }
 
     @Test("CF-622 a live link missing from the list counts as deleted only once it expired") func expiredOffList() {
         var d = staged()
         _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: noon, expiry: .h1)
-        let moved20 = d.updateTestLink(from: SandboxList(statuses: [], complete: true), now: noon.addingTimeInterval(1800))
+        let moved20 = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: noon.addingTimeInterval(1800)), now: noon.addingTimeInterval(1800))
         #expect(!moved20)
         #expect(d.stages[1].testLink?.state == .building)
-        let moved21 = d.updateTestLink(from: SandboxList(statuses: [], complete: true), now: noon.addingTimeInterval(3600))
+        let moved21 = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: noon.addingTimeInterval(3600)), now: noon.addingTimeInterval(3600))
         #expect(moved21)
         #expect(d.stages[1].testLink?.state == .deleted)
     }
@@ -304,9 +304,9 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
     @Test("CF-622 F4 one empty poll does not delete a link that was never listed; an explicit result still counts") func emptyPoll() {
         var d = staged()
         _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: ago(5))
-        _ = d.markTestLinkDeleting()
+        _ = d.markTestLinkDeleting(now: ago(4))
         let partial = d.updateTestLink(from: [], now: noon)
-        let complete = d.updateTestLink(from: SandboxList(statuses: [], complete: true), now: noon)
+        let complete = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: noon), now: noon)
         #expect(!partial && !complete)
         #expect(d.stages[1].testLink?.state == .deleting)
         _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .deleteFailed, failure: "Role missing")], now: noon)
@@ -315,10 +315,10 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
         var e = staged()
         _ = e.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: ago(25))
         _ = e.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready)], now: ago(20))
-        _ = e.markTestLinkDeleting()
+        _ = e.markTestLinkDeleting(now: ago(15))
         _ = e.updateTestLink(from: [], now: noon)
         #expect(e.stages[1].testLink?.state == .deleting, "a list that may be partial proves nothing")
-        _ = e.updateTestLink(from: SandboxList(statuses: [], complete: true), now: noon)
+        _ = e.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: noon), now: noon)
         #expect(e.stages[1].testLink?.state == .deleted)
         _ = e.updateTestLink(from: [SandboxStatus(id: "abc234", state: .deleteFailed, failure: "Bucket not empty")], now: noon)
         #expect(e.stages[1].testLink?.state == .deleteFailed, "an explicit result overrides a deletion only inferred")
@@ -327,7 +327,7 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
     @Test("CF-622 F5 an old build failure does not overwrite the cleanup error") func cleanupError() {
         var d = staged()
         _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: ago(25))
-        _ = d.markTestLinkDeleting()
+        _ = d.markTestLinkDeleting(now: ago(20))
         _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .deleteFailed, failure: "Bucket not empty")], now: noon)
         let moved = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .failed, failure: "Stack rolled back")], now: noon)
         #expect(!moved)
@@ -346,12 +346,48 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
     @Test("CF-622 F7 final billing that arrives after deletion is kept, and the link stays deleted") func costAfterDeletion() {
         var d = staged()
         _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: ago(60))
-        _ = d.markTestLinkDeleting()
+        _ = d.markTestLinkDeleting(now: ago(40))
         _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .deleted, cost: .estimated(4))], now: ago(30))
         let moved = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .deleted, cost: .final(7))], now: noon)
         #expect(moved)
         #expect(d.stages[1].testLink?.state == .deleted && d.stages[1].testLink?.cost == .final(7))
         _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready)], now: noon)
         #expect(d.stages[1].testLink?.state == .deleted)
+    }
+
+    // Verifier round 2 (F1, F4, F8).
+
+    @Test("CF-622 F8 a slash is fine before the @ and still refused in the domain") func slashInLocalPart() {
+        #expect(emailHashes(["sales/support@example.com"]) == [judgeSHA256Hex("sales/support@example.com")])
+        #expect(emailHashes(["a@bad/domain.com", "a..b@example.com", "sales/@example.com", "/sales@example.com"]) == [])
+    }
+
+    @Test("CF-622 F4 an empty list read before the link was last listed, or before deleting began, proves nothing") func staleEmptyList() {
+        var d = staged()
+        _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: ago(30))
+        _ = d.updateTestLink(from: SandboxList(statuses: [SandboxStatus(id: "abc234", state: .ready)], complete: true, readAt: ago(20)), now: ago(20))
+        _ = d.markTestLinkDeleting(now: ago(10))
+        let beforeDeploy = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: ago(40)), now: noon)
+        #expect(!beforeDeploy, "read before the deploy, arriving late")
+        let beforeDeleting = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: ago(15)), now: noon)
+        #expect(!beforeDeleting, "read after it was listed but before deleting began")
+        #expect(d.stages[1].testLink?.state == .deleting)
+        let replaced = d.startTestLink(id: "xyz234", url: "u2", mode: .link, emailCount: 0, pins: [], now: noon)
+        #expect(!replaced, "the original link is not yet known to be gone")
+        _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .deleteFailed, failure: "Bucket not empty")], now: noon)
+        #expect(d.stages[1].testLink?.state == .deleteFailed && d.stages[1].testLink?.failure == "Bucket not empty")
+        _ = d.markTestLinkDeleting(now: ago(2))
+        let fresh = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: ago(1)), now: noon)
+        #expect(fresh && d.stages[1].testLink?.state == .deleted, "a read begun after deleting and after the last listing")
+    }
+
+    @Test("CF-622 F4 an empty list read before the link expired does not delete it, even if it arrives after") func staleListBeforeExpiry() {
+        var d = staged()
+        _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: ago(120), expiry: .h1)
+        _ = d.updateTestLink(from: SandboxList(statuses: [SandboxStatus(id: "abc234", state: .ready)], complete: true, readAt: ago(100)), now: ago(100))
+        let early = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: ago(90)), now: noon)
+        #expect(!early && d.stages[1].testLink?.state == .ready)
+        let late = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: ago(30)), now: noon)
+        #expect(late && d.stages[1].testLink?.state == .deleted)
     }
 }
