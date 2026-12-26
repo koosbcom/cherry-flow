@@ -282,7 +282,7 @@ export const lostSessionEngine = [
   ["`start decider ${s.shortLink}`, () => t3.start({",
     "`start decider ${s.shortLink}`, () => (!replacing || replacementLaunch(s, \"decider\")) && t3.start({"],
   ["    if (ruling) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1;",
-    "    if (!replacing || !replacedSession(s, \"decider\", tid)) { if (ruling) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1; }"],
+    "    // A new question ends the last question's swap record; the replacement of the active question keeps it.\n    if (!replacing || !replacedSession(s, \"decider\", tid)) { if (s.sessionSwaps) delete s.sessionSwaps.decider; if (ruling) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1; }"],
 ];
 
 export function patch(source, file, edits) {

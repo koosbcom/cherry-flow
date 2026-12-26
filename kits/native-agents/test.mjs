@@ -400,6 +400,28 @@ test("CF-597 AC2 a lost decider session is replaced with the same question", asy
   });
 });
 
+test("CF-597 AC2 a second question on the same commit and round gets its own swap", async (t) => {
+  const f = await lostSessionEngine(t);
+  await f.engine.decide(f.card, f.s, "Builder asks: thyme?", { to: "building" });
+  f.gone.add("cf-session-1");
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.equal(f.s.decision.thread, "cf-session-2");
+  f.s.phase = "building"; // the decider answered
+  await f.engine.decide(f.card, f.s, "Builder asks: basil?", { to: "building" });
+  assert.equal(f.s.decision.thread, "cf-session-3");
+  assert.equal(f.s.sessionSwaps.decider, undefined, "the first question's record ends with it");
+  assert.equal(f.s.decisions, 2);
+  f.gone.add("cf-session-3");
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.equal(f.starts.length, 4);
+  assert.deepEqual(f.starts[3], f.starts[2]);
+  assert.deepEqual(f.s.decision.ask, "Builder asks: basil?");
+  assert.equal(f.s.decisions, 2);
+  f.gone.add("cf-session-4");
+  await assert.rejects(f.engine.steps.deciding(f.card, f.s), /agent session not found/);
+  assert.equal(f.starts.length, 4);
+});
+
 test("CF-597 AC2 a failed start keeps the decision count, and a failed comment keeps the swap", async (t) => {
   const f = await lostSessionEngine(t);
   await f.engine.decide(f.card, f.s, "Builder asks: water daily?", { to: "building" });
