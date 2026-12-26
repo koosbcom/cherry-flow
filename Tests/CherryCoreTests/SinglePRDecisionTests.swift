@@ -130,9 +130,10 @@ extension SinglePRRolloutTests {
         // A fresh note between the two asks is this ask's.
         let fresh = again.dropLast() + [TrelloComment(at: ago(5), text: note), TrelloComment(at: ago(2), text: askText)]
         #expect(withSinglePRApproval(singlePRDecision(Array(fresh)), deliverables: [ok]) { Array(fresh) }.singlePR != nil)
-        // A note posted after the ask still belongs to it.
+        // A note posted after the active ask is not this ask's note (the decider's rule): the decision stays as it was.
         let after = [TrelloComment(at: ago(10), text: askText), TrelloComment(at: ago(5), text: note)]
-        #expect(withSinglePRApproval(singlePRDecision(after), deliverables: [ok]) { after }.singlePR != nil)
+        let asked = singlePRDecision(after)
+        #expect(withSinglePRApproval(asked, deliverables: [ok]) { after } == asked)
 
         let zero = rolloutComments("Single PR: owner/repo#0@abc1234\nChecks: owner/repo: green")
         let before = singlePRDecision(zero)

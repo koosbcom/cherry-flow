@@ -40,10 +40,12 @@ public func singlePRApprovalAsk(card: String, ask: TrelloComment?, deliverables:
     // The state is the one the deliverable's Approve single PR panel reads, from the whole history, so both screens agree.
     let all = comments()
     guard let pending = pendingRollout(comments: all), pending.ask.at == ask.at, pending.ask.text == ask.text else { return nil }
-    // This ask's note is the newest `Single PR:` note, from anyone, after the previous `approve single PR` ask. Only
-    // that one counts, never an older one: it must be whole and name exactly the PRs and heads the panel approves.
+    // This ask's note is the newest `Single PR:` note, from anyone, after the previous `approve single PR` ask and
+    // before this one. Only that one counts, never an older one: it must be whole and name exactly the PRs and heads
+    // the panel approves.
     let previous = all.filter { c in latestAsk([c]).map { isApproveSinglePRAsk($0.text) } == true && c.at < ask.at }.map(\.at).max()
-    guard let note = all.filter({ c in (previous.map { c.at > $0 } ?? true) && singlePRNote(c.text) != nil }).max(by: { $0.at < $1.at }),
+    let window = all.filter { c in (previous.map { c.at > $0 } ?? true) && c.at < ask.at }
+    guard let note = window.filter({ singlePRNote($0.text) != nil }).max(by: { $0.at < $1.at }),
           let parsed = singlePRNote(note.text), !parsed.prs.isEmpty, parsed.invalid.isEmpty, parsed.prs.allSatisfy({ $0.number > 0 }),
           Set(parsed.prs.map(pairKey)) == Set(pending.choice.prs.map(pairKey)) else { return nil }
     let choice = pending.choice
