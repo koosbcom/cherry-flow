@@ -26,6 +26,8 @@ final class FirstRunAIFlow {
     private(set) var offeredAccount = false
     /// Settings could not be saved after the AI connected; the step stays.
     private(set) var saveFailed = false
+    /// Bumped by every pick and by leaving the screen; a check that ends under an older number is dropped.
+    private var attempt = 0
 
     init(model: AppModel) {
         self.model = model
@@ -54,6 +56,8 @@ final class FirstRunAIFlow {
     /// other is looked at again, in case it was connected outside the app in the meantime.
     func choose(_ provider: AgentProvider) {
         guard !working else { return }
+        attempt += 1
+        let token = attempt
         chosen = provider
         notice = nil
         saveFailed = false
@@ -62,6 +66,7 @@ final class FirstRunAIFlow {
         checking = true
         Task {
             let state = await Task.detached { Onboarding.live().inspect(provider) }.value
+            guard attempt == token else { return }
             checking = false
             guard chosen == provider else { return }
             if state == .connected { finish(provider) } else { notice = firstRunAINotPreparable }
@@ -72,6 +77,13 @@ final class FirstRunAIFlow {
     func stateChanged(_ state: OnboardingState?) {
         guard let chosen, state == .connected, notice == nil else { return }
         finish(chosen)
+    }
+
+    /// Back, Close or any other way off the screen: a check still running ends with no effect.
+    func leave() {
+        attempt += 1
+        chosen = nil
+        checking = false
     }
 
     func retry() {
@@ -87,7 +99,8 @@ final class FirstRunAIFlow {
     }
 
     private func finish(_ provider: AgentProvider) {
-        let connected = AgentProvider.allCases.filter { session.states[$0] == .connected || $0 == provider }
+        let connected = firstRunAIProvidersToSave(
+            chosen: provider, states: session.states, registered: model.registeredOnboardingProviders, pending: session.busy)
         saveFailed = !model.firstRunAIConnected(provider, connected: connected)
     }
 }
@@ -105,6 +118,7 @@ struct FirstRunAIStep: View {
             if flow == nil { flow = FirstRunAIFlow(model: model) }
             flow?.start()
         }
+        .onDisappear { flow?.leave() }
     }
 }
 

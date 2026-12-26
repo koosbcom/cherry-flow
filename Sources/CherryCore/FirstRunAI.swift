@@ -67,3 +67,26 @@ public var firstRunAIRetry: String { coreText("Try again", table: "FirstRunAI") 
 
 /// For an AI this branch cannot connect in one click and that is not connected yet.
 public var firstRunAINotPreparable: String { coreText("This AI can't be prepared here yet.", table: "FirstRunAI") }
+
+/// Whether a connected AI may still save the choice and move on: only while the first run is open on the AI step.
+/// A check that ends after Back or Close does nothing.
+public func firstRunAIMayFinish(open: Bool, step: FirstRunStep?) -> Bool {
+    open && step == .ai
+}
+
+/// The AIs to save to settings once `chosen` is connected: every AI read as connected, the chosen one, and every AI
+/// already registered whose state is not known yet (still being read, never read, or the read failed). A check that
+/// has not finished never drops an AI saved before.
+public func firstRunAIProvidersToSave(
+    chosen: AgentProvider, states: [AgentProvider: OnboardingState], registered: [AgentProvider], pending: Set<AgentProvider>
+) -> [AgentProvider] {
+    AgentProvider.allCases.filter { provider in
+        if provider == chosen || states[provider] == .connected { return true }
+        guard registered.contains(provider) else { return false }
+        if pending.contains(provider) { return true }
+        switch states[provider] {
+        case nil, .failed: return true
+        default: return false
+        }
+    }
+}
