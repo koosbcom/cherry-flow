@@ -35,10 +35,20 @@ import SwiftUI
     /// The scenarios that have printed their line.
     private static var reported = Set<String>()
     private static let scenarios = ["S1", "S2", "S3", "S4", "S5"]
+    /// The scenarios that printed FAIL, so the ones that build on them can say they were skipped.
+    private static var failedIDs = Set<String>()
+    /// Prints the scenario's one line, `PASS Sn: …` or `FAIL Sn: …`.
     private static func check(_ ok: Bool, _ id: String, _ what: String) {
-        say("\(ok ? "PASS" : "FAIL") \(id) \(what)")
+        guard !reported.contains(id) else { return }
+        say("\(ok ? "PASS" : "FAIL") \(id): \(what)")
         reported.insert(id)
-        if !ok { failed = true }
+        if !ok { failed = true; failedIDs.insert(id) }
+    }
+    /// `FAIL Sn: skipped, Sm failed` when the scenario this one builds on failed; true when it was skipped.
+    private static func skipped(_ id: String, after before: String) -> Bool {
+        guard failedIDs.contains(before) else { return false }
+        check(false, id, "skipped, \(before) failed")
+        return true
     }
 
     static func start(model: AppModel) {
@@ -327,8 +337,7 @@ import SwiftUI
         model.lockFeature(draftID)
         guard model.featureDraft(draftID)?.locked == true else {
             check(false, "S1", "the sample feature did not lock: \(model.featureProblems[draftID] ?? "no reason")")
-            check(false, "S2", "no plan to unfold: the feature did not lock")
-            check(false, "S3", "no deliverable: the feature did not lock")
+            _ = skipped("S2", after: "S1"); _ = skipped("S3", after: "S1")
             return nil
         }
 
@@ -338,20 +347,28 @@ import SwiftUI
         }
         guard reviewed, let plan = model.featureDraft(draftID)?.plan else {
             check(false, "S1", "the proposed plan did not open: \(model.featureDraft(draftID).map { "\($0.phase)" } ?? "no draft"), \(model.featureProblems[draftID] ?? "no problem")")
-            check(false, "S2", "no plan to unfold: the proposed plan did not open")
-            check(false, "S3", "no deliverable: the proposed plan did not open")
+            _ = skipped("S2", after: "S1"); _ = skipped("S3", after: "S1")
             return nil
         }
-        let flowShown = await waited("the user flow on the plan") { find(window) { $0.label == userFlowWord } != nil }
-        try? await Task.sleep(for: .milliseconds(800)) // the review has slid in
-        let row = find(window, isPlanRow)
-        let cardsShown = all(window) { e in plan.cards.contains { cardMatch(e, $0) } }
-        let shot1 = window.map { shoot($0, "S1-plan-user-flow.png") } ?? false
-        check(plan.userFlow != nil && flowShown && row?.value == collapsedWord && cardsShown.isEmpty && shot1, "S1",
-              "plan shows User flow: \(flowShown), list \(row?.value ?? "missing"), \(cardsShown.count) cards on screen, screenshot \(shot1)")
+        // S1: first the wait for the screen, then the checks on it.
+        if await waited("the user flow on the plan", { find(window) { $0.label == userFlowWord } != nil }) {
+            try? await Task.sleep(for: .milliseconds(800)) // the review has slid in
+            let row = find(window, isPlanRow)
+            let cardsShown = all(window) { e in plan.cards.contains { cardMatch(e, $0) } }
+            let shot1 = window.map { shoot($0, "S1-plan-user-flow.png") } ?? false
+            check(plan.userFlow != nil && row?.value == collapsedWord && cardsShown.isEmpty && shot1, "S1",
+                  "plan shows User flow: true, list \(row?.value ?? "missing"), \(cardsShown.count) cards on screen, screenshot \(shot1)")
+        } else {
+            check(false, "S1", "plan sheet without \"User flow\"")
+        }
 
         // S2: a click on the row unfolds it and shows every card once; a click on a card opens it in the side panel.
-        let clickedRow = click(row)
+        if !skipped("S2", after: "S1") { await s2(plan) }
+        return await s3(model: model, project: project, repo: repo)
+    }
+
+    private static func s2(_ plan: FeaturePlan) async {
+        let clickedRow = click(find(window, isPlanRow))
         func visible() -> Set<String> { Set(plan.cards.filter { c in all(window) { cardMatch($0, c) }.count == 1 }.map(\.ref)) }
         let expanded = await waited("the list to unfold") { find(window, isPlanRow)?.value == expandedWord && !visible().isEmpty }
         // The lower waves are below the window's edge: scroll down through the plan and count every card seen once.
@@ -364,8 +381,11 @@ import SwiftUI
         let shot2 = window.map { shoot($0, "S2-plan-card-open.png") } ?? false
         check(clickedRow && unfolded && opened && shot2, "S2",
               "list \(find(window, isPlanRow)?.value ?? "missing"), \(seen.count) of \(plan.cards.count) cards shown once, editing \(ui?.editing ?? "nothing"), panel \(ui?.inspectorCollapsed == false ? "open" : "closed"), screenshot \(shot2)")
+    }
 
-        // S3: Create, then the created deliverable shows the diagram, Local and Production without Dev, and a card per scenario.
+    /// S3: Create, then the created deliverable shows the diagram, Local and Production without Dev, and a card per scenario.
+    /// Returns the deliverable for S4.
+    private static func s3(model: AppModel, project: String, repo: String) async -> Deliverable? {
         ui?.open(nil)
         _ = await waited("the editor to close", upTo: 3) { ui?.inspectorCollapsed != false }
         guard click(find(window, { $0.label == createWord })),
@@ -381,7 +401,12 @@ import SwiftUI
             check(false, "S3", "the deliverable was not saved after Create")
             return nil
         }
-        let onScreen = await open(made, model: model)
+        // First the wait for the screen, then the checks on it.
+        guard await open(made, model: model),
+              await waited("the user flow on the deliverable", { find(window) { $0.label == userFlowWord } != nil }) else {
+            check(false, "S3", "deliverable screen without \"User flow\"")
+            return nil
+        }
         let steps = stageTimeline(made, settings: model.projectBook.projects[project])
         let stepsShown = await timeline(steps)
         // Nothing was tested yet, so every card must say Not tested.
@@ -390,16 +415,15 @@ import SwiftUI
         let diagram = find(window) { $0.label == userFlowWord } != nil
         let dev = find(window) { e in isTile(e) && e.label.lowercased().hasPrefix("dev") } != nil
         let shot3 = window.map { shoot($0, "S3-deliverable.png") } ?? false
-        check(onScreen && made.userFlow != nil && diagram && steps.map(\.kind) == [.local, .prod] && steps.first?.short.hasPrefix(localWord) == true
+        check(made.userFlow != nil && diagram && steps.map(\.kind) == [.local, .prod] && steps.first?.short.hasPrefix(localWord) == true
               && steps.last?.short.hasPrefix(productionWord) == true && stepsShown && !dev && !expected.isEmpty && cards.ok && shot3, "S3",
               "deliverable shows User flow: \(diagram), steps \(steps.map(\.short)) shown \(stepsShown), Dev shown: \(dev), cards \(cards.seen), screenshot \(shot3)")
-        return made
+        return failedIDs.contains("S3") ? nil : made
     }
 
     /// S4: on the created deliverable, a box, a step and a card each open their whole text.
     private static func s4(_ made: Deliverable?, model: AppModel) async {
-        guard let made else {
-            if let w = window { shoot(w, "S4-full-text.png") }
+        guard !skipped("S4", after: "S3"), let made else {
             check(false, "S4", "no deliverable to open: S3 did not create one")
             return
         }
@@ -422,20 +446,22 @@ import SwiftUI
         guard let old = model.book.deliverables.first(where: { d in
             d.userFlow == nil && !d.scenarios.isEmpty && !stageTimeline(d, settings: model.projectBook.projects[d.project]).isEmpty
         }) else {
-            if let w = window { shoot(w, "S5-old-deliverable.png") }
             check(false, "S5", "the sample board has no deliverable without a flow that has stages and scenarios")
             return
         }
-        let onScreen = await open(old, model: model)
         let steps = stageTimeline(old, settings: model.projectBook.projects[old.project])
-        let stepsShown = await timeline(steps)
+        // First the wait for the screen, then the checks on it.
+        guard await open(old, model: model), await timeline(steps) else {
+            check(false, "S5", "deliverable screen without the stage timeline")
+            return
+        }
         let plan = testPlan(old, note: nil, settings: model.projectBook.projects[old.project])
         let expected = Dictionary(uniqueKeysWithValues: scenarioCards(plan: plan, run: scenarioCardsRun(old, plan: plan)).map { ($0.id, $0.result) })
         let cards = await scenarioCardsShown(old, expected: expected)
         let diagram = find(window) { $0.label == userFlowWord } != nil
         let shot5 = window.map { shoot($0, "S5-old-deliverable.png") } ?? false
-        check(onScreen && stepsShown && cards.ok && !diagram && shot5, "S5",
-              "\(old.name) without a flow: steps \(steps.map(\.short)) shown \(stepsShown), cards \(cards.seen), User flow shown: \(diagram), screenshot \(shot5)")
+        check(cards.ok && !diagram && shot5, "S5",
+              "\(old.name) without a flow: steps \(steps.map(\.short)) shown true, cards \(cards.seen), User flow shown: \(diagram), screenshot \(shot5)")
     }
 
     /// Everything `seen` finds while each scroll view in the window that can scroll goes from its top to its bottom, a screen
