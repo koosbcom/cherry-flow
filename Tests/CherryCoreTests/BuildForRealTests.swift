@@ -352,22 +352,66 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
     }
 
     @Test("F10 only the feature this run saved is reopened, and only at the start of its interview") func featureReuse() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func file(_ name: String, _ text: String) throws -> FeatureFile {
+            let url = folder.appendingPathComponent(UUID().uuidString + "-" + name)
+            try Data(text.utf8).write(to: url)
+            return FeatureFile(name: name, path: url.path, bytes: Int64(text.utf8.count), addedAt: noon)
+        }
         var draft = FeatureDraft(id: "f1", project: "x", description: "Idea", attachments: [], at: noon, language: .en)
-        #expect(buildForRealFeatureReusable(draft, saved: "f1", project: "x"))
+        draft.files = [try file("home.html", "<p>A</p>")]
+        let same = [try file("home.html", "<p>A</p>")]
+        func reusable(_ d: FeatureDraft, saved: String?, project: String = "x", description: String = "Idea", files: [FeatureFile]? = nil) -> Bool {
+            buildForRealFeatureReusable(d, saved: saved, project: project, description: description, files: files ?? same)
+        }
+        #expect(reusable(draft, saved: "f1"))
         // A draft just like it from another run, or under another id, is refused: a new feature is started.
-        #expect(!buildForRealFeatureReusable(draft, saved: "f2", project: "x"))
-        #expect(!buildForRealFeatureReusable(draft, saved: nil, project: "x"))
+        #expect(!reusable(draft, saved: "f2"))
+        #expect(!reusable(draft, saved: nil))
         var other = draft; other.id = "f9"
-        #expect(!buildForRealFeatureReusable(other, saved: "f1", project: "x"))
-        #expect(!buildForRealFeatureReusable(draft, saved: "f1", project: "y"))
+        #expect(!reusable(other, saved: "f1"))
+        #expect(!reusable(draft, saved: "f1", project: "y"))
         var answered = draft; answered.answers = [FeatureAnswer(question: "q1", chosen: ["A"], tookRecommendation: true, at: noon)]
-        #expect(!buildForRealFeatureReusable(answered, saved: "f1", project: "x"))
+        #expect(!reusable(answered, saved: "f1"))
         var locked = draft; locked.locked = true
-        #expect(!buildForRealFeatureReusable(locked, saved: "f1", project: "x"))
+        #expect(!reusable(locked, saved: "f1"))
         var planning = draft; planning.phase = .cards
-        #expect(!buildForRealFeatureReusable(planning, saved: "f1", project: "x"))
-        draft.archivedAt = noon
-        #expect(!buildForRealFeatureReusable(draft, saved: "f1", project: "x"))
+        #expect(!reusable(planning, saved: "f1"))
+        var archived = draft; archived.archivedAt = noon
+        #expect(!reusable(archived, saved: "f1"))
+    }
+
+    @Test("F5 the saved feature is refused when the confirmed screens or description differ") func featureInputsDiffer() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func file(_ name: String, _ text: String) throws -> FeatureFile {
+            let url = folder.appendingPathComponent(UUID().uuidString + "-" + name)
+            try Data(text.utf8).write(to: url)
+            return FeatureFile(name: name, path: url.path, bytes: Int64(text.utf8.count), addedAt: noon)
+        }
+        var draft = FeatureDraft(id: "f1", project: "x", description: "Idea", attachments: [], at: noon, language: .en)
+        draft.files = [try file("home.html", "<p>A</p>")]
+        // Preview A was built; then preview B was kept and confirmed: same id, still unanswered, but other screens.
+        #expect(!buildForRealFeatureReusable(draft, saved: "f1", project: "x", description: "Idea", files: [try file("home.html", "<p>B</p>")]))
+        #expect(!buildForRealFeatureReusable(draft, saved: "f1", project: "x", description: "Idea",
+                                             files: [try file("home.html", "<p>A</p>"), try file("map.html", "<p>M</p>")]))
+        #expect(!buildForRealFeatureReusable(draft, saved: "f1", project: "x", description: "Other idea", files: [try file("home.html", "<p>A</p>")]))
+    }
+
+    @Test("F11 the draft id is saved before the checklist is locked under it") func draftIdBeforeLock() throws {
+        let model = try sourceLines("Sources/CherryFlow/AppModel+BuildForReal18.swift").joined(separator: "\n")
+        let save = try #require(model.range(of: "progress.draft = draftID"))
+        let lock = try #require(model.range(of: "lockProjectSheet(sheet, onboardingCards: false, draftID: draftID)"))
+        #expect(save.lowerBound < lock.lowerBound)
+        let add = try sourceLines("Sources/CherryFlow/AppModel+AddProject10.swift").joined(separator: "\n")
+        #expect(add.contains("ProjectDraft(id: draftID ?? UUID().uuidString"))
+    }
+
+    @Test("F1 a registered project counts as built only after this run finished its checklist") func projectFinishedByRun() throws {
+        let model = try sourceLines("Sources/CherryFlow/AppModel+BuildForReal18.swift").joined(separator: "\n")
+        #expect(model.contains("progress.added == repo.fullName"))
+        #expect(model.contains("progress.added = repo.fullName"))
     }
 
     @Test("F9 the project is found by its repository, under its current name") func projectByRepo() {
@@ -389,7 +433,7 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         #expect(model.contains("progress.draft"))
         #expect(model.contains("d.id == progress.draft"))
         #expect(model.contains("projectDraft?.sheet?.name"))
-        #expect(model.contains("lockProjectSheet(sheet, onboardingCards: false)"))
+        #expect(model.contains("lockProjectSheet(sheet, onboardingCards: false, draftID: draftID)"))
         #expect(model.contains("buildForRealProject(for:"))
         let add = try sourceLines("Sources/CherryFlow/AppModel+AddProject10.swift").joined(separator: "\n")
         #expect(add.contains("d.steps = onboardingCards ? setupPlan(sheet) : buildForRealSetupPlan(sheet)"))
