@@ -23,8 +23,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if BoardPerf.active { NSApp.activate() }
         AppModel.shared.sweepSessionClonesAtLaunch()
         startup = AppModel.shared.start()
-        let requested = CommandLine.arguments.contains("--onboarding")
-        if requested || !atLogin { openOnboardingIfNeeded(requested: requested) }
+        // CF-600: the first run replaces the provider setup window; a Mac with a dispatcher or projects opens as before (S5).
+        let firstRun = AppModel.shared.loadFirstRunInputs()
+        let launch = firstRunLaunch(arguments: CommandLine.arguments, dispatcherInstalled: firstRun.dispatcherInstalled,
+                                    hasProjects: firstRun.hasProjects, state: firstRun.state)
+        AppModel.shared.showFirstRunLaunch(launch)
+        switch launch {
+        case .open(let step) where !atLogin:
+            checkedOnboarding = true // the first run's own AI step stands in for it, so it never opens this session
+            AppModel.shared.prepareFirstRun(at: step)
+            AppModel.shared.firstRunOpen = true
+            AppModel.shared.showWindow()
+        default:
+            let requested = CommandLine.arguments.contains("--onboarding")
+            if requested || !atLogin { openOnboardingIfNeeded(requested: requested) }
+        }
         installDispatcherKits()
     }
 
@@ -175,6 +188,7 @@ private struct GoCommands: Commands {
             ForEach(Array(Screen.allCases.enumerated()), id: \.element) { i, screen in
                 Button(screen.title) {
                     model.closeFeatureFlow() // the flow covers every screen; its draft is kept
+                    model.closeFirstRun() // so does the first run; its answers are saved
                     model.addingProject = false // so does Add project…; its draft is kept too
                     model.screen = screen
                     model.openTask = nil
@@ -191,12 +205,13 @@ private struct GoCommands: Commands {
         // The standard Mac "new" place and shortcut. New task is gone, so ⌘N is free.
         CommandGroup(replacing: .newItem) {
             Button(String(localized: "New Feature…", table: "Shell", bundle: .cherry)) {
+                model.closeFirstRun()
                 model.showWindow()
                 model.openFeatureFlow()
             }
             .keyboardShortcut("n", modifiers: .command)
             .disabled(!model.canPlanFeatures)
-            Button(String(localized: "Add Project…", table: "Shell", bundle: .cherry)) { openAddProject(model) }
+            Button(String(localized: "Add Project…", table: "Shell", bundle: .cherry)) { model.closeFirstRun(); openAddProject(model) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
         }
     }
