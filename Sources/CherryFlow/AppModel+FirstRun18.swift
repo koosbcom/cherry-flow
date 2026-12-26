@@ -34,11 +34,7 @@ extension AppModel {
     func loadFirstRunInputs() -> (dispatcherInstalled: Bool, hasProjects: Bool, state: FirstRunState?) {
         let saved = firstRunStore?.load()
         firstRun18.state = saved
-        let dispatcher = AppModel.support.appendingPathComponent("dispatcher", isDirectory: true)
-        // Any kit will do: the plan says .notInstalled only when the dispatcher folder is missing.
-        let kit = Bundle.main.url(forResource: "task-clone", withExtension: nil, subdirectory: "kits")
-            ?? dispatcher.appendingPathComponent("task-clone")
-        let dispatcherInstalled = kitInstallPlan(dispatcher: dispatcher, kit: kit) != .notInstalled
+        let dispatcherInstalled = Self.dispatcherInstalled()
         // The sample board stands for a Mac in use, so only --first-run opens it there.
         return (dispatcherInstalled || sample, Self.savedProjectsExist() || sample, saved)
     }
@@ -46,6 +42,14 @@ extension AppModel {
     /// The Overview offers "Continue your idea" when the launch says so.
     func showFirstRunLaunch(_ launch: FirstRunLaunch) {
         firstRun18.offerContinue = launch == .overviewContinue
+    }
+
+    /// True when this Mac has a dispatcher. Any kit will do: the plan says .notInstalled only when the dispatcher folder is missing.
+    static func dispatcherInstalled() -> Bool {
+        let dispatcher = AppModel.support.appendingPathComponent("dispatcher", isDirectory: true)
+        let kit = Bundle.main.url(forResource: "task-clone", withExtension: nil, subdirectory: "kits")
+            ?? dispatcher.appendingPathComponent("task-clone")
+        return kitInstallPlan(dispatcher: dispatcher, kit: kit) != .notInstalled
     }
 
     /// Projects saved in `projects.json`, read straight away because the model reads it later.

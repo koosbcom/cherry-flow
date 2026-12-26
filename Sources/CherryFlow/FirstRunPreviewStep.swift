@@ -21,9 +21,42 @@ struct FirstRunPreviewStep: View {
     }
 }
 
-/// The place where the "Build for real" card puts its button. Empty until then.
+/// "Build for real" (CF-603): only on a Mac with a dispatcher and Cherry Flow's own board (S5). Confirmed, it makes the
+/// private repository and the project and opens New Feature; a failure shows a plain sentence with Try again.
 struct FirstRunPreviewActions: View {
-    var body: some View { EmptyView() }
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let ui = model.buildForReal18
+        let confirming = Binding(get: { model.buildForReal18.confirming }, set: { model.buildForReal18.confirming = $0 })
+        Group {
+            if model.buildForRealShown {
+                HStack(spacing: 10) {
+                    if ui.running {
+                        ProgressView().controlSize(.small)
+                        Text("Getting everything ready…", tableName: "FirstRunBuild", bundle: .cherry).foregroundStyle(.secondary)
+                    } else if let failure = ui.failure {
+                        Text(verbatim: model.buildForRealMessage(failure)).foregroundStyle(.yellow).lineLimit(3).frame(maxWidth: 320, alignment: .trailing)
+                        Button { model.buildForReal() } label: { Text("Try again", tableName: "FirstRunBuild", bundle: .cherry) }
+                            .buttonStyle(.glass)
+                    } else {
+                        Button { model.buildForReal18.confirming = true } label: {
+                            Label(String(localized: "Build for real", table: "FirstRunBuild", bundle: .cherry), systemImage: "hammer")
+                        }
+                        .buttonStyle(.glassProminent)
+                        .disabled(model.firstRunPreview18.running)
+                    }
+                }
+            }
+        }
+        .onAppear { model.checkBuildForReal() }
+        .confirmationDialog(Text("Build it for real?", tableName: "FirstRunBuild", bundle: .cherry), isPresented: confirming) {
+            Button { model.buildForReal() } label: { Text("Build for real", tableName: "FirstRunBuild", bundle: .cherry) }
+            Button(role: .cancel) {} label: { Text("Cancel", tableName: "FirstRunBuild", bundle: .cherry) }
+        } message: {
+            Text("Cherry Flow makes a new private repository for your idea on your GitHub account, where only you can see it, and adds it as a project. Then it opens the planning of your idea with these screens attached. Nothing is built until you say so.", tableName: "FirstRunBuild", bundle: .cherry)
+        }
+    }
 }
 
 /// The plain sentence for a change that did not go through, or nil. The preview is as it was; pressing Change tries again.

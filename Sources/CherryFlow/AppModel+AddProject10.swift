@@ -361,6 +361,12 @@ extension AppModel {
         return []
     }
 
+    /// CF-603: "Build for real" adds the project but never creates cards, so the locked draft's onboarding cards step is skipped.
+    func skipOnboardingCardsStep(_ why: String) {
+        guard let d = projectDraft, d.locked else { return }
+        for step in d.steps where step.kind == .onboardingCards && !isFinished(step.state) { setStep(step.id, .skipped(why), draft: d.id) }
+    }
+
     /// Runs every waiting step it may run without asking; stops at a step that needs his approval, or one that failed.
     func runProjectSetup() async {
         guard let token = claimProject(String(localized: "Setting up", table: "AddProject", bundle: .cherry)) else { return } // one run at a time
