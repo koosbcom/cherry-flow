@@ -351,30 +351,48 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         #expect(loadBuildForRealProgress(FirstRunStore(folder: folder)) == BuildForRealProgress(repo: "ana/x", feature: "f1"))
     }
 
-    @Test("F5 only an interview with the same description and the same screens, still asking, is reopened") func featureReuse() throws {
-        let folder = try tempFolder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        func file(_ name: String, _ text: String) throws -> FeatureFile {
-            let url = folder.appendingPathComponent(UUID().uuidString + "-" + name)
-            try Data(text.utf8).write(to: url)
-            return FeatureFile(name: name, path: url.path, bytes: Int64(text.utf8.count), addedAt: noon)
-        }
-        let old = [try file("home.html", "<p>a</p>"), try file("map.html", "<p>b</p>")]
+    @Test("F10 only the feature this run saved is reopened, and only at the start of its interview") func featureReuse() throws {
         var draft = FeatureDraft(id: "f1", project: "x", description: "Idea", attachments: [], at: noon, language: .en)
-        draft.files = old
-        let same = [try file("home.html", "<p>a</p>"), try file("map.html", "<p>b</p>")]
-        #expect(buildForRealFeatureReusable(draft, project: "x", description: "Idea", files: same))
-        #expect(!buildForRealFeatureReusable(draft, project: "y", description: "Idea", files: same))
-        #expect(!buildForRealFeatureReusable(draft, project: "x", description: "Other idea", files: same))
-        let changed = [try file("home.html", "<p>c</p>"), try file("map.html", "<p>b</p>")]
-        #expect(!buildForRealFeatureReusable(draft, project: "x", description: "Idea", files: changed))
-        #expect(!buildForRealFeatureReusable(draft, project: "x", description: "Idea", files: [same[0]]))
+        #expect(buildForRealFeatureReusable(draft, saved: "f1", project: "x"))
+        // A draft just like it from another run, or under another id, is refused: a new feature is started.
+        #expect(!buildForRealFeatureReusable(draft, saved: "f2", project: "x"))
+        #expect(!buildForRealFeatureReusable(draft, saved: nil, project: "x"))
+        var other = draft; other.id = "f9"
+        #expect(!buildForRealFeatureReusable(other, saved: "f1", project: "x"))
+        #expect(!buildForRealFeatureReusable(draft, saved: "f1", project: "y"))
+        var answered = draft; answered.answers = [FeatureAnswer(question: "q1", chosen: ["A"], tookRecommendation: true, at: noon)]
+        #expect(!buildForRealFeatureReusable(answered, saved: "f1", project: "x"))
         var locked = draft; locked.locked = true
-        #expect(!buildForRealFeatureReusable(locked, project: "x", description: "Idea", files: same))
+        #expect(!buildForRealFeatureReusable(locked, saved: "f1", project: "x"))
         var planning = draft; planning.phase = .cards
-        #expect(!buildForRealFeatureReusable(planning, project: "x", description: "Idea", files: same))
-        var archived = draft; archived.archivedAt = noon
-        #expect(!buildForRealFeatureReusable(archived, project: "x", description: "Idea", files: same))
+        #expect(!buildForRealFeatureReusable(planning, saved: "f1", project: "x"))
+        draft.archivedAt = noon
+        #expect(!buildForRealFeatureReusable(draft, saved: "f1", project: "x"))
+    }
+
+    @Test("F9 the project is found by its repository, under its current name") func projectByRepo() {
+        var renamed = ProjectSettings(stages: [.prod])
+        var step9 = ProjectStep9()
+        step9.githubRepos = ["Ana/X"]
+        renamed.step9 = step9
+        var other = ProjectSettings(stages: [.prod])
+        var otherStep9 = ProjectStep9()
+        otherStep9.githubRepos = ["ana/y"]
+        other.step9 = otherStep9
+        let projects = ["Cavalos": renamed, "y": other, "x": ProjectSettings(stages: [.prod])]
+        #expect(buildForRealProject(for: "ana/x", in: projects) == "Cavalos")
+        #expect(buildForRealProject(for: "ana/z", in: projects) == nil)
+    }
+
+    @Test("F1 only the Add project… draft this run made is resumed; any other blocks and its name is taken") func onlyOwnDraft() throws {
+        let model = try sourceLines("Sources/CherryFlow/AppModel+BuildForReal18.swift").joined(separator: "\n")
+        #expect(model.contains("progress.draft"))
+        #expect(model.contains("d.id == progress.draft"))
+        #expect(model.contains("projectDraft?.sheet?.name"))
+        #expect(model.contains("lockProjectSheet(sheet, onboardingCards: false)"))
+        #expect(model.contains("buildForRealProject(for:"))
+        let add = try sourceLines("Sources/CherryFlow/AppModel+AddProject10.swift").joined(separator: "\n")
+        #expect(add.contains("d.steps = onboardingCards ? setupPlan(sheet) : buildForRealSetupPlan(sheet)"))
     }
 
     @Test("F5 the screens are taken when confirmed, and only the run's own feature is reopened") func screensBoundToRun() throws {
@@ -384,8 +402,10 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         let take = try #require(body.range(of: "buildForRealScreens("))
         let task = try #require(body.range(of: "Task {"))
         #expect(take.lowerBound < task.lowerBound)
+        #expect(model.contains("progress.feature"))
         #expect(model.contains("buildForRealFeatureReusable("))
-        #expect(model.contains("progress.project"))
+        #expect(model.contains("startFeature(id: id"))
+        #expect(!model.contains("progress.project"))
         #expect(!model.contains("$0.description == description"))
     }
 
