@@ -210,6 +210,9 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
         return history
     }
 
+    /// The name `change` gives the next version.
+    public var nextVersion: String { "v\((versions.compactMap { Int($0.dropFirst()) }.max() ?? 0) + 1)" }
+
     /// Makes a new version folder and makes it current. It starts as a copy of the current version, or empty for the first one.
     /// Versions after the current one (left by `undo`) are dropped, unless saved. Nothing changes on disk or in the history
     /// until the copy and `history.json` are both written; old folders are only deleted after that.
@@ -227,7 +230,7 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
     ) throws -> URL {
         let files = FileManager.default
         try files.createDirectory(at: root, withIntermediateDirectories: true)
-        let next = "v\((versions.compactMap { Int($0.dropFirst()) }.max() ?? 0) + 1)"
+        let next = nextVersion
         let target = folder(of: next)
         if files.fileExists(atPath: target.path) { try files.removeItem(at: target) }
         do {

@@ -237,26 +237,22 @@ extension AppModel {
 
     // MARK: The preview
 
-    /// Change: a new version copied from the shown one, recorded in history.json and pending-change.json at once, that the AI
+    /// Change: a new version copied from the shown one, recorded in pending-change.json and then history.json, that the AI
     /// then edits (S2). The preview keeps showing the version it came from until the change finishes. An unfinished change is
     /// dropped first.
     func changeFirstRunPreview(_ request: String) {
         let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !request.isEmpty, !firstRunPreview18.running, var history = firstRunPreview18.history else { return }
-        let root = firstRunPreviewRoot
         let folder: URL
         do {
-            if firstRunPreview18.pending != nil { try history.undo() }
-            let from = history.current
-            folder = try history.change()
-            guard let draft = history.current else { return }
-            do {
-                try PreviewPendingChange(version: draft, from: from, request: request).save(root: root)
-            } catch {
-                try? history.undo()
-                throw error
+            if firstRunPreview18.pending != nil {
+                try history.undo()
+                firstRunPreview18.pending = nil
             }
-            firstRunPreview18.pending = PreviewPendingChange(version: draft, from: from, request: request)
+            // The request is on disk before the draft becomes current, so a reopen never finds the draft without it.
+            let started = try PreviewPendingChange.begin(request: request, history: &history)
+            folder = started.folder
+            firstRunPreview18.pending = started.pending
         } catch {
             firstRunPreview18.history = history
             firstRunPreview18.problem = .notKept

@@ -52,15 +52,20 @@ import Testing
         #expect(!previewNavigationAllowed(lookalike.appendingPathComponent("tela-01.html"), versionFolder: v1))
     }
 
-    @Test("CF-602 the offline rules block every load, then let only local content through")
+    @Test("CF-602 the offline rules block every load, then let only local content through, one plain rule per scheme")
     func offlineRules() throws {
         let rules = try #require(try JSONSerialization.jsonObject(with: Data(previewOfflineRules.utf8)) as? [[String: [String: String]]])
-        #expect(rules.count == 2)
-        #expect(rules[0]["trigger"]?["url-filter"] == ".*")
-        #expect(rules[0]["action"]?["type"] == "block")
-        #expect(rules[1]["action"]?["type"] == "ignore-previous-rules")
-        let allowed = try NSRegularExpression(pattern: try #require(rules[1]["trigger"]?["url-filter"]))
-        func passes(_ url: String) -> Bool { allowed.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil }
+        #expect(rules.first?["trigger"]?["url-filter"] == ".*")
+        #expect(rules.first?["action"]?["type"] == "block")
+        let allows = rules.dropFirst()
+        #expect(allows.allSatisfy { $0["action"]?["type"] == "ignore-previous-rules" })
+        let filters = allows.compactMap { $0["trigger"]?["url-filter"] }
+        #expect(filters == ["^file:", "^about:", "^data:", "^blob:"])
+        // WebKit's url-filter has no alternation or groups.
+        #expect(rules.compactMap { $0["trigger"]?["url-filter"] }.allSatisfy { !$0.contains("|") && !$0.contains("(") })
+        func passes(_ url: String) -> Bool {
+            filters.contains { url.range(of: $0, options: .regularExpression) != nil }
+        }
         #expect(passes("file:///tmp/v1/tela-01.html"))
         #expect(passes("about:blank"))
         #expect(passes("data:image/png;base64,AAAA"))
@@ -184,7 +189,69 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: PreviewPendingChange.file(root: root).path))
     }
 
+    @Test("CF-602 S2 a change's request is on disk before its draft is current, and nothing stays pending if it fails")
+    func pendingBeforeDraft() throws {
+        let support = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let root = PreviewHistory.folder(support: support)
+        var history = PreviewHistory(root: root)
+        try writeScreens(["Início", "Cavalos perto", "Corrida"], ready: [1, 2, 3], in: try history.change())
+        #expect(history.nextVersion == "v2")
+        // Reopening between the two writes: the request is saved, history.json still has v1 current, so nothing is pending
+        // and the shown version is v1.
+        try PreviewPendingChange(version: history.nextVersion, from: "v1", request: "Botão maior").save(root: root)
+        let between = try PreviewHistory.load(root: root)
+        #expect(between.current == "v1")
+        #expect(PreviewPendingChange.load(root: root, history: between) == nil)
+
+        let started = try PreviewPendingChange.begin(request: "Botão maior", history: &history)
+        #expect(started.pending == PreviewPendingChange(version: "v2", from: "v1", request: "Botão maior"))
+        #expect(started.folder.lastPathComponent == "v2")
+        let reread = try PreviewHistory.load(root: root)
+        #expect(reread.current == "v2")
+        #expect(PreviewPendingChange.load(root: root, history: reread) == started.pending)
+
+        // When the draft cannot be made, the request is cleared again.
+        var broken = PreviewHistory(root: root.appendingPathComponent("tela-nao-pasta.html"))
+        try Data("x".utf8).write(to: broken.root)
+        #expect(throws: (any Error).self) { try PreviewPendingChange.begin(request: "Outra", history: &broken) }
+        #expect(!FileManager.default.fileExists(atPath: PreviewPendingChange.file(root: broken.root).path))
+    }
+
     // MARK: PreviewRun
+
+    @MainActor @Test("CF-602 stop waits for a cancel still interrupting the AI before the next run begins")
+    func stopWaitsForCancel() async throws {
+        let support = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let folder = PreviewHistory.folder(support: support).appendingPathComponent("v1", isDirectory: true)
+        let gate = Gate()
+        let driver = GatedInterruptDriver(FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: false, write: [1])]),
+                                          gate: gate)
+        let nextDriver = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: true, write: [2, 3])])
+        var oldEvents: [PreviewEvent] = []
+        let old = PreviewRun(generation: PreviewGeneration(driver: driver, folder: folder, prompt: "faça", model: "", effort: .medium,
+                                                           clock: FakePreviewClock()), after: nil) { oldEvents.append($0) }
+        old.start()
+        try await until { oldEvents.contains(.screenReady(index: 1, title: "Início")) }
+        old.cancel() // the interrupt now waits on the gate
+        var stopped = false
+        let stopping = Task { @MainActor in
+            await old.stop()
+            stopped = true
+        }
+        var events: [PreviewEvent] = []
+        let next = PreviewRun(generation: PreviewGeneration(driver: nextDriver, folder: folder, prompt: "faça", model: "", effort: .medium,
+                                                            clock: FakePreviewClock()), after: stopping) { events.append($0) }
+        next.retry()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        #expect(!stopped)
+        #expect(nextDriver.prompts.isEmpty, "the replacement began while the old AI was still being interrupted")
+        await gate.open()
+        try await until { events.contains(.finished) }
+        #expect(stopped)
+        #expect(nextDriver.cwds == [folder])
+    }
 
     @MainActor @Test("CF-602 Try again after a failure runs through to the end on the same listener")
     func runRetriesAfterFailure() async throws {
@@ -285,6 +352,28 @@ import Testing
 @MainActor private func until(_ condition: @MainActor () -> Bool) async throws {
     for _ in 0..<1000 where !condition() { try await Task.sleep(nanoseconds: 5_000_000) }
     #expect(condition())
+}
+
+/// A driver whose interrupt waits until the test opens the gate, like an AI slow to stop.
+private final class GatedInterruptDriver: AgentDriver, @unchecked Sendable {
+    let inner: FakePreviewDriver
+    let gate: Gate
+    init(_ inner: FakePreviewDriver, gate: Gate) {
+        self.inner = inner
+        self.gate = gate
+    }
+    func start(prompt: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent> {
+        try await inner.start(prompt: prompt, cwd: cwd, model: model, effort: effort, access: access)
+    }
+    func send(_ text: String) async throws { try await inner.send(text) }
+    func answer(requestId: String, text: String) async throws { try await inner.answer(requestId: requestId, text: text) }
+    func interrupt() async {
+        await gate.wait()
+        await inner.interrupt()
+    }
+    func resume(sessionID: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent> {
+        try await inner.resume(sessionID: sessionID, cwd: cwd, model: model, effort: effort, access: access)
+    }
 }
 
 /// Holds a task until the test opens it.

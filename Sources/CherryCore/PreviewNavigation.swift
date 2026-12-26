@@ -21,11 +21,15 @@ public func previewNavigationAllowed(_ url: URL, versionFolder: URL) -> Bool {
 
 /// WebKit content rules that keep a preview offline: every load is blocked, then loads from the version's own files (and
 /// inline `about:`, `data:` and `blob:` content) are let through. Navigation is still decided only by
-/// `previewNavigationAllowed`; these rules stop images, scripts, fetches and sockets from reaching the network.
+/// `previewNavigationAllowed`; these rules stop images, scripts, fetches and sockets from reaching the network. WebKit's
+/// url-filter takes no `|` alternation, so each scheme has its own rule.
 public let previewOfflineRules = """
 [
   {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
-  {"trigger": {"url-filter": "^(file|about|data|blob):"}, "action": {"type": "ignore-previous-rules"}}
+  {"trigger": {"url-filter": "^file:"}, "action": {"type": "ignore-previous-rules"}},
+  {"trigger": {"url-filter": "^about:"}, "action": {"type": "ignore-previous-rules"}},
+  {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
+  {"trigger": {"url-filter": "^blob:"}, "action": {"type": "ignore-previous-rules"}}
 ]
 """
 
@@ -86,6 +90,9 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
     private let onEvent: @MainActor (PreviewEvent) -> Void
     private var listener: Task<Void, Never>?
     private var attempt: Task<Void, Never>?
+    /// The cancel in flight, if any. `stop()` and the next attempt wait for it, so nothing new starts while the driver is
+    /// still interrupting.
+    private var cancelling: Task<Void, Never>?
     /// The attempt reached the generation: from here only the generation itself reports `.cancelled`.
     private var begun = false
     private var cancelRequested = false
@@ -111,11 +118,14 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
 
     /// Stops the attempt. One still waiting to begin never begins and reports `.cancelled` here.
     public func cancel() {
-        guard running, !cancelRequested else { return }
+        guard running, !cancelRequested, !stopped else { return }
         cancelRequested = true
         if begun {
-            let generation = generation
-            Task { await generation.cancel() }
+            let (generation, previous) = (self.generation, cancelling)
+            cancelling = Task {
+                await previous?.value
+                await generation.cancel()
+            }
         } else {
             attempt?.cancel()
             running = false
@@ -129,6 +139,7 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
         cancelRequested = true
         attempt?.cancel()
         await attempt?.value
+        await cancelling?.value
         await generation.cancel()
         listener?.cancel()
         running = false
@@ -139,9 +150,10 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
         running = true
         begun = false
         cancelRequested = false
-        let (generation, after) = (self.generation, self.after)
+        let (generation, after, cancelling) = (self.generation, self.after, self.cancelling)
         attempt = Task { [weak self] in
             await after?.value
+            await cancelling?.value
             guard let self, !self.cancelRequested, !Task.isCancelled else { return }
             self.begun = true
             await call(generation)
@@ -180,6 +192,21 @@ public struct PreviewPendingChange: Codable, Equatable, Sendable {
     }
 
     public static func file(root: URL) -> URL { root.appendingPathComponent("pending-change.json") }
+
+    /// Starts a change on `history`: this pending change is written first, then the draft is made current in history.json,
+    /// so a draft is never current on disk without its request. On failure nothing is left pending.
+    public static func begin(request: String, history: inout PreviewHistory) throws -> (pending: PreviewPendingChange, folder: URL) {
+        let pending = PreviewPendingChange(version: history.nextVersion, from: history.current, request: request)
+        try pending.save(root: history.root)
+        do {
+            let folder = try history.change()
+            guard folder.lastPathComponent == pending.version else { throw CocoaError(.fileWriteUnknown) }
+            return (pending, folder)
+        } catch {
+            clear(root: history.root)
+            throw error
+        }
+    }
 
     /// The pending change still about `history`'s current version, or nil.
     public static func load(root: URL, history: PreviewHistory) -> PreviewPendingChange? {
