@@ -16,16 +16,12 @@ struct PlanReviewView: View {
     @State private var panelShown = false
     @State private var panelWidth: CGFloat = 420
     @State private var dragStart: CGFloat?
-    /// The draft whose waves and cards are unfolded (CF-588). Held here, not in the row, so it survives the review giving way
-    /// to the checklist during a revision; tied to the draft, so another plan opens folded. Never saved.
-    @State private var listOpenFor: String?
+    /// Whether the waves and cards are unfolded (CF-588). Held here, not in the row, so it survives the review giving way to
+    /// the checklist during a revision; tied to the draft id, so another plan opens folded. Never saved.
+    @State private var list = PlanListState()
 
     private var listOpen: Binding<Bool> {
-        Binding(get: { listOpenFor == draft.id }, set: { listOpenFor = $0 ? draft.id : nil })
-    }
-
-    private func updateList() {
-        listOpen.wrappedValue = planListExpanded(was: listOpen.wrappedValue, editing: ui.editing, creating: ui.creating)
+        Binding(get: { list.expanded(draft.id) }, set: { list.set(draft.id, expanded: $0) })
     }
 
     private var reviewing: Bool { draft.plan != nil && (draft.phase == .review || draft.phase == .created) && !model.featureEstimating(draft.id) }
@@ -63,6 +59,7 @@ struct PlanReviewView: View {
             }
         }
         .onAppear {
+            list.show(draft.id, focus: model.featureFocus[draft.id])
             if let card = model.featureFocus[draft.id] { ui.open(card) }
             // The checklist comes up from below just after the deliverable has sealed (UI3 D1).
             Task {
@@ -72,10 +69,11 @@ struct PlanReviewView: View {
         }
         .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { ui.open(card) } }
         .onChange(of: ui.editing) { _, _ in ui.unsaved = false }
-        .onChange(of: ui.editing, initial: true) { _, _ in updateList() }
-        .onChange(of: ui.creating) { _, _ in updateList() }
-        .onChange(of: draft.id) { _, _ in updateList() }
-        .onDisappear { ui.inspectorCollapsed = true; listOpenFor = nil }
+        .onChange(of: ui.editing) { _, editing in list.update(draft.id, editing: editing, creating: ui.creating) }
+        .onChange(of: ui.creating) { _, creating in list.update(draft.id, editing: ui.editing, creating: creating) }
+        // Another draft in the same view: folded again, whatever the editor still holds from the last one.
+        .onChange(of: draft.id) { _, id in list.show(id, focus: model.featureFocus[id]) }
+        .onDisappear { ui.inspectorCollapsed = true; list = PlanListState() }
         // Opens with the move animation; closes with none, so the panel is gone in the same update that closed it.
         .onChange(of: ui.editing != nil && reviewing, initial: true) { _, want in
             guard want != panelShown else { return }

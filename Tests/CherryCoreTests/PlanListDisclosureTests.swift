@@ -32,4 +32,26 @@ import Testing
         #expect(s.cards == 7)
         #expect(s.problems == 2)
     }
+
+    @Test("CF-588 plan list state belongs to the open draft") func lifetime() {
+        var list = PlanListState()
+        list.show("A", focus: nil)
+        #expect(!list.expanded("A"))
+        list.update("A", editing: "D2", creating: false)
+        #expect(list.expanded("A"))
+        // A revision swaps the review for the checklist and back: nothing reaches the state, so it is still open.
+        list.update("A", editing: nil, creating: false)
+        #expect(list.expanded("A"))
+        // Plan B opens from a notification while A is unfolded, even with A's card still in the editor: B starts folded.
+        list.show("B", focus: nil)
+        #expect(!list.expanded("B"))
+        list.update("B", editing: nil, creating: false)
+        #expect(!list.expanded("B"))
+        #expect(!list.expanded("A"))
+        // B opening straight on one of its cards unfolds it.
+        list.show("B", focus: "D1")
+        #expect(list.expanded("B"))
+        list.set("B", expanded: false)
+        #expect(!list.expanded("B"))
+    }
 }
