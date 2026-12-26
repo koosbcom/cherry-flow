@@ -403,6 +403,8 @@ struct TaskDetail: View {
                 if let last = task.lastActivity { Text("Last agent activity \(age(last, model.now)) ago", tableName: "Shell", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft) }
                 if model.answered(task.id) {
                     Text("Your answer is on its way to the agents.", tableName: "Shell", bundle: .cherry).foregroundStyle(Color.soft)
+                } else if task.list == .needsYou, let approval = model.singlePRApproval(task.id) {
+                    SinglePRHandoff(approval: approval)
                 } else if task.list == .needsYou {
                     Button { model.pickedGroup = nil; model.pickedDecision = task.id; model.openTask = nil; model.screen = .decisions } label: { Text("See this decision", tableName: "Shell", bundle: .cherry).fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 4) }
                         .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
@@ -486,7 +488,9 @@ private struct CardExtras: View {
                     }
                 }
             }
-            if let stage = model.book.waitingStage(card: task.id) { StageHandoff(deliverable: stage) } else {
+            if task.list == .needsYou, model.singlePRApproval(task.id) != nil {
+                // CF-607: approved on the deliverable (the handoff above), so no free reply here.
+            } else if let stage = model.book.waitingStage(card: task.id) { StageHandoff(deliverable: stage) } else {
                 TextField(String(localized: "Comment, e.g. override: keep the old API", table: "Shell", bundle: .cherry), text: Binding(get: { model.commentDrafts[task.id] ?? "" }, set: { model.commentDrafts[task.id] = $0 }), axis: .vertical)
                     .lineLimit(2...6).textFieldStyle(.roundedBorder)
                 Button(String(localized: "Add comment", table: "Shell", bundle: .cherry)) { model.comment(on: task.id) }

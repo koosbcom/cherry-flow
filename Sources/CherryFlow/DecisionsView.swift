@@ -116,7 +116,9 @@ private struct DecisionCard: View {
             VStack(alignment: .leading, spacing: 20) {
                 header
                 if model.heldSendBack(id) != nil { heldSendBack }
-                if let stage = model.book.waitingStage(card: id) {
+                if let approval = decision.singlePR {
+                    SinglePRHandoff(approval: approval)
+                } else if let stage = model.book.waitingStage(card: id) {
                     StageHandoff(deliverable: stage)
                     if model.canSendBack(decision) { sendBackField }
                 } else {
@@ -160,7 +162,8 @@ private struct DecisionCard: View {
         }
     }
 
-    private var talk: HelperTalk? { model.talks[model.choiceKey(decision)] }
+    /// CF-607: a single PR approval is not briefed; its question already says what to do.
+    private var talk: HelperTalk? { decision.singlePR == nil ? model.talks[model.choiceKey(decision)] : nil }
     /// Who wrote the question, from how the ask starts.
     private var askedBy: Asker { whoAsked(decision.ask?.text ?? "") }
     private var asker: Speaker { speaker(askedBy) }
@@ -776,6 +779,42 @@ struct AllDone: View {
         .onAppear {
             withAnimation(still ? nil : .spring(response: 0.8, dampingFraction: 0.75)) { met = true }
             withAnimation(still ? nil : .easeOut(duration: 0.45).delay(0.7)) { checked = true }
+        }
+    }
+}
+
+/// CF-607: on a decision or a card panel, an `approve single PR` ask leads to the deliverable's Approve single PR panel,
+/// with the PR links and the state of the checks beside the button. The approval is made there, never here.
+struct SinglePRHandoff: View {
+    let approval: SinglePRApprovalAsk
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("You approve it on the deliverable, in Approve single PR, which records the commits you approved.", tableName: "Decisions", bundle: .cherry)
+                .font(.system(size: 14)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .center, spacing: 16) {
+                Button { model.openDeliverable(approval.deliverable) } label: {
+                    Text("Review and approve", tableName: "Decisions", bundle: .cherry).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
+                }
+                .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry).controlSize(.large)
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(approval.prs.enumerated()), id: \.offset) { _, pr in
+                        if let url = pr.url {
+                            Link(destination: url) { Text(verbatim: pr.label) }.font(.system(size: 13, design: .monospaced))
+                        } else {
+                            Text(verbatim: pr.label).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
+                        }
+                    }
+                    ForEach(Array(approval.checks.enumerated()), id: \.offset) { _, line in
+                        Text(verbatim: "\(line.label): \(line.value)").font(.system(size: 13))
+                            .foregroundStyle(line.isProblem ? Color.amber : Color.soft)
+                    }
+                }
+            }
+            ForEach(Array(approval.blockers.enumerated()), id: \.offset) { _, why in
+                Text(verbatim: why).font(.system(size: 14, weight: .medium)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

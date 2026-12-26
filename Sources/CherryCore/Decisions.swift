@@ -43,6 +43,8 @@ public struct Decision: Equatable, Sendable {
     public var answer = Answerable.no("")
     /// Stands in for an approval whose PR conflicts (`conflictHelpDecision`).
     public var conflictHelp = false
+    /// CF-607: an `approve single PR` ask with its note and deliverable found; it is approved on the deliverable.
+    public var singlePR: SinglePRApprovalAsk?
 
     public init(kind: DecisionKind, question: String = "", reason: String = "", recommended: DecisionOption? = nil, alternatives: [DecisionOption] = [], lowRisk: Bool = false, frees: Int = 0, askedAt: Date? = nil) {
         self.kind = kind; self.question = plain(question); self.reason = plain(reason); self.recommended = recommended; self.alternatives = alternatives; self.lowRisk = lowRisk; self.frees = frees; self.askedAt = askedAt
