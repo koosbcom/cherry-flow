@@ -1,0 +1,203 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Checking…" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verificando…"
+          }
+        }
+      }
+    },
+    "Create your account in the browser, then come back here." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crie sua conta no navegador e depois volte aqui."
+          }
+        }
+      }
+    },
+    "Finish signing in in the window that opened." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Termine de entrar na janela que abriu."
+          }
+        }
+      }
+    },
+    "Getting this AI ready. This can take a few minutes." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando esta IA. Isso pode levar alguns minutos."
+          }
+        }
+      }
+    },
+    "I created it, sign in" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Já criei, entrar"
+          }
+        }
+      }
+    },
+    "I don't have one: create a free ChatGPT account" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não tenho: criar conta grátis do ChatGPT"
+          }
+        }
+      }
+    },
+    "I use %@" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uso o %@"
+          }
+        }
+      }
+    },
+    "Pick the one you already use." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha a que você já usa."
+          }
+        }
+      }
+    },
+    "Ready to use" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronta para usar"
+          }
+        }
+      }
+    },
+    "Sign in to your account to continue." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entre na sua conta para continuar."
+          }
+        }
+      }
+    },
+    "Something went wrong while getting this AI ready." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Algo deu errado ao preparar esta IA."
+          }
+        }
+      }
+    },
+    "This AI can't be prepared here yet." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta IA ainda não pode ser preparada aqui"
+          }
+        }
+      }
+    },
+    "This AI is tied to a developer account. Sign in with your usual account." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta IA está ligada a uma conta de desenvolvedor. Entre com a sua conta de sempre."
+          }
+        }
+      }
+    },
+    "This AI needs an update before you can use it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta IA precisa ser atualizada antes de você usar."
+          }
+        }
+      }
+    },
+    "Try again" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tentar de novo"
+          }
+        }
+      }
+    },
+    "We couldn't find this AI on your Mac yet." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda não encontramos esta IA no seu Mac."
+          }
+        }
+      }
+    },
+    "Which AI will draw your screens?" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qual IA vai desenhar suas telas?"
+          }
+        }
+      }
+    },
+    "Your choice could not be kept. Check that the Mac has free space." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua escolha não pôde ser guardada. Veja se o Mac tem espaço livre."
+          }
+        }
+      }
+    },
+    "probe" : {
+      "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Português (Brasil)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "English"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

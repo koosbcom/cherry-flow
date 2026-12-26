@@ -109,6 +109,15 @@ extension AppModel {
         editFirstRun { $0.look = look; $0.step = .ai }
     }
 
+    /// CF-601: the AI picked on the AI step is connected. Keeps it, saves the connected AIs to settings, then moves to
+    /// the preview, each saved at once (S3). False when settings could not be saved: the step stays on the AI screen.
+    @discardableResult func firstRunAIConnected(_ provider: AgentProvider, connected: [AgentProvider]) -> Bool {
+        editFirstRun { $0.provider = provider.rawValue }
+        do { try saveOnboarding(connected: connected) } catch { return false }
+        editFirstRun { $0.step = .generating }
+        return true
+    }
+
     /// The screen before this one; the generating screen is skipped on the way back.
     func firstRunBack() {
         editFirstRun { state in
