@@ -31,7 +31,7 @@ private func timelineStep(_ s: Stage, in d: Deliverable, settings: ProjectSettin
     let (tone, state, long) = timelineState(s, in: d)
     // The state is what matters at a glance: cut the name first.
     let room = timelineLabelMax - state.count - 3
-    let short = room >= 4 ? "\(shortLabel(name, max: room)) · \(state)" : shortLabel(name, max: timelineLabelMax)
+    let short = room >= 4 ? "\(timelineName(name, max: room)) · \(state)" : timelineName(name, max: timelineLabelMax)
 
     var lines = [coreText("Environment: %@", table: "Deliverables", env), coreText("State: %@", table: "Deliverables", long)]
     if s.round > 1 { lines.append(coreText("Round: %@", table: "Deliverables", String(s.round))) }
@@ -44,6 +44,14 @@ private func timelineStep(_ s: Stage, in d: Deliverable, settings: ProjectSettin
     }
     if !s.pins.isEmpty { lines.append(coreText("Pins: %@", table: "Deliverables", s.pins.joined(separator: ", "))) }
     return TimelineStep(kind: s.kind, short: short, full: lines.joined(separator: "\n"), tone: tone)
+}
+
+/// The name cut to `max` characters on a whole word; a single word too long for that is cut inside it, so the name
+/// stays recognizable instead of becoming only "…".
+private func timelineName(_ name: String, max: Int) -> String {
+    let cut = shortLabel(name, max: max)
+    guard cut == "…" else { return cut }
+    return String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(max - 1)) + "…"
 }
 
 /// The environment the stage runs in, as he reads it.

@@ -64,6 +64,17 @@ private func dispatcher(_ cards: [String: (Phase, String?)]) -> DispatcherData {
         #expect(steps.allSatisfy { $0.full.count > $0.short.count })
     }
 
+    @Test("a long one-word environment keeps the start of its name beside the state", arguments: ["PreproductionWest", "ProductionEastBlue"])
+    func longOneWordName(_ env: String) {
+        var d = book().deliverables[0]
+        d.stages[2].environment = env
+        d.stages[2].defaultEnvironment = false
+        let prod = stageTimeline(d, settings: settings)[1]
+        #expect(prod.short.count <= 24, "\(prod.short)")
+        #expect(prod.short.hasPrefix(String(env.prefix(8))), "\(prod.short)")
+        #expect(prod.short.hasSuffix(" · Waiting"), "\(prod.short)")
+    }
+
     @Test("approved gives passed, waiting for his approval gives needsYou") func approvedAndWaiting() {
         var b = book()
         _ = b.look(board(["CF-914": (.done, true), "CF-916": (.needsYou, true)]), dispatcher: dispatcher(["CF-916": (.asking, "stage")]))
