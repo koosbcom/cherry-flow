@@ -1,0 +1,38 @@
+# CF-591: VisualPlanProbe.swift text that stays English. Each line: <string> # <reason>.
+--visual-plan-probe needs --sample: it runs on the sample board only # --visual-plan-probe's command line error on stderr, read by a developer or a script
+--visual-plan-probe needs a folder for the screenshots # --visual-plan-probe's command line error on stderr, read by a developer or a script
+plan shows User flow: true, list \(), \() cards on screen, screenshot \() # --visual-plan-probe's S1 result line on stdout, read by a developer or a script
+list \(), \() of \() cards shown once, editing \(), panel \(), screenshot \() # --visual-plan-probe's S2 result line on stdout, read by a developer or a script
+deliverable shows User flow: \(), steps \() shown \(), Dev shown: \(), cards \(), screenshot \() # --visual-plan-probe's S3 result line on stdout, read by a developer or a script
+\() ×\() \() (want \()) # --visual-plan-probe's scenario card count and state inside the S3 and S5 lines, read by a developer or a script
+full text in the popover: box \(), step \(), card \(), screenshot \() # --visual-plan-probe's S4 result line on stdout, read by a developer or a script
+\() without a flow: steps \() shown true, cards \(), User flow shown: \(), screenshot \() # --visual-plan-probe's S5 result line on stdout, read by a developer or a script
+the sample feature did not lock: \() # --visual-plan-probe's S1 FAIL line, read by a developer or a script; never shown in the app
+the proposed plan did not open: \(), \() # --visual-plan-probe's S1 FAIL line, read by a developer or a script; never shown in the app
+Create feature did not create the cards: \() # --visual-plan-probe's S3 FAIL line, read by a developer or a script; never shown in the app
+the deliverable was not saved after Create # --visual-plan-probe's S3 FAIL line, read by a developer or a script; never shown in the app
+no deliverable to open: S3 did not create one # --visual-plan-probe's S4 FAIL line, read by a developer or a script; never shown in the app
+the sample board has no deliverable without a flow that has stages and scenarios # --visual-plan-probe's S5 FAIL line, read by a developer or a script; never shown in the app
+no problem # --visual-plan-probe's filler inside a FAIL line when the app reported none, read by a developer or a script
+no reason # --visual-plan-probe's filler inside a FAIL line when the app gave no reason, read by a developer or a script
+no draft # --visual-plan-probe's filler inside a FAIL line when the draft is gone, read by a developer or a script
+shot \() # --visual-plan-probe's screenshot line on stdout, read by a developer or a script
+shot \() not written # --visual-plan-probe's screenshot line when no PNG could be written, read by a developer or a script
+ is blank # --visual-plan-probe's screenshot line suffix when the picture is all one color, read by a developer or a script
+timed out waiting for \() (windows: \(); policy \(), active \(), screens \()) # --visual-plan-probe's timeout text, read by a developer or a script
+Saved carts across devices # invented feature description the probe locks on the sample board; never shown outside the probe
+Saved carts, visual plan probe # invented feature name the probe locks on the sample board; never shown outside the probe
+No dev server for the probe # invented reason for the dev stage the probe turns off; never shown outside the probe
+did not run: \() # --visual-plan-probe's FAIL line for a scenario the setup never reached, read by a developer or a script
+\() \(): \() # --visual-plan-probe's PASS Sn: / FAIL Sn: result line on stdout, read by a developer or a script
+skipped, \() failed # --visual-plan-probe's S2 or S4 FAIL line when the scenario it builds on failed, read by a developer or a script
+plan sheet without \"User flow\" # --visual-plan-probe's S1 FAIL line when the plan never showed its user flow, read by a developer or a script
+deliverable screen without \"User flow\" # --visual-plan-probe's S3 FAIL line when the created deliverable never showed its user flow, read by a developer or a script
+deliverable screen without the stage timeline # --visual-plan-probe's S5 FAIL line when the old deliverable never showed its timeline, read by a developer or a script
+FAIL $id: the app stopped before reporting it (exit $probe) # scripts/visual-plan-probe.sh FAIL line for a scenario the app never reported, read by a developer or a script
+FAIL $id: ${line#PASS "$id": }, but no screenshot of this run in $RUN # scripts/visual-plan-probe.sh's one FAIL line for a scenario that passed without its screenshot, read by a developer or a script
+FAIL probe: every scenario passed but the app exited $probe # scripts/visual-plan-probe.sh FAIL line when the app's exit code disagrees with its lines, read by a developer or a script
+FAIL screenshots: $DEST is not a plain folder # scripts/visual-plan-probe.sh FAIL line when the destination is a link or a file, read by a developer or a script
+FAIL screenshots: $target is a link or not a plain file; nothing was copied # scripts/visual-plan-probe.sh FAIL line when a screenshot's name in the destination is taken by a link or a folder, read by a developer or a script
+FAIL screenshots: the copy into $DEST failed; nothing was copied # scripts/visual-plan-probe.sh FAIL line when copying the screenshots failed, read by a developer or a script
+screenshots: ${#shots[@]} copied to $DEST # scripts/visual-plan-probe.sh line after the five screenshots are copied, read by a developer or a script
