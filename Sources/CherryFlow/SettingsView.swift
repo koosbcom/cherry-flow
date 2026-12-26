@@ -694,7 +694,6 @@ private struct ProjectForm: View {
     @Environment(AppModel.self) private var model
     @State private var applied = true
     @State private var business = true
-    @State private var configBusinesses: Set<String> = []
     @State private var graphifyConfigured = true
 
     var body: some View {
@@ -705,8 +704,7 @@ private struct ProjectForm: View {
             GraphifySection(project: project, configured: graphifyConfigured)
             StageDefaults(project: project)
             ReposSection(project: project)
-            ProjectDispatcherSection(project: project, business: business,
-                                     wipRange: wipRange(added: model.step9(project).added, configBusinesses: configBusinesses))
+            ProjectDispatcherSection(project: project, business: business)
             ProjectModelsSection(project: project, business: business)
             UrgencySection(project: project)
             if model.step9(project).added?.building == true { StopBuildingSection(project: project) }
@@ -716,7 +714,6 @@ private struct ProjectForm: View {
         .task {
             applied = model.overridesApplied
             business = model.projectBusiness()(project) != nil
-            configBusinesses = model.configBusinesses
             graphifyConfigured = model.graphifyConfigured
             if model.modelIDs == nil { await model.readModelIDs() }
             if model.toolCheck.isEmpty && !model.sample { await model.checkTools() }
@@ -977,11 +974,10 @@ private var notBusiness: String { String(localized: "Not a dispatcher business: 
 private struct ProjectDispatcherSection: View {
     let project: String
     let business: Bool
-    let wipRange: ClosedRange<Int>
     @Environment(AppModel.self) private var model
     var body: some View {
         Section(String(localized: "Dispatcher", table: "Settings", bundle: .cherry)) {
-            OptionalCount(title: String(localized: "Cards at once (WIP)", table: "Settings", bundle: .cherry), value: model.step9(project).wip.map { min($0, wipRange.upperBound) }, range: wipRange, start: 2) { model.projectSetting(project, \.wip).wrappedValue = $0 }
+            OptionalCount(title: String(localized: "Cards at once (WIP)", table: "Settings", bundle: .cherry), value: model.step9(project).wip, range: 1...20, start: 2) { model.projectSetting(project, \.wip).wrappedValue = $0 }
                 .disabled(!business)
             Caption(business ? Text("Applies to new cards.", tableName: "Settings", bundle: .cherry) : Text(verbatim: notBusiness))
         }
