@@ -86,7 +86,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !hasVisibleWindows { AppModel.shared.showWindow() }
-        openOnboardingIfNeeded()
+        // A first run kept from a login launch shows in that window; the provider setup window stays shut (CF-600).
+        if !AppModel.shared.firstRunOpen { openOnboardingIfNeeded() }
         return hasVisibleWindows
     }
 }
@@ -187,8 +188,8 @@ private struct GoCommands: Commands {
         CommandMenu(Text("Go", tableName: "Shell", bundle: .cherry)) {
             ForEach(Array(Screen.allCases.enumerated()), id: \.element) { i, screen in
                 Button(screen.title) {
+                    guard model.closeFirstRun() else { return } // the first run covers every screen too; unsaved answers keep it open
                     model.closeFeatureFlow() // the flow covers every screen; its draft is kept
-                    model.closeFirstRun() // so does the first run; its answers are saved
                     model.addingProject = false // so does Add project…; its draft is kept too
                     model.screen = screen
                     model.openTask = nil
@@ -205,13 +206,16 @@ private struct GoCommands: Commands {
         // The standard Mac "new" place and shortcut. New task is gone, so ⌘N is free.
         CommandGroup(replacing: .newItem) {
             Button(String(localized: "New Feature…", table: "Shell", bundle: .cherry)) {
-                model.closeFirstRun()
+                guard model.closeFirstRun() else { return }
                 model.showWindow()
                 model.openFeatureFlow()
             }
             .keyboardShortcut("n", modifiers: .command)
             .disabled(!model.canPlanFeatures)
-            Button(String(localized: "Add Project…", table: "Shell", bundle: .cherry)) { model.closeFirstRun(); openAddProject(model) }
+            Button(String(localized: "Add Project…", table: "Shell", bundle: .cherry)) {
+                guard model.closeFirstRun() else { return }
+                openAddProject(model)
+            }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
         }
     }

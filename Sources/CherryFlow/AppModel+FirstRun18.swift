@@ -75,19 +75,21 @@ extension AppModel {
     }
 
     /// Close. The answers are normally saved already; after a failed save it tries once more. If that fails too, the screen
-    /// stays open with the warning, and a second Close leaves without them.
-    func closeFirstRun() {
-        guard firstRunOpen else { return }
+    /// stays open with the warning, and a second Close leaves without them. True when the first run is closed, so a menu
+    /// command that called it goes on only then.
+    @discardableResult func closeFirstRun() -> Bool {
+        guard firstRunOpen else { return true }
         if firstRun18.saveFailed, let state = firstRun18.state {
             saveFirstRun(state)
             if firstRun18.saveFailed && !firstRun18.closeWarned {
                 firstRun18.closeWarned = true
-                return
+                return false
             }
         }
         firstRun18.closeWarned = false
         firstRunOpen = false
         firstRun18.offerContinue = firstRun18.state != nil
+        return true
     }
 
     func setFirstRunIdea(_ idea: String) {
