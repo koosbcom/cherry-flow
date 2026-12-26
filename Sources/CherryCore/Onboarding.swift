@@ -155,12 +155,14 @@ public struct Onboarding: Sendable {
             case .success(let ready): cli = ready
             }
         }
+        if Task.isCancelled { return .problem(.loginCancelled) }
         await onChange(.fixing)
         let (status, issues) = (status, issues)
         let found = await Task.detached { issues(provider, status(provider, cli)) }.value
         let approved = found.filter(shown.contains)
         if let problem = await runFix(approved) { return .problem(problem) }
-        memory.confirmedFixes.withLock { $0[target, default: []].formUnion(shown) }
+        // Only what was fixed counts as confirmed: a shown issue that had already gone was never fixed.
+        memory.confirmedFixes.withLock { $0[target, default: []].formUnion(approved) }
         memory.shown.withLock { $0[target] = nil }
         return await checkSettingsThenSignIn(target, cli: cli, onChange: onChange)
     }
@@ -194,6 +196,7 @@ public struct Onboarding: Sendable {
     ) async -> OnboardingState {
         let provider = target.provider
         let (status, issues) = (status, issues)
+        if Task.isCancelled { return .problem(.loginCancelled) }
         let before = await Task.detached { status(provider, cli) }.value
         let found = await Task.detached { issues(provider, before) }.value
         if !unconfirmed(found, for: target).isEmpty { return askToFix(found, for: target) }
@@ -204,12 +207,14 @@ public struct Onboarding: Sendable {
         return await signIn(target, cli: cli, current: after, onChange: onChange)
     }
 
-    /// Copies and fixes `found`; nil when it worked or there was nothing to fix.
+    /// Copies and fixes `found`; nil when it worked or there was nothing to fix. Nothing starts once the onboarding was
+    /// closed, and fixes from every onboarding run one at a time, so a closed one cannot overlap a reopened one.
     private func runFix(_ found: [ConfigIssue]) async -> OnboardingProblem? {
         guard !found.isEmpty else { return nil }
+        if Task.isCancelled { return .loginCancelled }
         let fix = fix
         do {
-            try await Task.detached { try fix(found) }.value
+            try await Task.detached { try onboardingFixLock.withLock { _ in try fix(found) } }.value
             return nil
         } catch {
             return .configNotSaved
@@ -242,6 +247,8 @@ public struct Onboarding: Sendable {
         onChange: @Sendable (OnboardingState) async -> Void
     ) async -> OnboardingState {
         if current == .connected { return .connected }
+        // The onboarding was closed: no new sign-in starts.
+        if Task.isCancelled { return .problem(.loginCancelled) }
         let capture = login(target.provider, cli)
         let (events, forward) = AsyncStream<LoginEvent>.makeStream()
         await onChange(.waitingForLogin(LoginSession(events: events, cancel: capture.cancel)))
@@ -261,6 +268,9 @@ public struct Onboarding: Sendable {
         }
     }
 }
+
+/// Settings fixes from every onboarding instance run one at a time.
+private let onboardingFixLock = Mutex(())
 
 /// The provider's own status check, read through `loginState`. Output is read and dropped.
 func readLoginState(_ provider: AgentProvider, cli: String, runner: any CommandRunner, home: URL) -> AgentLoginState {

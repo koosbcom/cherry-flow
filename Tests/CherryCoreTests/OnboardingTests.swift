@@ -60,7 +60,8 @@ private final class World: Sendable {
     var labels: [String] { changes.withLock { $0 }.map(label) }
 
     /// `fakeFix` replaces the real copy-and-fix with one that signs a key login out and records what it was given.
-    func onboarding(online: Bool = true, runner: FakeRunner = FakeRunner(), fakeFix: Bool = false) -> Onboarding {
+    /// `realStatus` reads the sign-in through the runner, as the app does, instead of the fake answer.
+    func onboarding(online: Bool = true, runner: FakeRunner = FakeRunner(), fakeFix: Bool = false, realStatus: Bool = false) -> Onboarding {
         Onboarding(
             runner: { _ in runner },
             locate: { [self] provider in state.withLock { $0.installed } ? "/test/\(provider.binary)" : nil },
@@ -77,7 +78,7 @@ private final class World: Sendable {
                 }
                 return .success("/test/\(provider.binary)")
             },
-            status: { [self] _, _ in
+            status: realStatus ? nil : { @Sendable [self] _, _ in
                 state.withLock { $0.keyLogin ? .apiKeyLogin : $0.signedIn ? .connected : .signedOut }
             },
             fix: fakeFix ? { @Sendable [self] issues in
@@ -272,14 +273,52 @@ private func label(_ state: OnboardingState) -> String {
         let world = try World()
         defer { world.remove() }
         let runner = FakeRunner()
-        let onboarding = world.onboarding(runner: runner)
+        let onboarding = world.onboarding(runner: runner, realStatus: true)
         #expect(onboarding.inspect(.agent(.antigravity)) == .needsConsent)
         #expect(await onboarding.connect(.agent(.antigravity), onChange: world.record) == .needsConsent)
         #expect(await onboarding.applyFix(.agent(.antigravity), onChange: world.record) == .needsConsent)
+        #expect(await onboarding.retry(.agent(.antigravity), onChange: world.record) == .needsConsent)
         #expect(world.state.withLock { $0.setupCalls } == 0)
-        #expect(runner.commands.withLock { $0 }.isEmpty)
-        #expect(onboarding.inspect(.agent(.antigravity), allowsAntigravity: true) == .needsLogin)
-        #expect(runner.commands.withLock { $0 } == [])  // agy has no minimum version; the fake status answers without a command
+        #expect(runner.commands.withLock { $0 } == [])
+        // With consent, the real status check runs the CLI: agy has no minimum version, so it is the only command.
+        #expect(onboarding.inspect(.agent(.antigravity), allowsAntigravity: true) == .connected)
+        #expect(runner.commands.withLock { $0 } == [["/test/agy", "login", "--status"]])
+    }
+
+    @Test("A shown issue that went away before Fix is not counted as confirmed", .timeLimit(.minutes(1)))
+    func goneIssueNotConfirmed() async throws {
+        let world = try World()
+        defer { world.remove() }
+        try world.writeClaudeKey(#"{"apiKeyHelper":"invented","env":{"ANTHROPIC_API_KEY":"invented"}}"#)
+        let onboarding = world.onboarding()
+        let target = OnboardingTarget.agent(.claudeAgent)
+        guard case .needsFix = await onboarding.connect(target, onChange: world.record) else { Issue.record("expected a question"); return }
+        // The helper goes away on its own before the click; only the key is fixed.
+        try world.writeClaudeKey()
+        #expect(await onboarding.applyFix(target, onChange: world.record) == .connected)
+        // The helper comes back in the same session: it was never fixed, so it is asked about.
+        try world.writeClaudeKey(#"{"apiKeyHelper":"invented"}"#)
+        world.state.withLock { $0.signedIn = false }
+        let helper = ConfigIssue.jsonKey(.claudeAgent, file: world.claudeSettings, path: ["apiKeyHelper"])
+        #expect(await onboarding.connect(target, onChange: world.record) == .needsFix([helper]))
+    }
+
+    @Test("A closed onboarding starts no fix and no sign-in", .timeLimit(.minutes(1)))
+    func cancelledStartsNothing() async throws {
+        let world = try World()
+        defer { world.remove() }
+        try world.writeClaudeKey()
+        let onboarding = world.onboarding()
+        let target = OnboardingTarget.agent(.claudeAgent)
+        guard case .needsFix = await onboarding.connect(target, onChange: world.record) else { Issue.record("expected a question"); return }
+        let task = Task { () -> OnboardingState in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await onboarding.applyFix(target, onChange: world.record)
+        }
+        #expect(await task.value == .problem(.loginCancelled))
+        #expect(!configIssues(.claudeAgent, home: world.home).isEmpty)
+        #expect(world.state.withLock { $0.logins } == 0)
+        #expect(!FileManager.default.fileExists(atPath: providerConfigBackupRoot(.claudeAgent, home: world.home).path))
     }
 
     @Test("Fix right after the check prepares the provider and fixes without asking again", .timeLimit(.minutes(1)))

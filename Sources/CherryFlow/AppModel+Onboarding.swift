@@ -63,6 +63,9 @@ final class OnboardingSession {
     private(set) var saveFailed = false
     private var allowsAntigravity: Bool
     @ObservationIgnored private var running: [OnboardingTarget: Task<Void, Never>] = [:]
+    /// Work from closed sessions that was cancelled but may still be finishing a step that already started.
+    /// A reopened session waits for it, so the two never run at once.
+    private static var unfinished: [Task<Void, Never>] = []
 
     init(model: AppModel) {
         self.model = model
@@ -86,8 +89,15 @@ final class OnboardingSession {
         }
     }
 
+    /// A click on the provider. While the screen shows the fix question, the click is the confirmation; after a problem,
+    /// it is Try again.
     func connect(_ target: OnboardingTarget, acceptsTerms: Bool = false) {
         if target == .agent(.antigravity) && acceptsTerms { allowsAntigravity = true }
+        switch states[target] {
+        case .needsFix?: return applyFix(target)
+        case .problem?: return retry(target)
+        default: break
+        }
         run(target) { onboarding, consent, onChange in
             await onboarding.connect(target, allowsAntigravity: consent, onChange: onChange)
         }
@@ -113,7 +123,10 @@ final class OnboardingSession {
     ) {
         guard busy.insert(target).inserted else { return }
         let onboarding = onboarding, consent = allowsAntigravity
+        let earlier = Self.unfinished
         running[target] = Task {
+            for task in earlier { await task.value }
+            Self.unfinished.removeAll { earlier.contains($0) }
             let final = await step(onboarding, consent) { state in
                 await self.update(state, for: target)
             }
@@ -127,6 +140,7 @@ final class OnboardingSession {
     /// The window closed: stops every install, fix or sign-in still running. Cancelling the task stops its sign-in.
     func end() {
         for task in running.values { task.cancel() }
+        Self.unfinished += running.values
         running = [:]
     }
 
