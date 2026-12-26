@@ -296,7 +296,7 @@ private func realGit() -> String? {
             }
             let lines = Lines()
             let outcome = GitHubSetup.finishGitHubLogin(
-                tools: ToolPaths(roots: [dir.path]), runner: runner, home: home.path, environment: [:]
+                tools: ToolPaths(roots: [dir.path]), runner: runner, home: home.path, environment: ["HOME": "/elsewhere"]
             ) { lines.add($0) }
             #expect(runner.commands.last == [
                 "/usr/bin/env", "-u", "GIT_CONFIG", "HOME=\(home.path)", "PATH=/usr/bin:\(dir.path):/bin",
@@ -340,6 +340,8 @@ private func realGit() -> String? {
         let dir = try folderWith("gh", in: home)
         let runner = FakeRunner { args in args.first == "/usr/bin/env" || args == [xcodeSelect, "-p"] || args == ["/usr/bin/git", "--version"] ? result(0) : nil }
         let setup = GitHubSetup(home: home.path, roots: [dir.path], runner: runner, downloader: FakeGHDownloader(), clock: FakeClock().clock)
+        // The instance passes the process environment, whose HOME is never this temporary home: the login is isolated.
+        #expect(ProcessInfo.processInfo.environment["HOME"] != home.path)
         #expect((try? setup.finishGitHubLogin().get()) != nil)
         #expect(envValue(runner.commands.last, "HOME") == home.path)
         #expect(envValue(runner.commands.last, "GIT_CONFIG_GLOBAL") == "\(home.path)/.gitconfig")
@@ -435,13 +437,30 @@ private func realGit() -> String? {
         #expect(try FileManager.default.contentsOfDirectory(atPath: outside.path).isEmpty)
     }
 
+    @Test func normalLoginKeepsTheActiveGitConfig() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let dir = try folderWith("gh", in: home)
+        let gh = dir.appendingPathComponent("gh").path
+        let runner = FakeRunner { _ in result(0) }
+        let environment = ["HOME": home.path, "GIT_CONFIG_GLOBAL": home.appendingPathComponent("tmp/global").path]
+        let outcome = GitHubSetup.finishGitHubLogin(tools: ToolPaths(roots: [dir.path]), runner: runner, home: home.path, environment: environment)
+        #expect((try? outcome.get()) != nil)
+        let command = try #require(runner.commands.last)
+        #expect(command == ["/usr/bin/env", "PATH=/usr/bin:\(dir.path):/bin", gh, "auth", "setup-git", "--hostname", "github.com"])
+        #expect(envValue(command, "GIT_CONFIG_GLOBAL") == nil)
+        #expect(envValue(command, "HOME") == nil)
+        #expect(!command.contains("-u") && !command.contains("GIT_CONFIG"))
+        #expect(runner.dirs.last?.standardizedFileURL.path == home.standardizedFileURL.path)
+    }
+
     @Test func ghKeepsReadingItsLoginWhereItWasSaved() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let tools = ToolPaths(roots: [try folderWith("gh", in: home).path])
         func loginDir(_ env: [String: String]) -> String? {
             let runner = FakeRunner { _ in result(0) }
-            _ = GitHubSetup.finishGitHubLogin(tools: tools, runner: runner, home: "/h", environment: env)
+            _ = GitHubSetup.finishGitHubLogin(tools: tools, runner: runner, home: "/h", environment: env.merging(["HOME": "/other"]) { a, _ in a })
             return envValue(runner.commands.last, "GH_CONFIG_DIR")
         }
         #expect(loginDir(["GH_CONFIG_DIR": "/a/gh", "XDG_CONFIG_HOME": "/x"]) == "/a/gh")

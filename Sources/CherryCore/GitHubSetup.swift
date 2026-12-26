@@ -185,8 +185,10 @@ public struct GitHubSetup: Sendable {
     }
 
     /// Points git at the gh login (`gh auth setup-git`). gh finds git through PATH, so the git that passed the
-    /// readiness check goes first on it. git's global config is pinned inside `home`: `HOME`, `GIT_CONFIG_GLOBAL` and
-    /// `XDG_CONFIG_HOME` point there and `GIT_CONFIG` is removed, so nothing inherited sends the write elsewhere.
+    /// readiness check goes first on it; the working folder is `home`.
+    /// A normal login (`home` is the environment's `HOME`) changes nothing else, so git writes where the person's git reads.
+    /// With an injected `home`, git's global config is pinned inside it: `HOME`, `GIT_CONFIG_GLOBAL` and
+    /// `XDG_CONFIG_HOME` point there and `GIT_CONFIG` is removed, so nothing inherited sends the write elsewhere;
     /// gh keeps reading its login where it was saved (`GH_CONFIG_DIR`, else the inherited `XDG_CONFIG_HOME`, else `home`).
     /// Only the exit code is logged: gh's output can name the account or a token.
     /// Without a runner, gh runs with `tools.childEnvironment()`.
@@ -211,12 +213,13 @@ public struct GitHubSetup: Sendable {
         let ghConfig = environment["GH_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 }
             ?? environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : ($0 as NSString).appendingPathComponent("gh") }
             ?? homeURL.appendingPathComponent(".config/gh").path
-        let command = [
+        let isolated = (home as NSString).standardizingPath != ((environment["HOME"] ?? NSHomeDirectory()) as NSString).standardizingPath
+        let setupGit = [gh, "auth", "setup-git", "--hostname", "github.com"]
+        let command = isolated ? [
             "/usr/bin/env", "-u", "GIT_CONFIG", "HOME=\(home)", "PATH=\(pathValue)",
             "GIT_CONFIG_GLOBAL=\(homeURL.appendingPathComponent(".gitconfig").path)",
             "XDG_CONFIG_HOME=\(homeURL.appendingPathComponent(".config").path)", "GH_CONFIG_DIR=\(ghConfig)",
-            gh, "auth", "setup-git", "--hostname", "github.com",
-        ]
+        ] + setupGit : ["/usr/bin/env", "PATH=\(pathValue)"] + setupGit
         let result = runner.run(command, in: dir)
         guard result.status == 0 else {
             log(GitHubSetupLog.setupGitFailed.line(exit: result.status))
