@@ -1067,6 +1067,10 @@
   }
  },
  "Feature": {
+  "%lld cards": {
+   "plural.one": "%lld card",
+   "plural.other": "%lld cards"
+  },
   "%lld cards drafted": {
    "plural.one": "%lld cards drafted",
    "plural.other": "%lld cards drafted"
@@ -1091,6 +1095,10 @@
   "%lld problems": {
    "plural.one": "%lld problems",
    "plural.other": "%lld problems"
+  },
+  "%lld waves": {
+   "plural.one": "%lld wave",
+   "plural.other": "%lld waves"
   },
   "Delete": {
    "-": "Delete"
@@ -1468,6 +1476,46 @@
   }
  },
  "Update": {
+  "probe": {
+   "-": "English"
+  }
+ },
+ "UserFlow": {
+  "Opens the full text": {
+   "-": "Opens the full text"
+  },
+  "User flow": {
+   "-": "User flow"
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "ScenarioCards": {
+  "Couldn't try": {
+   "-": "Couldn't try"
+  },
+  "Doesn't work": {
+   "-": "Doesn't work"
+  },
+  "Go to the test": {
+   "-": "Go to the test"
+  },
+  "Look for: %@": {
+   "-": "Look for: %@"
+  },
+  "Not tested": {
+   "-": "Not tested"
+  },
+  "Scenarios": {
+   "-": "Scenarios"
+  },
+  "The agent saw: %@": {
+   "-": "The agent saw: %@"
+  },
+  "Works": {
+   "-": "Works"
+  },
   "probe": {
    "-": "English"
   }
