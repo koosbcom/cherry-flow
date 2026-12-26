@@ -19,7 +19,23 @@ public enum AgentProvider: String, CaseIterable, Sendable {
         }
     }
 
-    public var minimumVersion: String? { self == .claudeAgent ? "2.1.348" : nil }
+    /// Nil when any version works. Codex 0.180.0 is the release checked for D2 (CF-569) on 2026-12-25.
+    public var minimumVersion: String? {
+        switch self {
+        case .claudeAgent: "2.1.348"
+        case .codex: "0.180.0"
+        case .antigravity: nil
+        }
+    }
+
+    /// The tool in `toolSource` that installs and updates this provider's CLI.
+    public var managedTool: ManagedTool {
+        switch self {
+        case .claudeAgent: .claude
+        case .codex: .codex
+        case .antigravity: .agy
+        }
+    }
     public var versionArguments: [String] { ["--version"] }
 
     public var statusArguments: [String] {
@@ -87,28 +103,16 @@ func locateAgentCLI(
     return locateExecutable(provider.binary, directories: directories, exists: exists)
 }
 
-/// Returns an executable and its arguments. The caller decides whether to run the installer.
-public func agentInstallCommand(
-    _ provider: AgentProvider,
-    home: String = FileManager.default.homeDirectoryForCurrentUser.path,
-    path: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
-    exists: (String) -> Bool = agentExecutableExists
-) -> [String]? {
-    switch provider {
-    case .claudeAgent:
-        return ["/bin/bash", "-o", "pipefail", "-c", "/usr/bin/curl -fsSL https://claude.ai/install.sh | /bin/bash"]
-    case .codex:
-        let directories = agentSearchDirectories(home: home, path: path)
-        if let npm = locateExecutable("npm", directories: directories, exists: exists) {
-            return [npm, "install", "-g", "@openai/codex"]
-        }
-        if let brew = locateExecutable("brew", directories: directories, exists: exists) {
-            return [brew, "install", "--cask", "codex"]
-        }
-        return nil
-    case .antigravity:
-        return ["/bin/bash", "-o", "pipefail", "-c", "/usr/bin/curl -fsSL https://antigravity.google/cli/install.sh | /bin/bash"]
-    }
+/// The vendor's install script, piped from `curl` into `bash`. Nil for Codex, which `AgentSetup` installs with `installRelease`.
+/// `pipefail` keeps curl's own exit status, so a Mac without a connection is told apart from a failed install.
+public func agentInstallCommand(_ provider: AgentProvider) -> [String]? {
+    guard case let .officialScript(script) = toolSource(provider.managedTool).install else { return nil }
+    return ["/bin/bash", "-o", "pipefail", "-c", "/usr/bin/curl -fsSL \(script.absoluteString) | /bin/bash"]
+}
+
+/// Downloads a vendor's install script to `file` without running it. HTTPS only, failing on an HTTP error.
+public func agentScriptDownload(_ script: URL, to file: String) -> [String] {
+    ["/usr/bin/curl", "-fsSL", "--proto", "=https", "-o", file, script.absoluteString]
 }
 
 func parseAgentCLIVersion(_ output: String) -> (numbers: (Int, Int, Int), prerelease: String)? {
@@ -129,6 +133,11 @@ public func agentVersionIssue(_ provider: AgentProvider, versionOutput: String) 
         return coreText("%@ requires version %@ or later.", table: "Onboarding", provider.displayName, minimum)
     }
     return nil
+}
+
+/// True when the installed CLI is older than the provider's minimum, or its version can't be read.
+public func agentNeedsUpdate(_ provider: AgentProvider, versionOutput: String) -> Bool {
+    agentVersionIssue(provider, versionOutput: versionOutput) != nil
 }
 
 public enum AgentLoginState: Equatable, Sendable {

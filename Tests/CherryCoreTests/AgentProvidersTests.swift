@@ -80,20 +80,23 @@ import Testing
         #expect(AgentProvider.antigravity.loginArguments == ["login"])
     }
 
-    @Test func codexInstallerPrefersNpm() {
-        let home = "/invented"
-        #expect(agentInstallCommand(.codex, home: home, path: "") { ["/opt/homebrew/bin/npm", "/opt/homebrew/bin/brew"].contains($0) } ==
-                ["/opt/homebrew/bin/npm", "install", "-g", "@openai/codex"])
-        #expect(agentInstallCommand(.codex, home: home, path: "") { $0 == "/opt/homebrew/bin/brew" } ==
-                ["/opt/homebrew/bin/brew", "install", "--cask", "codex"])
-        #expect(agentInstallCommand(.codex, home: home, path: "") { _ in false } == nil)
+    @Test func installersUseOnlyOfficialScripts() {
+        #expect(agentInstallCommand(.claudeAgent) == ["/bin/bash", "-o", "pipefail", "-c", "/usr/bin/curl -fsSL https://claude.ai/install.sh | /bin/bash"])
+        #expect(agentInstallCommand(.antigravity) == ["/bin/bash", "-o", "pipefail", "-c", "/usr/bin/curl -fsSL https://antigravity.google/cli/install.sh | /bin/bash"])
+        // Codex comes from its GitHub release through installRelease, never npm or Homebrew.
+        #expect(agentInstallCommand(.codex) == nil)
+        #expect(AgentProvider.allCases.map(\.managedTool) == [.claude, .codex, .agy])
     }
 
     @Test func claudeVersionGate() {
         #expect(agentVersionIssue(.claudeAgent, versionOutput: "2.1.347 (Claude Code)")?.contains("2.1.348") == true)
         #expect(agentVersionIssue(.claudeAgent, versionOutput: "2.1.348 (Claude Code)") == nil)
         #expect(agentVersionIssue(.claudeAgent, versionOutput: "2.1.348-beta.1") != nil)
-        #expect(agentVersionIssue(.codex, versionOutput: "codex-cli 0.1.0") == nil)
+        #expect(agentVersionIssue(.codex, versionOutput: "codex-cli 0.179.9")?.contains("0.180.0") == true)
+        #expect(agentVersionIssue(.codex, versionOutput: "codex-cli 0.180.0") == nil)
+        #expect(agentNeedsUpdate(.codex, versionOutput: "codex-cli 0.100.0"))
+        #expect(!agentNeedsUpdate(.claudeAgent, versionOutput: "2.1.400 (Claude Code)"))
+        #expect(!agentNeedsUpdate(.antigravity, versionOutput: ""))
         #expect(agentVersionIssue(.antigravity, versionOutput: "1.0.0") == nil)
     }
 

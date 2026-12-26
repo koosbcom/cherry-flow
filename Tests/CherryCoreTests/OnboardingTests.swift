@@ -23,6 +23,8 @@ private final class FakeRunner: CommandRunner {
     func run(_ args: [String], in dir: URL) -> CommandResult {
         state.withLock {
             $0.commands.append(args)
+            // Codex has a minimum version, so every Codex check starts with --version.
+            if args == ["/test/codex", "--version"] { return CommandResult(status: 0, out: "codex-cli 0.180.0", err: "") }
             if let result = reply(args) { return result }
             switch args.dropFirst() {
             case ["install"]:
@@ -97,7 +99,7 @@ private final class FakeRunner: CommandRunner {
         let runner = FakeRunner { _ in CommandResult(status: 0, out: "", err: "Logged in using an API key") }
         let onboarding = Onboarding(runner: runner, locate: { _ in "/test/codex" }, risks: { _ in [] })
         #expect(await onboarding.connect(.codex) { _ in } == .apiKeyOnly)
-        #expect(runner.commands == [["/test/codex", "login", "status"]])
+        #expect(runner.commands == [["/test/codex", "--version"], ["/test/codex", "login", "status"]])
     }
 
     @Test("Antigravity requires consent before running any command")
