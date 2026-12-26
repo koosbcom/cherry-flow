@@ -128,8 +128,12 @@ extension AppModel {
     }
 
     /// Adds the project through Add project…'s checklist, with no sheet on screen and onboarding cards skipped in the same write
-    /// that locks it. Only the draft this flow made for this repository is resumed (F1); a project already added is left as it is.
+    /// that locks it. Only the draft this flow made for this repository is resumed (F1). The project counts as added only once
+    /// this flow finished its checklist (build-for-real.json); a checklist dropped halfway is locked and run again.
     private func addBuiltProject(_ name: String, repo: GitHubRepo, purpose: String) async throws {
+        let store = FirstRunStore(folder: AppModel.support)
+        var progress = loadBuildForRealProgress(store)
+        if let done = progress.project, sameName(done, name) { return }
         loadProjectDraft()
         guard projectBusy == nil else { throw BuildForRealFailure.busy }
         if let d = projectDraft {
@@ -139,8 +143,6 @@ extension AppModel {
             } else {
                 await runProjectSetup()
             }
-        } else if projectBook.projects.keys.contains(where: { sameName($0, name) }) {
-            return
         } else {
             guard var sheet = try? addProjectSheet(from: [repo], project: name, existing: existingHere(name: name, folders: []),
                                                    owner: repo.owner).sheet else { throw BuildForRealFailure.project }
@@ -151,15 +153,19 @@ extension AppModel {
         guard let d = projectDraft, buildForRealDraftMatches(d, project: name, repo: repo),
               d.steps.allSatisfy({ if case .done = $0.state { true } else if case .skipped = $0.state { true } else { false } })
         else { throw BuildForRealFailure.project }
+        progress.project = name
+        do { try saveBuildForRealProgress(progress, store: store) } catch { throw BuildForRealFailure.notSaved }
         finishAddProject()
     }
 
-    /// New Feature for the project, with the description and the screens taken at confirmation, in its interview. Only the
-    /// feature an earlier run of this flow started (kept in build-for-real.json) is reopened. The Create step is never called.
+    /// New Feature for the project, with the description and the screens taken at confirmation, in its interview. The feature
+    /// an earlier run of this flow started (kept in build-for-real.json) is reopened only when it has the same description and
+    /// screens and is still in its interview; otherwise a new one starts. The Create step is never called.
     private func openBuiltFeature(project: String, id: String, files: [FeatureFile], description: String) throws {
         let store = FirstRunStore(folder: AppModel.support)
         var progress = sample ? BuildForRealProgress() : loadBuildForRealProgress(store)
-        if let started = progress.feature, let draft = featureDraft(started), sameName(draft.project, project) {
+        if let started = progress.feature, let draft = featureDraft(started),
+           buildForRealFeatureReusable(draft, project: project, description: description, files: files) {
             dropBuildForRealScreens(id)
             leaveFirstRunForFeature(started)
             return

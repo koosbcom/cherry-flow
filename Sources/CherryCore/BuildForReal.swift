@@ -163,11 +163,18 @@ public func buildForRealTaken(owner: String, runner: any CommandRunner, in dir: 
 public struct BuildForRealProgress: Codable, Equatable, Sendable {
     /// `owner/name` chosen for the repository, written before `gh repo create` runs, so a retry checks that same one.
     public var repo: String?
-    /// The New Feature draft this run started, the only one a later run reopens.
+    /// `owner/name` of the repository a create of this flow made. The only evidence that lets a later run take a repository
+    /// GitHub already has as its own when state.json could not record it.
+    public var created: String?
+    /// The project whose Add project… checklist this flow finished.
+    public var project: String?
+    /// The New Feature draft this run started, the only one a later run may reopen.
     public var feature: String?
 
-    public init(repo: String? = nil, feature: String? = nil) {
+    public init(repo: String? = nil, created: String? = nil, project: String? = nil, feature: String? = nil) {
         self.repo = repo
+        self.created = created
+        self.project = project
         self.feature = feature
     }
 }
@@ -191,22 +198,23 @@ public func saveBuildForRealProgress(_ progress: BuildForRealProgress, store: Fi
 
 // MARK: The repository
 
-/// Sits between createPrivateRepo and gh. It lets `gh repo create` run only after GitHub said plainly that the repository
-/// does not exist (never after a lookup that failed for another reason), lets an existing repository be checked for adoption
-/// only when `mayAdopt`, and calls `created` the moment a create succeeds, before anything else runs.
+/// Sits between createPrivateRepo and gh. It lets `gh repo create` run only when `mayCreate` and after GitHub said plainly that
+/// the repository does not exist (never after a lookup that failed for another reason), lets an existing repository be checked
+/// for adoption only when `mayAdopt`, and calls `created` the moment a create succeeds, before anything else runs.
 private final class CreateGuard: CommandRunner, @unchecked Sendable {
     enum Seen { case none, missing, exists, unknown }
     let inner: any CommandRunner
     let repo: String
     let mayAdopt: Bool
+    let mayCreate: Bool
     let created: () -> Void
     var seen = Seen.none
     var visibility = ""
     var adoptAnswered = false
     var didCreate = false
 
-    init(_ inner: any CommandRunner, repo: String, mayAdopt: Bool, created: @escaping () -> Void) {
-        self.inner = inner; self.repo = repo; self.mayAdopt = mayAdopt; self.created = created
+    init(_ inner: any CommandRunner, repo: String, mayAdopt: Bool, mayCreate: Bool = true, created: @escaping () -> Void = {}) {
+        self.inner = inner; self.repo = repo; self.mayAdopt = mayAdopt; self.mayCreate = mayCreate; self.created = created
     }
 
     func run(_ args: [String], in dir: URL) -> CommandResult {
@@ -228,7 +236,7 @@ private final class CreateGuard: CommandRunner, @unchecked Sendable {
             return r
         }
         if args.starts(with: ["gh", "repo", "create"]) {
-            guard seen == .missing else { return refused }
+            guard mayCreate, seen == .missing else { return refused }
             let r = inner.run(args, in: dir)
             if r.status == 0 { didCreate = true; created() }
             return r
@@ -238,12 +246,12 @@ private final class CreateGuard: CommandRunner, @unchecked Sendable {
 }
 
 /// Makes the private repository and returns it for Add project….
-/// - A repository saved in state.json (an earlier try) is checked with `createdByUs` as saved. It is never created again
-///   unless GitHub says plainly that it does not exist, and then under the same name.
-/// - Otherwise the chosen `owner/name` is written to build-for-real.json first. A fresh name GitHub already has is taken: the
-///   next suffix is tried, never adopting it (F3). The name left there by a run that created it but could not save state.json
-///   is checked and kept, so that run's repository is found again rather than a second one made (F2).
-/// - Right after a successful create, state.json gets `repo` and `repoCreatedByUs`, before GitHub is asked anything else.
+/// - A repository saved in state.json (an earlier try) is only checked, with `createdByUs` as saved: never created again,
+///   even when GitHub says it can't find it (F2).
+/// - Otherwise the chosen `owner/name` is written to build-for-real.json first. A name GitHub already has is taken and the next
+///   suffix is tried, never adopted (F3), unless build-for-real.json says a create of this flow made it: then that repository is
+///   only checked and kept, so a run that created it but could not save state.json finds it again (F2).
+/// - Right after a successful create, build-for-real.json and state.json record it, before GitHub is asked anything else.
 /// - The repository carries GitHub's own default branch.
 public func runBuildForReal(plan: BuildForRealPlan, store: FirstRunStore, runner: any CommandRunner, now: Date = Date()) throws -> GitHubRepo {
     let state = store.load()
@@ -257,47 +265,49 @@ public func runBuildForReal(plan: BuildForRealPlan, store: FirstRunStore, runner
 
     if let saved = state?.repo, !saved.isEmpty {
         let ours = state?.repoCreatedByUs ?? false
-        var saveFailed = false
-        let guarded = CreateGuard(runner, repo: saved, mayAdopt: !ours) { do { try record(saved) } catch { saveFailed = true } }
-        do { _ = try createPrivateRepo(saved, runner: guarded, createdByUs: ours) } catch {
-            throw saveFailed ? BuildForRealFailure.notSaved : BuildForRealFailure.repository
-        }
-        if saveFailed { throw BuildForRealFailure.notSaved }
+        let guarded = CreateGuard(runner, repo: saved, mayAdopt: !ours, mayCreate: false)
+        do { _ = try createPrivateRepo(saved, runner: guarded, createdByUs: ours) } catch { throw BuildForRealFailure.repository }
         return try repository(saved, runner: runner)
     }
 
     var progress = loadBuildForRealProgress(store)
-    let leftPending = progress.repo
+    if let made = progress.created, !made.isEmpty {
+        // A create of this flow made it, but state.json never heard: check it, then record it.
+        let guarded = CreateGuard(runner, repo: made, mayAdopt: false, mayCreate: false)
+        do { _ = try createPrivateRepo(made, runner: guarded, createdByUs: true) } catch { throw BuildForRealFailure.repository }
+        do { try record(made) } catch { throw BuildForRealFailure.notSaved }
+        return try repository(made, runner: runner)
+    }
+
     var taken = plan.taken
-    var candidate = leftPending ?? plan.repo
+    var candidate = progress.repo ?? plan.repo
     for _ in 0..<50 {
-        let mayAdopt = candidate == leftPending
         if progress.repo != candidate {
             progress.repo = candidate
             do { try saveBuildForRealProgress(progress, store: store) } catch { throw BuildForRealFailure.notSaved }
         }
         var saveFailed = false
-        let guarded = CreateGuard(runner, repo: candidate, mayAdopt: mayAdopt) { [candidate] in
-            do { try record(candidate) } catch { saveFailed = true }
+        let guarded = CreateGuard(runner, repo: candidate, mayAdopt: false) { [candidate, progress] in
+            var made = progress
+            made.created = candidate
+            let progressSaved = (try? saveBuildForRealProgress(made, store: store)) != nil
+            let stateSaved = (try? record(candidate)) != nil
+            saveFailed = !progressSaved || !stateSaved
         }
         do {
             _ = try createPrivateRepo(candidate, runner: guarded, createdByUs: false)
-            if saveFailed { throw BuildForRealFailure.notSaved }
-            if !guarded.didCreate { do { try record(candidate) } catch { throw BuildForRealFailure.notSaved } } // adopted
-            return try repository(candidate, runner: runner)
-        } catch let failure as BuildForRealFailure {
-            throw failure
         } catch {
-            if saveFailed { throw BuildForRealFailure.notSaved }
-            // Taken: GitHub has it and it is someone else's, public, or not one this run may adopt.
-            let takenByOthers = guarded.seen == .exists
-                && (guarded.visibility != "PRIVATE" || !mayAdopt || guarded.adoptAnswered)
-            guard takenByOthers else { throw BuildForRealFailure.repository }
+            if guarded.didCreate { throw saveFailed ? BuildForRealFailure.notSaved : BuildForRealFailure.repository }
+            // GitHub has the name: someone else's, or made outside this flow. Taken: the next suffix.
+            guard guarded.seen == .exists else { throw BuildForRealFailure.repository }
             let name = String(candidate.split(separator: "/", maxSplits: 1).last ?? "")
             taken.insert(name.lowercased())
             candidate = "\(plan.owner)/\(buildForRealFreeName(idea: plan.idea.isEmpty ? name : plan.idea, taken: taken))"
-            if candidate == leftPending { throw BuildForRealFailure.repository }
+            continue
         }
+        guard guarded.didCreate else { throw BuildForRealFailure.repository } // never taken without our own create
+        if saveFailed { throw BuildForRealFailure.notSaved }
+        return try repository(candidate, runner: runner)
     }
     throw BuildForRealFailure.repository
 }
@@ -310,6 +320,25 @@ private func repository(_ repo: String, runner: any CommandRunner) throws -> Git
     let parts = repo.split(separator: "/", maxSplits: 1).map(String.init)
     return GitHubRepo(fullName: repo, owner: parts.first ?? "", name: parts.count > 1 ? parts[1] : repo,
                       isPrivate: true, isArchived: false, isFork: false, defaultBranch: branch)
+}
+
+// MARK: The feature
+
+/// True when an earlier run's New Feature draft can be reopened for this confirmation: the same project and description, the
+/// same screens (same names and contents, in any order), still in its interview and not archived (F5).
+public func buildForRealFeatureReusable(_ draft: FeatureDraft, project: String, description: String, files: [FeatureFile]) -> Bool {
+    guard sameName(draft.project, project), draft.description == description.trimmingCharacters(in: .whitespacesAndNewlines),
+          draft.phase == .deliverable, !draft.locked, draft.archivedAt == nil, draft.files.count == files.count else { return false }
+    func contents(_ list: [FeatureFile]) -> [String: Data]? {
+        var out: [String: Data] = [:]
+        for f in list {
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: f.path)), out[f.name] == nil else { return nil }
+            out[f.name] = data
+        }
+        return out
+    }
+    guard let old = contents(draft.files), let new = contents(files) else { return false }
+    return old == new
 }
 
 // MARK: The project
