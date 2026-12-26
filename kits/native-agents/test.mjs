@@ -254,7 +254,7 @@ test("CF-597 AC1 a lost verifier session is replaced on the same commit without 
   assert.equal(f.s.verifiedHead, "abc1234");
   assert.ok(!f.comments.some((text) => text.startsWith("Sergio ask")));
   assert.deepEqual(f.swaps(), [
-    { card: "CF-9", note: "verifier session not found; replacing it", role: "verifier", lost: "cf-session-1" },
+    { card: "CF-9", note: "verifier session not found; replacing it", role: "verifier", lost: "cf-session-1", commit: "abc1234", round: 2 },
     { card: "CF-9", note: "verifier session not found; started a new one", role: "verifier", lost: "cf-session-1", thread: "cf-session-2" },
   ]);
   await f.engine.steps.verifying(f.card, f.s); // the new session works as any other
@@ -271,7 +271,9 @@ test("CF-597 AC1 a verifier started before the kit update restarts from CI in th
   assert.equal(f.s.phase, "ci");
   assert.equal(f.s.verifier, undefined);
   assert.deepEqual(f.s.removedClones, [{ path: "/clones/old" }]);
-  assert.deepEqual(f.saved.at(-1).cards.card.sessionSwaps, { verifier: { lost: "cf-legacy", thread: null } });
+  assert.deepEqual(f.saved.at(-1).cards.card.sessionSwaps, {
+    verifier: { step: "verifier", commit: "abc1234", round: 2, oldSessionId: "cf-legacy", newSessionId: null },
+  });
   await f.engine.steps.ci(f.card, f.s);
   assert.equal(f.starts.length, 1);
   assert.match(f.starts[0].prompt, /Review abc1234/);
@@ -280,8 +282,7 @@ test("CF-597 AC1 a verifier started before the kit update restarts from CI in th
   assert.equal(f.s.verifier, "cf-session-1");
   assert.equal(f.s.reviews, 2);
   assert.equal(f.s.confirmRun, false);
-  assert.equal(f.s.verifierRelaunch, undefined);
-  assert.deepEqual(f.s.sessionSwaps.verifier, { lost: "cf-legacy", thread: "cf-session-1" });
+  assert.deepEqual(f.s.sessionSwaps.verifier, { step: "verifier", commit: "abc1234", round: 2, oldSessionId: "cf-legacy", newSessionId: "cf-session-1" });
   f.gone.add("cf-session-1");
   await assert.rejects(f.engine.steps.verifying(f.card, f.s), /agent session not found/);
   assert.equal(f.starts.length, 1);
@@ -312,7 +313,7 @@ test("CF-597 AC1 a lost scoped verifier is replaced with the same launch", async
   await legacy.engine.scopedReview(legacy.card, legacy.s, {}, "claudeAgent", "Review abc1234 for both cards.");
   assert.equal(legacy.s.verifier, "cf-session-1");
   assert.equal(legacy.s.verifiedHead, "abc1234");
-  assert.deepEqual(legacy.s.sessionSwaps.verifier, { lost: "cf-legacy", thread: "cf-session-1" });
+  assert.deepEqual(legacy.s.sessionSwaps.verifier, { step: "verifier", commit: "abc1234", round: 2, oldSessionId: "cf-legacy", newSessionId: "cf-session-1" });
   legacy.gone.add("cf-session-1");
   await assert.rejects(legacy.engine.pi34Gate(legacy.card, legacy.s), /agent session not found/);
   assert.equal(legacy.starts.length, 1);
@@ -329,6 +330,56 @@ test("CF-597 AC1 a legacy verifier whose PR moved gets a normal review of the ne
   assert.match(f.starts[0].prompt, /between abc1234 and def5678/);
   assert.equal(f.s.verifiedHead, "def5678");
   assert.equal(f.s.reviews, 2);
+});
+
+test("CF-597 (a) a verifier running when the kit is updated gets exactly one new session, same commit and round", async (t) => {
+  const f = await lostSessionEngine(t);
+  Object.assign(f.s, { phase: "verifying", verifier: "cf-legacy", verifiedHead: "abc1234" }); // no verifierStart
+  f.gone.add("cf-legacy");
+  await f.engine.steps.verifying(f.card, f.s);
+  await f.engine.steps.ci(f.card, f.s);
+  assert.equal(f.starts.length, 1);
+  assert.equal(f.s.phase, "verifying");
+  assert.equal(f.s.verifier, "cf-session-1");
+  assert.deepEqual([f.s.verifiedHead, f.s.reviews], ["abc1234", 2]);
+  assert.deepEqual([f.s.verifierStart.commit, f.s.verifierStart.round], ["abc1234", 2]);
+  assert.ok(!f.comments.some((text) => text.startsWith("Sergio ask")));
+  await f.engine.steps.verifying(f.card, f.s);
+  assert.equal(f.starts.length, 1);
+});
+
+test("CF-597 (b) the scoped review's session checks go through the swap path: exactly one new session", async (t) => {
+  const f = await lostSessionEngine(t);
+  Object.assign(f.s, { pi34: true, rearm: true });
+  await f.engine.scopedReview(f.card, f.s, {}, "claudeAgent", "Review abc1234 for both cards.");
+  f.s.phase = "building"; // the rearm check reads the earlier scoped verifier
+  f.gone.add("cf-session-1");
+  assert.equal(await f.engine.pi34Gate(f.card, f.s), true);
+  assert.equal(f.starts.length, 2);
+  assert.deepEqual(f.starts[1], f.starts[0]);
+  f.gone.add("cf-session-2");
+  await assert.rejects(f.engine.pi34Gate(f.card, f.s), /agent session not found/);
+  assert.equal(f.starts.length, 2);
+});
+
+test("CF-597 (c) a new commit during a legacy recovery gets its own single swap", async (t) => {
+  const f = await lostSessionEngine(t);
+  Object.assign(f.s, { phase: "verifying", verifier: "cf-legacy", verifiedHead: "abc1234" });
+  f.gone.add("cf-legacy");
+  await f.engine.steps.verifying(f.card, f.s);
+  f.s.head = "def5678"; // pushed before CI started the replacement
+  await f.engine.steps.ci(f.card, f.s);
+  assert.equal(f.s.sessionSwaps.verifier, undefined, "the old commit's record is removed");
+  assert.equal(f.s.verifiedHead, "def5678");
+  f.gone.add("cf-session-1");
+  await f.engine.steps.verifying(f.card, f.s);
+  assert.equal(f.starts.length, 2);
+  assert.deepEqual(f.starts[1], f.starts[0]);
+  assert.deepEqual(f.s.sessionSwaps.verifier, { step: "verifier", commit: "def5678", round: 2, oldSessionId: "cf-session-1", newSessionId: "cf-session-2" });
+  f.gone.add("cf-session-2");
+  // The error reaches the tick, which stops the card in Needs you after cfg.maxErrors, as today.
+  await assert.rejects(f.engine.steps.verifying(f.card, f.s), /agent session not found/);
+  assert.equal(f.starts.length, 2);
 });
 
 test("CF-597 AC2 a lost decider session is replaced with the same question", async (t) => {
@@ -364,7 +415,7 @@ test("CF-597 AC2 a failed start keeps the decision count, and a failed comment k
   g.failComment = /^Decider started/;
   await assert.rejects(g.engine.steps.deciding(g.card, g.s), /Trello is down/);
   assert.equal(g.s.decision.thread, "cf-session-2");
-  assert.deepEqual(g.s.sessionSwaps.decider, { lost: "cf-session-1", thread: "cf-session-2", ask: "Builder asks: water daily?" });
+  assert.deepEqual(g.s.sessionSwaps.decider, { step: "decider", commit: "abc1234", round: 2, oldSessionId: "cf-session-1", newSessionId: "cf-session-2", ask: "Builder asks: water daily?" });
   assert.equal(g.s.decisions, 1);
   g.gone.add("cf-session-2");
   await assert.rejects(g.engine.steps.deciding(g.card, g.s), /agent session not found/);
@@ -423,7 +474,7 @@ test("CF-597 AC3 a restart after the attempt was saved never opens a second repl
     const step = role === "verifier" ? "verifying" : "deciding";
     await assert.rejects(f.engine.steps[step](f.card, f.s), /power cut/);
     const saved = f.saved.at(-1);
-    assert.deepEqual(saved.cards.card.sessionSwaps[role].lost, "cf-session-1");
+    assert.deepEqual(saved.cards.card.sessionSwaps[role].oldSessionId, "cf-session-1");
 
     const restarted = await lostSessionEngine(t, { dir: f.dir, state: saved });
     restarted.gone.add("cf-session-1");
@@ -457,7 +508,7 @@ test("CF-597 AC3 a restart while a later replacement starts never starts it twic
       await assert.rejects(f.engine.decide(f.card, f.s, ask, resume, kind, findings), /power cut/);
     }
     const saved = f.saved.at(-1);
-    assert.equal(saved.cards.card.sessionSwaps[role].launching, true, "saved before the start");
+    assert.equal(saved.cards.card.sessionSwaps[role].starting, true, "saved before the start");
 
     const restarted = await lostSessionEngine(t, { dir: f.dir, state: saved, repo: { converge: true } });
     const s = restarted.s;
@@ -466,7 +517,7 @@ test("CF-597 AC3 a restart while a later replacement starts never starts it twic
     assert.deepEqual(restarted.starts, []);
     assert.equal(s.phase, "asking");
     assert.match(restarted.comments.at(-1), /stopped while it started a new one/);
-    assert.equal(s.sessionSwaps[role].thread, "unknown");
+    assert.equal(s.sessionSwaps[role].newSessionId, "unknown");
   }
 });
 

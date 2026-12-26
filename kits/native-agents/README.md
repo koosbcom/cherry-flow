@@ -26,13 +26,18 @@ dispatcher starts a new session for the same step. The verifier gets the same
 launch on the same commit, and the review round does not advance. This
 includes the scoped review.
 
-A verifier started before this kit was updated has no saved launch. CI, or the
-scoped gate for a scoped review, starts that verifier again in the same round,
-with the same recheck rules. If commits were pushed in the meantime, the new
+A verifier started before this kit was updated has no saved launch. The dispatcher
+takes the commit and round from the card's saved state, and CI, or the scoped
+gate for a scoped review, starts one new verifier for them, with the same
+recheck rules. If commits were pushed in the meantime, the new
 commit gets a normal review instead. The decider gets the same question, which
 does not count as a second decision, even after a wait for quota.
 
-The dispatcher saves the attempt right before it starts the new session. If it
+A step is one commit and one review round. Each swap is saved as one record
+with the step, the commit, the round, the old session ID and the new session ID.
+A record counts only for its own commit and round. A new commit drops the
+record and gets its own swap. The dispatcher saves the record right before it
+starts the new session. If it
 restarts at that point, it does not start another session. The card goes to
 Needs you with a request to check for an orphan thread. The dispatcher writes
 one line to `events.jsonl` when it finds the session missing. It writes another,

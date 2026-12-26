@@ -152,6 +152,10 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
       reviewer = await t3.status(s.verifier);
       if (reviewer.state === "idle") s.pi34Review = { head: s.verifiedHead, thread: s.verifier };
     }
+    if (s.rearm && s.verifier) {
+      const status = await t3.status(s.verifier);
+      s.priorStatus = status.state;
+    }
     return true;
   }
 

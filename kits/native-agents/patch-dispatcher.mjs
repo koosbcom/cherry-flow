@@ -171,40 +171,51 @@ const additionalEngine = [
 
 // A verifier or decider session that CherryAgent no longer has is replaced once per step (CF-597).
 export const lostSessionEngine = [
-  ["  async function threadTrouble(card, s, tid, st, role) {", `  // A verifier or decider session that CherryAgent no longer has (lost in a power cut) is replaced once per step: the
-  // same prompt on the same commit, and no new review round or decision. The attempt is saved before the new session
-  // starts, so a restart never opens a second one; a replacement that is lost too fails as before.
+  ["  async function threadTrouble(card, s, tid, st, role) {", `  // A verifier or decider session that CherryAgent no longer has (lost in a power cut) is replaced once per step. A step
+  // is a commit and a review round; its one swap record is saved before the new session starts, so a restart never
+  // opens a second one. A replacement that is lost too fails as before.
+  const stepOf = (s, role) => ({ commit: (role === "verifier" ? s.verifiedHead : null) || s.head || null, round: s.reviews || 0 });
+
+  // The swap record of this step. A record of another commit or round is removed: that step gets its own swap.
+  function swapOf(s, role, step = stepOf(s, role)) {
+    const swap = s.sessionSwaps?.[role];
+    if (!swap) return null;
+    if (swap.commit === step.commit && swap.round === step.round) return swap;
+    delete s.sessionSwaps[role];
+    return null;
+  }
+
   async function liveSession(card, s, role, thread) {
     try { return await t3.status(thread); }
     catch (error) {
       if (dry || !/\\bagent session not found\\b/i.test(error.message)) throw error;
-      const swap = s.sessionSwaps?.[role];
-      if (swap?.lost === thread && swap.launching) {
-        return replacementInterrupted(card, s, role, role === "decider" ? s.decision?.resume : { to: "ci" }).then(() => null);
+      const d = s.decision, step = stepOf(s, role), swap = swapOf(s, role, step);
+      if (swap?.oldSessionId === thread && swap.starting) {
+        await replacementInterrupted(card, s, role, role === "decider" ? d?.resume : { to: "ci" });
+        return null;
       }
-      if (swap && (swap.lost === thread || swap.thread === thread)) throw error; // this step had its replacement
-      const d = s.decision, launch = s.verifierStart?.thread === thread ? s.verifierStart : null;
-      if (role === "decider" && !d) throw error;
-      (s.sessionSwaps ??= {})[role] = { lost: thread, thread: null, ...(role === "decider" ? { ask: d.ask } : {}) };
-      log({ card: s.shortLink, note: \`\${role} session not found; replacing it\`, role, lost: thread });
+      if (swap || (role === "decider" && !d)) throw error; // this step had its replacement
+      (s.sessionSwaps ??= {})[role] = { step: role, ...step, oldSessionId: thread, newSessionId: null, ...(role === "decider" ? { ask: d.ask } : {}) };
+      log({ card: s.shortLink, note: \`\${role} session not found; replacing it\`, role, lost: thread, commit: step.commit, round: step.round });
       save();
       if (role === "decider") {
         await decide(card, s, d.ask, d.resume, d.kind, d.findings || "");
         return null;
       }
+      const launch = s.verifierStart?.thread === thread ? s.verifierStart : null;
       if (launch) {
         const tid = await act(\`restart verifier \${s.shortLink}\`, () => replacementLaunch(s, "verifier") && t3.start(launch.args));
         if (!tid) return null;
         replacedSession(s, "verifier", tid);
         s.verifier = tid;
-        s.verifierStart = { thread: tid, args: launch.args };
+        s.verifierStart = { thread: tid, args: launch.args, ...step };
         s.phaseAt = now();
         save();
         await say(card, \`The verifier session \${thread} was gone. Started a new verifier on the same commit: thread \${tid}.\`);
         return null;
       }
-      // A verifier started before this kit saved no launch: CI (or the scoped gate) starts it again, in the same round.
-      s.verifierRelaunch = { confirm: !!s.confirmRun, head: s.verifiedHead };
+      // A verifier started before this kit saved no launch: CI (or the scoped gate) starts it again for the
+      // commit and round in the swap record.
       delete s.verifier;
       if (pi34Scoped(s)) { delete s.pi34Attempted; delete s.pi34Route; }
       await removeTaskClone(card, s);
@@ -214,55 +225,60 @@ export const lostSessionEngine = [
     }
   }
 
-  // A replacement waiting for its session: CI or a quota wait starts it later.
-  const pendingSwap = (s, role) => (s.sessionSwaps?.[role]?.thread === null ? s.sessionSwaps[role] : null);
+  // The swap record still waiting for its new session.
+  function pendingSwap(s, role, step) {
+    const swap = swapOf(s, role, step);
+    return swap?.newSessionId === null ? swap : null;
+  }
 
   // Saved right before the replacement starts. Found again after a restart, the start may have happened: Sergio checks.
-  function replacementLaunch(s, role) {
-    const swap = pendingSwap(s, role);
-    if (swap) { swap.launching = true; save(); }
+  function replacementLaunch(s, role, step) {
+    const swap = pendingSwap(s, role, step);
+    if (swap) { swap.starting = true; save(); }
     return true;
   }
 
   async function replacementInterrupted(card, s, role, resume) {
-    const swap = pendingSwap(s, role);
-    swap.thread = "unknown"; // the step keeps its one replacement
-    delete swap.launching;
-    log({ card: s.shortLink, note: \`\${role} replacement interrupted by a restart\`, role, lost: swap.lost });
-    return needSergio(card, s, \`The \${role} session \${swap.lost} was gone, and the dispatcher stopped while it started a new one. Check for an orphan "DSP \${s.shortLink} \${role === "decider" ? "decide" : "verify"}" thread, then reply anything to continue.\`, resume);
+    const swap = s.sessionSwaps[role];
+    swap.newSessionId = "unknown"; // the step keeps its one replacement
+    delete swap.starting;
+    log({ card: s.shortLink, note: \`\${role} replacement interrupted by a restart\`, role, lost: swap.oldSessionId });
+    return needSergio(card, s, \`The \${role} session \${swap.oldSessionId} was gone, and the dispatcher stopped while it started a new one. Check for an orphan "DSP \${s.shortLink} \${role === "decider" ? "decide" : "verify"}" thread, then reply anything to continue.\`, resume);
   }
 
-  // Ties a replacement to its new session as soon as that session exists.
-  function replacedSession(s, role, tid) {
-    const swap = pendingSwap(s, role);
+  // Ties the swap record to its new session as soon as that session exists.
+  function replacedSession(s, role, tid, step) {
+    const swap = pendingSwap(s, role, step);
     if (!swap) return false;
-    swap.thread = tid;
-    delete swap.launching;
-    log({ card: s.shortLink, note: \`\${role} session not found; started a new one\`, role, lost: swap.lost, thread: tid });
+    swap.newSessionId = tid;
+    delete swap.starting;
+    log({ card: s.shortLink, note: \`\${role} session not found; started a new one\`, role, lost: swap.oldSessionId, thread: tid });
     return true;
   }
 
   async function threadTrouble(card, s, tid, st, role) {`],
   ["        const tid = await act(`start verifier ${s.shortLink}`, () => t3.start({",
-    "        let verifierArgs;\n        const tid = await act(`start verifier ${s.shortLink}`, () => replacementLaunch(s, \"verifier\") && t3.start(verifierArgs = {"],
+    "        let verifierArgs;\n        const tid = await act(`start verifier ${s.shortLink}`, () => replacementLaunch(s, \"verifier\", step) && t3.start(verifierArgs = {"],
   ["        s.verifier = tid; s.verifiedHead = s.head;",
-    "        s.verifier = tid; s.verifierStart = { thread: tid, args: verifierArgs }; replacedSession(s, \"verifier\", tid); delete s.verifierRelaunch; s.verifiedHead = s.head;"],
+    "        s.verifier = tid; s.verifierStart = { thread: tid, args: verifierArgs, ...step }; replacedSession(s, \"verifier\", tid, step); s.verifiedHead = s.head;"],
   ["        const prev = s.verifiedHead, recheck = rc.converge && (s.ledger || []).length > 0, confirm = recheck && (!!s.confirm || prev === s.head);",
-    "        if (pendingSwap(s, \"verifier\")?.launching) return replacementInterrupted(card, s, \"verifier\", { to: \"ci\" });\n        if (s.verifierRelaunch?.head !== s.head) delete s.verifierRelaunch; // new commits get a normal review\n        const relaunch = s.verifierRelaunch, prev = relaunch && !relaunch.confirm ? null : s.verifiedHead, recheck = rc.converge && (s.ledger || []).length > 0, confirm = recheck && (relaunch ? relaunch.confirm : (!!s.confirm || prev === s.head));"],
+    "        // A new commit drops the swap record of the last one here; the same commit and round restarts a lost verifier.\n        const step = { commit: s.head, round: s.reviews || 0 }, relaunch = pendingSwap(s, \"verifier\", step);\n        if (relaunch?.starting) return replacementInterrupted(card, s, \"verifier\", { to: \"ci\" });\n        const prev = relaunch && !s.confirmRun ? null : s.verifiedHead, recheck = rc.converge && (s.ledger || []).length > 0, confirm = recheck && (relaunch ? !!s.confirmRun : (!!s.confirm || prev === s.head));"],
   ["            scope: confirm ?",
     "            scope: !prev && !confirm ? \"New findings are allowed only for defects in lines this PR changed since the previous review. Anything you notice elsewhere goes under Follow-ups, even if it is real.\"\n              : confirm ?"],
   ["      const thread = await act(`start scoped verifier ${s.shortLink}`, () => t3.start({",
-    "      let verifierArgs;\n      const thread = await act(`start scoped verifier ${s.shortLink}`, () => replacementLaunch(s, \"verifier\") && t3.start(verifierArgs = {"],
+    "      const step = { commit: head, round: s.reviews || 0 };\n      let verifierArgs;\n      const thread = await act(`start scoped verifier ${s.shortLink}`, () => replacementLaunch(s, \"verifier\", step) && t3.start(verifierArgs = {"],
   ["      s.verifier = thread;\n      s.verifiedHead = head;",
-    "      s.verifier = thread;\n      s.verifierStart = { thread, args: verifierArgs };\n      replacedSession(s, \"verifier\", thread);\n      delete s.verifierRelaunch;\n      s.verifiedHead = head;"],
+    "      s.verifier = thread;\n      s.verifierStart = { thread, args: verifierArgs, ...step };\n      replacedSession(s, \"verifier\", thread, step);\n      s.verifiedHead = head;"],
   ["      reviewer = await t3.status(s.verifier);",
     '      reviewer = await liveSession(card, s, "verifier", s.verifier);\n      if (!reviewer) return true;'],
+  ["      const status = await t3.status(s.verifier);",
+    '      const status = await liveSession(card, s, "verifier", s.verifier);\n      if (!status) return true;'],
   ['      const st = await t3.status(s.verifier);\n      if (await threadTrouble(card, s, s.verifier, st, "Verifier")) return;',
     '      const st = await liveSession(card, s, "verifier", s.verifier);\n      if (!st) return;\n      if (await threadTrouble(card, s, s.verifier, st, "Verifier")) return;'],
   ["      const d = s.decision;\n      const st = await t3.status(d.thread);",
     '      const d = s.decision;\n      const st = await liveSession(card, s, "decider", d.thread);\n      if (!st) return;'],
   ["    if (!rc.decider || (ruling ? (s.rulings || 0) >= rc.maxRulings : (s.decisions || 0) >= cfg.maxDecisions)) return needSergio(card, s, ask, resume);",
-    "    const replacing = s.sessionSwaps?.decider?.thread === null && s.sessionSwaps.decider.ask === ask; // the same question again\n    if (replacing && s.sessionSwaps.decider.launching) return replacementInterrupted(card, s, \"decider\", resume);\n    if (!rc.decider || (!replacing && (ruling ? (s.rulings || 0) >= rc.maxRulings : (s.decisions || 0) >= cfg.maxDecisions))) return needSergio(card, s, ask, resume);"],
+    "    const replacing = pendingSwap(s, \"decider\")?.ask === ask; // the same question again\n    if (replacing && s.sessionSwaps.decider.starting) return replacementInterrupted(card, s, \"decider\", resume);\n    if (!rc.decider || (!replacing && (ruling ? (s.rulings || 0) >= rc.maxRulings : (s.decisions || 0) >= cfg.maxDecisions))) return needSergio(card, s, ask, resume);"],
   ["`start decider ${s.shortLink}`, () => t3.start({",
     "`start decider ${s.shortLink}`, () => (!replacing || replacementLaunch(s, \"decider\")) && t3.start({"],
   ["    if (ruling) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1;",
