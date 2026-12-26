@@ -598,6 +598,8 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
             guard let kind = d.awaiting?.kind, let i = d.stages.firstIndex(where: { $0.kind == kind }) else { return }
             d.stages[i].decided = .approved; d.stages[i].pins = pins; d.stages[i].link = link; d.stages[i].at = now
             if let note, isStageNote(note) { d.stages[i].note = note }
+            // CF-622: approving dev ends its test link.
+            if kind == .dev { d.markTestLinkDeleting() }
             d.announced = false
             if !d.stages[(i + 1)...].contains(where: { $0.decided == nil }) { d.settle(); d.acceptedAt = now }
         }
@@ -624,7 +626,11 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
         change(id) { d in
             d.history += d.stages.filter { $0.decided == .approved || $0.decided == .rejected }.map { var s = $0; s.decided = .void; return s }
             d.stages = d.stages.map { s in
-                s.decided == .skipped ? s : Stage(kind: s.kind, environment: s.environment, defaultEnvironment: s.defaultEnvironment, card: cards[s.kind], round: s.round + 1)
+                guard s.decided != .skipped else { return s }
+                var next = Stage(kind: s.kind, environment: s.environment, defaultEnvironment: s.defaultEnvironment, card: cards[s.kind], round: s.round + 1)
+                // CF-622: the sandbox outlives the round, so its record does too (it shows stale until redeployed).
+                next.testLink = s.testLink
+                return next
             }
             if let last = d.stages.last(where: { $0.decided != .skipped })?.card { d.rollout = last }
             d.complaint = nil; d.announced = false; d.acceptedAt = nil

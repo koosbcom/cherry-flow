@@ -1,0 +1,197 @@
+import Foundation
+
+// CF-622: the dev stage's test link, a sandbox deploy of the pinned commits behind a link on his own domain.
+// This file only keeps the record and its rules; deploying, listing and deleting sandboxes live elsewhere.
+
+/// Who may open the link: anyone holding it, or the e-mails on a list (kept out of the link and the repo).
+public enum TestLinkMode: String, Codable, Sendable { case link, emails }
+
+public enum TestLinkState: String, Codable, Sendable {
+    case building, ready, failed, deleting, deleted, deleteFailed
+    /// The sandbox may still hold resources that approving the dev stage must remove.
+    public var isLive: Bool { self == .building || self == .ready || self == .failed }
+    /// Deleting has started or ended: the link is not extended, and an older status never brings it back.
+    public var isGoing: Bool { self == .deleting || self == .deleted || self == .deleteFailed }
+}
+
+/// What the sandbox cost, in US dollars. Billing data arrives hours late, so it stays pending or estimated for a while.
+public enum TestLinkCost: Codable, Equatable, Sendable {
+    case pending, estimated(Double), final(Double)
+    public var usd: Double? {
+        switch self { case .pending: nil; case .estimated(let v), .final(let v): v }
+    }
+    /// Pending, then estimated, then final: a later status never takes it back a step.
+    var rank: Int {
+        switch self { case .pending: 0; case .estimated: 1; case .final: 2 }
+    }
+}
+
+/// The lengths he can pick when he deploys or extends.
+public enum TestLinkExpiry: String, Codable, CaseIterable, Sendable {
+    case h1, h24, h48, d7
+    public static let `default` = TestLinkExpiry.h48
+    public var seconds: TimeInterval {
+        switch self { case .h1: 3600; case .h24: 24 * 3600; case .h48: 48 * 3600; case .d7: 7 * 24 * 3600 }
+    }
+}
+
+public struct TestLink: Codable, Equatable, Sendable {
+    /// Longest a link lives, counted from its creation.
+    public static let maxLifetime: TimeInterval = TestLinkExpiry.d7.seconds
+
+    /// Random and long: whoever holds the link can open it.
+    public var id: String
+    public var url: String
+    public var mode: TestLinkMode
+    /// How many e-mails may open it, when `mode` is `.emails`. The addresses themselves are never stored here.
+    public var emailCount: Int
+    /// `owner/repo@sha` deployed.
+    public var pins: [String]
+    public var createdAt: Date
+    public var expiresAt: Date
+    public var maxExpiresAt: Date
+    public var state: TestLinkState
+    public var readyAt: Date?
+    public var failure: String?
+    public var cost: TestLinkCost
+
+    public init(id: String, url: String, mode: TestLinkMode, emailCount: Int = 0, pins: [String], createdAt: Date, expiry: TestLinkExpiry = .default) {
+        self.id = id; self.url = url; self.mode = mode; self.emailCount = emailCount; self.pins = pins
+        self.createdAt = createdAt
+        maxExpiresAt = createdAt.addingTimeInterval(Self.maxLifetime)
+        expiresAt = min(createdAt.addingTimeInterval(expiry.seconds), maxExpiresAt)
+        state = .building; cost = .pending
+    }
+
+    /// From the start of the deploy until it was ready. Nil until then.
+    public var timeToReady: TimeInterval? { readyAt.map { $0.timeIntervalSince(createdAt) } }
+
+    /// Pushes the expiry `by` past the later of the current expiry and now, never past `maxExpiresAt` and never earlier.
+    /// False, changing nothing, once deleting has started or when the expiry would not move.
+    @discardableResult public mutating func extend(by: TestLinkExpiry, now: Date) -> Bool {
+        guard !state.isGoing else { return false }
+        let to = min(max(expiresAt, now).addingTimeInterval(by.seconds), maxExpiresAt)
+        guard to > expiresAt else { return false }
+        expiresAt = to
+        return true
+    }
+
+    /// True when the commits pinned now are not the ones deployed. Order does not matter.
+    public func isStale(currentPins: [String]) -> Bool { pins.sorted() != currentPins.sorted() }
+}
+
+private let base32Alphabet = Array("abcdefghijklmnopqrstuvwxyz234567")
+
+/// 26 lowercase base32 characters (130 random bits), a valid DNS label.
+public func newTestLinkID() -> String {
+    var rng = SystemRandomNumberGenerator()
+    return String((0..<26).map { _ in base32Alphabet[Int(rng.next(upperBound: UInt32(base32Alphabet.count)))] })
+}
+
+/// `https://<id>.<domain>`. Spaces, a trailing or leading dot and capitals in the domain are tidied.
+public func testLinkURL(id: String, domain: String) -> String {
+    let host = domain.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+    return "https://\(id).\(host)"
+}
+
+/// SHA-256 of each e-mail, lowercased and trimmed, once each, sorted so the list's order is not kept either.
+/// Text that is not an e-mail is dropped.
+public func emailHashes(_ emails: [String]) -> [String] {
+    let clean = Set(emails.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter(isEmail))
+    return clean.map(judgeSHA256Hex).sorted()
+}
+
+private func isEmail(_ s: String) -> Bool {
+    s.wholeMatch(of: /[^@\s]+@[^@\s.]+(\.[^@\s.]+)+/) != nil
+}
+
+/// What the sandbox list says about one link.
+public struct SandboxStatus: Codable, Equatable, Sendable {
+    public var id: String
+    public var state: TestLinkState
+    public var readyAt: Date?
+    public var failure: String?
+    public var cost: TestLinkCost?
+    public init(id: String, state: TestLinkState, readyAt: Date? = nil, failure: String? = nil, cost: TestLinkCost? = nil) {
+        self.id = id; self.state = state; self.readyAt = readyAt; self.failure = failure; self.cost = cost
+    }
+}
+
+extension TestLink {
+    /// Takes in the sandbox list. True when anything changed. A link gone from the list is deleted once deleting started
+    /// or once it expired (the sandbox removes itself, even with the Mac off); otherwise the list may just be behind.
+    mutating func update(from list: [SandboxStatus], now: Date) -> Bool {
+        let before = self
+        guard state != .deleted else { return false }
+        guard let s = list.first(where: { $0.id == id }) else {
+            if state == .deleting || now >= expiresAt { state = .deleted }
+            return self != before
+        }
+        // Once deleting started, only the end of the delete counts: a status from before it would bring the link back.
+        if !state.isGoing || s.state.isGoing { state = s.state }
+        if state == .ready, readyAt == nil { readyAt = s.readyAt ?? now }
+        if state == .failed || state == .deleteFailed, let f = s.failure { failure = f }
+        // An estimate may be revised; a final cost is not.
+        if let c = s.cost, c.rank > cost.rank || (c.rank == 1 && cost.rank == 1) { cost = c }
+        return self != before
+    }
+}
+
+/// CF-622: targets for the test link. Going over one is written down and never fails the stage.
+public struct TestLinkTargets: Equatable, Sendable {
+    public var readyMinutes: Int
+    public var costUSD: Double
+    public static let standard = TestLinkTargets(readyMinutes: 20, costUSD: 10)
+    public init(readyMinutes: Int, costUSD: Double) { self.readyMinutes = readyMinutes; self.costUSD = costUSD }
+
+    public enum Note: Equatable, Sendable {
+        case slowToReady(minutes: Int, target: Int)
+        case overCost(usd: Double, target: Double)
+        /// English, as written on the stage card.
+        public var text: String {
+            switch self {
+            case let .slowToReady(m, t): "Test link took \(m) min to be ready (target \(t) min)."
+            case let .overCost(c, t): "Test link cost US$ \(String(format: "%.2f", c)) (target US$ \(String(format: "%.2f", t)))."
+            }
+        }
+    }
+
+    /// Notes only: nothing here touches the stage or whether it passed.
+    public func notes(for link: TestLink) -> [Note] {
+        var out: [Note] = []
+        if let t = link.timeToReady, t > TimeInterval(readyMinutes * 60) { out.append(.slowToReady(minutes: Int(t / 60), target: readyMinutes)) }
+        if let c = link.cost.usd, c > costUSD { out.append(.overCost(usd: c, target: costUSD)) }
+        return out
+    }
+}
+
+extension Deliverable {
+    private var devIndex: Int? { stages.firstIndex { $0.kind == .dev && $0.decided != .skipped } }
+
+    /// Puts a building link on the dev stage. Refused with no dev stage, once it is decided, while its link builds or is
+    /// being deleted, or when a live link under another id would be left running. The same id redeploys it.
+    @discardableResult public mutating func startTestLink(id: String, url: String, mode: TestLinkMode, emailCount: Int, pins: [String],
+                                                          now: Date, expiry: TestLinkExpiry = .default) -> Bool {
+        guard let i = devIndex, stages[i].decided == nil else { return false }
+        if let old = stages[i].testLink {
+            if old.state == .building || old.state == .deleting { return false }
+            if old.state.isLive || old.state == .deleteFailed, old.id != id { return false }
+        }
+        stages[i].testLink = TestLink(id: id, url: url, mode: mode, emailCount: emailCount, pins: pins, createdAt: now, expiry: expiry)
+        return true
+    }
+
+    /// Takes in the sandbox list for the dev stage's link. True when it changed.
+    @discardableResult public mutating func updateTestLink(from list: [SandboxStatus], now: Date) -> Bool {
+        guard let i = devIndex, var l = stages[i].testLink, l.update(from: list, now: now) else { return false }
+        stages[i].testLink = l
+        return true
+    }
+
+    /// Starts deleting the dev stage's link: a live one, or one whose delete failed before. True when it changed.
+    @discardableResult public mutating func markTestLinkDeleting() -> Bool {
+        guard let i = devIndex, let l = stages[i].testLink, l.state.isLive || l.state == .deleteFailed else { return false }
+        stages[i].testLink?.state = .deleting
+        return true
+    }
+}
