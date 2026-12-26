@@ -95,9 +95,10 @@ public struct GitHubSetup: Sendable {
         return appleToolsReady(runner: runner, in: dir) ? systemGit : nil
     }
 
-    /// True for anything in `/usr/bin`, or that leads there through links, even when the link's target is missing.
+    /// True for anything in `/usr/bin`, or that leads there through links, even when the link's target is missing; and
+    /// for any path that is the same folder or the same file as `/usr/bin/git` on disk (another spelling, a hard link).
     static func isSystemGit(_ path: String) -> Bool {
-        var current = path
+        var current = (path as NSString).standardizingPath
         for _ in 0..<40 {
             if (current as NSString).deletingLastPathComponent == "/usr/bin" { return true }
             guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: current) else { break }
@@ -106,7 +107,18 @@ public struct GitHubSetup: Sendable {
         }
         // A linked folder on the way (`/opt/x` → `/usr/bin`) shows once the whole path is resolved.
         let resolved = URL(fileURLWithPath: current).resolvingSymlinksInPath().path
-        return (resolved as NSString).deletingLastPathComponent == "/usr/bin"
+        let folder = (resolved as NSString).deletingLastPathComponent
+        if folder == "/usr/bin" { return true }
+        if let id = fileIdentity(folder), id == fileIdentity("/usr/bin") { return true }
+        if let id = fileIdentity(resolved), id == fileIdentity(systemGit) { return true }
+        return false
+    }
+
+    /// The device and inode of the item at `path`, following links; nil when it can't be read.
+    static func fileIdentity(_ path: String) -> [Int]? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return [Int(info.st_dev), Int(info.st_ino)]
     }
 
     static func appleToolsReady(runner: any CommandRunner, in dir: URL) -> Bool {
@@ -131,7 +143,8 @@ public struct GitHubSetup: Sendable {
             guard remaining > 0 else { break }
             do { try await clock.sleep(min(Self.appleToolsPollInterval, remaining)) } catch { break }
             guard clock.now() <= deadline else { break }
-            if Self.appleToolsReady(runner: runner, in: workDir) {
+            // The check itself takes time: one that ends past the deadline does not count either.
+            if Self.appleToolsReady(runner: runner, in: workDir), clock.now() <= deadline {
                 log(GitHubSetupLog.appleToolsReady.line())
                 return .success(())
             }
@@ -172,12 +185,14 @@ public struct GitHubSetup: Sendable {
     }
 
     /// Points git at the gh login (`gh auth setup-git`). gh finds git through PATH, so the git that passed the
-    /// readiness check goes first on it; `HOME` and the working folder are `home`, where git's global config lives.
+    /// readiness check goes first on it. git's global config is pinned inside `home`: `HOME`, `GIT_CONFIG_GLOBAL` and
+    /// `XDG_CONFIG_HOME` point there and `GIT_CONFIG` is removed, so nothing inherited sends the write elsewhere.
+    /// gh keeps reading its login where it was saved (`GH_CONFIG_DIR`, else the inherited `XDG_CONFIG_HOME`, else `home`).
     /// Only the exit code is logged: gh's output can name the account or a token.
     /// Without a runner, gh runs with `tools.childEnvironment()`.
     public static func finishGitHubLogin(
         tools: ToolPaths, runner: (any CommandRunner)? = nil, home: String = NSHomeDirectory(),
-        log: @Sendable (String) -> Void = { _ in }
+        environment: [String: String] = ProcessInfo.processInfo.environment, log: @Sendable (String) -> Void = { _ in }
     ) -> Result<Void, OnboardingProblem> {
         guard let gh = tools.gh else {
             log(GitHubSetupLog.setupGitNoGH.line())
@@ -192,7 +207,16 @@ public struct GitHubSetup: Sendable {
         let path = ([(git as NSString).deletingLastPathComponent] + tools.path.split(separator: ":").map(String.init))
         var seen = Set<String>()
         let pathValue = path.filter { seen.insert($0).inserted }.joined(separator: ":")
-        let command = ["/usr/bin/env", "HOME=\(home)", "PATH=\(pathValue)", gh, "auth", "setup-git", "--hostname", "github.com"]
+        let homeURL = URL(fileURLWithPath: home, isDirectory: true)
+        let ghConfig = environment["GH_CONFIG_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : ($0 as NSString).appendingPathComponent("gh") }
+            ?? homeURL.appendingPathComponent(".config/gh").path
+        let command = [
+            "/usr/bin/env", "-u", "GIT_CONFIG", "HOME=\(home)", "PATH=\(pathValue)",
+            "GIT_CONFIG_GLOBAL=\(homeURL.appendingPathComponent(".gitconfig").path)",
+            "XDG_CONFIG_HOME=\(homeURL.appendingPathComponent(".config").path)", "GH_CONFIG_DIR=\(ghConfig)",
+            gh, "auth", "setup-git", "--hostname", "github.com",
+        ]
         let result = runner.run(command, in: dir)
         guard result.status == 0 else {
             log(GitHubSetupLog.setupGitFailed.line(exit: result.status))

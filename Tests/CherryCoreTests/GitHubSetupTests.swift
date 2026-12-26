@@ -69,6 +69,8 @@ private final class FakeClock: Sendable {
     init(overshoot: TimeInterval = 0) { self.overshoot = overshoot }
     var now: TimeInterval { time.withLock { $0 } }
     var sleeps: [TimeInterval] { slept.withLock { $0 } }
+    /// Time a command takes.
+    func advance(_ seconds: TimeInterval) { time.withLock { $0 += seconds } }
     var clock: GitHubSetupClock {
         GitHubSetupClock(now: { [self] in now }, sleep: { [self] seconds in
             slept.withLock { $0.append(seconds) }
@@ -104,6 +106,22 @@ private func folderWith(_ name: String, in home: URL) throws -> URL {
 }
 
 private let xcodeSelect = "/usr/bin/xcode-select"
+
+/// The value an `/usr/bin/env NAME=value …` command sets for `name`.
+private func envValue(_ command: [String]?, _ name: String) -> String? {
+    command?.first { $0.hasPrefix("\(name)=") }.map { String($0.dropFirst(name.count + 1)) }
+}
+
+/// A git that is not Apple's shortcut, for tests that run git for real; nil when this machine has none.
+private func realGit() -> String? {
+    #if os(macOS)
+    let candidates = ["/opt/homebrew/bin/git", "/usr/local/bin/git", "/Library/Developer/CommandLineTools/usr/bin/git",
+                      "/Applications/Xcode.app/Contents/Developer/usr/bin/git"]
+    #else
+    let candidates = ["/usr/bin/git", "/usr/local/bin/git"]
+    #endif
+    return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
+}
 
 @Suite struct GitHubSetupTests {
     @Test("atalho do git não conta") func systemGitShortcutDoesNotCount() {
@@ -277,9 +295,13 @@ private let xcodeSelect = "/usr/bin/xcode-select"
                 return result(status, "user-invented", "user-invented token gho_invented")
             }
             let lines = Lines()
-            let outcome = GitHubSetup.finishGitHubLogin(tools: ToolPaths(roots: [dir.path]), runner: runner, home: home.path) { lines.add($0) }
+            let outcome = GitHubSetup.finishGitHubLogin(
+                tools: ToolPaths(roots: [dir.path]), runner: runner, home: home.path, environment: [:]
+            ) { lines.add($0) }
             #expect(runner.commands.last == [
-                "/usr/bin/env", "HOME=\(home.path)", "PATH=/usr/bin:\(dir.path):/bin", gh, "auth", "setup-git", "--hostname", "github.com",
+                "/usr/bin/env", "-u", "GIT_CONFIG", "HOME=\(home.path)", "PATH=/usr/bin:\(dir.path):/bin",
+                "GIT_CONFIG_GLOBAL=\(home.path)/.gitconfig", "XDG_CONFIG_HOME=\(home.path)/.config", "GH_CONFIG_DIR=\(home.path)/.config/gh",
+                gh, "auth", "setup-git", "--hostname", "github.com",
             ])
             #expect(status == 0 ? (try? outcome.get()) != nil : outcome.failureProblem == .loginFailed)
             #expect(lines.all == [status == 0 ? GitHubSetupLog.setupGitDone.line() : GitHubSetupLog.setupGitFailed.line(exit: 1)])
@@ -300,11 +322,11 @@ private let xcodeSelect = "/usr/bin/xcode-select"
             return args.first == "/usr/bin/env" || args == [xcodeSelect, "-p"] || args == ["/usr/bin/git", "--version"] ? result(0) : nil
         }
         #expect((try? GitHubSetup.finishGitHubLogin(tools: tools, runner: broken, home: home.path).get()) != nil)
-        #expect(broken.commands.last?[2] == "PATH=/usr/bin:\(gitDir.path):\(ghDir.path):/bin")
+        #expect(envValue(broken.commands.last, "PATH") == "/usr/bin:\(gitDir.path):\(ghDir.path):/bin")
         // A working git first: it is the one gh finds, and Apple's tools are never asked.
         let working = FakeRunner { args in args == [git, "--version"] || args.first == "/usr/bin/env" ? result(0) : nil }
         #expect((try? GitHubSetup.finishGitHubLogin(tools: tools, runner: working, home: home.path).get()) != nil)
-        #expect(working.commands.last?[2] == "PATH=\(gitDir.path):\(ghDir.path):/bin")
+        #expect(envValue(working.commands.last, "PATH") == "\(gitDir.path):\(ghDir.path):/bin")
         #expect(working.ran(xcodeSelect, "-p") == 0)
         // No git at all: gh is never run.
         let none = FakeRunner { _ in result(2) }
@@ -319,7 +341,8 @@ private let xcodeSelect = "/usr/bin/xcode-select"
         let runner = FakeRunner { args in args.first == "/usr/bin/env" || args == [xcodeSelect, "-p"] || args == ["/usr/bin/git", "--version"] ? result(0) : nil }
         let setup = GitHubSetup(home: home.path, roots: [dir.path], runner: runner, downloader: FakeGHDownloader(), clock: FakeClock().clock)
         #expect((try? setup.finishGitHubLogin().get()) != nil)
-        #expect(runner.commands.last?[1] == "HOME=\(home.path)")
+        #expect(envValue(runner.commands.last, "HOME") == home.path)
+        #expect(envValue(runner.commands.last, "GIT_CONFIG_GLOBAL") == "\(home.path)/.gitconfig")
         #expect(runner.dirs.allSatisfy { $0.standardizedFileURL.path == home.standardizedFileURL.path })
     }
 
@@ -380,6 +403,79 @@ private let xcodeSelect = "/usr/bin/xcode-select"
         }
         #expect(untranslatedSentences(in: try sourceLines("Sources/CherryCore/GitHubSetup.swift"), allow: "GitHubSetup") == [])
     }
+
+    @Test func inheritedGitConfigVariablesCannotMoveTheWrite() throws {
+        guard let git = realGit() else { return }
+        let home = try temporaryHome()
+        let outside = try temporaryHome()
+        defer {
+            try? FileManager.default.removeItem(at: home)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        // A git wrapper outside /usr/bin, and a gh that writes the helper the way `gh auth setup-git` does.
+        let bin = home.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        for (name, body) in [("git", "exec \(git) \"$@\""), ("gh", "exec git config --global credential.https://github.com.helper '!gh auth git-credential'")] {
+            let file = bin.appendingPathComponent(name)
+            try Data("#!/bin/sh\n\(body)\n".utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        let tools = ToolPaths(roots: [bin.path])
+        var inherited = tools.childEnvironment()
+        inherited["HOME"] = outside.path
+        inherited["GIT_CONFIG_GLOBAL"] = outside.appendingPathComponent("global").path
+        inherited["XDG_CONFIG_HOME"] = outside.appendingPathComponent("xdg").path
+        inherited["GIT_CONFIG"] = outside.appendingPathComponent("legacy").path
+        let outcome = GitHubSetup.finishGitHubLogin(
+            tools: tools, runner: ProcessRunner(environment: inherited), home: home.path, environment: inherited
+        )
+        #expect((try? outcome.get()) != nil)
+        let written = try String(contentsOf: home.appendingPathComponent(".gitconfig"), encoding: .utf8)
+        #expect(written.contains("gh auth git-credential"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: outside.path).isEmpty)
+    }
+
+    @Test func ghKeepsReadingItsLoginWhereItWasSaved() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let tools = ToolPaths(roots: [try folderWith("gh", in: home).path])
+        func loginDir(_ env: [String: String]) -> String? {
+            let runner = FakeRunner { _ in result(0) }
+            _ = GitHubSetup.finishGitHubLogin(tools: tools, runner: runner, home: "/h", environment: env)
+            return envValue(runner.commands.last, "GH_CONFIG_DIR")
+        }
+        #expect(loginDir(["GH_CONFIG_DIR": "/a/gh", "XDG_CONFIG_HOME": "/x"]) == "/a/gh")
+        #expect(loginDir(["XDG_CONFIG_HOME": "/x"]) == "/x/gh")
+        #expect(loginDir([:]) == "/h/.config/gh")
+    }
+
+    @Test func aCheckThatEndsPastTheDeadlineNeverCounts() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let clock = FakeClock(), start = clock.now
+        // The check that starts at exactly 45 minutes takes one second; the tools are there by then.
+        let runner = FakeRunner { args in
+            if args == [xcodeSelect, "--install"] { return result(0) }
+            if args == [xcodeSelect, "-p"] {
+                guard clock.now - start >= 45 * 60 else { return result(2) }
+                clock.advance(1)
+                return result(0)
+            }
+            return args == ["/usr/bin/git", "--version"] ? result(0) : nil
+        }
+        let setup = GitHubSetup(home: home.path, roots: [], runner: runner, downloader: FakeGHDownloader(), clock: clock.clock)
+        #expect(await setup.ensureGit().failureProblem == .appleToolsNotInstalled)
+        #expect(clock.now - start == 45 * 60 + 1)
+    }
+
+    #if os(macOS)
+    @Test func anotherSpellingOfUsrBinIsTheShortcut() {
+        // The Mac's disk ignores case: `/USR/BIN/git` is the same file.
+        guard FileManager.default.fileExists(atPath: "/USR/BIN") else { return }
+        #expect(GitHubSetup.isSystemGit("/USR/BIN/git"))
+        #expect(GitHubSetup.isSystemGit("/usr//bin/./git"))
+    }
+    #endif
 
     @Test func loginWithoutGHFails() {
         let runner = FakeRunner()
