@@ -123,8 +123,9 @@ public enum ToolDownloadStep: String, CaseIterable, Sendable {
     case signatureFailed = "signature failed"
     case quarantineRemoved = "quarantine removed"
     case installed = "installed"
-    case versionFailed = "version failed, previous restored"
-    case restoreFailed = "version failed, previous not restored"
+    case previousRestored = "previous restored"
+    case rollbackFailed = "rollback failed"
+    case newRemoved = "version failed, new binary removed"
     case candidateFailed = "version failed, nothing changed"
     case foldersRefused = "tools folder refused"
     case failed = "failed"
@@ -132,7 +133,7 @@ public enum ToolDownloadStep: String, CaseIterable, Sendable {
     public func line(_ tool: ManagedTool) -> String { "tool download: \(tool.binary) \(rawValue)" }
 }
 
-/// The app's tools folder (`…/Cherry Flow/tools`), parent of `tools/bin`, `tools/packages` and `tools/.staging`.
+/// The app's tools folder (`…/Cherry Flow/tools`), parent of `tools/bin`, `tools/.locks` and `tools/.staging`.
 func appToolsRoot(home: String) -> URL {
     appToolsDirectory(home: home).deletingLastPathComponent()
 }
@@ -230,36 +231,6 @@ func ensureRealFolders(_ folder: URL, home: URL, mode: Int? = nil) throws -> Boo
     return true
 }
 
-/// Every executable in a package (an execute bit or a Mach-O header), found without following links. Nil when a link
-/// in the package resolves outside it.
-func packageExecutables(_ package: URL) -> [URL]? {
-    let fm = FileManager.default
-    let inside = package.resolvingSymlinksInPath().path + "/"
-    guard let walker = fm.enumerator(at: package, includingPropertiesForKeys: nil, options: []) else { return nil }
-    var found: [URL] = []
-    for case let url as URL in walker {
-        switch itemType(url) {
-        case .typeSymbolicLink?:
-            guard url.resolvingSymlinksInPath().path.hasPrefix(inside) else { return nil }
-            walker.skipDescendants()
-        case .typeRegular?:
-            let mode = ((try? fm.attributesOfItem(atPath: url.path))?[.posixPermissions] as? NSNumber)?.intValue ?? 0
-            if mode & 0o111 != 0 || isMachO(url) { found.append(url) }
-        default:
-            continue
-        }
-    }
-    return found.sorted { $0.path < $1.path }
-}
-
-private func isMachO(_ url: URL) -> Bool {
-    guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-    defer { try? handle.close() }
-    guard let head = try? handle.read(upToCount: 4), head.count == 4 else { return false }
-    let magic = head.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
-    return [0xFEEDFACE, 0xFEEDFACF, 0xCEFAEDFE, 0xCFFAEDFE, 0xCAFEBABE, 0xBEBAFECA].contains(magic)
-}
-
 /// An exclusive lock per tool, shared by every process, so two installs of one tool never swap at the same time.
 private final class ToolLock {
     private let fd: Int32
@@ -289,8 +260,8 @@ private final class ToolLock {
     }
 }
 
-/// Downloads the latest GitHub release of `tool`, checks it, keeps the whole package in `tools/packages/<name>/<id>`
-/// and points `tools/bin/<name>` at its binary. Returns the entry's path. Writes only inside the app's tools folder;
+/// Downloads the latest GitHub release of `tool`, checks its one binary, and moves that file alone to `tools/bin/<name>`.
+/// Returns the entry's path. Writes only inside the app's tools folder;
 /// nothing changes when a step fails.
 public func installRelease(
     _ tool: ManagedTool, arch: String, home: URL, downloader: some ToolDownloader, runner: some CommandRunner,
@@ -308,7 +279,6 @@ public func installRelease(
     let fm = FileManager.default
     let root = appToolsRoot(home: home.path)
     let bin = appToolsDirectory(home: home.path)
-    let packages = root.appendingPathComponent("packages/\(tool.binary)", isDirectory: true)
     let stagingParent = root.appendingPathComponent(".staging", isDirectory: true)
     let locks = root.appendingPathComponent(".locks", isDirectory: true)
     let staging = stagingParent.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -320,7 +290,6 @@ public func installRelease(
     // Every folder written to is a real folder inside the tools folder; a link could send writes elsewhere.
     do {
         let real = try ensureRealFolders(bin, home: home)
-            && ensureRealFolders(packages, home: home)
             && ensureRealFolders(locks, home: home, mode: 0o700)
             && ensureRealFolders(stagingParent, home: home, mode: 0o700)
         guard real else { return fail(.installFailed, .foldersRefused) }
@@ -401,32 +370,14 @@ public func installRelease(
     guard isPlainFile(binaryRelative, under: extracted) else { return fail(.downloadDamaged, .archiveRefused) }
     log(ToolDownloadStep.extracted.line(tool))
 
-    // The whole package moves (a rename) to its own folder, so helpers beside the binary stay where the vendor put them.
-    // Nothing points at it yet; it is removed again unless the swap below succeeds.
-    let package = packages.appendingPathComponent(UUID().uuidString, isDirectory: true)
-    let moved = runner.run(["/bin/mv", extracted.path, package.path], in: root)
-    guard moved.status == 0 else { return fail(commandProblem(moved, otherwise: .installFailed)) }
-    var keepPackage = false
-    defer { if !keepPackage { try? fm.removeItem(at: package) } }
-    let binary = package.appendingPathComponent(binaryRelative)
-    guard isPlainFile(binaryRelative, under: package), let verifiedNumber = itemNumber(binary) else {
-        return fail(.downloadDamaged, .archiveRefused)
-    }
+    let binary = extracted.appendingPathComponent(binaryRelative)
+    guard let verifiedNumber = itemNumber(binary) else { return fail(.downloadDamaged, .archiveRefused) }
 
-    // 5. The vendor's signature and Apple's notarization, when the source says the binary is notarized. Without a
-    // checksum nothing else vouches for the rest of the package, so every executable in it must pass the same check,
-    // and no link in it may lead outside it.
+    // 5. The vendor's signature and Apple's notarization, when the source says the binary is notarized.
     if let teamID = signedBy {
         let requirement = "-R=notarized and anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\""
-        var checked = [binary]
-        if expected == nil {
-            guard let found = packageExecutables(package) else { return fail(.downloadDamaged, .archiveRefused) }
-            checked += found.filter { $0.path != binary.path }
-        }
-        for file in checked {
-            guard runner.run(["/usr/bin/codesign", "--verify", "--strict", requirement, file.path], in: staging).status == 0 else {
-                return fail(.downloadDamaged, .signatureFailed)
-            }
+        guard runner.run(["/usr/bin/codesign", "--verify", "--strict", requirement, binary.path], in: staging).status == 0 else {
+            return fail(.downloadDamaged, .signatureFailed)
         }
         log(ToolDownloadStep.signatureOK.line(tool))
     }
@@ -439,57 +390,54 @@ public func installRelease(
         log(ToolDownloadStep.quarantineRemoved.line(tool))
     }
 
-    // 7. Swap the entry with a rename, keeping a copy of the exact current entry until the new one runs.
-    let chmod = runner.run(["/bin/chmod", "755", binary.path], in: root)
+    // 7. The checked binary must run while it is still in staging: a failure here leaves `tools/bin` untouched.
+    let chmod = runner.run(["/bin/chmod", "755", binary.path], in: staging)
     guard chmod.status == 0 else { return fail(commandProblem(chmod, otherwise: .installFailed)) }
-    guard isPlainFile(binaryRelative, under: package), itemNumber(binary) == verifiedNumber else { return fail(.downloadDamaged, .archiveRefused) }
-    // The new binary must run before anything public changes: a failure here leaves the entry untouched.
-    guard runner.run([binary.path, "--version"], in: root).status == 0 else { return fail(.installFailed, .candidateFailed) }
+    guard isPlainFile(binaryRelative, under: extracted), itemNumber(binary) == verifiedNumber else { return fail(.downloadDamaged, .archiveRefused) }
+    guard runner.run([binary.path, "--version"], in: staging).status == 0 else { return fail(.installFailed, .candidateFailed) }
+
+    // Only that one file leaves staging, by a rename that keeps the inode that was checked; the rest of the archive
+    // goes with the staging folder. The current entry is kept as `<name>.previous` until the new one runs.
     let entry = bin.appendingPathComponent(tool.binary)
-    let token = UUID().uuidString
-    let fresh = bin.appendingPathComponent(".\(tool.binary).\(token).new")
-    let previous = bin.appendingPathComponent("\(tool.binary).previous-\(token)")
+    let previous = bin.appendingPathComponent("\(tool.binary).previous")
     let current = itemType(entry)
     // `mv` onto a link to a folder would move into that folder; only a file, a link or nothing may be replaced.
     if current == .typeSymbolicLink, (try? fm.destinationOfSymbolicLink(atPath: entry.path)).map({ itemType(URL(fileURLWithPath: $0, relativeTo: bin)) }) == .typeDirectory {
         return fail(.installFailed, .foldersRefused)
     }
     guard current == nil || current == .typeRegular || current == .typeSymbolicLink else { return fail(.installFailed, .foldersRefused) }
-    let link = runner.run(["/bin/ln", "-s", binary.path, fresh.path], in: bin)
-    guard link.status == 0 else { return fail(commandProblem(link, otherwise: .installFailed)) }
     var backupNumber: Int?
     if current != nil {
+        // A stale `.previous` goes first, so `cp` never writes through a link left there.
+        _ = runner.run(["/bin/rm", "-f", previous.path], in: bin)
         let copy = runner.run(["/bin/cp", "-P", "-p", entry.path, previous.path], in: bin)
         backupNumber = itemNumber(previous)
-        guard copy.status == 0, backupNumber != nil else {
-            _ = runner.run(["/bin/rm", "-f", fresh.path, previous.path], in: bin)
+        guard copy.status == 0, itemType(previous) != .typeDirectory, backupNumber != nil else {
+            _ = runner.run(["/bin/rm", "-f", previous.path], in: bin)
             return fail(commandProblem(copy, otherwise: .installFailed))
         }
     }
-    let swap = runner.run(["/bin/mv", "-f", fresh.path, entry.path], in: bin)
+    let swap = runner.run(["/bin/mv", "-f", binary.path, entry.path], in: bin)
+    // A rename either happens or not: when it fails the entry is still the old one, and only the copy goes.
     guard swap.status == 0 else {
-        _ = runner.run(["/bin/rm", "-f", fresh.path, previous.path], in: bin)
+        _ = runner.run(["/bin/rm", "-f", previous.path], in: bin)
         return fail(commandProblem(swap, otherwise: .installFailed))
     }
-    guard runner.run([entry.path, "--version"], in: bin).status == 0 else {
-        // Restored only when the entry is the very backup again (same inode) and the backup name is gone.
-        let restored: Bool
-        if let backupNumber {
-            restored = runner.run(["/bin/mv", "-f", previous.path, entry.path], in: bin).status == 0
-                && itemNumber(entry) == backupNumber && itemType(previous) == nil
-        } else {
-            restored = runner.run(["/bin/rm", "-f", entry.path], in: bin).status == 0 && itemType(entry) == nil
+    guard itemNumber(entry) == verifiedNumber, runner.run([entry.path, "--version"], in: bin).status == 0 else {
+        guard let backupNumber else {
+            _ = runner.run(["/bin/rm", "-f", entry.path], in: bin)
+            return fail(.installFailed, itemType(entry) == nil ? .newRemoved : .rollbackFailed)
         }
-        // The new package stays when the entry still points at it, so the entry never dangles.
-        if !restored, (try? fm.destinationOfSymbolicLink(atPath: entry.path)) == binary.path { keepPackage = true }
-        return fail(.installFailed, restored ? .versionFailed : .restoreFailed)
+        // Restored only when the entry is the very backup again (same inode) and the `.previous` name is gone.
+        let moved = runner.run(["/bin/mv", "-f", previous.path, entry.path], in: bin).status == 0
+        if moved, itemNumber(entry) == backupNumber, itemType(previous) == nil {
+            return fail(.installFailed, .previousRestored)
+        }
+        // The binary that failed never stays at the entry.
+        if itemNumber(entry) == verifiedNumber { _ = runner.run(["/bin/rm", "-f", entry.path], in: bin) }
+        return fail(.installFailed, .rollbackFailed)
     }
-    keepPackage = true
     if current != nil { _ = runner.run(["/bin/rm", "-f", previous.path], in: bin) }
-    // Older packages of this tool are no longer pointed at; the lock keeps another install from using them meanwhile.
-    for old in (try? fm.contentsOfDirectory(at: packages, includingPropertiesForKeys: nil)) ?? [] where old.lastPathComponent != package.lastPathComponent {
-        try? fm.removeItem(at: old)
-    }
     log(ToolDownloadStep.installed.line(tool))
     return .success(entry.path)
 }

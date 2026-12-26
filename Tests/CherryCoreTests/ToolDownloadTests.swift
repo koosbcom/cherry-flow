@@ -109,9 +109,13 @@ private func temporaryHome() throws -> URL {
 
 private func codexPath(_ home: URL) -> String { appToolsDirectory(home: home.path).appendingPathComponent("codex").path }
 
-private func packagesOf(_ home: URL) -> [String] {
-    let folder = appToolsRoot(home: home.path).appendingPathComponent("packages/codex").path
-    return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).sorted()
+/// Every file and link under `tools/`, relative to it, leaving out the lock folder (which only holds `<name>.lock`).
+private func toolsFiles(_ home: URL) -> [String] {
+    let tools = appToolsRoot(home: home.path)
+    guard let walker = FileManager.default.enumerator(atPath: tools.path) else { return [] }
+    return walker.compactMap { $0 as? String }.filter { relative in
+        !relative.hasPrefix(".locks") && (try? FileManager.default.attributesOfItem(atPath: tools.appendingPathComponent(relative).path))?[.type] as? FileAttributeType != .typeDirectory
+    }.sorted()
 }
 
 private func binNames(_ home: URL) -> [String] {
@@ -121,6 +125,10 @@ private func binNames(_ home: URL) -> [String] {
 private func stagingIsEmpty(_ home: URL) -> Bool {
     let staging = appToolsRoot(home: home.path).appendingPathComponent(".staging").path
     return ((try? FileManager.default.contentsOfDirectory(atPath: staging)) ?? []).isEmpty
+}
+
+private func posixMode(_ path: String) -> Int? {
+    ((try? FileManager.default.attributesOfItem(atPath: path))?[.posixPermissions] as? NSNumber)?.intValue
 }
 
 private func inode(_ path: String) -> Int? {
@@ -162,21 +170,17 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         #expect(lines.withLock { $0 }.allSatisfy { $0.hasPrefix("tool download: codex ") })
     }
 
-    @Test("F1 the whole official package stays beside the entry point") func keepsPackageLayout() async throws {
+    @Test("F1/F8 only the checked binary leaves the archive; extra executables stay behind") func onlyTheBinaryIsPublished() async throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        #expect(await install(home, FakeRunner()) == .success(codexPath(home)))
-        let packages = packagesOf(home)
-        #expect(packages.count == 1)
-        let package = appToolsRoot(home: home.path).appendingPathComponent("packages/codex/\(packages[0])")
-        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: codexPath(home)) == package.appendingPathComponent("bin/codex").path)
-        for helper in ["codex-package.json", "bin/codex-code-mode-host", "bin/codex-exec-server", "codex-path/rg"] {
-            #expect(FileManager.default.fileExists(atPath: package.appendingPathComponent(helper).path), "\(helper)")
-        }
-        // A second install replaces the first package; the old one is removed once nothing points at it.
-        #expect(await install(home, FakeRunner()) == .success(codexPath(home)))
-        #expect(packagesOf(home).count == 1 && packagesOf(home) != packages)
-        #expect(binNames(home) == ["codex"])
+        let runner = FakeRunner()
+        #expect(await install(home, runner) == .success(codexPath(home)))
+        #expect(toolsFiles(home) == ["bin/codex"])
+        #expect(FileManager.default.isExecutableFile(atPath: codexPath(home)))
+        #expect(try FileManager.default.attributesOfItem(atPath: codexPath(home))[.type] as? FileAttributeType == .typeRegular)
+        // Only the binary was signature-checked and moved; nothing else from the archive went anywhere.
+        #expect(runner.commands.filter { $0.first == "/bin/mv" }.map { URL(fileURLWithPath: $0[2]).lastPathComponent } == ["codex"])
+        #expect(runner.index("/bin/cp") == nil)
     }
 
     @Test("recusa checksum errado") func refusesWrongChecksum() async throws {
@@ -186,7 +190,7 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         let result = await install(home, runner, FakeDownloader(sumsLine: "\(wrongSum)  \(asset)\n"))
         #expect(result == .failure(.downloadDamaged))
         #expect(!FileManager.default.fileExists(atPath: codexPath(home)))
-        #expect(stagingIsEmpty(home) && packagesOf(home).isEmpty)
+        #expect(stagingIsEmpty(home))
         #expect(runner.index("/usr/bin/tar") == nil && runner.index("/usr/bin/xattr") == nil)
     }
 
@@ -197,7 +201,7 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         let result = await install(home, runner)
         #expect(result == .failure(.downloadDamaged))
         #expect(!FileManager.default.fileExists(atPath: codexPath(home)))
-        #expect(stagingIsEmpty(home) && packagesOf(home).isEmpty)
+        #expect(stagingIsEmpty(home))
         #expect(runner.index("/usr/bin/tar", "-xzf") == nil)
         #expect(archiveEntryEscapes("/etc/passwd") && archiveEntryEscapes("a/../../b") && !archiveEntryEscapes("bin/codex"))
     }
@@ -209,7 +213,7 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         #expect(await install(home, runner) == .failure(.downloadDamaged))
         #expect(!FileManager.default.fileExists(atPath: codexPath(home)))
         #expect(runner.index("/usr/bin/codesign") == nil && runner.index("/usr/bin/xattr") == nil)
-        #expect(stagingIsEmpty(home) && packagesOf(home).isEmpty)
+        #expect(stagingIsEmpty(home))
     }
 
     @Test("F4 a tools folder that is a link is refused and nothing is written through it") func refusesLinkedToolsFolder() async throws {
@@ -244,28 +248,22 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
         try FileManager.default.createDirectory(at: appToolsDirectory(home: home.path), withIntermediateDirectories: true)
-        try Data("old codex".utf8).write(to: URL(fileURLWithPath: codexPath(home)))
+        let oldBytes = Data([0xCF, 0xFA, 0xED, 0xFE] + Array("old codex".utf8))
+        try oldBytes.write(to: URL(fileURLWithPath: codexPath(home)))
+        try FileManager.default.setAttributes([.posixPermissions: 0o751], ofItemAtPath: codexPath(home))
+        let runner = FakeRunner(override: entryFails(home))
         let lines = Mutex<[String]>([])
-        let result = await installRelease(.codex, arch: "arm64", home: home, downloader: FakeDownloader(), runner: FakeRunner(override: entryFails(home))) { line in
+        let result = await installRelease(.codex, arch: "arm64", home: home, downloader: FakeDownloader(), runner: runner) { line in
             lines.withLock { $0.append(line) }
         }
         #expect(result == .failure(.installFailed))
-        #expect(try String(contentsOfFile: codexPath(home), encoding: .utf8) == "old codex")
+        // The swap happened and was undone: the entry is byte for byte the previous binary, with its mode.
+        #expect(runner.commands.contains { $0.first == "/bin/mv" && $0.last == codexPath(home) && $0[2].hasSuffix("/bin/codex") && !$0[2].hasSuffix(".previous") })
+        #expect(try Data(contentsOf: URL(fileURLWithPath: codexPath(home))) == oldBytes)
+        #expect(posixMode(codexPath(home)) == 0o751)
         #expect(binNames(home) == ["codex"])
-        #expect(stagingIsEmpty(home) && packagesOf(home).isEmpty)
-        #expect(lines.withLock { $0 }.contains("tool download: codex version failed, previous restored"))
-    }
-
-    @Test("F5 a failed update puts back the exact previous link and its package") func restoresPreviousLink() async throws {
-        let home = try temporaryHome()
-        defer { try? FileManager.default.removeItem(at: home) }
-        #expect(await install(home, FakeRunner()) == .success(codexPath(home)))
-        let before = try FileManager.default.destinationOfSymbolicLink(atPath: codexPath(home))
-        let packages = packagesOf(home)
-        #expect(await install(home, FakeRunner(override: entryFails(home))) == .failure(.installFailed))
-        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: codexPath(home)) == before)
-        #expect(packagesOf(home) == packages && FileManager.default.fileExists(atPath: before))
-        #expect(binNames(home) == ["codex"])
+        #expect(stagingIsEmpty(home))
+        #expect(lines.withLock { $0 }.contains("tool download: codex previous restored"))
     }
 
     @Test("F5 a rollback that fails is not logged as restored") func rollbackFailureIsReported() async throws {
@@ -275,7 +273,7 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         try Data("old codex".utf8).write(to: URL(fileURLWithPath: codexPath(home)))
         let entryFailure = entryFails(home)
         let runner = FakeRunner { args in
-            if args.first == "/bin/mv" && args.dropFirst().contains(where: { $0.contains(".previous-") }) { return CommandResult(status: 1, out: "", err: "denied") }
+            if args.first == "/bin/mv" && args.dropFirst().contains(where: { $0.hasSuffix("/codex.previous") }) { return CommandResult(status: 1, out: "", err: "denied") }
             return entryFailure(args)
         }
         let lines = Mutex<[String]>([])
@@ -283,10 +281,12 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
             lines.withLock { $0.append(line) }
         }
         #expect(result == .failure(.installFailed))
-        #expect(lines.withLock { $0 }.contains("tool download: codex version failed, previous not restored"))
-        #expect(!lines.withLock { $0 }.contains("tool download: codex version failed, previous restored"))
-        // The entry still points at the new package, which is kept so the entry does not dangle.
-        #expect(FileManager.default.fileExists(atPath: codexPath(home)))
+        #expect(lines.withLock { $0 }.contains("tool download: codex rollback failed"))
+        #expect(!lines.withLock { $0 }.contains { $0.contains("restored") })
+        // The binary that failed is not left at the entry.
+        let left = try? String(contentsOfFile: codexPath(home), encoding: .utf8)
+        #expect(left != "new codex")
+        #expect(!FileManager.default.fileExists(atPath: codexPath(home)))
     }
 
     @Test("F5 two installs of one tool at once never mix their swaps") func overlappingInstalls() async throws {
@@ -296,12 +296,11 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         async let second = install(home, FakeRunner())
         let results = await [first, second]
         #expect(results == [.success(codexPath(home)), .success(codexPath(home))])
-        #expect(packagesOf(home).count == 1)
         #expect(binNames(home) == ["codex"])
         #expect(try String(contentsOfFile: codexPath(home), encoding: .utf8) == "new codex")
     }
 
-    @Test("F5 a new binary that does not run never reaches the entry") func candidateProbedFirst() async throws {
+    @Test("F5 --version failing in staging leaves the previous binary untouched") func candidateProbedFirst() async throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
         try FileManager.default.createDirectory(at: appToolsDirectory(home: home.path), withIntermediateDirectories: true)
@@ -314,10 +313,13 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         }
         #expect(result == .failure(.installFailed))
         #expect(inode(codexPath(home)) == number && binNames(home) == ["codex"])
-        #expect(runner.index("/bin/ln") == nil && runner.index("/bin/cp") == nil)
+        #expect(try String(contentsOfFile: codexPath(home), encoding: .utf8) == "old codex")
+        #expect(runner.index("/bin/mv") == nil && runner.index("/bin/cp") == nil)
         #expect(!runner.commands.contains { $0.first == codexPath(home) })
+        let probe = try #require(runner.commands.first { $0.last == "--version" })
+        #expect(probe.first!.contains("/tools/.staging/"))
         #expect(lines.withLock { $0 }.contains("tool download: codex version failed, nothing changed"))
-        #expect(stagingIsEmpty(home) && packagesOf(home).isEmpty)
+        #expect(stagingIsEmpty(home))
     }
 
     @Test("F4 a lock file that is a link is not followed") func lockLinkRefused() async throws {
@@ -341,25 +343,6 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
             try await URLSessionToolDownloader().file(URL(string: "https://example.invalid/a")!, to: existing)
         }
         #expect(toolDownloadProblem(POSIXError(.ENOSPC)) == .noSpace && toolDownloadProblem(POSIXError(.EDQUOT)) == .noSpace)
-    }
-
-    @Test("F8 without checksums every executable in the package must pass codesign") func checksumFreeChecksWholePackage() async throws {
-        let home = try temporaryHome()
-        defer { try? FileManager.default.removeItem(at: home) }
-        let runner = FakeRunner()
-        #expect(await install(home, runner, FakeDownloader(withChecksums: false)) == .success(codexPath(home)))
-        let signed = runner.commands.filter { $0.first == "/usr/bin/codesign" }.map { URL(fileURLWithPath: $0.last!).pathComponents.suffix(2).joined(separator: "/") }
-        #expect(Set(signed) == ["bin/codex", "bin/codex-code-mode-host", "bin/codex-exec-server", "codex-path/rg"])
-
-        let rgRefused = FakeRunner { $0.first == "/usr/bin/codesign" && $0.last!.hasSuffix("/codex-path/rg") ? CommandResult(status: 3, out: "", err: "") : nil }
-        #expect(await install(home, rgRefused, FakeDownloader(withChecksums: false)) == .failure(.downloadDamaged))
-        #expect(rgRefused.index("/usr/bin/xattr") == nil && rgRefused.index("/bin/ln") == nil)
-        #expect(packagesOf(home).count == 1 && stagingIsEmpty(home))
-
-        // With a checksum the whole archive is vouched for; only the entry point's signature is checked.
-        let withSums = FakeRunner()
-        _ = await install(home, withSums)
-        #expect(withSums.commands.filter { $0.first == "/usr/bin/codesign" }.count == 1)
     }
 
     @Test("F9 the staging folder is private from the moment it exists") func stagingIsPrivate() async throws {
@@ -390,7 +373,7 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         #expect(await install(home, FakeRunner(), FakeDownloader(failure: underlying)) == .failure(.noSpace))
         let extraction = FakeRunner { $0.first == "/usr/bin/tar" && $0[1] == "-xzf" ? diskFull : nil }
         #expect(await install(home, extraction) == .failure(.noSpace))
-        #expect(stagingIsEmpty(home) && packagesOf(home).isEmpty)
+        #expect(stagingIsEmpty(home))
 
         try FileManager.default.createDirectory(at: appToolsDirectory(home: home.path), withIntermediateDirectories: true)
         try Data("old codex".utf8).write(to: URL(fileURLWithPath: codexPath(home)))

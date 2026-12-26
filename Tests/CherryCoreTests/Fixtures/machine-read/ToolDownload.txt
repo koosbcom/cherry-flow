@@ -10,10 +10,11 @@ tool download: %@ extracted # log line: archive extracted inside staging
 tool download: %@ signature ok # log line: codesign --verify --strict passed
 tool download: %@ signature failed # log line: codesign --verify --strict failed, nothing installed
 tool download: %@ quarantine removed # log line: quarantine flag removed after the checks
-tool download: %@ installed # log line: tools/bin entry points at the new package and ran --version
-tool download: %@ version failed, previous restored # log line: --version failed, previous binary put back
-tool download: %@ version failed, previous not restored # log line: --version failed and putting the previous entry back did not succeed
-tool download: %@ version failed, nothing changed # log line: the new binary did not run --version before the swap; the entry is untouched
+tool download: %@ installed # log line: the checked binary was moved to tools/bin and ran --version
+tool download: %@ previous restored # log line: tools/bin/<name> --version failed after the swap; <name>.previous was moved back and checked
+tool download: %@ rollback failed # log line: moving <name>.previous back failed; the failed binary was removed from tools/bin
+tool download: %@ version failed, new binary removed # log line: --version failed after the swap and there was no previous binary; the new one was removed
+tool download: %@ version failed, nothing changed # log line: the binary did not run --version in staging; tools/bin is untouched
 tool download: %@ tools folder refused # log line: a folder inside tools is a link or not a folder, nothing written
 tool download: %@ failed # log line: a step failed; the OnboardingProblem names the outcome
 # Messages from tar, ditto, cp and mv matched word for word to tell a full disk; never shown.
