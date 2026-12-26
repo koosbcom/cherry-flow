@@ -79,6 +79,20 @@ test("S2 a sole provider can review, and an available second provider keeps revi
   }), claude);
 });
 
+test("a project added in the app runs as many cards at once as Settings says, up to 20", async (t) => {
+  const dir = setup(t);
+  const base = { wip: { orchard: 7 }, repos: {} };
+  const wip = async (value) => {
+    const { mergeOverrides } = await import(pathToFileURL(join(dir, "lib/overrides.mjs")) + "?" + Math.random());
+    return mergeOverrides(base, { added: { businesses: { garden: 2 } }, wip: { garden: value } }).wip;
+  };
+  assert.deepEqual(await wip(7), { orchard: 7, garden: 2 });
+  runPatch("apply", dir);
+  assert.deepEqual(await wip(7), { orchard: 7, garden: 7 });
+  assert.deepEqual(await wip(20), { orchard: 7, garden: 20 });
+  for (const refused of [0, 21]) assert.deepEqual(await wip(refused), { orchard: 7, garden: 2 });
+});
+
 test("S2 one connected provider keeps its Settings picks through dispatcher overrides", async (t) => {
   const dir = setup(t);
   runPatch("apply", dir);
