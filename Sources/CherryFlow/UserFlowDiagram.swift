@@ -2,55 +2,46 @@ import CherryCore
 import SwiftUI
 
 /// The user's path through a feature in BPMN notation, left to right. Each node is a real `Button` placed over a Canvas
-/// that only draws the arrows, so keyboard and VoiceOver reach every node. What it shows comes from `diagramNodes` and
-/// `diagramEdges` in CherryCore.
+/// that only draws the arrows, so keyboard and VoiceOver reach every node. What it shows comes from `diagramNodes`,
+/// `diagramEdges` and `diagramRoutes` in CherryCore.
 struct UserFlowDiagram: View {
     let flow: UserFlow
 
     /// Fixed cell size: wide flows scroll sideways instead of shrinking.
     static let cell = CGSize(width: 176, height: 108)
-    /// Room under the rows for each arrow that goes back.
-    static let lane: CGFloat = 16
+    /// Height of each arrow's own lane above or under the rows.
+    static let lane: CGFloat = 18
 
     var body: some View {
         let nodes = diagramNodes(flow)
         let edges = diagramEdges(flow)
-        let columns = (nodes.map(\.column).max() ?? 0) + 1
-        let rows = (nodes.map(\.row).max() ?? 0) + 1
-        let back = edges.filter(\.backward).count
-        let size = CGSize(width: CGFloat(columns) * Self.cell.width,
-                          height: CGFloat(rows) * Self.cell.height + CGFloat(back) * Self.lane + (back > 0 ? Self.lane : 0))
+        let routes = diagramRoutes(edges)
+        let grid = DiagramGrid(columns: (nodes.map(\.column).max() ?? 0) + 1, rows: (nodes.map(\.row).max() ?? 0) + 1,
+                               above: routes.filter { if case .above = $0 { true } else { false } }.count,
+                               below: routes.filter { if case .below = $0 { true } else { false } }.count)
         let shapes = Dictionary(nodes.map { (UserFlowLayout.Cell(column: $0.column, row: $0.row), $0.shape) }, uniquingKeysWith: { a, _ in a })
 
         ScrollView(.horizontal) {
             ZStack(alignment: .topLeading) {
                 Canvas { context, _ in
-                    var lane = 0
-                    for edge in edges {
-                        DiagramArrow.draw(edge, shapes: shapes, rows: rows, lane: edge.backward ? lane : nil, in: &context)
-                        if edge.backward { lane += 1 }
+                    for (edge, route) in zip(edges, routes) {
+                        DiagramArrow.draw(edge, route: route, grid: grid, shapes: shapes, in: &context)
                     }
                 }
-                .frame(width: size.width, height: size.height)
+                .frame(width: grid.size.width, height: grid.size.height)
                 .accessibilityHidden(true)
 
                 ForEach(nodes, id: \.id) { node in
                     DiagramNodeButton(node: node)
-                        .position(Self.center(column: node.column, row: node.row))
+                        .position(grid.center(UserFlowLayout.Cell(column: node.column, row: node.row)))
                 }
             }
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .frame(width: grid.size.width, height: grid.size.height, alignment: .topLeading)
         }
         .scrollIndicators(.automatic)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("User flow", tableName: "UserFlow", bundle: .cherry))
     }
-
-    static func center(column: Int, row: Int) -> CGPoint {
-        CGPoint(x: (CGFloat(column) + 0.5) * cell.width, y: (CGFloat(row) + 0.5) * cell.height)
-    }
-
-    static func center(_ cell: UserFlowLayout.Cell) -> CGPoint { center(column: cell.column, row: cell.row) }
 
     /// The drawn size of each shape; arrows start and end on its edge.
     static func size(_ shape: UserFlowShape) -> CGSize {
@@ -62,52 +53,87 @@ struct UserFlowDiagram: View {
     }
 }
 
-/// The arrows, drawn in the Canvas under the nodes.
+/// Where the rows, the lanes and the gaps between columns sit. Nodes never reach into a gap or a lane, so arrows drawn
+/// there cross no node.
+private struct DiagramGrid {
+    let columns: Int, rows: Int, above: Int, below: Int
+    /// Room left of the first column for the gap arrows climb into it.
+    static let margin: CGFloat = 16
+
+    var top: CGFloat { above > 0 ? CGFloat(above) * UserFlowDiagram.lane + 6 : 0 }
+    var bottom: CGFloat { top + CGFloat(rows) * UserFlowDiagram.cell.height }
+    var size: CGSize {
+        CGSize(width: Self.margin * 2 + CGFloat(columns) * UserFlowDiagram.cell.width,
+               height: bottom + (below > 0 ? CGFloat(below) * UserFlowDiagram.lane + 6 : 0))
+    }
+
+    func center(_ cell: UserFlowLayout.Cell) -> CGPoint {
+        CGPoint(x: Self.margin + (CGFloat(cell.column) + 0.5) * UserFlowDiagram.cell.width,
+                y: top + (CGFloat(cell.row) + 0.5) * UserFlowDiagram.cell.height)
+    }
+
+    /// The middle of the gap left of a column. A lane's arrow is nudged off it, so it never shares a vertical line with
+    /// the arrows that turn there or with the next lanes.
+    func gap(before column: Int, lane: Int? = nil) -> CGFloat {
+        let nudge: [CGFloat] = [-6, 6, -3, 3]
+        return Self.margin + CGFloat(column) * UserFlowDiagram.cell.width + (lane.map { nudge[$0 % nudge.count] } ?? 0)
+    }
+
+    func laneY(_ route: DiagramRoute) -> CGFloat? {
+        switch route {
+        case .direct: nil
+        case .above(let lane): top - 6 - CGFloat(lane) * UserFlowDiagram.lane - UserFlowDiagram.lane / 2
+        case .below(let lane): bottom + 6 + CGFloat(lane) * UserFlowDiagram.lane + UserFlowDiagram.lane / 2
+        }
+    }
+}
+
+/// The arrows, drawn in the Canvas under the nodes. Every one is a solid sequence flow that leaves its source on the right
+/// and enters its target from the left.
 private enum DiagramArrow {
-    static func draw(_ edge: DiagramEdge, shapes: [UserFlowLayout.Cell: UserFlowShape], rows: Int, lane: Int?, in context: inout GraphicsContext) {
-        let from = UserFlowDiagram.center(edge.from), to = UserFlowDiagram.center(edge.to)
-        let fromSize = UserFlowDiagram.size(shapes[edge.from] ?? .roundedRect)
-        let toSize = UserFlowDiagram.size(shapes[edge.to] ?? .roundedRect)
+    static func draw(_ edge: DiagramEdge, route: DiagramRoute, grid: DiagramGrid, shapes: [UserFlowLayout.Cell: UserFlowShape],
+                     in context: inout GraphicsContext) {
+        let from = grid.center(edge.from), to = grid.center(edge.to)
+        let start = CGPoint(x: from.x + UserFlowDiagram.size(shapes[edge.from] ?? .roundedRect).width / 2, y: from.y)
+        let tip = CGPoint(x: to.x - UserFlowDiagram.size(shapes[edge.to] ?? .roundedRect).width / 2, y: to.y)
         var path = Path()
-        let tip: CGPoint, heading: CGVector, labelAt: CGPoint
-        if let lane {
-            // Back arrows leave the bottom of the shape, run along their own lane under every row, and come up into the target.
-            let y = CGFloat(rows) * UserFlowDiagram.cell.height + CGFloat(lane + 1) * UserFlowDiagram.lane
-            let start = CGPoint(x: from.x, y: from.y + fromSize.height / 2)
-            tip = CGPoint(x: to.x + (to.x == from.x ? 12 : 0), y: to.y + toSize.height / 2)
-            path.move(to: start)
-            path.addLine(to: CGPoint(x: start.x, y: y))
-            path.addLine(to: CGPoint(x: tip.x, y: y))
-            path.addLine(to: tip)
-            heading = CGVector(dx: 0, dy: -1)
-            labelAt = CGPoint(x: (start.x + tip.x) / 2, y: y - 7)
+        path.move(to: start)
+        let labelAt: CGPoint
+        if let y = grid.laneY(route) {
+            let lane: Int = switch route { case .above(let n), .below(let n): n; case .direct: 0 }
+            let out = grid.gap(before: edge.from.column + 1, lane: lane)
+            let into = grid.gap(before: edge.to.column, lane: lane)
+            path.addLine(to: CGPoint(x: out, y: start.y))
+            path.addLine(to: CGPoint(x: out, y: y))
+            path.addLine(to: CGPoint(x: into, y: y))
+            path.addLine(to: CGPoint(x: into, y: tip.y))
+            labelAt = CGPoint(x: (out + into) / 2, y: y)
         } else {
-            // Forward arrows leave the right side, turn at the gap after the source column, and enter from the left.
-            let start = CGPoint(x: from.x + fromSize.width / 2, y: from.y)
-            tip = CGPoint(x: to.x - toSize.width / 2, y: to.y)
-            let turn = from.x + UserFlowDiagram.cell.width / 2
-            path.move(to: start)
+            let turn = grid.gap(before: edge.to.column)
             if start.y != tip.y {
                 path.addLine(to: CGPoint(x: turn, y: start.y))
                 path.addLine(to: CGPoint(x: turn, y: tip.y))
             }
-            path.addLine(to: tip)
-            heading = CGVector(dx: 1, dy: 0)
-            labelAt = start.y == tip.y ? CGPoint(x: (start.x + tip.x) / 2, y: start.y - 9) : CGPoint(x: turn + 4, y: (start.y + tip.y) / 2)
+            labelAt = start.y == tip.y ? CGPoint(x: (start.x + tip.x) / 2, y: start.y - 9) : CGPoint(x: turn, y: (start.y + tip.y) / 2)
         }
+        path.addLine(to: tip)
         let ink = Color.secondary
-        context.stroke(path, with: .color(ink), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round,
-                                                                   dash: edge.backward ? [4, 3] : []))
+        context.stroke(path, with: .color(ink), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+
         var head = Path()
-        let side = CGVector(dx: -heading.dy, dy: heading.dx)
         head.move(to: tip)
-        head.addLine(to: CGPoint(x: tip.x - heading.dx * 8 + side.dx * 4.5, y: tip.y - heading.dy * 8 + side.dy * 4.5))
-        head.addLine(to: CGPoint(x: tip.x - heading.dx * 8 - side.dx * 4.5, y: tip.y - heading.dy * 8 - side.dy * 4.5))
+        head.addLine(to: CGPoint(x: tip.x - 8, y: tip.y - 4.5))
+        head.addLine(to: CGPoint(x: tip.x - 8, y: tip.y + 4.5))
         head.closeSubpath()
         context.fill(head, with: .color(ink))
+
         if let label = edge.label {
-            let leading = lane == nil && edge.from.row != edge.to.row
-            context.draw(Text(verbatim: label).font(.caption2).foregroundStyle(.secondary), at: labelAt, anchor: leading ? .leading : .center)
+            // On a plate of the panel's colour, so the label stays readable over a line.
+            let text = context.resolve(Text(verbatim: label).font(.caption2).foregroundStyle(.secondary))
+            let size = text.measure(in: CGSize(width: 140, height: 40))
+            let plate = CGRect(x: labelAt.x - size.width / 2 - 3, y: labelAt.y - size.height / 2 - 1, width: size.width + 6, height: size.height + 2)
+            context.fill(Path(roundedRect: plate, cornerRadius: 3), with: .color(.panel))
+            context.draw(text, at: labelAt, anchor: .center)
         }
     }
 }

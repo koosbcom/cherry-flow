@@ -87,3 +87,24 @@ public func tileText(label: String, full: String, max: Int) -> TileText {
     let whole = trimmed.isEmpty ? label.trimmingCharacters(in: .whitespacesAndNewlines) : trimmed
     return TileText(shown: shown, full: whole, opensFull: whole != shown)
 }
+
+/// How an arrow gets to its target without crossing another node. Lanes are numbered from the rows outward.
+public enum DiagramRoute: Equatable, Sendable {
+    /// Into the next column: along the source's row, down or up the gap between the two columns, then along the target's row.
+    case direct
+    /// Over more than one column: up the gap after the source, along its own lane above every row, down the gap before the target.
+    case above(lane: Int)
+    /// Back to an earlier or the same column: down the gap after the source, along its own lane under every row, up the gap before the target.
+    case below(lane: Int)
+}
+
+/// One route per arrow, in the same order. Every arrow that would pass a column of nodes gets a lane of its own,
+/// so no arrow runs through a node or along another arrow.
+public func diagramRoutes(_ edges: [DiagramEdge]) -> [DiagramRoute] {
+    var above = 0, below = 0
+    return edges.map { edge in
+        if edge.backward { below += 1; return .below(lane: below - 1) }
+        if edge.to.column - edge.from.column > 1 { above += 1; return .above(lane: above - 1) }
+        return .direct
+    }
+}

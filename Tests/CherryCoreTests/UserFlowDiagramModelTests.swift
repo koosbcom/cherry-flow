@@ -77,4 +77,21 @@ import Testing
         let more = tileText(label: "Prod", full: "  Deployed to prod at noon.  ", max: 32)
         #expect(more == TileText(shown: "Prod", full: "Deployed to prod at noon.", opensFull: true))
     }
+
+    @Test("diagram routes") func routes() {
+        // Decision -> Review -> Done, Decision -> Done ("Skip"), and Review back to Decision: the skip goes over the row,
+        // the return under it, and the next-column arrows stay direct.
+        let flow = UserFlow(nodes: [Node(id: "s", kind: .start, label: "Start", detail: ""),
+                                    Node(id: "d", kind: .gateway, label: "Decision", detail: ""),
+                                    Node(id: "r", kind: .task, label: "Review", detail: ""),
+                                    Node(id: "x", kind: .task, label: "Fix", detail: ""),
+                                    Node(id: "e", kind: .end, label: "Done", detail: "")],
+                            edges: [Edge(from: "s", to: "d"), Edge(from: "d", to: "r"), Edge(from: "d", to: "x"),
+                                    Edge(from: "r", to: "e"), Edge(from: "d", to: "e", label: "Skip"),
+                                    Edge(from: "x", to: "d", label: "again"), Edge(from: "r", to: "d")])
+        let edges = diagramEdges(flow)
+        #expect(edges[4].label == "Skip")
+        #expect(diagramRoutes(edges) == [.direct, .direct, .direct, .direct, .above(lane: 0), .below(lane: 0), .below(lane: 1)])
+        #expect(diagramRoutes([]) == [])
+    }
 }
