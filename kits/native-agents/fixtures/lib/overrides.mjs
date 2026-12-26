@@ -1,11 +1,24 @@
 const PROVIDERS = ["claudeAgent", "codex"];
 const warn = () => {};
+const own = (o, k) => Object.hasOwn(o || {}, k);
+const isAddedWip = (v) => Number.isInteger(v) && v >= 1 && v <= 5;
 
 export function mergeOverrides(cfg, o) {
   const out = structuredClone(cfg);
   const g = { ...o.models };
     if (g.builder && g.verifier && g.builder.provider === g.verifier.provider) { warn(`models: builder and verifier would both be ${g.builder.provider}; their picks are ignored`); delete g.builder; delete g.verifier; }
   out.globalModels = g;
+  out.fromFile = { addedBusinesses: {} };
+  for (const [b, wip] of Object.entries(o.added?.businesses || {})) {
+    if (!isAddedWip(wip)) continue;
+    out.wip = { ...out.wip, [b]: wip };
+    out.fromFile.addedBusinesses[b] = wip;
+  }
+  const setWip = (b, v) => {
+    if (own(out.fromFile.addedBusinesses, b) && !isAddedWip(v)) return warn(`wip.${b}: an added business's WIP must be 1 to 5; ignored`);
+    out.wip[b] = v;
+  };
+  for (const [b, v] of Object.entries(o.wip || {})) if (own(out.wip, b)) setWip(b, v);
   for (const [repo, rc] of Object.entries(out.repos)) {
     const r = o.repos?.[repo];
     if (!r) continue;

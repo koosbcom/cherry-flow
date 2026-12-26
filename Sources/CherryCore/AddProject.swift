@@ -168,7 +168,7 @@ public func sheetProblems(_ sheet: ProjectSheet, otherBusinesses: Set<String>, o
             add(coreText("The business must be the project name: the dispatcher finds cards by [%@].", table: "AddProject", sheet.name.trimmingCharacters(in: .whitespaces)))
         }
     }
-    if isNew, !addedWipRange.contains(sheet.wip) { add(coreText("WIP must be 1 to 5.", table: "AddProject")) } else if sheet.wip < 1 { add(coreText("WIP must be at least 1.", table: "AddProject")) }
+    if isNew, !(1...5).contains(sheet.wip) { add(coreText("WIP must be 1 to 5.", table: "AddProject")) } else if sheet.wip < 1 { add(coreText("WIP must be at least 1.", table: "AddProject")) }
     let all = detected.flatMap { [$0] + $0.children }
     for d in detected where !d.isGit && d.children.isEmpty { add(coreText("%@ is not a git repo.", table: "AddProject", shortName(d.folder))) }
     if sheet.repos.isEmpty { add(coreText("Pick a folder with at least one git repo.", table: "AddProject")) }

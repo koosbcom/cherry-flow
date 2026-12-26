@@ -16,6 +16,9 @@ const dispatcher = [
 ];
 
 const overrides = [
+  // The number set in Settings, for a project Add project… registered: up to 20, as for the projects in config.json.
+  ["    if (own(out.fromFile.addedBusinesses, b) && !isAddedWip(v)) return warn(`wip.${b}: an added business's WIP must be 1 to 5; ignored`);",
+    "    if (own(out.fromFile.addedBusinesses, b) && !(v >= 1 && v <= 20)) return warn(`wip.${b}: an added business's WIP must be 1 to 20; ignored`);"],
   ["  const out = structuredClone(cfg);",
     "  const out = structuredClone(cfg);\n  if (Array.isArray(o.connectedProviders) && o.connectedProviders.length === 1 && PROVIDERS.includes(o.connectedProviders[0])) {\n    out.soleProvider = o.connectedProviders[0];\n  }"],
   ["    if (g.builder && g.verifier && g.builder.provider === g.verifier.provider) { warn(`models: builder and verifier would both be ${g.builder.provider}; their picks are ignored`); delete g.builder; delete g.verifier; }",
