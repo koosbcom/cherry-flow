@@ -40,7 +40,7 @@ extension SinglePRRolloutTests {
         let before = singlePRDecision(comments)
         #expect(before.question.contains("approve single PR")) // what the screen showed before
         let d = withSinglePRApproval(before, deliverables: [singlePRDeliverable()]) { comments }
-        #expect(d.question == "Approve merging owner/repo#12? It is merged into the base branch, then deployed to production.")
+        #expect(d.question == "Approve: merge owner/repo#12 into its base branch, then deploy to production")
         #expect(d.reason.isEmpty)
         #expect(d.recommended == nil)
         #expect(d.alternatives.isEmpty) // no "Open the card", so no "No recommendation was given" heading either
@@ -58,7 +58,7 @@ extension SinglePRRolloutTests {
         Checks: owner/two: green
         """
         let many = withSinglePRApproval(singlePRDecision(rolloutComments(two)), deliverables: [singlePRDeliverable()]) { rolloutComments(two) }
-        #expect(many.question == "Approve merging owner/one#1, owner/two#2? They are merged into their base branches, then deployed to production.")
+        #expect(many.question == "Approve: merge owner/one#1, owner/two#2 into their base branches, then deploy to production")
     }
 
     @Test("CF-607 AC3 conflito, check vermelho ou mudanças pedidas dizem por que ainda não dá para aprovar") func approvalBlockers() throws {
@@ -137,6 +137,30 @@ extension SinglePRRolloutTests {
         let zero = rolloutComments("Single PR: owner/repo#0@abc1234\nChecks: owner/repo: green")
         let before = singlePRDecision(zero)
         #expect(withSinglePRApproval(before, deliverables: [ok]) { zero } == before)
+    }
+
+    @Test("CF-607 F1 a pergunta cabe em duas linhas da lista, em en e pt-BR") func questionFitsTheList() throws {
+        let key = "Approve: merge %@ into its base branch, then deploy to production"
+        let entry = try DecisionsLocalizationTests.strings()[key] as? [String: Any]
+        let pt = (((entry?["localizations"] as? [String: Any])?["pt-BR"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+        // The list row is about 290 points wide, some 40 characters a line at its size; the row no longer cuts it either way.
+        for text in [key, try #require(pt)].map({ $0.replacingOccurrences(of: "%@", with: "owner/repo#12") }) {
+            #expect(text.count <= 80, "\(text)")
+            #expect(text.contains("owner/repo#12"))
+        }
+        #expect(pt?.contains("deploy de produção") == true)
+    }
+
+    @Test("CF-607 F8 Decisões e Entregas mostram o mesmo estado do PR") func sameStateAsDeliverables() throws {
+        let red = "Builder | Single PR: owner/repo#12@abc1234\nChecks: owner/repo: red"
+        let green = "Dispatcher | Single PR: owner/repo#12@abc1234\nChecks: owner/repo: green"
+        let c = [TrelloComment(at: ago(40), text: red), TrelloComment(at: ago(30), text: askText),
+                 TrelloComment(at: ago(20), text: green), TrelloComment(at: ago(10), text: askText)]
+        let panel = try #require(pendingRollout(comments: c)) // what Deliverables shows
+        let a = try #require(withSinglePRApproval(singlePRDecision(c), deliverables: [singlePRDeliverable()]) { c }.singlePR)
+        #expect(a.canApprove == panel.choice.canApprove)
+        #expect(!a.canApprove)
+        #expect(Array(a.checks.prefix(panel.choice.checks.count)) == panel.choice.checks)
     }
 
     @Test("CF-607 F2 Revisar e aprovar tira o filtro de outro projeto e mantém o certo") func projectFilter() {

@@ -37,19 +37,20 @@ public func isApproveSinglePRAsk(_ text: String) -> Bool {
 public func singlePRApprovalAsk(card: String, ask: TrelloComment?, deliverables: [Deliverable], comments: () -> [TrelloComment]) -> SinglePRApprovalAsk? {
     guard let ask, isApproveSinglePRAsk(ask.text),
           let d = deliverables.first(where: { singlePRRolloutStage(for: $0)?.card == card }) else { return nil }
-    // Only what came after the previous ask belongs to this one: a repeated ask without a new note shows as before.
+    // The state is the one the deliverable's Approve single PR panel reads, from the whole history, so both screens agree.
     let all = comments()
+    guard let pending = pendingRollout(comments: all), pending.ask.at == ask.at, pending.ask.text == ask.text else { return nil }
+    // A rollout note must have come after the previous ask: a repeated ask without a new note shows as before.
     let previous = all.filter { latestAsk([$0]) != nil && $0.at < ask.at }.map(\.at).max()
-    guard let pending = pendingRollout(comments: all.filter { c in previous.map { c.at > $0 } ?? true }),
-          pending.ask.at == ask.at, pending.ask.text == ask.text else { return nil }
+    guard all.contains(where: { c in previous.map { c.at > $0 } ?? true && isRolloutNote(c.text) }) else { return nil }
     let choice = pending.choice
     guard !choice.prs.isEmpty, choice.invalid.isEmpty, choice.prs.allSatisfy({ $0.number > 0 }) else { return nil }
 
     let prs = choice.prs.map { SinglePRApprovalAsk.PR(label: "\($0.repo)#\($0.number)", url: choice.link(for: $0)) }
     let names = prs.map(\.label).joined(separator: ", ")
     let question = prs.count == 1
-        ? coreText("Approve merging %@? It is merged into the base branch, then deployed to production.", table: "Decisions", names)
-        : coreText("Approve merging %@? They are merged into their base branches, then deployed to production.", table: "Decisions", names)
+        ? coreText("Approve: merge %@ into its base branch, then deploy to production", table: "Decisions", names)
+        : coreText("Approve: merge %@ into their base branches, then deploy to production", table: "Decisions", names)
 
     var blockers: [String] = []
     for line in choice.conflicts {
@@ -71,6 +72,13 @@ public func singlePRApprovalAsk(card: String, ask: TrelloComment?, deliverables:
         checks.append(SinglePRRolloutLine(label: label, value: coreText("%@: not reported", table: "Decisions", repo), isProblem: true))
     }
     return SinglePRApprovalAsk(deliverable: d.id, question: question, prs: prs, checks: checks, blockers: blockers)
+}
+
+/// A rollout note, also one the dispatcher relayed under its own signature.
+private func isRolloutNote(_ text: String) -> Bool {
+    guard latestAsk([TrelloComment(at: .distantPast, text: text)]) == nil else { return false }
+    let relayed = text.hasPrefix("Dispatcher | ") ? String(text.dropFirst("Dispatcher | ".count)) : text
+    return rolloutChoice(note: text) != nil || rolloutChoice(note: relayed) != nil
 }
 
 /// `owner/repo: red` -> `owner/repo`.

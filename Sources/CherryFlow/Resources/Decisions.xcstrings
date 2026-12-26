@@ -441,22 +441,22 @@
         }
       }
     },
-    "Approve merging %@? It is merged into the base branch, then deployed to production." : {
+    "Approve: merge %@ into its base branch, then deploy to production" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aprovar o merge de %@? Ele entra na branch base e depois vem o deploy de produção."
+            "value" : "Aprovar: merge de %@ na branch base e depois deploy de produção"
           }
         }
       }
     },
-    "Approve merging %@? They are merged into their base branches, then deployed to production." : {
+    "Approve: merge %@ into their base branches, then deploy to production" : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aprovar o merge de %@? Eles entram nas branches base e depois vem o deploy de produção."
+            "value" : "Aprovar: merge de %@ nas branches base e depois deploy de produção"
           }
         }
       }
