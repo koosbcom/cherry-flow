@@ -163,6 +163,29 @@ extension SinglePRRolloutTests {
         #expect(Array(a.checks.prefix(panel.choice.checks.count)) == panel.choice.checks)
     }
 
+    @Test("CF-607 F9 a nota mais nova depois do pedido anterior sem SHA tira o atalho") func newestNoteWithoutSHA() {
+        let c = [TrelloComment(at: ago(40), text: "Builder | Single PR: owner/repo#12@abc1234\nChecks: owner/repo: green"),
+                 TrelloComment(at: ago(30), text: askText),
+                 TrelloComment(at: ago(20), text: "Dispatcher | Single PR: owner/repo#34"),
+                 TrelloComment(at: ago(10), text: askText)]
+        let before = singlePRDecision(c)
+        let after = withSinglePRApproval(before, deliverables: [singlePRDeliverable()]) { c }
+        #expect(after.singlePR == nil)
+        #expect(after == before)
+    }
+
+    @Test("CF-607 F9 PRs e SHAs diferentes dos do painel Aprovar PR único tiram o atalho") func notePairsDifferFromPanel() throws {
+        // The panel prefers the Builder note (#12@abc1234); the newest note for this ask names another head.
+        let c = [TrelloComment(at: ago(30), text: askText),
+                 TrelloComment(at: ago(25), text: "Builder | Single PR: owner/repo#12@abc1234\nChecks: owner/repo: green"),
+                 TrelloComment(at: ago(20), text: "Dispatcher | Single PR: owner/repo#12@def5678\nChecks: owner/repo: green"),
+                 TrelloComment(at: ago(10), text: askText)]
+        let panel = try #require(pendingRollout(comments: c))
+        #expect(panel.choice.prs == [SinglePRRef(repo: "owner/repo", number: 12, sha: "abc1234")])
+        let before = singlePRDecision(c)
+        #expect(withSinglePRApproval(before, deliverables: [singlePRDeliverable()]) { c } == before)
+    }
+
     @Test("CF-607 F2 Revisar e aprovar tira o filtro de outro projeto e mantém o certo") func projectFilter() {
         let d = singlePRDeliverable()
         #expect(projectShowing(d, selected: nil) == nil)

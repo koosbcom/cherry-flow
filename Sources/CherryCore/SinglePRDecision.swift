@@ -40,9 +40,12 @@ public func singlePRApprovalAsk(card: String, ask: TrelloComment?, deliverables:
     // The state is the one the deliverable's Approve single PR panel reads, from the whole history, so both screens agree.
     let all = comments()
     guard let pending = pendingRollout(comments: all), pending.ask.at == ask.at, pending.ask.text == ask.text else { return nil }
-    // A rollout note must have come after the previous ask: a repeated ask without a new note shows as before.
-    let previous = all.filter { latestAsk([$0]) != nil && $0.at < ask.at }.map(\.at).max()
-    guard all.contains(where: { c in previous.map { c.at > $0 } ?? true && isRolloutNote(c.text) }) else { return nil }
+    // This ask's note is the newest `Single PR:` note, from anyone, after the previous `approve single PR` ask. Only
+    // that one counts, never an older one: it must be whole and name exactly the PRs and heads the panel approves.
+    let previous = all.filter { c in latestAsk([c]).map { isApproveSinglePRAsk($0.text) } == true && c.at < ask.at }.map(\.at).max()
+    guard let note = all.filter({ c in (previous.map { c.at > $0 } ?? true) && singlePRNote(c.text) != nil }).max(by: { $0.at < $1.at }),
+          let parsed = singlePRNote(note.text), !parsed.prs.isEmpty, parsed.invalid.isEmpty, parsed.prs.allSatisfy({ $0.number > 0 }),
+          Set(parsed.prs.map(pairKey)) == Set(pending.choice.prs.map(pairKey)) else { return nil }
     let choice = pending.choice
     guard !choice.prs.isEmpty, choice.invalid.isEmpty, choice.prs.allSatisfy({ $0.number > 0 }) else { return nil }
 
@@ -74,12 +77,14 @@ public func singlePRApprovalAsk(card: String, ask: TrelloComment?, deliverables:
     return SinglePRApprovalAsk(deliverable: d.id, question: question, prs: prs, checks: checks, blockers: blockers)
 }
 
-/// A rollout note, also one the dispatcher relayed under its own signature.
-private func isRolloutNote(_ text: String) -> Bool {
-    guard latestAsk([TrelloComment(at: .distantPast, text: text)]) == nil else { return false }
-    let relayed = text.hasPrefix("Dispatcher | ") ? String(text.dropFirst("Dispatcher | ".count)) : text
-    return rolloutChoice(note: text) != nil || rolloutChoice(note: relayed) != nil
+/// The `Single PR:` lines of a comment that is not an ask, also one the dispatcher posted under its own signature.
+private func singlePRNote(_ text: String) -> SinglePRAsk? {
+    guard latestAsk([TrelloComment(at: .distantPast, text: text)]) == nil else { return nil }
+    let signed = text.hasPrefix("Dispatcher | ") ? String(text.dropFirst("Dispatcher | ".count)) : text
+    return parseSinglePRAsk(signed)
 }
+
+private func pairKey(_ pr: SinglePRRef) -> String { "\(pr.repo.lowercased())#\(pr.number)@\(pr.sha.lowercased())" }
 
 /// `owner/repo: red` -> `owner/repo`.
 private func repoOf(_ value: String, separator: String = ": ") -> String {

@@ -83,7 +83,11 @@ struct DecisionsView: View {
                             }
                             .font(.system(size: 12))
                             // CF-607: a single PR approval names the PR, the merge and the deploy; none of it is cut.
-                            Text(d.question).lineLimit(d.singlePR == nil ? 2 : nil).fixedSize(horizontal: false, vertical: d.singlePR != nil)
+                            if d.singlePR != nil {
+                                Text(d.question).lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+                            } else {
+                                Text(d.question).lineLimit(2)
+                            }
                             Text(d.card?.title ?? "").font(.system(size: 12)).foregroundStyle(Color.soft).lineLimit(1)
                         }
                         .padding(.horizontal, 13).padding(.vertical, 11)
