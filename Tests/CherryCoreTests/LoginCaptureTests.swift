@@ -417,6 +417,10 @@ private final class Probe: Sendable {
         #expect(await collect(second) == [.problem(.loginFailed)])
         #expect(secondProcess.record.withLock { $0.launches } == 0)
         #expect(secondChecks.withLock { $0 } == 0)
+        // A third start on the same process is refused the same way and stops nothing.
+        let third = capture.start(.agent(.codex), tools: tools, process: firstProcess, status: { _ in .connected }, pause: pause(probe), now: probe.now)
+        #expect(await collect(third) == [.problem(.loginFailed)])
+        #expect(firstProcess.record.withLock { $0.launches } == 1)
         // The first sign-in is untouched and still answers to cancel.
         #expect(!firstProcess.record.withLock { $0.terminated })
         capture.cancel()
