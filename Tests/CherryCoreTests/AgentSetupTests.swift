@@ -110,7 +110,9 @@ private func setup(_ home: URL, _ runner: FakeRunner, elsewhere: Set<String> = [
         },
         home: home,
         arch: "arm64",
-        environment: ["HOME": home.path, "PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "invented"]
+        environment: ["HOME": home.path, "PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "invented"],
+        // The invented Claude is the native launcher: a link into its versions folder.
+        resolve: { $0 == claudePath ? "/invented/.local/share/claude/versions/2.1.0" : $0 }
     )
 }
 
@@ -221,25 +223,47 @@ private final class Steps: Sendable {
         #expect(runner.commands.contains { $0.first == "/usr/bin/curl" && $0.last == "https://claude.ai/install.sh" })
     }
 
-    @Test("Claude em ~/.local/bin ligado ao npm não é nativo") func linkedNpmClaudeIsNotNative() throws {
+    @Test("só o lançador nativo do Claude roda claude update") func onlyTheNativeClaudeLauncherIsNative() throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let files = FileManager.default
         let package = home.appendingPathComponent(".npm-global/lib/node_modules/@anthropic-ai/claude-code/cli.js")
         let native = home.appendingPathComponent(".local/share/claude/versions/2.1.400")
+        let elsewhere = home.appendingPathComponent("tools/claude")
         let link = home.appendingPathComponent(".local/bin/claude")
-        for file in [package, native] {
+        for file in [package, native, elsewhere] {
             try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("#!/bin/sh\n".utf8).write(to: file)
         }
         try files.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
         let setup = AgentSetup(runner: { _ in FakeRunner() }, downloader: FakeDownloader(), home: home, environment: ["PATH": ""])
-        try files.createSymbolicLink(at: link, withDestinationURL: package)
-        #expect(!setup.isNativeInstall(.claudeAgent, cli: link.path))
-        try files.removeItem(at: link)
+        // A link into the versions folder is the native launcher.
         try files.createSymbolicLink(at: link, withDestinationURL: native)
         #expect(setup.isNativeInstall(.claudeAgent, cli: link.path))
+        #expect(!setup.isNativeInstall(.antigravity, cli: link.path))
+        // A link into npm's packages, or anywhere else, is not.
+        for target in [package, elsewhere] {
+            try files.removeItem(at: link)
+            try files.createSymbolicLink(at: link, withDestinationURL: target)
+            #expect(!setup.isNativeInstall(.claudeAgent, cli: link.path))
+        }
+        // A plain wrapper script at the launcher's path is not verified, so it never gets `claude update`.
+        try files.removeItem(at: link)
+        try Data("#!/bin/sh\nexec npx @anthropic-ai/claude-code \"$@\"\n".utf8).write(to: link)
+        #expect(!setup.isNativeInstall(.claudeAgent, cli: link.path))
         #expect(!setup.isNativeInstall(.claudeAgent, cli: npmClaude))
+    }
+
+    @Test("wrapper em ~/.local/bin/claude recebe o instalador oficial") func claudeWrapperGetsTheInstaller() async {
+        let runner = FakeRunner()
+        let wrapper = AgentSetup(
+            runner: { runner.recordingEnvironment($0) }, downloader: FakeDownloader(),
+            locate: { _ in claudePath }, home: URL(fileURLWithPath: "/invented"), arch: "arm64",
+            environment: ["PATH": ""], resolve: { $0 }
+        )
+        #expect(await wrapper.ensureReady(.claudeAgent) { _ in } == .success(claudePath))
+        #expect(!runner.commands.contains([claudePath, "update"]))
+        #expect(runner.commands.contains { $0.first == "/usr/bin/curl" && $0.last == "https://claude.ai/install.sh" })
     }
 
     @Test("Antigravity instalado precisa responder --version", arguments: [true, false])

@@ -106,13 +106,14 @@ public struct AgentSetup: Sendable {
         return await install(provider, runner: runner)
     }
 
-    /// True when `cli` is the copy the vendor's script installs: `~/.local/bin/<name>`, linked into the vendor's own folder.
+    /// True only when `cli` is the launcher the vendor's script installs: `~/.local/bin/claude`, a link into
+    /// `~/.local/share/claude/versions/`. A wrapper, an npm, Homebrew or any other copy is unverified and gets the installer.
     func isNativeInstall(_ provider: AgentProvider, cli: String) -> Bool {
+        guard provider == .claudeAgent else { return false }
         let home = home.path == "/" ? "" : home.path
-        guard cli == "\(home)/.local/bin/\(provider.binary)" else { return false }
-        let target = resolve(cli)
-        let packageManager = ["/node_modules/", "/Cellar/", "/Caskroom/", "/.npm", "/.bun/", "/pnpm/"]
-        return !packageManager.contains { target.contains($0) }
+        guard cli == "\(home)/.local/bin/claude", resolve(cli) != cli else { return false }
+        let versions = resolve("\(home)/.local/share/claude/versions")
+        return resolve(cli).hasPrefix(versions + "/")
     }
 
     private func needsUpdate(_ provider: AgentProvider, cli: String, runner: any CommandRunner) async -> Bool {
