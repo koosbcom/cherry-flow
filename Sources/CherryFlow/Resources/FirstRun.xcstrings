@@ -131,16 +131,6 @@
         }
       }
     },
-    "Next, pick the AI that will draw your screens" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Agora, escolha a IA que vai desenhar suas telas"
-          }
-        }
-      }
-    },
     "Or tap an example:" : {
       "localizations" : {
         "pt-BR" : {
