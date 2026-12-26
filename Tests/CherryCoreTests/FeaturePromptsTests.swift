@@ -382,7 +382,11 @@ private let deliverable = DeliverableDraft(feature: "Saved cart", name: "Saved c
         // A loose arrow, a duplicate id, and a flow of the wrong shape: the plan stays, without a diagram.
         let loose = valid.replacingOccurrences(of: #"{"from":"n1","to":"n2"}"#, with: #"{"from":"n1","to":"n2"},{"from":"n3","to":"n9"}"#)
         let duplicate = valid.replacingOccurrences(of: #""id":"n4""#, with: #""id":"n3""#)
-        for bad in [loose, duplicate, #""a diagram""#, #"{"nodes":[{"id":"n1","kind":"lane"}],"edges":[]}"#] {
+        // F1: a node without `detail`, a `detail` that is not text, and a blank arrow label are malformed too.
+        let noDetail = valid.replacingOccurrences(of: #","detail":"Nothing was saved.""#, with: "")
+        let numericDetail = valid.replacingOccurrences(of: #""detail":"Nothing was saved.""#, with: #""detail":7"#)
+        let blankArrow = valid.replacingOccurrences(of: #""label":"no""#, with: #""label":"  ""#)
+        for bad in [loose, duplicate, noDetail, numericDetail, blankArrow, #""a diagram""#, #"{"nodes":[{"id":"n1","kind":"lane"}],"edges":[]}"#] {
             let p = try plan(withFlow(bad))
             #expect(p.userFlow == nil, "\(bad)")
             #expect(p.cards == [card])
@@ -408,6 +412,15 @@ private let deliverable = DeliverableDraft(feature: "Saved cart", name: "Saved c
         let revision = plannerRevision(findings: [.init(card: "D2", problem: "S2 has no test")])
         #expect(revision.contains("userFlow"))
         #expect(plannerRevision(request: "Merge D3 into D2.").contains("userFlow"))
+        // F2: with a saved flow, both revisions send it back, so the planner can keep it as it is.
+        let flow = UserFlow(nodes: [.init(id: "n1", kind: .start, label: "Opens the cart", detail: "The shopper opens the cart page."),
+                                    .init(id: "n2", kind: .end, label: "Sees the shoe", detail: "The saved shoe is in the cart.")],
+                            edges: [.init(from: "n1", to: "n2")])
+        let plan = FeaturePlan(cards: [.init(ref: "D1", title: "[Shop] Save carts", repo: "example/shop", desc: "Save the cart")], userFlow: flow)
+        for text in [plannerRevision(findings: [.init(card: "D1", problem: "S2 has no test")], plan: plan), plannerRevision(request: "Merge D3 into D2.", plan: plan)] {
+            for part in ["The user flow now", #""id":"n1""#, "Opens the cart", "The saved shoe is in the cart."] { #expect(text.contains(part), "\(part)") }
+        }
+        #expect(!plannerRevision(findings: [.init(card: "D1", problem: "x")], plan: FeaturePlan(cards: plan.cards)).contains("The user flow now"))
     }
 
     @Test("T1 prompt do planner teaches credentials by bare name and cherry-flow run") func plannerCredentials() throws {
