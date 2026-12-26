@@ -192,6 +192,25 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("v3").path))
     }
 
+    @Test("CF-599 a change whose copy fails leaves everything as it was")
+    func changeCopyFailureKeepsHistory() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var history = try PreviewHistory.load(root: root)
+        let v1 = try history.change()
+        try writeScreens(["Início", "Lista", "Detalhe"], in: v1)
+        let before = try Data(contentsOf: history.file)
+        let halfCopy: (URL, URL) throws -> Void = { _, target in
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        #expect(throws: (any Error).self) { try history.change(copying: halfCopy, removing: { _ in }) }
+        #expect(history.versions == ["v1"])
+        #expect(history.current == "v1")
+        #expect(try Data(contentsOf: history.file) == before)
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("v2").path))
+    }
+
     @Test("CF-599 restart deletes the folders and history.json")
     func restart() throws {
         let root = temporaryRoot()
@@ -221,6 +240,8 @@ import Testing
             try FileManager.default.removeItem(at: url)
         }
         #expect(throws: PreviewHistoryError.restartIncomplete(["v1"])) { try history.restart(removing: refuseV1) }
+        #expect(history.versions == ["v1", "v2"])
+        #expect(history.current == "v2")
         #expect(FileManager.default.fileExists(atPath: history.file.path))
         let reopened = try PreviewHistory.load(root: root)
         #expect(reopened.versions == ["v1"])

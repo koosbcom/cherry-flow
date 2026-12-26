@@ -216,9 +216,13 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
         try change(removing: removeItem)
     }
 
-    /// `change`, with the call that deletes dropped versions passed in so tests can make it fail.
+    /// `change`, with the calls that copy the current version and delete dropped versions passed in so tests can make
+    /// them fail.
     @discardableResult
-    mutating func change(removing remove: (URL) throws -> Void) throws -> URL {
+    mutating func change(
+        copying copy: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) },
+        removing remove: (URL) throws -> Void
+    ) throws -> URL {
         let files = FileManager.default
         try files.createDirectory(at: root, withIntermediateDirectories: true)
         let next = "v\((versions.compactMap { Int($0.dropFirst()) }.max() ?? 0) + 1)"
@@ -226,7 +230,7 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
         if files.fileExists(atPath: target.path) { try files.removeItem(at: target) }
         do {
             if let source = currentFolder, isFolder(source) {
-                try files.copyItem(at: source, to: target)
+                try copy(source, target)
             } else {
                 try files.createDirectory(at: target, withIntermediateDirectories: true)
             }
@@ -277,8 +281,9 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
         self = updated
     }
 
-    /// Deletes every version folder, the ones in the history and any `vN` folder left behind, and then the history file.
-    /// When a folder cannot be deleted, the history keeps the versions still on disk and this throws `restartIncomplete`.
+    /// Deletes every version folder, the ones in the history and any `vN` folder left behind, and only then the history
+    /// file and the state in memory. When a folder cannot be deleted, this throws `restartIncomplete` and leaves
+    /// `history.json` and the state in memory as they were.
     public mutating func restart() throws {
         try restart(removing: removeItem)
     }
@@ -294,13 +299,6 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
             do { try remove(folder(of: name)) } catch { left.append(name) }
         }
         guard left.isEmpty else {
-            var updated = self
-            updated.versions = (versions + orphans).filter(left.contains)
-            updated.parents = parents.filter { left.contains($0.key) && left.contains($0.value) }
-            if let current, !left.contains(current) { updated.current = left.last }
-            if let saved, !left.contains(saved) { updated.saved = nil }
-            try? updated.write()
-            self = updated
             previewLog("preview restart left \(left.joined(separator: ", "))")
             throw PreviewHistoryError.restartIncomplete(left)
         }
@@ -411,6 +409,8 @@ public actor PreviewGeneration {
     // The session of the current attempt. Events from any other session are ignored.
     private var session = 0
     private var opening: Task<Void, Never>?
+    /// The fix-up `send()` still in flight, if any.
+    private var sending: Task<Void, Never>?
     private var consumer: Task<Void, Never>?
 
     // One attempt.
@@ -457,8 +457,11 @@ public actor PreviewGeneration {
     /// Stops the AI and reports `.cancelled`. A session still opening, or a turn still waiting to start, never runs.
     public func cancel() async {
         guard active else { return }
+        // The cancelled mark comes first: from here no new `start()` or `send()` begins for this attempt.
         run += 1
         active = false
+        // Interrupt, then wait for that call and for any `start()` or `send()` still in flight to return, so nothing the
+        // driver does for this attempt can happen after `.cancelled`.
         await closeSession()
         checkOutside()
         log("cancelled")
@@ -505,8 +508,11 @@ public actor PreviewGeneration {
                 do {
                     // AgentAccess has only `.full` and `.readOnly`; writing screens needs `.full`. The prompt keeps the AI
                     // inside `cwd`, and `checkOutside` refuses the attempt when anything else under `auditRoot` changed.
-                    let stream = try await driver.start(prompt: prompt, cwd: folder, model: model, effort: effort, access: .full)
-                    await self?.opened(stream, id: id)
+                    guard let self else { return }
+                    let stream = try await self.racingDeadline(id: id) {
+                        try await driver.start(prompt: prompt, cwd: folder, model: model, effort: effort, access: .full)
+                    }
+                    if let stream { await self.opened(stream, id: id) } else { await self.openLost(id: id) }
                     return
                 } catch {
                     tries += 1
@@ -523,6 +529,40 @@ public actor PreviewGeneration {
 
     private func mayTryOpenAgain(id: Int) -> Bool { openedBefore && id == run && active }
 
+    /// True while attempt `id` may still call the driver: not cancelled, not ended, and within the limit.
+    private func attemptAlive(id: Int) -> Bool {
+        id == run && active && clock.now().timeIntervalSince(startedAt) <= Self.limit
+    }
+
+    /// Runs a driver call against the deadline and the cancel mark, in a task group. Returns nil when the attempt stopped
+    /// first; the group still waits for the call to return, and a stream it opens late is ended so its turn never runs.
+    private nonisolated func racingDeadline<T: Sendable>(id: Int, _ call: @escaping @Sendable () async throws -> T) async throws -> T? {
+        let clock = self.clock
+        return try await withThrowingTaskGroup(of: PreviewRaceOutcome<T>.self) { group in
+            group.addTask { [weak self] in
+                // No new call once the attempt is cancelled or past its limit.
+                guard await self?.attemptAlive(id: id) == true else { return .stopped }
+                return .done(try await call())
+            }
+            group.addTask { [weak self] in
+                while !Task.isCancelled, await self?.attemptAlive(id: id) == true { await clock.sleep() }
+                return .stopped
+            }
+            let first = try await group.next() ?? .stopped
+            group.cancelAll()
+            while let late = try? await group.next() {
+                if case .done(let value) = late, case .stopped = first { endLate(value) }
+            }
+            if case .done(let value) = first { return value }
+            return nil
+        }
+    }
+
+    private func openLost(id: Int) {
+        opening = nil
+        openedBefore = true
+    }
+
     private func openFailed(_ error: any Error, id: Int) async {
         opening = nil
         await finishAfterClosing(.failed(previewFailure(for: String(describing: error))), id: id)
@@ -533,7 +573,7 @@ public actor PreviewGeneration {
         openedBefore = true
         guard id == run, active else {
             // Cancelled or timed out while the session opened: end the stream so its turn never runs.
-            Task { for await _ in stream {} }.cancel()
+            endLate(stream)
             return
         }
         session += 1
@@ -548,8 +588,14 @@ public actor PreviewGeneration {
     /// the driver close the session and drop any prompt still waiting for its turn.
     private func closeSession() async {
         opening?.cancel()
+        sending?.cancel()
         session += 1
         await driver.interrupt()
+        // Wait for a `start()` or `send()` still in flight to return before the attempt reports its end.
+        if let opening { await opening.value }
+        if let sending { await sending.value }
+        opening = nil
+        sending = nil
         consumer?.cancel()
         consumer = nil
     }
@@ -614,7 +660,7 @@ public actor PreviewGeneration {
             log("asking again for \(problems.keys.sorted().joined(separator: ", "))")
             let text = previewFixPrompt(problems: problems, language: language)
             // Sent apart from the watch loop, so the deadline still holds while the driver starts the turn.
-            Task { [weak self] in await self?.sendFix(text, id: id) }
+            sending = Task { [weak self] in await self?.sendFix(text, id: id) }
             return false
         }
         report(final: true)
@@ -628,9 +674,11 @@ public actor PreviewGeneration {
     }
 
     private func sendFix(_ text: String, id: Int) async {
-        guard id == run, active else { return }
+        guard attemptAlive(id: id) else { return }
+        let driver = self.driver
         do {
-            try await driver.send(text)
+            // Raced against the deadline and the cancel mark, like `start()`; the watch loop reports a timeout.
+            _ = try await racingDeadline(id: id) { try await driver.send(text) }
         } catch {
             log("could not ask again: \(error)")
             if id == run, active { turnEnded = true }
@@ -683,8 +731,10 @@ public actor PreviewGeneration {
     private func finishAfterClosing(_ event: PreviewEvent, id: Int) async {
         guard id == run, active else { return }
         active = false
-        await closeSession()
+        // Past the limit, an attempt can only time out, never finish.
         var event = event
+        if event == .finished, clock.now().timeIntervalSince(startedAt) > Self.limit { event = .failed(.timedOut) }
+        await closeSession()
         if checkOutside() { event = .failed(.invalidResponse) }
         switch event {
         case .finished: log("finished")
@@ -699,6 +749,17 @@ public actor PreviewGeneration {
         let seconds = Int(clock.now().timeIntervalSince(startedAt))
         previewLog("preview \(folder.lastPathComponent): \(step) after \(seconds)s")
     }
+}
+
+private enum PreviewRaceOutcome<T: Sendable>: Sendable {
+    case done(T)
+    case stopped
+}
+
+/// Ends a session stream the attempt no longer wants, so the driver closes it and drops a turn still waiting to start.
+private func endLate<T>(_ value: T) {
+    guard let stream = value as? AsyncStream<AgentEvent> else { return }
+    Task { for await _ in stream {} }.cancel()
 }
 
 private struct FileStamp: Equatable, Sendable {
