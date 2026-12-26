@@ -152,11 +152,12 @@ private func validJSON(replacing old: String, with new: String) -> String {
         // `fake` left out.
         #expect(try parsedPlan(diagram: validJSON(replacing: #","fake":true"#, with: "")).infraDiagram == nil)
         let links = #""links":[{"from":"web","to":"orders","label":"HTTPS"},{"from":"orders","to":"pay"}],"#
-        let support = #","support":[{"label":"DNS record for orders","change":"added"}]"#
+        let support = #""support":[{"label":"DNS record for orders","change":"added"}]"#
         for broken in [validJSON(replacing: links, with: ""), validJSON(replacing: links, with: #""links":null,"#),
                        validJSON(replacing: links, with: #""links":{},"#),
-                       validJSON(replacing: support, with: ""), validJSON(replacing: support, with: #","support":null"#),
-                       validJSON(replacing: support, with: #","support":"none""#)] {
+                       validJSON(replacing: support, with: #""other":[]"#), validJSON(replacing: support, with: #""support":null"#),
+                       validJSON(replacing: support, with: #""support":"none""#)] {
+            #expect(broken != validDiagramJSON)
             let plan = try parsedPlan(diagram: broken)
             #expect(plan.infraDiagram == nil, "diagram: \(broken)")
             #expect(plan.cards.map(\.ref) == ["D1"])
@@ -284,7 +285,7 @@ private func validJSON(replacing old: String, with new: String) -> String {
         for text in [check, request] {
             #expect(text.contains("Keep the `infraDiagram` too"))
             // F2: create one when the plan now touches infrastructure, removal-only included.
-            #expect(text.contains("send a new one if the plan now adds, changes or removes infrastructure and has none"))
+            #expect(text.contains("If the plan now adds, changes or removes infrastructure and has no diagram yet, send a new one."))
             #expect(text.contains("A delivery that only removes infrastructure gets one too, with every item and every removed support item marked \"removed\""))
             #expect(text.contains("leaving it out removes the diagram"))
             #expect(text.contains("The infra diagram now"))
@@ -292,6 +293,6 @@ private func validJSON(replacing old: String, with new: String) -> String {
         }
         let none = plannerRevision(request: "Split D1", plan: FeaturePlan())
         #expect(!none.contains("The infra diagram now"))
-        #expect(none.contains("send a new one if the plan now adds, changes or removes infrastructure and has none"))
+        #expect(none.contains("If the plan now adds, changes or removes infrastructure and has no diagram yet, send a new one."))
     }
 }

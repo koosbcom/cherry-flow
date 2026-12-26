@@ -1,8 +1,8 @@
 import Foundation
 
-/// Longest short label an infra item or link may carry, in characters. The full text stays in `detail`.
+/// Longest short label an infra item may carry, in characters. The full text stays in `detail`. Link and support labels have no limit.
 public let infraLabelMax = 32
-/// Longest full text of an item, and longest support item label, in characters.
+/// Longest full text of an item, in characters.
 public let infraDetailMax = 400
 /// How many items, links and support items a diagram may have.
 public let infraItemRange = 1...15
@@ -79,21 +79,13 @@ public struct InfraDiagram: Codable, Equatable, Sendable {
             for end in [link.from, link.to] where !seen.contains(end) {
                 problems.append("link \(link.from) -> \(link.to): unknown item \(end)")
             }
-            if let label = link.label {
-                if label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    problems.append("empty link label: \(link.from) -> \(link.to)")
-                } else if label.count > infraLabelMax {
-                    problems.append("link label too long: \(link.from) -> \(link.to) (\(label.count) > \(infraLabelMax))")
-                }
+            if let label = link.label, label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                problems.append("empty link label: \(link.from) -> \(link.to)")
             }
         }
 
-        for piece in support {
-            if piece.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                problems.append("empty support label")
-            } else if piece.label.count > infraDetailMax {
-                problems.append("support label too long: \(piece.label.count) > \(infraDetailMax)")
-            }
+        for piece in support where piece.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            problems.append("empty support label")
         }
         return problems
     }

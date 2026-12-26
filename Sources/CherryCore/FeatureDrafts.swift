@@ -97,8 +97,7 @@ extension FeatureDraft {
             if next.research.isEmpty { next.research = plan?.research ?? [] }
             // A revision without a flow, or with an invalid one, keeps the earlier flow; a new valid flow replaces it.
             if next.userFlow == nil { next.userFlow = plan?.userFlow }
-            // The same for the infra diagram.
-            if next.infraDiagram == nil { next.infraDiagram = plan?.infraDiagram }
+            // Not so the infra diagram: the planner leaves it out when the plan no longer touches infrastructure, so none means none.
             plan = next
             phase = .check
         case let .verdict(v):
