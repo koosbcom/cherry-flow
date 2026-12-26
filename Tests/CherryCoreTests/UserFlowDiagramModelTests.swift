@@ -78,20 +78,78 @@ import Testing
         #expect(more == TileText(shown: "Prod", full: "Deployed to prod at noon.", opensFull: true))
     }
 
+    /// What must hold for any routing: one port per arrow on each side of a node, one slot per leg in each gap,
+    /// one lane per arrow that leaves the rows, and legs exactly where the route needs them.
+    private func checkRoutes(_ edges: [DiagramEdge], _ routes: [DiagramRoute], sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(routes.count == edges.count, sourceLocation: sourceLocation)
+        var outPorts: [UserFlowLayout.Cell: Set<Int>] = [:], inPorts: [UserFlowLayout.Cell: Set<Int>] = [:]
+        var legs = Set<DiagramLeg>(), lanes: [String] = []
+        for (edge, route) in zip(edges, routes) {
+            #expect(outPorts[edge.from, default: []].insert(route.outPort).inserted, "two arrows leave \(edge.from) at one port", sourceLocation: sourceLocation)
+            #expect(inPorts[edge.to, default: []].insert(route.inPort).inserted, "two arrows enter \(edge.to) at one port", sourceLocation: sourceLocation)
+            #expect(route.outPort < route.outPorts && route.inPort < route.inPorts, sourceLocation: sourceLocation)
+            for leg in [route.outLeg, route.inLeg].compactMap({ $0 }) {
+                #expect(legs.insert(leg).inserted, "two legs share \(leg)", sourceLocation: sourceLocation)
+            }
+            switch route.lane {
+            case .none:
+                #expect(edge.to.column == edge.from.column + 1, sourceLocation: sourceLocation)
+                #expect(route.inLeg == nil, sourceLocation: sourceLocation)
+                #expect(route.outLeg?.gap == (edge.from.row == edge.to.row ? nil : edge.to.column), sourceLocation: sourceLocation)
+            case .above(let n), .below(let n):
+                lanes.append("\(route.lane == .above(n) ? "above" : "below") \(n)")
+                #expect(route.outLeg?.gap == edge.from.column + 1, sourceLocation: sourceLocation)
+                #expect(route.inLeg?.gap == edge.to.column, sourceLocation: sourceLocation)
+            }
+        }
+        #expect(Set(lanes).count == lanes.count, "two arrows share a lane", sourceLocation: sourceLocation)
+        for (cell, ports) in outPorts { #expect(ports == Set(0..<ports.count), "\(cell)", sourceLocation: sourceLocation) }
+        for (gap, slots) in diagramGapSlots(routes) {
+            #expect(Set(legs.filter { $0.gap == gap }.map(\.slot)) == Set(0..<slots), "gap \(gap)", sourceLocation: sourceLocation)
+        }
+    }
+
     @Test("diagram routes") func routes() {
-        // Decision -> Review -> Done, Decision -> Done ("Skip"), and Review back to Decision: the skip goes over the row,
-        // the return under it, and the next-column arrows stay direct.
+        // Decision -> Review -> Done and Decision -> Done ("Skip"): the skip goes over the row, leaves Decision above the
+        // arrow into Review and enters Done above the arrow from Review, so the two never share a line.
         let flow = UserFlow(nodes: [Node(id: "s", kind: .start, label: "Start", detail: ""),
                                     Node(id: "d", kind: .gateway, label: "Decision", detail: ""),
                                     Node(id: "r", kind: .task, label: "Review", detail: ""),
-                                    Node(id: "x", kind: .task, label: "Fix", detail: ""),
                                     Node(id: "e", kind: .end, label: "Done", detail: "")],
-                            edges: [Edge(from: "s", to: "d"), Edge(from: "d", to: "r"), Edge(from: "d", to: "x"),
-                                    Edge(from: "r", to: "e"), Edge(from: "d", to: "e", label: "Skip"),
-                                    Edge(from: "x", to: "d", label: "again"), Edge(from: "r", to: "d")])
+                            edges: [Edge(from: "s", to: "d"), Edge(from: "d", to: "r"), Edge(from: "r", to: "e"),
+                                    Edge(from: "d", to: "e", label: "Skip")])
         let edges = diagramEdges(flow)
-        #expect(edges[4].label == "Skip")
-        #expect(diagramRoutes(edges) == [.direct, .direct, .direct, .direct, .above(lane: 0), .below(lane: 0), .below(lane: 1)])
+        let routes = diagramRoutes(edges)
+        checkRoutes(edges, routes)
+        #expect(edges[3].label == "Skip")
+        #expect(routes.map(\.lane) == [.none, .none, .none, .above(0)])
+        #expect(routes[3].outPort == 0 && routes[1].outPort == 1 && routes[3].outPorts == 2)
+        #expect(routes[3].inPort == 0 && routes[2].inPort == 1 && routes[3].inPorts == 2)
+        #expect(routes[3].outLeg == DiagramLeg(gap: 2, slot: 0) && routes[3].inLeg == DiagramLeg(gap: 3, slot: 0))
         #expect(diagramRoutes([]) == [])
+    }
+
+    @Test("diagram routes with five returns") func fiveReturns() {
+        // Five tasks in a row, each with a gateway after it that may send the user back: five lanes under the rows,
+        // and every leg in a gap of its own, however many share it.
+        var nodes = [Node(id: "s", kind: .start, label: "Start", detail: "")]
+        var arrows = [Edge]()
+        var last = "s"
+        for n in 1...5 {
+            nodes += [Node(id: "T\(n)", kind: .task, label: "Task \(n)", detail: ""), Node(id: "G\(n)", kind: .gateway, label: "OK?", detail: "")]
+            arrows += [Edge(from: last, to: "T\(n)"), Edge(from: "T\(n)", to: "G\(n)"), Edge(from: "G\(n)", to: "T\(n)", label: "no")]
+            last = "G\(n)"
+        }
+        // And every task may also go back to the first gateway, so one gap carries many legs.
+        nodes.append(Node(id: "e", kind: .end, label: "Done", detail: ""))
+        arrows += [Edge(from: last, to: "e")] + (2...5).map { Edge(from: "T\($0)", to: "G1") }
+        let flow = UserFlow(nodes: nodes, edges: arrows)
+        let edges = diagramEdges(flow)
+        let routes = diagramRoutes(edges)
+        checkRoutes(edges, routes)
+        #expect(routes.filter { if case .below = $0.lane { true } else { false } }.count == 9)
+        // The gap before G1 takes the return into it from T2…T5 and the turn out of T1's gateway loop: all on slots of their own.
+        let intoG1 = routes.enumerated().filter { edges[$0.offset].to == edges[1].to }.compactMap { $0.element.inLeg }
+        #expect(Set(intoG1).count == intoG1.count && intoG1.count == 4)
     }
 }

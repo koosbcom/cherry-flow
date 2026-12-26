@@ -88,23 +88,99 @@ public func tileText(label: String, full: String, max: Int) -> TileText {
     return TileText(shown: shown, full: whole, opensFull: whole != shown)
 }
 
-/// How an arrow gets to its target without crossing another node. Lanes are numbered from the rows outward.
-public enum DiagramRoute: Equatable, Sendable {
-    /// Into the next column: along the source's row, down or up the gap between the two columns, then along the target's row.
-    case direct
-    /// Over more than one column: up the gap after the source, along its own lane above every row, down the gap before the target.
-    case above(lane: Int)
-    /// Back to an earlier or the same column: down the gap after the source, along its own lane under every row, up the gap before the target.
-    case below(lane: Int)
+/// A vertical stretch of an arrow in the gap left of column `gap` (the gap after the last column is `columns`).
+/// `slot` is its own place across that gap, so no two legs in one gap share a line.
+public struct DiagramLeg: Equatable, Hashable, Sendable {
+    public var gap: Int
+    public var slot: Int
+    public init(gap: Int, slot: Int) { self.gap = gap; self.slot = slot }
 }
 
-/// One route per arrow, in the same order. Every arrow that would pass a column of nodes gets a lane of its own,
-/// so no arrow runs through a node or along another arrow.
+/// How an arrow gets to its target without crossing a node or running along another arrow.
+public struct DiagramRoute: Equatable, Sendable {
+    public enum Lane: Equatable, Sendable {
+        /// Into the next column: along the rows and, when the row changes, up or down the gap between the two columns.
+        case none
+        /// Over more than one column, along its own lane above every row; lanes are numbered from the rows outward.
+        case above(Int)
+        /// Back to an earlier or the same column, along its own lane under every row.
+        case below(Int)
+    }
+    public var lane: Lane
+    /// Where it leaves the source's right side: `outPort` of `outPorts`, top to bottom.
+    public var outPort: Int
+    public var outPorts: Int
+    /// Where it enters the target's left side: `inPort` of `inPorts`, top to bottom.
+    public var inPort: Int
+    public var inPorts: Int
+    /// The leg in the gap after the source: the lane's way out, or the turn of an arrow that changes row.
+    public var outLeg: DiagramLeg?
+    /// The leg in the gap before the target, for lanes only.
+    public var inLeg: DiagramLeg?
+    public init(lane: Lane, outPort: Int, outPorts: Int, inPort: Int, inPorts: Int, outLeg: DiagramLeg?, inLeg: DiagramLeg?) {
+        self.lane = lane; self.outPort = outPort; self.outPorts = outPorts; self.inPort = inPort; self.inPorts = inPorts
+        self.outLeg = outLeg; self.inLeg = inLeg
+    }
+}
+
+/// One route per arrow, in the same order. Every arrow leaves and enters at a port of its own, every vertical leg has a slot
+/// of its own in its gap, and every arrow that would pass a column of nodes has a lane of its own.
 public func diagramRoutes(_ edges: [DiagramEdge]) -> [DiagramRoute] {
     var above = 0, below = 0
-    return edges.map { edge in
-        if edge.backward { below += 1; return .below(lane: below - 1) }
-        if edge.to.column - edge.from.column > 1 { above += 1; return .above(lane: above - 1) }
-        return .direct
+    let lanes: [DiagramRoute.Lane] = edges.map { edge in
+        if edge.backward { below += 1; return .below(below - 1) }
+        if edge.to.column - edge.from.column > 1 { above += 1; return .above(above - 1) }
+        return .none
     }
+
+    // Ports top to bottom: arrows to the upper lanes first (the farthest highest), then the rows in order, then the lower lanes
+    // (the farthest lowest), so the lines fan out without crossing next to the node.
+    func rank(_ lane: DiagramRoute.Lane, row: Int) -> (Int, Int) {
+        switch lane {
+        case .above(let n): (0, -n)
+        case .none: (1, row)
+        case .below(let n): (2, n)
+        }
+    }
+    func ports(by end: (DiagramEdge) -> UserFlowLayout.Cell, other: (DiagramEdge) -> UserFlowLayout.Cell) -> [(port: Int, count: Int)] {
+        var result = Array(repeating: (port: 0, count: 0), count: edges.count)
+        let groups = Dictionary(grouping: edges.indices, by: { end(edges[$0]) })
+        for (_, members) in groups {
+            let ordered = members.sorted { a, b in
+                let ra = rank(lanes[a], row: other(edges[a]).row), rb = rank(lanes[b], row: other(edges[b]).row)
+                return ra != rb ? ra < rb : a < b
+            }
+            for (port, index) in ordered.enumerated() { result[index] = (port, ordered.count) }
+        }
+        return result
+    }
+    let outs = ports(by: \.from, other: \.to)
+    let ins = ports(by: \.to, other: \.from)
+
+    var slots: [Int: Int] = [:]
+    func leg(_ gap: Int) -> DiagramLeg {
+        let slot = slots[gap, default: 0]
+        slots[gap] = slot + 1
+        return DiagramLeg(gap: gap, slot: slot)
+    }
+    return edges.indices.map { i in
+        let edge = edges[i]
+        var outLeg: DiagramLeg?, inLeg: DiagramLeg?
+        switch lanes[i] {
+        case .none:
+            if edge.from.row != edge.to.row { outLeg = leg(edge.to.column) }
+        case .above, .below:
+            outLeg = leg(edge.from.column + 1)
+            inLeg = leg(edge.to.column)
+        }
+        return DiagramRoute(lane: lanes[i], outPort: outs[i].port, outPorts: outs[i].count, inPort: ins[i].port, inPorts: ins[i].count,
+                            outLeg: outLeg, inLeg: inLeg)
+    }
+}
+
+/// How many slots each gap needs, so the view can make the gap wide enough for all of them.
+public func diagramGapSlots(_ routes: [DiagramRoute]) -> [Int: Int] {
+    var count: [Int: Int] = [:]
+    for leg in routes.flatMap({ [$0.outLeg, $0.inLeg] }).compactMap({ $0 }) { count[leg.gap] = max(count[leg.gap] ?? 0, leg.slot + 1) }
+    return count
 }
