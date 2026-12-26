@@ -75,37 +75,65 @@ def walk(node, where):
 
 
 def template_paths(root):
-    for rel in EXPORT_DIRS:
-        base = root / rel
-        if base.is_dir():
-            yield from sorted(p for p in base.rglob("*.json") if "node_modules" not in p.parts)
+    """Yields the resolved path of every *.json under the contract folders, once each.
+
+    A symlink counts only when its target is itself inside a contract folder, so a link cannot pull in an
+    outside template, and an alias of a kit template is the same file, not a second exporter."""
+    bases = [(root / rel).resolve() for rel in EXPORT_DIRS if (root / rel).is_dir()]
+    seen = set()
+    for base in bases:
+        for path in sorted(p for p in base.rglob("*.json") if "node_modules" not in p.parts):
+            real = path.resolve()
+            if real in seen or not real.is_file() or not any(real.is_relative_to(b) for b in bases):
+                continue
+            seen.add(real)
+            yield real
 
 
 def is_template(data):
     return isinstance(data, dict) and isinstance(data.get("Resources"), dict)
 
 
-def known_exports(root):
-    """Maps export name -> list of files that export it, over the templates in the contract folders only.
-
-    A template outside those folders never counts as an exporter, even when it is given on the command line."""
+def exports_by_file(paths):
+    """Maps export name -> sorted list of the distinct (resolved) files that export it."""
     found = {}
-    for path in template_paths(root):
+    for path in paths:
         try:
             data = load(path)
         except Unreadable:
             continue
         if not is_template(data):
             continue
-        real = path.resolve()
+        real = Path(path).resolve()
         for _, name in exports_of(data):
             if isinstance(name, str):
-                found.setdefault(name, []).append(real)
-    return found
+                found.setdefault(name, set()).add(real)
+    return {name: sorted(files) for name, files in found.items()}
+
+
+def known_exports(root):
+    """The catalog imports resolve against: templates in the contract folders only.
+
+    A template outside those folders never counts as an exporter, even when it is given on the command line."""
+    return exports_by_file(template_paths(root))
+
+
+def constant_list(node):
+    """The list of strings a value always resolves to: a literal list of constants, or Fn::Split over a constant."""
+    if isinstance(node, list):
+        items = [constant_string(item) for item in node]
+        return None if any(item is None for item in items) else items
+    if isinstance(node, dict) and len(node) == 1 and "Fn::Split" in node:
+        argument = node["Fn::Split"]
+        if isinstance(argument, list) and len(argument) == 2 and isinstance(argument[0], str) and argument[0]:
+            text = constant_string(argument[1])
+            return None if text is None else text.split(argument[0])
+    return None
 
 
 def constant_string(node):
-    """The string a value always resolves to, without deploying: a literal, or Fn::Sub / Fn::Join over constants.
+    """The string a value always resolves to, without deploying: a literal, or Fn::Sub / Fn::Join / Fn::Select
+    over constants.
 
     Returns None when the value depends on a parameter, a resource or a pseudo parameter."""
     if isinstance(node, str):
@@ -114,11 +142,20 @@ def constant_string(node):
         return None
     (function, argument), = node.items()
     if function == "Fn::Join":
-        if not (isinstance(argument, list) and len(argument) == 2 and isinstance(argument[0], str)
-                and isinstance(argument[1], list)):
+        if not (isinstance(argument, list) and len(argument) == 2 and isinstance(argument[0], str)):
             return None
-        parts = [constant_string(part) for part in argument[1]]
-        return None if any(part is None for part in parts) else argument[0].join(parts)
+        parts = constant_list(argument[1])
+        return None if parts is None else argument[0].join(parts)
+    if function == "Fn::Select":
+        if not (isinstance(argument, list) and len(argument) == 2):
+            return None
+        index = argument[0]
+        if isinstance(index, str) and index.isdigit():
+            index = int(index)
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+            return None
+        items = constant_list(argument[1])
+        return items[index] if items is not None and index < len(items) else None
     if function == "Fn::Sub":
         if isinstance(argument, str):
             text, values = argument, {}
@@ -142,7 +179,7 @@ def constant_string(node):
     return None
 
 
-def check_template(path, template, exports):
+def check_template(path, template, exports, defined):
     problems = []
     params = set(section(template, "Parameters"))
     resources = section(template, "Resources")
@@ -200,8 +237,8 @@ def check_template(path, template, exports):
         elif function == "Fn::ImportValue":
             name = constant_string(argument)
             if name is None:
-                say(f"Fn::ImportValue in {where} must be a literal export name (or Fn::Sub / Fn::Join over "
-                    f"constants) so it can be checked.")
+                say(f"Fn::ImportValue in {where} must be a literal export name (or Fn::Sub / Fn::Join / "
+                    f"Fn::Select over constants) so it can be checked.")
             elif name not in exports:
                 say(f"Fn::ImportValue {name!r} in {where} is not exported by any template "
                     f"in {' or '.join(EXPORT_DIRS)}.")
@@ -218,7 +255,7 @@ def check_template(path, template, exports):
             say(f"Outputs.{output_name} exports {name!r}, which does not start with {EXPORT_PREFIX}.")
         own[name] = own.get(name, 0) + 1
     for name, count in own.items():
-        files = set(exports.get(name, [])) | {Path(path).resolve()}
+        files = set(defined.get(name, [])) | {Path(path).resolve()}
         if count > 1 or len(files) > 1:
             say(f"export {name!r} is defined more than once.")
     return problems
@@ -227,6 +264,9 @@ def check_template(path, template, exports):
 def check(paths, root=DEFAULT_ROOT):
     root = Path(root)
     exports = known_exports(root)
+    # Duplicate exports are checked over the contract folders plus every template given, wherever it lives;
+    # imports still resolve against the contract folders only.
+    defined = exports_by_file(list(template_paths(root)) + [Path(p) for p in paths])
     problems = []
     for path in paths:
         try:
@@ -237,7 +277,7 @@ def check(paths, root=DEFAULT_ROOT):
         if not is_template(template):
             problems.append(f"{path}: not a template (no Resources object).")
             continue
-        problems.extend(check_template(path, template, exports))
+        problems.extend(check_template(path, template, exports, defined))
     return problems
 
 

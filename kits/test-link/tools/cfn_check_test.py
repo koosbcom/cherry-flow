@@ -202,6 +202,73 @@ class BrokenTemplateTests(CheckerTestCase):
                 path = self.write("samples/test-link-app/infra/template.json", app)
                 self.assertEqual(self.problems(path), [])
 
+    def test_import_through_a_constant_select_or_split_passes(self):
+        self.write("kits/test-link/shared-x.json", valid_template())
+        for name in (
+            {"Fn::Select": [0, ["CherryPreview-TestTable"]]},
+            {"Fn::Select": ["1", ["x", {"Fn::Sub": "CherryPreview-TestTable"}]]},
+            {"Fn::Select": [1, {"Fn::Split": [",", "x,CherryPreview-TestTable"]}]},
+            {"Fn::Join": ["-", {"Fn::Split": ["/", "CherryPreview/TestTable"]}]},
+        ):
+            with self.subTest(name=name):
+                app = valid_template()
+                app["Outputs"] = {}
+                app["Resources"]["Queue"]["Properties"]["QueueName"] = {"Fn::ImportValue": name}
+                path = self.write("samples/test-link-app/infra/template.json", app)
+                self.assertEqual(self.problems(path), [])
+
+    def test_import_through_a_select_that_is_not_constant_fails(self):
+        for name in (
+            {"Fn::Select": [5, ["CherryPreview-TestTable"]]},
+            {"Fn::Select": [0, {"Fn::GetAZs": ""}]},
+            {"Fn::Select": [{"Ref": "Name"}, ["CherryPreview-TestTable"]]},
+        ):
+            with self.subTest(name=name):
+                template = valid_template()
+                template["Resources"]["Queue"]["Properties"]["QueueName"] = {"Fn::ImportValue": name}
+                path = self.write("kits/test-link/shared-x.json", template)
+                self.assertOneProblem(self.problems(path), "Fn::ImportValue", "literal")
+
+    def test_import_from_an_outside_exporter_linked_into_the_kit_fails(self):
+        outside = self.write("elsewhere/other.json", {"Resources": {}, "Outputs": {
+            "X": {"Value": "x", "Export": {"Name": "CherryPreview-Elsewhere"}}}})
+        (self.root / "kits" / "test-link" / "linked.json").symlink_to(outside)
+        (self.root / "kits" / "test-link" / "linked-dir").symlink_to(outside.parent, target_is_directory=True)
+        template = valid_template()
+        template["Resources"]["Queue"]["Properties"]["QueueName"] = {"Fn::ImportValue": "CherryPreview-Elsewhere"}
+        path = self.write("kits/test-link/shared-x.json", template)
+        self.assertOneProblem(self.problems(path), "Fn::ImportValue", "CherryPreview-Elsewhere", "not exported")
+
+    def test_an_alias_of_a_kit_template_counts_once(self):
+        exporter = self.write("kits/test-link/shared-x.json", valid_template())
+        (self.root / "kits" / "test-link" / "alias.json").symlink_to(exporter)
+        (self.root / "samples" / "test-link-app").mkdir(parents=True)
+        (self.root / "samples" / "test-link-app" / "same.json").symlink_to(exporter)
+        app = valid_template()
+        app["Outputs"] = {}
+        app["Resources"]["Queue"]["Properties"]["QueueName"] = {"Fn::ImportValue": "CherryPreview-TestTable"}
+        path = self.write("samples/test-link-app/infra/template.json", app)
+        self.assertEqual(self.problems(path), [])
+        self.assertEqual(self.problems(exporter), [])
+        self.assertEqual(self.problems(exporter, self.root / "kits" / "test-link" / "alias.json"), [])
+
+    def test_two_outside_templates_given_together_with_the_same_export_fail(self):
+        probe = {"Resources": {}, "Outputs": {"P": {"Value": "x", "Export": {"Name": "CherryPreview-Probe"}}}}
+        first = self.write("elsewhere/a.json", probe)
+        second = self.write("other/b.json", probe)
+        problems = self.problems(first, second)
+        self.assertEqual(len(problems), 2, problems)
+        for problem in problems:
+            self.assertIn("CherryPreview-Probe", problem)
+            self.assertIn("more than once", problem)
+        self.assertEqual(self.run_tool(first, second).returncode, 1)
+
+    def test_one_outside_template_given_twice_passes(self):
+        probe = {"Resources": {}, "Outputs": {"P": {"Value": "x", "Export": {"Name": "CherryPreview-Probe"}}}}
+        first = self.write("elsewhere/a.json", probe)
+        self.assertEqual(self.problems(first), [])
+        self.assertEqual(self.problems(first, first), [])
+
     def test_import_through_a_constant_sub_of_an_unknown_export_fails(self):
         template = valid_template()
         template["Resources"]["Queue"]["Properties"]["QueueName"] = {
