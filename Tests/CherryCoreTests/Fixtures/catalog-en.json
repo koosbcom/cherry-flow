@@ -1482,5 +1482,34 @@
   "probe": {
    "-": "English"
   }
+ },
+ "ScenarioCards": {
+  "Couldn't try": {
+   "-": "Couldn't try"
+  },
+  "Doesn't work": {
+   "-": "Doesn't work"
+  },
+  "Go to the test": {
+   "-": "Go to the test"
+  },
+  "Look for: %@": {
+   "-": "Look for: %@"
+  },
+  "Not tested": {
+   "-": "Not tested"
+  },
+  "Scenarios": {
+   "-": "Scenarios"
+  },
+  "The agent saw: %@": {
+   "-": "The agent saw: %@"
+  },
+  "Works": {
+   "-": "Works"
+  },
+  "probe": {
+   "-": "English"
+  }
  }
 }
