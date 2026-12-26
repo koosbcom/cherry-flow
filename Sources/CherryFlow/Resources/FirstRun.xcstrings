@@ -181,16 +181,6 @@
         }
       }
     },
-    "This step is on its way." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esta etapa está chegando."
-          }
-        }
-      }
-    },
     "Website" : {
       "localizations" : {
         "pt-BR" : {
@@ -237,16 +227,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Não deu para guardar suas respostas. Veja se o Mac tem espaço livre."
-          }
-        }
-      }
-    },
-    "Your preview will show here" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sua prévia vai aparecer aqui"
           }
         }
       }

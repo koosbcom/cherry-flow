@@ -472,9 +472,11 @@ public actor PreviewGeneration {
     }
 
     /// Starts again in the same folder after a failure or cancel, in a new session. Every valid screen on disk stays;
-    /// screens already reported are not reported again unless the AI changes them.
+    /// screens already reported are not reported again unless the AI changes them. A new generation may retry too: that is
+    /// how a preview left half done when the app quit goes on in its folder (S3), with the valid screens there counted as
+    /// reported.
     public func retry() async {
-        guard !active, began else { return }
+        guard !active else { return }
         // Screens that pass the check, even when they link to a screen not written yet: the retry writes those.
         let listed = previewManifest(in: folder) ?? []
         let approved = previewApproved(in: folder, listed: listed, allowPending: true)

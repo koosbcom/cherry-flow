@@ -2,8 +2,8 @@ import CherryCore
 import SwiftUI
 
 // CF-600: the first run inside the main window, in plain words: the idea, phone app or website, and a look.
-// The AI step is FirstRunAIStep.swift (CF-601). The preview is a placeholder here; its own card replaces
-// FirstRunPreviewPlaceholder. Every tap goes through AppModel+FirstRun18.swift, which saves it at once.
+// The AI step is FirstRunAIStep.swift (CF-601); the generating and preview steps are FirstRunPreviewStep.swift (CF-602).
+// Every tap goes through AppModel+FirstRun18.swift, which saves it at once.
 
 /// One of the four looks. The id is what FirstRunState keeps; the name is shown.
 struct FirstRunLook: Identifiable {
@@ -53,10 +53,10 @@ struct FirstRunView: View {
                 case .kind: FirstRunKindStep()
                 case .look: FirstRunLookStep()
                 case .ai: FirstRunAIStep()
-                case .generating, .preview: FirstRunPreviewPlaceholder()
+                case .generating, .preview: FirstRunPreviewStep()
                 }
             }
-            .frame(maxWidth: 760)
+            .frame(maxWidth: step == .preview ? 1100 : 760)
             .padding(.horizontal, 28)
             Spacer(minLength: 20)
             if model.firstRun18.saveFailed {
@@ -202,14 +202,6 @@ private struct FirstRunLookStep: View {
         .background(.white.opacity(chosen ? 0.18 : 0.08), in: RoundedRectangle(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(chosen ? Color.white.opacity(0.7) : .clear, lineWidth: 2) }
         .accessibilityAddTraits(chosen ? .isSelected : [])
-    }
-}
-
-/// Holds the place of the preview until its card brings the real screen.
-struct FirstRunPreviewPlaceholder: View {
-    var body: some View {
-        FirstRunTitle(title: String(localized: "Your preview will show here", table: "FirstRun", bundle: .cherry),
-                      subtitle: String(localized: "This step is on its way.", table: "FirstRun", bundle: .cherry))
     }
 }
 
