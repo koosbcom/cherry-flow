@@ -19,7 +19,23 @@ public enum AgentProvider: String, CaseIterable, Sendable {
         }
     }
 
-    public var minimumVersion: String? { self == .claudeAgent ? "2.1.348" : nil }
+    /// Nil when any version works. Codex 0.180.0 is the release checked for D2 (CF-569) on 2026-12-25.
+    public var minimumVersion: String? {
+        switch self {
+        case .claudeAgent: "2.1.348"
+        case .codex: "0.180.0"
+        case .antigravity: nil
+        }
+    }
+
+    /// The tool in `toolSource` that installs and updates this provider's CLI.
+    public var managedTool: ManagedTool {
+        switch self {
+        case .claudeAgent: .claude
+        case .codex: .codex
+        case .antigravity: .agy
+        }
+    }
     public var versionArguments: [String] { ["--version"] }
 
     public var statusArguments: [String] {
@@ -36,31 +52,19 @@ public enum AgentProvider: String, CaseIterable, Sendable {
         case .codex, .antigravity: ["login"]
         }
     }
+
+    /// Nil when the provider has no sign-out command.
+    public var logoutArguments: [String]? {
+        switch self {
+        case .claudeAgent: ["auth", "logout"]
+        case .codex: ["logout"]
+        case .antigravity: nil
+        }
+    }
 }
 
 private func agentSearchDirectories(home: String, path: String, includeNpmGlobal: Bool = true) -> [String] {
-    func trimTrailingSlashes(_ dir: String) -> String {
-        var result = dir
-        while result.count > 1 && result.hasSuffix("/") {
-            result.removeLast()
-        }
-        return result
-    }
-
-    let trimmedHome = trimTrailingSlashes(home)
-    let homePrefix = trimmedHome == "/" ? "" : trimmedHome
-    var directories: [String] = []
-    if !trimmedHome.isEmpty {
-        directories.append("\(homePrefix)/.local/bin")
-    }
-    directories += ["/opt/homebrew/bin", "/usr/local/bin"]
-    if includeNpmGlobal && !trimmedHome.isEmpty {
-        directories.append("\(homePrefix)/.npm-global/bin")
-    }
-    directories += path.split(separator: ":").map { trimTrailingSlashes(String($0)) }
-
-    var seen = Set<String>()
-    return directories.filter { seen.insert($0).inserted }
+    toolSearchRoots(home: home, path: path, includeNpmGlobal: includeNpmGlobal)
 }
 
 @usableFromInline
@@ -99,28 +103,16 @@ func locateAgentCLI(
     return locateExecutable(provider.binary, directories: directories, exists: exists)
 }
 
-/// Returns an executable and its arguments. The caller decides whether to run the installer.
-public func agentInstallCommand(
-    _ provider: AgentProvider,
-    home: String = FileManager.default.homeDirectoryForCurrentUser.path,
-    path: String = ProcessInfo.processInfo.environment["PATH"] ?? "",
-    exists: (String) -> Bool = agentExecutableExists
-) -> [String]? {
-    switch provider {
-    case .claudeAgent:
-        return ["/bin/bash", "-o", "pipefail", "-c", "/usr/bin/curl -fsSL https://claude.ai/install.sh | /bin/bash"]
-    case .codex:
-        let directories = agentSearchDirectories(home: home, path: path)
-        if let npm = locateExecutable("npm", directories: directories, exists: exists) {
-            return [npm, "install", "-g", "@openai/codex"]
-        }
-        if let brew = locateExecutable("brew", directories: directories, exists: exists) {
-            return [brew, "install", "--cask", "codex"]
-        }
-        return nil
-    case .antigravity:
-        return ["/bin/bash", "-o", "pipefail", "-c", "/usr/bin/curl -fsSL https://antigravity.google/cli/install.sh | /bin/bash"]
-    }
+/// The vendor's install script, piped from `curl` into `bash`. Nil for Codex, which `AgentSetup` installs with `installRelease`.
+/// `pipefail` keeps curl's own exit status, so a Mac without a connection is told apart from a failed install.
+public func agentInstallCommand(_ provider: AgentProvider) -> [String]? {
+    guard case let .officialScript(script) = toolSource(provider.managedTool).install else { return nil }
+    return ["/bin/bash", "-o", "pipefail", "-c", "/usr/bin/curl -fsSL \(script.absoluteString) | /bin/bash"]
+}
+
+/// Downloads a vendor's install script to `file` without running it. HTTPS only, failing on an HTTP error.
+public func agentScriptDownload(_ script: URL, to file: String) -> [String] {
+    ["/usr/bin/curl", "-fsSL", "--proto", "=https", "-o", file, script.absoluteString]
 }
 
 func parseAgentCLIVersion(_ output: String) -> (numbers: (Int, Int, Int), prerelease: String)? {
@@ -141,6 +133,11 @@ public func agentVersionIssue(_ provider: AgentProvider, versionOutput: String) 
         return coreText("%@ requires version %@ or later.", table: "Onboarding", provider.displayName, minimum)
     }
     return nil
+}
+
+/// True when the installed CLI is older than the provider's minimum, or its version can't be read.
+public func agentNeedsUpdate(_ provider: AgentProvider, versionOutput: String) -> Bool {
+    agentVersionIssue(provider, versionOutput: versionOutput) != nil
 }
 
 public enum AgentLoginState: Equatable, Sendable {
@@ -197,40 +194,20 @@ public func loginState(provider: AgentProvider, statusOutput: String, exitCode: 
     return .unknown(coreText("Could not determine the CLI login method.", table: "Onboarding"))
 }
 
+/// Plain sentences for every setting that makes `provider` bill a paid key. Derived from `configIssues`, so both agree.
 public func apiKeyRisks(provider: AgentProvider, home: String = FileManager.default.homeDirectoryForCurrentUser.path) -> [String] {
-    let directory = URL(fileURLWithPath: home, isDirectory: true)
-    switch provider {
-    case .claudeAgent:
-        struct ClaudeSettings: Decodable {
-            enum CodingKeys: String, CodingKey { case apiKeyHelper }
-            let hasHelper: Bool
-
-            init(from decoder: Decoder) throws {
-                hasHelper = try decoder.container(keyedBy: CodingKeys.self).contains(.apiKeyHelper)
-            }
-        }
-        let url = directory.appendingPathComponent(".claude/settings.json")
-        if let data = try? Data(contentsOf: url), (try? JSONDecoder().decode(ClaudeSettings.self, from: data))?.hasHelper == true {
-            return [coreText("Remove apiKeyHelper from your Claude Code settings to use your subscription.", table: "Onboarding")]
-        }
-    case .codex:
-        break
-    case .antigravity:
-        struct AntigravitySettings: Decodable { let modelProvider: String }
-        let url = directory.appendingPathComponent(".gemini/antigravity-cli/settings.json")
-        if let data = try? Data(contentsOf: url), (try? JSONDecoder().decode(AntigravitySettings.self, from: data))?.modelProvider == "gemini" {
-            return [coreText("Remove the Gemini model provider from your Antigravity settings to use your subscription.", table: "Onboarding")]
-        }
-    }
-    return []
+    configIssues(provider, home: URL(fileURLWithPath: home, isDirectory: true)).map(\.summary)
 }
 
+/// Environment variables that make a provider use a paid key or another billing account instead of the subscription.
+public let apiKeyEnvironmentNames = [
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY",
+    "GEMINI_API_KEY", "GOOGLE_API_KEY",
+]
+
 public func agentChildEnvironment(base: [String: String], provider: AgentProvider) -> [String: String] {
-    let removed = [
-        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
-        "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY",
-        "GEMINI_API_KEY", "GOOGLE_API_KEY", "CLAUDE_CODE_RETRY_WATCHDOG",
-    ]
+    let removed = apiKeyEnvironmentNames + ["CLAUDE_CODE_RETRY_WATCHDOG"]
     var environment = base
     for key in removed { environment.removeValue(forKey: key) }
     let home = base["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path

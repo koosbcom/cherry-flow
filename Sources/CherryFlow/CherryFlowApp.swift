@@ -6,7 +6,6 @@ import SwiftUI
 /// Starts reading without waiting for a window, and stays quiet when macOS starts the app at login.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var onboardingWindow: OnboardingWindow?
     private var startup: Task<Void, Never>?
     private var checkedOnboarding = false
 
@@ -38,9 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !requested {
                 guard await model.needsOnboarding() else { return }
             }
-            let onboarding = OnboardingWindow(model: model)
-            onboardingWindow = onboarding
-            onboarding.show()
+            model.showProviderSetup()
         }
     }
 
@@ -53,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for name in ["task-clone", "native-agents"] {
                 guard let kit = Bundle.main.url(forResource: name, withExtension: nil, subdirectory: "kits") else { continue }
                 let result = await Task.detached(priority: .utility) {
-                    let node = ToolPaths.locate("node", in: ToolPaths.standardRoots)
+                    let node = ToolPaths.locate("node", in: toolSearchRoots(home: NSHomeDirectory(), path: "", includeNpmGlobal: false))
                     return applyKit(dispatcher: dispatcher, kit: kit, node: node, runner: ProcessRunner(environment: [:]))
                 }.value
                 let log = Logger(subsystem: "app.cherryflow.mac", category: name)

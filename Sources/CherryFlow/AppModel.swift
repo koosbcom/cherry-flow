@@ -3230,10 +3230,11 @@ extension AppModel {
     static var vaultRoot: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Cherry Flow Vaults", isDirectory: true) }
     private var projectsFile: URL { AppModel.support.appendingPathComponent("projects.json") }
 
-    /// GUI apps get a short PATH; git and gh live in Homebrew's folders.
+    /// GUI apps get a short PATH; git and gh are looked for in `toolSearchRoots`.
     static var toolRunner: ProcessRunner { // also used by AppModel+SinglePR14.swift
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        env["PATH"] = toolSearchRoots(home: home, path: env["PATH"] ?? "/usr/bin:/bin", includeNpmGlobal: false).joined(separator: ":")
         return ProcessRunner(environment: env)
     }
 

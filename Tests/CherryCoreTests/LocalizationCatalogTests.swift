@@ -1,3 +1,4 @@
+import CherryCore
 import Foundation
 import Testing
 
@@ -491,6 +492,23 @@ private func isSentence(_ text: String) -> Bool {
         let line = #"problems.append("The board could not be read")"#
         #expect(machineReadStrings("LocalizationFixture").contains("The board could not be read"))
         #expect(untranslatedSentences(in: [line], allow: "LocalizationFixture").isEmpty)
+    }
+
+    @Test("CF-574 a missing gh points to Provider setup in Alerts, in plain pt-BR") func ghMissingAlert() throws {
+        let alerts = try #require(try catalogStrings()["Alerts"])
+        let key = "Not installed. Open Provider setup to install it."
+        let ptBR = try #require(plainValue(alerts[key], "pt-BR"))
+        #expect(!ptBR.isEmpty)
+        #expect(technicalWords(in: ptBR) == [])
+        let catalog = try String(contentsOf: packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/Alerts.xcstrings"), encoding: .utf8)
+        #expect(!catalog.contains("brew install gh"))
+        #expect(try !sourceLines("Sources/CherryFlow/AppModel+Nudges9.swift").contains { $0.contains("brew install gh") })
+    }
+
+    @Test("CF-574 the GitHub repository picker names its bundle for every text") func gitHubRepoPickerLiterals() throws {
+        let lines = try sourceLines("Sources/CherryFlow/GitHubRepoPicker.swift")
+        #expect(unlocalizedLiterals(in: lines) == [])
+        #expect(untranslatedSentences(in: lines, allow: "GitHubRepos") == [])
     }
 
     @Test("CF-218 an allowlist entry needs a reason") func allowlistNeedsReason() throws {

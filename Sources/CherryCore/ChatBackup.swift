@@ -29,7 +29,7 @@ public struct ChatBackup: Sendable {
         path: String = ProcessInfo.processInfo.environment["PATH"] ?? ""
     ) -> String? {
         let bundled = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
-        let dirs = [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] + path.split(separator: ":").map(String.init)
+        let dirs = toolSearchRoots(home: home, path: path, includeNpmGlobal: false)
         return (dirs.filter { $0.hasPrefix("/") }.map { $0 + "/codex" } + [bundled]).first {
             FileManager.default.isExecutableFile(atPath: $0)
         }
