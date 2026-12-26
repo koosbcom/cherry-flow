@@ -51,14 +51,15 @@ func groomFailedText(retryAt: Date) -> String {
 }
 
 /// Runs after `withWaits`, which is left as it is. On a card whose preparation failed, the dependency warning moves to its own
-/// field, a card it waits for is still named even next to that warning, and the failure becomes the stuck reason the Overview counts.
+/// field, a card it waits for is still named (next to that warning or a leftover dispatcher phase), and the failure becomes the stuck reason the Overview counts.
 func withGroomFailures(_ tasks: [TaskItem]) -> [TaskItem] {
     let waits = CardWaits(tasks)
     return tasks.map { t in
         guard let failure = t.groomFailure else { return t }
         var t = t
         t.dependencyWarning = t.stuck
-        if t.dependencyWarning != nil, let wait = waits.wait(for: t), wait.parked == nil, let first = wait.on.first {
+        // `withWaits` names the wait only on a card with no phase and no warning; a failed card names it in every case.
+        if t.status == failure, let wait = waits.wait(for: t), wait.parked == nil, let first = wait.on.first {
             t.status = coreText("Waiting for %@", table: "Shell", first.reference)
         }
         t.stuck = failure

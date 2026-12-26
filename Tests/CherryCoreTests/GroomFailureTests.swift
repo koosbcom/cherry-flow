@@ -186,6 +186,32 @@ import Testing
         #expect(s.stuck().map(\.id) == ["CF-3"])
     }
 
+    @Test("AC5 a failed card keeps its dispatcher phase, so a card behind it that is done still frees the cards after it")
+    func failureKeepsDependencyResolution() throws {
+        var data = DispatcherData(cards: ["CF-2": CardState(shortLink: "CF-2", phase: .done)])
+        let trello = [TrelloList(name: "To Do", cards: [cf(2), cf(3, dependsOn: 2)])]
+        let before = buildSnapshot(trello: trello, dispatcher: data, t3: nil, now: noon)
+        data.groomFailures = try loadGroomFailures(state(#"{"CF-2":{"failedAt":\#(ms(ago(10)))}}"#))
+        let after = buildSnapshot(trello: trello, dispatcher: data, t3: nil, now: noon)
+        #expect(try task(before, "CF-3").boardLine == "Getting ready")
+        #expect(try task(after, "CF-3").boardLine == "Getting ready")
+        #expect(try task(after, "CF-2").phase == .done)
+        #expect(try task(after, "CF-2").boardLine == retry(ago(10)))
+        #expect(after.stuck().map(\.id) == ["CF-2"])
+    }
+
+    @Test("AC5 one card with a recent failure, a pending dependency and a leftover phase still says what it waits for")
+    func waitWithLeftoverPhase() throws {
+        var data = DispatcherData(cards: ["CF-3": CardState(shortLink: "CF-3", phase: .stopped)])
+        data.groomFailures = try loadGroomFailures(state(#"{"CF-3":{"failedAt":\#(ms(ago(10)))}}"#))
+        let s = buildSnapshot(trello: [TrelloList(name: "To Do", cards: [cf(3, dependsOn: 2)]), TrelloList(name: "Building", cards: [cf(2)])],
+                              dispatcher: data, t3: nil, now: noon)
+        let t = try task(s, "CF-3")
+        #expect(t.boardLine == "Waiting for CF-2")
+        #expect(t.groomFailure == retry(ago(10)))
+        #expect(s.stuck().map(\.id) == ["CF-3"])
+    }
+
     @Test("AC6 a missing or half-written event log still loads the Board")
     func tolerantLog() throws {
         let missing = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(5)))}}"#, log: nil)

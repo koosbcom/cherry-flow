@@ -234,6 +234,8 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
             let groomFailure = dispatcher.activeGroomFailure(for: card, in: list, clock: &clock)
             let groomFailed = groomFailure.map { groomFailedText(retryAt: $0.retryAt) }
             // The groomer only works on cards with no run of their own, so a leftover entry in `cards` says nothing about this card.
+            // Other cards resolve their dependencies on this card's dispatcher phase, so the task keeps it.
+            let dispatcherPhase = state?.phase
             if groomFailure != nil { state = nil }
             let stuck = cloneFailure == nil ? stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock) : nil
             let active = state.map { isActive($0.phase) } ?? false
@@ -243,7 +245,7 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
                 : ignored ? notPickedUp : groomFailed ?? taskStatus(state?.phase, in: list, waitingForReviewer: state?.waitingForReviewer == true, retryingReview: retryingReview)
             snapshot.tasks.append(TaskItem(
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features),
-                list: cloneFailure == nil ? list : .needsYou, phase: state?.phase, status: status,
+                list: cloneFailure == nil ? list : .needsYou, phase: dispatcherPhase, status: status,
                 running: active && cloneFailure == nil && groomFailed == nil && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: cloneFailure?.attentionSince ?? state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
