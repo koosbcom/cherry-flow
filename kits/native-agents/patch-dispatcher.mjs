@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants, copyFileSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // Adapters an earlier kit installed. Such a file is replaced; any other is left alone.
 const previousAdapterHashes = ["308c430c97d0347b55416e45a43cf03ecade6718bd81caebaae22ff1cf66c853"];
@@ -168,17 +169,60 @@ const additionalEngine = [
   ['Verifier started: T3 thread ${tid}', 'Verifier started: thread ${tid}'],
 ];
 
+// A verifier or decider session that CherryAgent no longer has is replaced once per step (CF-597).
+export const lostSessionEngine = [
+  ["  async function threadTrouble(card, s, tid, st, role) {", `  // A verifier or decider session that CherryAgent no longer has (lost in a power cut) is replaced once per step: the
+  // same prompt on the same commit, and no new review round. A replacement that is lost too fails as before.
+  async function liveSession(card, s, role, thread) {
+    try { return await t3.status(thread); }
+    catch (error) {
+      if (dry || !/\\bagent session not found\\b/i.test(error.message)) throw error;
+      const swaps = s.sessionSwaps ??= {};
+      if (swaps[role] === thread) throw error;
+      if (role === "verifier") {
+        const launch = s.verifierStart;
+        if (launch?.thread !== thread) throw error; // a scoped review saved no launch: as before
+        const tid = await act(\`restart verifier \${s.shortLink}\`, () => t3.start(launch.args));
+        s.verifier = swaps.verifier = tid;
+        s.verifierStart = { thread: tid, args: launch.args };
+        s.phaseAt = now();
+        log({ card: s.shortLink, note: "verifier session not found; started a new one", role, lost: thread, thread: tid });
+        await say(card, \`The verifier session \${thread} was gone. Started a new verifier on the same commit: thread \${tid}.\`);
+        return null;
+      }
+      const d = s.decision, rc = rcOf(s);
+      if (rc.converge && (d.kind === "dispute" || d.kind === "drift")) s.rulings = Math.max(0, (s.rulings || 0) - 1);
+      else s.decisions = Math.max(0, (s.decisions || 0) - 1);
+      await decide(card, s, d.ask, d.resume, d.kind, d.findings || "");
+      swaps.decider = s.decision?.thread;
+      log({ card: s.shortLink, note: "decider session not found; started a new one", role, lost: thread, thread: s.decision?.thread });
+      return null;
+    }
+  }
+
+  async function threadTrouble(card, s, tid, st, role) {`],
+  ["        const tid = await act(`start verifier ${s.shortLink}`, () => t3.start({",
+    "        let verifierArgs;\n        const tid = await act(`start verifier ${s.shortLink}`, () => t3.start(verifierArgs = {"],
+  ["        s.verifier = tid; s.verifiedHead = s.head;",
+    "        s.verifier = tid; s.verifierStart = { thread: tid, args: verifierArgs }; s.verifiedHead = s.head;"],
+  ['      const st = await t3.status(s.verifier);\n      if (await threadTrouble(card, s, s.verifier, st, "Verifier")) return;',
+    '      const st = await liveSession(card, s, "verifier", s.verifier);\n      if (!st) return;\n      if (await threadTrouble(card, s, s.verifier, st, "Verifier")) return;'],
+  ["      const d = s.decision;\n      const st = await t3.status(d.thread);",
+    '      const d = s.decision;\n      const st = await liveSession(card, s, "decider", d.thread);\n      if (!st) return;'],
+];
+
 function patch(source, file, edits) {
+  let upgrade = false;
   for (const [before, after] of edits) {
     const occurrences = (value) => source.split(value).length - 1;
     const installed = occurrences(after);
-    if (installed === 1 && occurrences(before) === Number(after.includes(before))) continue;
+    if (installed === 1 && occurrences(before) === Number(after.includes(before))) { upgrade = true; continue; }
     if (installed || occurrences(before) !== 1) {
       throw new Error(`${file}: expected one anchor for ${before.trim().split("\n")[0]}`);
     }
     source = source.replace(before, () => after);
   }
-  return source;
+  return { output: source, upgrade };
 }
 
 function readIfPresent(path) {
@@ -186,7 +230,14 @@ function readIfPresent(path) {
   catch (error) { if (error.code !== "ENOENT") throw error; }
 }
 
-function main([mode, dir, extra]) {
+export const patches = [
+  ["lib/overrides.mjs", overrides],
+  ["lib/providers.mjs", providers],
+  ["lib/engine.mjs", [...engine, ...additionalEngine, ...lostSessionEngine]],
+  ["dispatcher.mjs", dispatcher],
+];
+
+export function run([mode, dir, extra], files = patches) {
   if (!["check", "apply"].includes(mode) || !dir || extra) {
     throw new Error("usage: node patch-dispatcher.mjs check|apply <dispatcher>");
   }
@@ -201,19 +252,15 @@ function main([mode, dir, extra]) {
 
   const changes = [];
   if (existingAdapter === undefined || earlierAdapter) changes.push({ path: adapter, output: adapterSource, mode: 0o644 });
-  for (const [file, edits] of [
-    ["lib/overrides.mjs", overrides],
-    ["lib/providers.mjs", providers],
-    ["lib/engine.mjs", [...engine, ...additionalEngine]],
-    ["dispatcher.mjs", dispatcher],
-  ]) {
+  for (const [file, edits] of files) {
     const path = join(dir, file);
     const source = readFileSync(path, "utf8");
-    const output = patch(source, file, edits);
+    const { output, upgrade } = patch(source, file, edits);
     if (source === output) continue;
     const backup = path + ".before-native-agents";
     const existing = readIfPresent(backup);
-    if (existing !== undefined && existing !== source) {
+    // An earlier kit installed part of these edits: its backup still holds the file from before any kit, so it stays.
+    if (existing !== undefined && existing !== source && !upgrade) {
       throw new Error(`${file}: the existing backup differs from the current file`);
     }
     changes.push({ path, backup, output, mode: statSync(path).mode & 0o777 });
@@ -234,8 +281,10 @@ function main([mode, dir, extra]) {
   }
 }
 
-try { main(process.argv.slice(2)); }
-catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  try { run(process.argv.slice(2)); }
+  catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

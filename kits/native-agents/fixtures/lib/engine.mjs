@@ -1,9 +1,8 @@
 import { makeProviders } from "./providers.mjs";
 
-export function makeEngine({ cfg, state, t3, trello, now = Date.now }) {
+export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () => {} }) {
   const providers = makeProviders({ cfg, state, t3, now });
   const dry = false;
-  const log = () => {};
   const riskHook = { tick: async () => {} };
   const removedReposForTick = () => [];
   const say = (_, text) => trello.comment(text);
@@ -12,6 +11,10 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now }) {
   const businessOf = () => "Garden Office";
   const freeze = () => ({});
   const cardRc = () => cfg.repo;
+  const rcOf = () => cfg.repo;
+  const decisionsOf = async () => "none";
+  const enter = (s, phase) => { log({ card: s.shortLink, from: s.phase, to: phase }); s.phase = phase; s.phaseAt = now(); };
+  async function needSergio(card, s, ask, resume) { s.ask = ask; s.resume = resume; enter(s, "asking"); await say(card, `Sergio ask: ${ask}`); }
 
   async function sendTaskBuilder(s, action, prompt) {
     const checkout = "";
@@ -58,7 +61,11 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now }) {
       project: rc.t3Project, title: `DSP ${s.shortLink} decide`, provider: who.provider,
       prompt: decisions,
     }));
-    return tid;
+    if (!tid) return; // dry-run
+    if (!!rc.converge && (kind === "dispute" || kind === "drift")) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1;
+    s.decision = { thread: tid, ask, resume, kind, findings };
+    enter(s, "deciding");
+    await say(card, `Decider started on: ${ask.slice(0, 300)} (T3 thread ${tid}).`);
   }
 
   async function groomStart(c, rc) {
@@ -78,12 +85,36 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now }) {
         const reviewer = await providers.reviewer(s, rc);
         if (!reviewer) { if (!s.reviewerNoted) { s.reviewerNoted = true; await say(card, "The review waits: every provider that did not write this code ran out of usage. It starts by itself after a reset."); } s.phaseAt = now(); return; }
         s.reviewerNoted = false;
-        const tid = await t3.start({
+        const tid = await act(`start verifier ${s.shortLink}`, () => t3.start({
           project: rc.t3Project, worktree: null, title: `DSP ${s.shortLink} verify`, ...reviewer, prompt,
-        });
+        }));
+        if (!tid) return;
+        s.verifier = tid; s.verifiedHead = s.head; enter(s, "verifying");
         await say(card, `Verifier started: T3 thread ${tid}`);
     }
   }
+
+  async function threadTrouble(card, s, tid, st, role) {
+    if (st.state === "error") { await needSergio(card, s, `${role} run failed: ${st.lastError || "error"}.`, { to: "ci" }); return true; }
+    return false;
+  }
+
+  const steps = {
+    async verifying(card, s) {
+      const st = await t3.status(s.verifier);
+      if (await threadTrouble(card, s, s.verifier, st, "Verifier")) return;
+      if (st.state !== "idle") return;
+      s.reviews = (s.reviews || 0) + 1; s.lastVerdict = await t3.read(s.verifier);
+    },
+
+    async deciding(card, s) {
+      const d = s.decision;
+      const st = await t3.status(d.thread);
+      if (st.state === "error") return needSergio(card, s, `${d.ask} (decider could not run: ${st.lastError || st.state})`, d.resume);
+      if (st.state !== "idle") return;
+      s.decided = await t3.read(d.thread);
+    },
+  };
 
   async function scopedReview(s, rc, provider, prompt) {
     return t3.start({
@@ -100,5 +131,5 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now }) {
     }
   }
 
-  return { tick, sendTaskBuilder, decide, groomStart, recoverBuilder, review, scopedReview, step };
+  return { tick, sendTaskBuilder, decide, groomStart, recoverBuilder, review, scopedReview, step, steps };
 }

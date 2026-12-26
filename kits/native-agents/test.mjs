@@ -209,3 +209,137 @@ console.log(cmd === "read" ? "legacy reply" : JSON.stringify({state: "running"})
   assert.deepEqual(sent.args.slice(4), [`--cwd=${clone.path}`]);
   assert.equal(readFileSync(join(dir, "legacy.log"), "utf8"), "status\nread\nlimits\n");
 });
+
+// CF-597: CherryAgent lost a session (a power cut before its record was written).
+const lost = () => new Error("agent session not found");
+async function lostSessionEngine(t, { failure = lost } = {}) {
+  const dir = setup(t);
+  runPatch("apply", dir);
+  const { makeEngine } = await import(pathToFileURL(join(dir, "lib/engine.mjs")));
+  const gone = new Set(), starts = [], comments = [], events = [];
+  let next = 0;
+  const t3 = {
+    start: async (args) => { starts.push(args); return `cf-session-${++next}`; },
+    status: async (id) => { if (gone.has(id)) throw failure(); return { state: "running" }; },
+    read: async () => "VERDICT: PASS",
+  };
+  const codex = { provider: "codex", model: "garden-codex" };
+  const claude = { provider: "claudeAgent", model: "garden-claude" };
+  const cfg = { repo: { builder: claude, verifier: codex, decider: claude }, configJson: {} };
+  const state = { cards: {} };
+  const engine = makeEngine({ cfg, state, t3, trello: { comment: async (text) => comments.push(text) }, log: (o) => events.push(o) });
+  const card = { id: "card", shortLink: "CF-9" };
+  const s = state.cards.card = { shortLink: "CF-9", repo: "example/garden", head: "abc1234", reviews: 2, decisions: 0 };
+  return { dir, engine, card, s, gone, starts, comments, events, t3 };
+}
+
+test("CF-597 AC1 a lost verifier session is replaced on the same commit without a new round or Needs you", async (t) => {
+  const f = await lostSessionEngine(t);
+  await f.engine.review(f.card, f.s, { verifier: { provider: "codex", model: "garden-codex" } }, "Review abc1234.");
+  assert.equal(f.s.verifier, "cf-session-1");
+  f.gone.add("cf-session-1");
+  await f.engine.steps.verifying(f.card, f.s);
+  assert.equal(f.starts.length, 2);
+  assert.deepEqual(f.starts[1], f.starts[0], "same prompt, commit and reviewer");
+  assert.equal(f.s.verifier, "cf-session-2");
+  assert.equal(f.s.phase, "verifying");
+  assert.equal(f.s.reviews, 2, "the review round does not move");
+  assert.equal(f.s.verifiedHead, "abc1234");
+  assert.ok(!f.comments.some((text) => text.startsWith("Sergio ask")));
+  assert.deepEqual(f.events.filter((e) => e.lost), [{
+    card: "CF-9", note: "verifier session not found; started a new one", role: "verifier", lost: "cf-session-1", thread: "cf-session-2",
+  }]);
+  await f.engine.steps.verifying(f.card, f.s); // the new session works as any other
+  assert.equal(f.starts.length, 2);
+});
+
+test("CF-597 AC2 a lost decider session is replaced with the same question", async (t) => {
+  const f = await lostSessionEngine(t);
+  const resume = { to: "building" };
+  await f.engine.decide(f.card, f.s, "Builder asks: thyme or basil?", resume, "question", "F1 open");
+  assert.equal(f.s.decision.thread, "cf-session-1");
+  assert.equal(f.s.decisions, 1);
+  f.gone.add("cf-session-1");
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.equal(f.starts.length, 2);
+  assert.deepEqual(f.starts[1], f.starts[0]);
+  assert.deepEqual(f.s.decision, { thread: "cf-session-2", ask: "Builder asks: thyme or basil?", resume, kind: "question", findings: "F1 open" });
+  assert.equal(f.s.decisions, 1, "the same question does not use up another decision");
+  assert.equal(f.s.phase, "deciding");
+  assert.ok(!f.comments.some((text) => text.startsWith("Sergio ask")));
+  assert.deepEqual(f.events.filter((e) => e.lost), [{
+    card: "CF-9", note: "decider session not found; started a new one", role: "decider", lost: "cf-session-1", thread: "cf-session-2",
+  }]);
+});
+
+test("CF-597 AC3 a replacement that is lost too fails as before, without a second replacement", async (t) => {
+  const f = await lostSessionEngine(t);
+  await f.engine.review(f.card, f.s, { verifier: { provider: "codex", model: "garden-codex" } }, "Review abc1234.");
+  f.gone.add("cf-session-1");
+  await f.engine.steps.verifying(f.card, f.s);
+  f.gone.add("cf-session-2");
+  // The error reaches the tick, which counts it and stops the card in Needs you after cfg.maxErrors, as today.
+  await assert.rejects(f.engine.steps.verifying(f.card, f.s), /agent session not found/);
+  await assert.rejects(f.engine.steps.verifying(f.card, f.s), /agent session not found/);
+  assert.equal(f.starts.length, 2);
+
+  await f.engine.decide(f.card, f.s, "Builder asks: water daily?", { to: "building" });
+  f.gone.add("cf-session-3");
+  await f.engine.steps.deciding(f.card, f.s);
+  f.gone.add("cf-session-4");
+  await assert.rejects(f.engine.steps.deciding(f.card, f.s), /agent session not found/);
+  assert.equal(f.starts.length, 4);
+  assert.equal(f.s.decisions, 1);
+});
+
+test("CF-597 AC4 other agent errors keep failing as before, without a new session", async (t) => {
+  for (const message of ["agent unavailable", "not logged in", "usage limit reached", "connection refused"]) {
+    const f = await lostSessionEngine(t, { failure: () => new Error(message) });
+    await f.engine.review(f.card, f.s, { verifier: { provider: "codex", model: "garden-codex" } }, "Review abc1234.");
+    await f.engine.decide(f.card, f.s, "Builder asks: thyme?", { to: "building" });
+    f.gone.add("cf-session-1").add("cf-session-2");
+    f.s.phase = "verifying";
+    await assert.rejects(f.engine.steps.verifying(f.card, f.s), new RegExp(message));
+    await assert.rejects(f.engine.steps.deciding(f.card, f.s), new RegExp(message));
+    assert.equal(f.starts.length, 2);
+    assert.deepEqual(f.events.filter((e) => e.lost), []);
+  }
+});
+
+test("CF-597 AC5 a lost builder session keeps failing as before", async (t) => {
+  const f = await lostSessionEngine(t);
+  const { makeEngine } = await import(pathToFileURL(join(f.dir, "lib/engine.mjs")));
+  const card = { id: "card", shortLink: "CF-9" };
+  const state = { cards: { card: { shortLink: "CF-9", builder: "cf-builder" } } };
+  f.gone.add("cf-builder");
+  const t3 = { ...f.t3, limits: async () => [] };
+  const engine = makeEngine({ cfg: { repo: {} }, state, t3, trello: { ready: [], building: [card] } });
+  await assert.rejects(engine.tick(), /agent session not found/);
+  assert.equal(state.cards.card.builder, "cf-builder");
+  assert.deepEqual(f.starts, []);
+});
+
+test("CF-597 AC6 apply upgrades a dispatcher with today's kit, and applying again changes nothing", async (t) => {
+  const { run, patches, lostSessionEngine: added } = await import("./patch-dispatcher.mjs");
+  const dir = setup(t);
+  const original = snapshot(dir);
+  run(["apply", dir], patches.map(([file, edits]) => [file, edits.filter((edit) => !added.includes(edit))]));
+  const today = snapshot(dir);
+  assert.ok(!today[join(dir, "lib/engine.mjs")].includes("liveSession"));
+  runPatch("check", dir);
+  assert.deepEqual(snapshot(dir), today);
+  runPatch("apply", dir);
+  const upgraded = snapshot(dir);
+  const engine = join(dir, "lib/engine.mjs");
+  assert.ok(upgraded[engine].includes("async function liveSession(card, s, role, thread)"));
+  assert.equal(upgraded[engine + ".before-native-agents"], original[engine], "the backup keeps the file from before any kit");
+  for (const file of ["dispatcher.mjs", "lib/overrides.mjs", "lib/providers.mjs"]) {
+    assert.equal(upgraded[join(dir, file)], today[join(dir, file)]);
+  }
+  runPatch("apply", dir);
+  assert.deepEqual(snapshot(dir), upgraded);
+  // A file someone changed by hand, with no part of the kit in it, still refuses a backup that differs.
+  const other = setup(t);
+  writeFileSync(join(other, "lib/engine.mjs.before-native-agents"), "// another backup\n");
+  assert.throws(() => runPatch("apply", other), /existing backup differs/);
+});
