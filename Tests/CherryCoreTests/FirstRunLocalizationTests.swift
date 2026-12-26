@@ -87,4 +87,23 @@ import Testing
         #expect(source.components(separatedBy: "FirstRunStore(folder:").count == 2)
         #expect(!source.contains("firstRunStore.load()"), "every read goes through the optional store")
     }
+
+    // Round 2 of the review.
+    @Test("S3 reabrir depois do login mostra a primeira execução, não os provedores") func reopenShowsFirstRun() throws {
+        let lines = try sourceLines("Sources/CherryFlow/CherryFlowApp.swift")
+        let start = try #require(lines.firstIndex { $0.contains("func applicationShouldHandleReopen") })
+        let reopen = Array(lines[start...].prefix { !$0.hasPrefix("    }") })
+        let guardLine = try #require(reopen.firstIndex { $0.contains("firstRunOpen") })
+        let onboarding = try #require(reopen.firstIndex { $0.contains("openOnboardingIfNeeded") })
+        #expect(guardLine < onboarding)
+    }
+
+    @Test("S3 comandos de menu só seguem quando a primeira execução fechou") func commandsWaitForClose() throws {
+        let app = try sourceLines("Sources/CherryFlow/CherryFlowApp.swift")
+        let calls = app.filter { $0.contains("closeFirstRun()") }
+        #expect(calls.count == 3)
+        #expect(calls.allSatisfy { $0.contains("guard model.closeFirstRun() else { return }") })
+        let model = try sourceLines("Sources/CherryFlow/AppModel+FirstRun18.swift")
+        #expect(model.contains { $0.contains("@discardableResult func closeFirstRun() -> Bool") })
+    }
 }
