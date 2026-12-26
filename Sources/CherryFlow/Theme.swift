@@ -32,6 +32,16 @@ extension Animation {
     static let cherrySpring = Motion.move
 }
 
+extension AnyTransition {
+    /// CF-595: the chat and the card panel share one way in and out on the trailing edge.
+    static func sidePanel(still: Bool) -> AnyTransition {
+        switch sidePanelMotion(reduceMotion: still) {
+        case .slideFromTrailing: .move(edge: .trailing).combined(with: .opacity)
+        case .fade: .opacity
+        }
+    }
+}
+
 /// Where the two spheres sit: per screen, or under the New feature flow.
 enum BackdropPlace: Hashable {
     case screen(Screen)
