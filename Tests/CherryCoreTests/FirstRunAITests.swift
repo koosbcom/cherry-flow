@@ -137,6 +137,59 @@ import Testing
         #expect(technicalWords(in: firstRunAINotPreparable) == [])
     }
 
+    // MARK: Round 1 of the review
+
+    @Test("F1 só termina com a primeira execução aberta no passo .ai") func mayFinishOnlyOnAIStep() {
+        #expect(firstRunAIMayFinish(open: true, step: .ai))
+        #expect(!firstRunAIMayFinish(open: false, step: .ai), "Fechar")
+        #expect(!firstRunAIMayFinish(open: true, step: .look), "Voltar")
+        #expect(!firstRunAIMayFinish(open: true, step: .generating), "já seguiu")
+        #expect(!firstRunAIMayFinish(open: true, step: nil))
+    }
+
+    @Test("F1 a verificação vale só para a tentativa ativa, e sair da tela a invalida") func attemptInvalidatedOnLeave() throws {
+        let lines = try sourceLines(Self.step)
+        let source = lines.joined(separator: "\n")
+        #expect(source.contains(".onDisappear { flow?.leave() }"))
+        let leave = try #require(lines.firstIndex { $0.contains("func leave()") })
+        #expect(lines[leave...].prefix { !$0.hasPrefix("    }") }.contains { $0.contains("attempt += 1") })
+        let choose = try #require(lines.firstIndex { $0.contains("func choose(") })
+        let body = lines[choose...].prefix { !$0.hasPrefix("    }") }.joined(separator: "\n")
+        #expect(body.contains("attempt += 1"))
+        #expect(body.contains("guard attempt == token"))
+        let model = try sourceLines("Sources/CherryFlow/AppModel+FirstRun18.swift")
+        let start = try #require(model.firstIndex { $0.contains("func firstRunAIConnected(") })
+        let guardLine = try #require(model[start...].first { $0.contains("guard ") })
+        #expect(guardLine.contains("firstRunAIMayFinish(open: firstRunOpen, step: firstRun18.state?.step)"))
+    }
+
+    @Test("F2 provedores ainda em verificação continuam salvos") func pendingProvidersKept() {
+        let saved = firstRunAIProvidersToSave(
+            chosen: .codex, states: [.codex: .connected], registered: [.claudeAgent, .antigravity], pending: [.claudeAgent, .antigravity])
+        #expect(saved == [.claudeAgent, .codex, .antigravity])
+    }
+
+    @Test("F2 um provedor registrado sem estado lido, ou com falha, continua salvo") func unreadOrFailedKept() {
+        let saved = firstRunAIProvidersToSave(
+            chosen: .codex, states: [.codex: .connected, .antigravity: .failed("x")], registered: [.claudeAgent, .antigravity], pending: [])
+        #expect(saved == [.claudeAgent, .codex, .antigravity])
+    }
+
+    @Test("F2 um provedor lido como desconectado sai, e um não registrado não entra") func knownStatesDecide() {
+        let saved = firstRunAIProvidersToSave(
+            chosen: .claudeAgent, states: [.claudeAgent: .connected, .codex: .needsLogin, .antigravity: .needsConsent],
+            registered: [.codex], pending: [.antigravity])
+        #expect(saved == [.claudeAgent])
+        let connected = firstRunAIProvidersToSave(chosen: .codex, states: [.codex: .connected, .claudeAgent: .connected], registered: [], pending: [])
+        #expect(connected == [.claudeAgent, .codex])
+    }
+
+    @Test("F2 o passo salva com firstRunAIProvidersToSave") func stepUsesProvidersToSave() throws {
+        let source = try sourceLines(Self.step).joined(separator: "\n")
+        #expect(source.contains("firstRunAIProvidersToSave("))
+        #expect(source.contains("registered: model.registeredOnboardingProviders"))
+    }
+
     // MARK: Catalog and screen
 
     @Test("S1 catálogo sem palavra técnica") func catalogHasNoTechnicalWords() throws {
