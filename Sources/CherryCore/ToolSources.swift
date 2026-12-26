@@ -12,6 +12,7 @@ public enum ManagedTool: String, CaseIterable, Sendable {
 /// How a downloaded release is trusted before the app runs it.
 public enum ReleaseTrust: Equatable, Sendable {
     /// Developer ID signed and notarized by this team; the SHA-256 from the release is still checked first.
+    /// Proved per binary with `codesign --verify -vv -R='notarized'` (Fixtures/tool-sources/notarization.txt).
     case notarized(teamID: String)
     /// Not notarized: only the SHA-256 published in the same release vouches for it.
     case sha256FromRelease

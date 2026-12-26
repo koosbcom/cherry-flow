@@ -1,0 +1,5 @@
+# quarantine-probe.sh (in the PR description): Probe.app with the Info.plist keys of scripts/build-app.sh, opened with open -W -n, URLSession download, then xattr -l.
+LSFileQuarantineEnabled=absent -> $TMPDIR/q-absent/out/gh_2.108.0_macOS_arm64.zip
+com.apple.provenance: 
+LSFileQuarantineEnabled=true -> $TMPDIR/q-true/out/gh_2.108.0_macOS_arm64.zip
+com.apple.provenance: 

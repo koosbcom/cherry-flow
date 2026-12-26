@@ -134,9 +134,34 @@ import Testing
         #expect(toolSource(.gh).login?.callback == LoginCallback.none)
     }
 
+    @Test("binários passam em codesign -R=notarized", arguments: ManagedTool.allCases)
+    func notarizedBinariesPassedTheCheck(tool: ManagedTool) throws {
+        guard tool != .git else { return }
+        let lines = try fixture("notarization.txt").split(separator: "\n").map(String.init)
+        #expect(lines.contains("\(tool.rawValue): explicit requirement satisfied"))
+        #expect(lines.contains("\(tool.rawValue): exit 0"))
+        if case let .githubRelease(_, _, _, _, _, .notarized(teamID)) = toolSource(tool).install {
+            #expect(lines.contains("\(tool.rawValue): TeamIdentifier=\(teamID)"))
+        }
+    }
+
+    @Test func adHocControlFailsTheNotarizedCheck() throws {
+        let lines = try fixture("notarization.txt").split(separator: "\n").map(String.init)
+        #expect(lines.contains("control-adhoc: code failed to satisfy specified code requirement(s)"))
+        #expect(lines.contains("control-adhoc: exit 3"))
+    }
+
+    @Test func appBundleDownloadGetsNoQuarantine() throws {
+        let text = try fixture("quarantine-download.txt")
+        #expect(text.contains("LSFileQuarantineEnabled=absent ->"))
+        #expect(text.contains("LSFileQuarantineEnabled=true ->"))
+        #expect(text.components(separatedBy: "com.apple.provenance:").count == 3)
+        #expect(!text.contains("com.apple.quarantine"))
+    }
+
     @Test func fixturesHoldNoAccounts() throws {
         let names = try FileManager.default.contentsOfDirectory(atPath: testsFolder.appendingPathComponent("Fixtures/tool-sources").path)
-        #expect(names.count == 6)
+        #expect(names.count == 8)
         for name in names {
             let text = try fixture(name)
             #expect(text.firstMatch(of: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) == nil, "\(name) has an e-mail")
