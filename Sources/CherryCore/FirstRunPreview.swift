@@ -210,6 +210,9 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
         return history
     }
 
+    /// The name `change` gives the next version.
+    public var nextVersion: String { "v\((versions.compactMap { Int($0.dropFirst()) }.max() ?? 0) + 1)" }
+
     /// Makes a new version folder and makes it current. It starts as a copy of the current version, or empty for the first one.
     /// Versions after the current one (left by `undo`) are dropped, unless saved. Nothing changes on disk or in the history
     /// until the copy and `history.json` are both written; old folders are only deleted after that.
@@ -227,7 +230,7 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
     ) throws -> URL {
         let files = FileManager.default
         try files.createDirectory(at: root, withIntermediateDirectories: true)
-        let next = "v\((versions.compactMap { Int($0.dropFirst()) }.max() ?? 0) + 1)"
+        let next = nextVersion
         let target = folder(of: next)
         if files.fileExists(atPath: target.path) { try files.removeItem(at: target) }
         do {
@@ -472,9 +475,11 @@ public actor PreviewGeneration {
     }
 
     /// Starts again in the same folder after a failure or cancel, in a new session. Every valid screen on disk stays;
-    /// screens already reported are not reported again unless the AI changes them.
+    /// screens already reported are not reported again unless the AI changes them. A new generation may retry too: that is
+    /// how a preview left half done when the app quit goes on in its folder (S3), with the valid screens there counted as
+    /// reported.
     public func retry() async {
-        guard !active, began else { return }
+        guard !active else { return }
         // Screens that pass the check, even when they link to a screen not written yet: the retry writes those.
         let listed = previewManifest(in: folder) ?? []
         let approved = previewApproved(in: folder, listed: listed, allowPending: true)

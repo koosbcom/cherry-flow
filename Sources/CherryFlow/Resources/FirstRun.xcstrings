@@ -251,16 +251,6 @@
         }
       }
     },
-    "Your preview will show here" : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sua prévia vai aparecer aqui"
-          }
-        }
-      }
-    },
     "probe" : {
       "comment" : "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
       "localizations" : {
