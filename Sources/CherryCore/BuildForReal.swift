@@ -98,7 +98,7 @@ public func buildForRealPlan(idea: String, owner: String, taken: Set<String>, ki
 
 /// The first name from the idea that is not taken and that a project may have (F4: "Other" is reserved, so it becomes
 /// "other-2" before anything is made). `taken` is lower-cased.
-func buildForRealFreeName(idea: String, taken: Set<String>) -> String {
+public func buildForRealFreeName(idea: String, taken: Set<String>) -> String {
     func usable(_ name: String) -> Bool { !taken.contains(name) && groupNameProblem(name, .project) == nil }
     var name = buildForRealRepoName(idea)
     var n = 2
@@ -166,15 +166,15 @@ public struct BuildForRealProgress: Codable, Equatable, Sendable {
     /// `owner/name` of the repository a create of this flow made. The only evidence that lets a later run take a repository
     /// GitHub already has as its own when state.json could not record it.
     public var created: String?
-    /// The project whose Add project… checklist this flow finished.
-    public var project: String?
+    /// The id of the Add project… draft this flow locked, the only one it ever resumes.
+    public var draft: String?
     /// The New Feature draft this run started, the only one a later run may reopen.
     public var feature: String?
 
-    public init(repo: String? = nil, created: String? = nil, project: String? = nil, feature: String? = nil) {
+    public init(repo: String? = nil, created: String? = nil, draft: String? = nil, feature: String? = nil) {
         self.repo = repo
         self.created = created
-        self.project = project
+        self.draft = draft
         self.feature = feature
     }
 }
@@ -324,21 +324,23 @@ private func repository(_ repo: String, runner: any CommandRunner) throws -> Git
 
 // MARK: The feature
 
-/// True when an earlier run's New Feature draft can be reopened for this confirmation: the same project and description, the
-/// same screens (same names and contents, in any order), still in its interview and not archived (F5).
-public func buildForRealFeatureReusable(_ draft: FeatureDraft, project: String, description: String, files: [FeatureFile]) -> Bool {
-    guard sameName(draft.project, project), draft.description == description.trimmingCharacters(in: .whitespacesAndNewlines),
-          draft.phase == .deliverable, !draft.locked, draft.archivedAt == nil, draft.files.count == files.count else { return false }
-    func contents(_ list: [FeatureFile]) -> [String: Data]? {
-        var out: [String: Data] = [:]
-        for f in list {
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: f.path)), out[f.name] == nil else { return nil }
-            out[f.name] = data
-        }
-        return out
+/// True when the New Feature draft `saved` in this run's progress can be reopened: that exact id, for this run's project,
+/// still at the start of its interview (nothing answered, not locked, not archived). Anything else starts a new feature.
+public func buildForRealFeatureReusable(_ draft: FeatureDraft, saved: String?, project: String) -> Bool {
+    guard let saved, draft.id == saved else { return false }
+    return sameName(draft.project, project) && draft.phase == .deliverable && !draft.locked && draft.archivedAt == nil
+        && draft.answers.isEmpty
+}
+
+/// The registered project that holds `repo` (its GitHub repositories, or the repositories its dispatcher business builds),
+/// under its current name. Nil when none does.
+public func buildForRealProject(for repo: String, in projects: [String: ProjectSettings]) -> String? {
+    let wanted = repo.lowercased()
+    return projects.keys.sorted().first { name in
+        let step9 = projects[name]?.step9
+        let repos = (step9?.githubRepos ?? []) + Array(step9?.added?.repos.keys ?? [:].keys)
+        return repos.contains { $0.lowercased() == wanted }
     }
-    guard let old = contents(draft.files), let new = contents(files) else { return false }
-    return old == new
 }
 
 // MARK: The project

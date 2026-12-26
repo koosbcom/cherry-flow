@@ -112,8 +112,7 @@ extension AppModel {
             // The screens keep the answers in memory; after the run they hold what it saved, so a later tap never drops `repo`.
             defer { if let now = store.load() { firstRun18.state = now } }
             let repo = try await Task.detached { try runBuildForReal(plan: plan, store: store, runner: runner) }.value
-            project = repo.name
-            try await addBuiltProject(project, repo: repo, purpose: saved.idea)
+            project = try await addBuiltProject(repo: repo, purpose: saved.idea)
         }
         try openBuiltFeature(project: project, id: feature, files: files, description: description)
     }
@@ -121,53 +120,63 @@ extension AppModel {
     /// Names no new project may take: projects, the dispatcher's businesses with or without a final s, and added businesses.
     private func buildForRealKnownNames() -> Set<String> {
         var names = Set(knownProjects.map { $0.lowercased() })
+        // A draft of Add project… left by someone else holds its name: never resumed, so its name is taken.
+        if let other = projectDraft?.sheet?.name { names.insert(other.lowercased()) }
         names.formUnion(configData.flatMap { dispatcherBusinesses(config: $0) } ?? [])
         for s in step9ByProject.values { if let a = s.added { names.insert(addedBusinessName(a.business).lowercased()) } }
         for n in names { names.insert(n + "s"); if n.hasSuffix("s") { names.insert(String(n.dropLast())) } }
         return names
     }
 
-    /// Adds the project through Add project…'s checklist, with no sheet on screen and onboarding cards skipped in the same write
-    /// that locks it. Only the draft this flow made for this repository is resumed (F1). The project counts as added only once
-    /// this flow finished its checklist (build-for-real.json); a checklist dropped halfway is locked and run again.
-    private func addBuiltProject(_ name: String, repo: GitHubRepo, purpose: String) async throws {
+    /// The project for `repo`, added through Add project…'s checklist with no sheet on screen and onboarding cards skipped in
+    /// the same save that locks it. Only the draft whose id this flow saved is resumed; any other draft blocks (its name was taken
+    /// when the plan was made). Once nothing of ours is pending, the project is the registered one holding `owner/repo`, under its
+    /// current name; with none, it is added again. A saved project name is never trusted (F1, F9).
+    private func addBuiltProject(repo: GitHubRepo, purpose: String) async throws -> String {
         let store = FirstRunStore(folder: AppModel.support)
         var progress = loadBuildForRealProgress(store)
-        if let done = progress.project, sameName(done, name) { return }
         loadProjectDraft()
         guard projectBusy == nil else { throw BuildForRealFailure.busy }
         if let d = projectDraft {
-            guard buildForRealDraftMatches(d, project: name, repo: repo) else { throw BuildForRealFailure.busy }
+            guard d.id == progress.draft, let name = d.sheet?.name else { throw BuildForRealFailure.busy }
             if let failed = d.steps.first(where: { if case .failed = $0.state { true } else { false } }) {
                 await retrySetupStep(failed.id)
             } else {
                 await runProjectSetup()
             }
-        } else {
-            guard var sheet = try? addProjectSheet(from: [repo], project: name, existing: existingHere(name: name, folders: []),
-                                                   owner: repo.owner).sheet else { throw BuildForRealFailure.project }
-            sheet.purpose = purpose
-            guard lockProjectSheet(sheet, onboardingCards: false).isEmpty else { throw BuildForRealFailure.project }
-            await runProjectSetup()
+            try finishBuiltProject(name, repo: repo)
+            return name
         }
+        if let name = buildForRealProject(for: repo.fullName, in: projectBook.projects) { return name }
+        let name = buildForRealFreeName(idea: repo.name, taken: buildForRealKnownNames())
+        guard var sheet = try? addProjectSheet(from: [repo], project: name, existing: existingHere(name: name, folders: []),
+                                               owner: repo.owner).sheet else { throw BuildForRealFailure.project }
+        sheet.purpose = purpose
+        guard lockProjectSheet(sheet, onboardingCards: false).isEmpty, let id = projectDraft?.id else { throw BuildForRealFailure.project }
+        progress.draft = id
+        do { try saveBuildForRealProgress(progress, store: store) } catch { throw BuildForRealFailure.notSaved }
+        await runProjectSetup()
+        try finishBuiltProject(name, repo: repo)
+        return name
+    }
+
+    /// Closes this flow's draft once every step is done or skipped and its onboarding cards are skipped.
+    private func finishBuiltProject(_ name: String, repo: GitHubRepo) throws {
         guard let d = projectDraft, buildForRealDraftMatches(d, project: name, repo: repo),
               d.steps.allSatisfy({ if case .done = $0.state { true } else if case .skipped = $0.state { true } else { false } })
         else { throw BuildForRealFailure.project }
-        progress.project = name
-        do { try saveBuildForRealProgress(progress, store: store) } catch { throw BuildForRealFailure.notSaved }
         finishAddProject()
     }
 
-    /// New Feature for the project, with the description and the screens taken at confirmation, in its interview. The feature
-    /// an earlier run of this flow started (kept in build-for-real.json) is reopened only when it has the same description and
-    /// screens and is still in its interview; otherwise a new one starts. The Create step is never called.
+    /// New Feature for the project, with the description and the screens captured at confirmation, in its interview. The feature
+    /// whose id an earlier run saved (`progress.feature`) is reopened only while it is that run's, for this project and still at
+    /// the start of its interview; otherwise a new one starts. The Create step is never called.
     private func openBuiltFeature(project: String, id: String, files: [FeatureFile], description: String) throws {
         let store = FirstRunStore(folder: AppModel.support)
         var progress = sample ? BuildForRealProgress() : loadBuildForRealProgress(store)
-        if let started = progress.feature, let draft = featureDraft(started),
-           buildForRealFeatureReusable(draft, project: project, description: description, files: files) {
+        if let draft = featureDraft(progress.feature), buildForRealFeatureReusable(draft, saved: progress.feature, project: project) {
             dropBuildForRealScreens(id)
-            leaveFirstRunForFeature(started)
+            leaveFirstRunForFeature(draft.id)
             return
         }
         if !sample {
