@@ -10,7 +10,7 @@ public let scenarioCardLabelMax = 40
 public struct ScenarioCard: Equatable, Identifiable, Sendable {
     /// S1, S2…
     public var id: String
-    /// The scenario cut to at most `scenarioCardLabelMax` characters, without the id.
+    /// The scenario cut to at most `scenarioCardLabelMax` characters, without the id. Empty when the text is only the id.
     public var short: String
     /// The whole scenario, then what to look for and what the agent saw, when they exist.
     public var full: String
@@ -33,14 +33,22 @@ public func scenarioCards(plan: TestPlan, run: TestRun?) -> [ScenarioCard] {
     }
 }
 
+/// The results the cards show. While a stage waits, or before one does, only a run of the plan's stage and round counts.
+/// Once the deliverable is accepted no stage is current, so its last saved run shows as it was.
+public func scenarioCardsRun(_ d: Deliverable, plan: TestPlan) -> TestRun? {
+    if d.acceptedAt != nil, plan.phase != .testing { return d.testRun }
+    guard let run = d.testRun, run.stage == plan.stage, run.round == plan.round else { return nil }
+    return run
+}
+
 /// The text without a leading copy of the scenario's id ("S1: …", "S1 - …", "S1. …", "S1 …"), so the card shows the id once.
-/// Text that is only the id, or where the id runs into more of a word ("S10" for S1), comes back unchanged.
+/// Text that is only the id comes back empty; text where the id runs into more of a word ("S10" for S1) comes back unchanged.
 private func withoutID(_ text: String, _ id: String) -> String {
     guard !id.isEmpty, text.hasPrefix(id) else { return text }
     let rest = text.dropFirst(id.count)
-    guard let first = rest.first, first.isWhitespace || ":-.–—)".contains(first) else { return text }
-    let stripped = rest.drop { $0.isWhitespace || ":-.–—)".contains($0) }
-    return stripped.isEmpty ? text : String(stripped)
+    guard let first = rest.first else { return "" }
+    guard first.isWhitespace || ":-.–—)".contains(first) else { return text }
+    return String(rest.drop { $0.isWhitespace || ":-.–—)".contains($0) })
 }
 
 private func present(_ s: String?) -> String? {

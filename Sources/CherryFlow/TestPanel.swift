@@ -101,7 +101,8 @@ struct TestPanel: View {
                 testing(plan, run)
             case .preview(let place):
                 // An accepted deliverable has no place left to test it, but its scenarios still show, read only.
-                if !plan.items.isEmpty { TestPreview(place: place.isEmpty ? nil : testPlace(plan), plan: plan, run: run) }
+                // Once accepted, the last saved results show as they were: no stage is current any more to match them against.
+                if !plan.items.isEmpty { TestPreview(place: place.isEmpty ? nil : testPlace(plan), plan: plan, run: scenarioCardsRun(deliverable, plan: plan)) }
             }
         }
     }
@@ -876,7 +877,7 @@ struct ScenarioCardGrid: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200))], alignment: .leading, spacing: 8) {
             ForEach(cards) { card in
                 let look = scenarioLook(card.result)
-                FullTextTile(label: "\(card.id) · \(card.short)", full: card.full.hasPrefix(card.id) ? card.full : "\(card.id) · \(card.full)",
+                FullTextTile(label: card.short.isEmpty ? card.id : "\(card.id) · \(card.short)", full: card.full.hasPrefix(card.id) ? card.full : "\(card.id) · \(card.full)",
                              max: scenarioCardLabelMax + card.id.count + 3, accent: look.color, symbol: look.symbol, spoken: look.word,
                              action: scrollTo.map { scrollTo in
                                  TileAction(title: String(localized: "Go to the test", table: "ScenarioCards", bundle: .cherry)) {

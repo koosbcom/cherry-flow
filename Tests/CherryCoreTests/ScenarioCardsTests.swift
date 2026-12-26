@@ -56,8 +56,9 @@ import Testing
         let items = [Item(id: "S1", text: "S1: Opens the shop"), Item(id: "S2", text: "S2 - Picks a plan"), Item(id: "S3", text: "S3. Pays"),
                      Item(id: "S4", text: "S4 Goes back"), Item(id: "S5", text: "S10 is another scenario"), Item(id: "S6", text: "S6")]
         let cards = scenarioCards(plan: plan(items), run: nil)
-        #expect(cards.map(\.short) == ["Opens the shop", "Picks a plan", "Pays", "Goes back", "S10 is another scenario", "S6"])
+        #expect(cards.map(\.short) == ["Opens the shop", "Picks a plan", "Pays", "Goes back", "S10 is another scenario", ""])
         #expect(cards[0].full == "S1: Opens the shop")
+        #expect(cards[5].full == "S6")
     }
 
     @Test("full has the whole text, what to look for and what the agent saw") func full() {
@@ -80,6 +81,25 @@ import Testing
         }
         #expect(full == "Abre a loja\n\nO que olhar: Os planos\n\nO que o agente viu: Abri")
     }
+
+    @Test("an accepted deliverable shows its saved results, a waiting stage only its own") func acceptedRun() throws {
+        var d = try JSONDecoder().decode(Deliverable.self, from: Data(Self.oldJSON.utf8))
+        d.testRun = TestRun(stage: .prod, round: 1, checks: [ScenarioCheck(scenario: "S1", result: .works)])
+        let other = plan([Item(id: "S1", text: "Opens the shop")])
+        #expect(scenarioCardsRun(d, plan: other) == nil)
+        d.acceptedAt = Date(timeIntervalSince1970: 0)
+        var accepted = other
+        accepted.phase = .preview(place: "")
+        accepted.stage = nil
+        #expect(scenarioCards(plan: accepted, run: scenarioCardsRun(d, plan: accepted)).map(\.result) == [.works])
+        #expect(scenarioCardsRun(d, plan: other) == nil)
+    }
+
+    private static let oldJSON = """
+        {"id":"d-1","project":"Exemplo","feature":"Loja","name":"Planos","promise":"He picks a plan","steps":"Open the shop",
+         "link":"https://example.com","suggested":[],"cards":{},"finishTried":false,"announced":false,
+         "scenarios":[{"id":"S1","text":"Opens the shop"},{"id":"S2","text":"Picks a plan"}]}
+        """
 
     @Test("S5 old deliverable cards") func oldDeliverable() throws {
         let json = """
