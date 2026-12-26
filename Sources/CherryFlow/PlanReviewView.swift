@@ -63,7 +63,6 @@ struct PlanReviewView: View {
             }
         }
         .onAppear {
-            VisualPlanProbe.planShown(ui) // only with --visual-plan-probe (CF-591)
             if let card = model.featureFocus[draft.id] { ui.open(card) }
             // The checklist comes up from below just after the deliverable has sealed (UI3 D1).
             Task {

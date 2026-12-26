@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import CherryCore
+import SwiftUI
 
 /// `--sample --visual-plan-probe <dir>` (CF-591): drives the visual plan on the sample board, which keeps everything in memory,
 /// so nothing is read from or written to a real board. It locks an invented feature, lets the sample helpers plan it, and then
@@ -23,8 +24,8 @@ import CherryCore
     private(set) static weak var ui: FlowUI?
     static let draftID = "visual-plan-probe"
 
-    /// PlanReviewView appeared with this editor state. Does nothing outside the probe.
-    static func planShown(_ ui: FlowUI) { if on { self.ui = ui } }
+    /// The feature flow's editor state, each time FeatureFlowView makes one. Does nothing outside the probe.
+    static func flowShown(_ ui: FlowUI) { if on { self.ui = ui } }
 
     static func stop(_ code: Int32, _ why: String) -> Never {
         FileHandle.standardError.write(Data("visual-plan-probe: \(why)\n".utf8))
@@ -83,8 +84,42 @@ import CherryCore
         var frame: NSRect? { (node.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue }
     }
 
-    private static var window: NSWindow? { NSApp.windows.first { $0.isVisible && $0.canBecomeMain } }
+    private static var window: NSWindow? { ownWindow ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain } }
     private static var popover: NSWindow? { NSApp.windows.first { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
+
+    /// A panel that can be key and main like the Window scene's window, without making the app active.
+    private final class ProbeWindow: NSPanel {
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { true }
+    }
+    /// The probe's own window, when SwiftUI did not open its Window scene at launch.
+    private static var ownWindow: NSWindow?
+    /// Hosts RootView, as the Window scene does, in a window of the probe's own. On some launches from a shell SwiftUI never
+    /// opens the scene's window and its menu item does nothing, so the probe would wait for a window that never comes.
+    private static func openOwnWindow(model: AppModel) {
+        let root = RootView().environment(model).preferredColorScheme(.dark).frame(minWidth: 1120, minHeight: 720)
+        // A panel that does not need the app active: macOS may leave a shell-started app inactive, and an inactive window
+        // takes a click on a button as the click that activates it, so Create and the cards would never be pressed.
+        let w = ProbeWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
+                            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
+        w.hidesOnDeactivate = false
+        w.isFloatingPanel = false
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
+        w.isReleasedWhenClosed = false
+        w.contentView = NSHostingView(rootView: root)
+        w.center()
+        w.makeKeyAndOrderFront(nil)
+        w.orderFrontRegardless() // also when macOS did not make the app active
+        ownWindow = w
+        // SwiftUI may still open the scene's window later: closed as it comes, so clicks and the plan's state are in one window.
+        Task {
+            while true {
+                for other in NSApp.windows where other !== w && other.isVisible && other.canBecomeMain { other.close() }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
 
     /// Presses the Window menu's item that opens the main window, the way a click on it would.
     private static func openFromWindowMenu() {
@@ -160,7 +195,9 @@ import CherryCore
     /// Clicks `element`, waits for its popover and checks it shows `full` whole. Shoots the popover, or the window when no
     /// popover came, so S4 always has its screenshot. Closes the popover after.
     private static func popoverShows(_ element: Element?, _ full: String, shot: String? = nil) async -> (shown: Bool, shot: Bool) {
-        let opened = click(element) ? await waited("the popover") { popover != nil } : false
+        var opened = click(element) ? await waited("the popover") { popover != nil } : false
+        // Just after a screen opens, its first click can be lost while the view settles: one more click, the same check.
+        if !opened, element != nil { opened = click(element) ? await waited("the popover") { popover != nil } : false }
         var shown = false
         if opened {
             try? await Task.sleep(for: .milliseconds(300))
@@ -265,8 +302,10 @@ import CherryCore
         NSApp.activate(ignoringOtherApps: true)
         try await wait("the sample board", upTo: 15) { model.canPlanFeatures && !model.snapshot.projects.isEmpty }
         model.showWindow()
-        // `showWindow` goes through RootView, so it can't open the first window; SwiftUI's own Window menu item can.
+        // `showWindow` goes through RootView, so it can't open the first window; SwiftUI's own Window menu item usually can.
         if !(await waited("the main window", upTo: 3) { window != nil }) { openFromWindowMenu() }
+        // Still none: the probe opens RootView in its own window.
+        if !(await waited("the main window", upTo: 3) { window != nil }) { openOwnWindow(model: model) }
         try await wait("the main window", upTo: 10) { window != nil }
         await wakeAccessibility()
         // Big enough that the diagram, the timeline and the cards are all laid out at once.
