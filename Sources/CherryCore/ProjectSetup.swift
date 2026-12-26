@@ -241,12 +241,21 @@ private func isRepoName(_ r: String) -> Bool {
         && !r.lowercased().hasSuffix(".git") && !reservedNames.contains(r)
 }
 
+/// Cards at once the dispatcher kit takes for a business Add project… added; it ignores anything outside, and says so only in its log.
+public let addedWipRange = 1...5
+
+/// What Settings offers for "Cards at once": the kit's range for a project building its added business, more for config.json's own.
+public func wipRange(added: AddedProject?, configBusinesses: Set<String>) -> ClosedRange<Int> {
+    guard let added, added.building, !configBusinesses.contains(where: { kin(addedBusinessName($0), addedBusinessName(added.business)) }) else { return 1...20 }
+    return addedWipRange
+}
+
 /// Why the kit would refuse an added business (normalised name `n`); empty when it takes it. `earlier`: added names already accepted.
 private func businessProblems(_ n: String, wip: Int, config: [String], earlier: [String], sameName: Int) -> [String] {
     var out: [String] = []
     if n.isEmpty || reservedNames.contains(n) { out.append(coreText("the business name is empty or not usable", table: "AddProject")) }
     if n.contains("]") || n.contains("\n") { out.append(coreText("the business \"%@\" cannot be carried in a card title (no ])", table: "AddProject", n)) }
-    if !(1...5).contains(wip) { out.append(coreText("the WIP of %@ must be a whole number from 1 to 5 (it is %lld)", table: "AddProject", n, wip)) }
+    if !addedWipRange.contains(wip) { out.append(coreText("the WIP of %@ must be a whole number from 1 to 5 (it is %lld)", table: "AddProject", n, wip)) }
     if sameName > 1 { out.append(coreText("another added project also has the business %@", table: "AddProject", n)) }
     if let c = config.first(where: { kin($0, n) }) { out.append(coreText("config.json already has the business %@ (with or without a final s), and keeps it", table: "AddProject", c)) }
     if let e = earlier.first(where: { kin($0, n) }) { out.append(coreText("the business %@ was added before, and %@ is the same with or without a final s", table: "AddProject", e, n)) }

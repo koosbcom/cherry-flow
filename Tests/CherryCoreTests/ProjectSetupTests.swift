@@ -437,6 +437,27 @@ private func repo(_ folder: String, _ github: String, create: Bool = false) -> S
                             configRepos: ["sergio/shop"], configTaken: ["p-shop", "/Users/s/Code/shop"]) { _ in nil }.added
     }
 
+    @Test("a cards-at-once setting above 5 reaches the dispatcher as 5 for an added business, unchanged for config.json's own")
+    func wipSettingStaysInTheKitsRange() {
+        func overrides(_ config: Set<String>) -> DispatcherOverrides {
+            var garden = proj("garden", ["sergio/garden-app": repoEntry("garden")]); garden.wip = 8
+            return dispatcherOverrides(settings: AppSettings(), projects: ["Garden": garden], vaultFolders: [:],
+                                       configBusinesses: config) { config.contains($0.lowercased()) ? $0.lowercased() : nil }
+        }
+        #expect(overrides([]).wip == ["garden": 5])
+        #expect(overrides(["garden"]).wip == ["garden": 8])
+    }
+
+    @Test("Settings offers 1 to 5 cards at once for an added business, up to 20 for the rest")
+    func wipRangeInSettings() {
+        var added = AddedProject(business: "Garden", wip: 2, repos: [:])
+        #expect(wipRange(added: added, configBusinesses: ["tools"]) == 1...5)
+        #expect(wipRange(added: added, configBusinesses: ["garden"]) == 1...20)
+        #expect(wipRange(added: nil, configBusinesses: []) == 1...20)
+        added.building = false
+        #expect(wipRange(added: added, configBusinesses: []) == 1...20)
+    }
+
     @Test func wipOutsideOneToFiveDropsTheBusinessAndItsRepos() {
         #expect(section(["Garden": proj("garden", wip: 7, ["sergio/garden-app": repoEntry("garden")])]) == nil)
     }
