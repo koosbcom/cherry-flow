@@ -60,11 +60,56 @@ public final class LoginCapture: Sendable {
     public static let loginTimeout: Duration = .seconds(300)
     public static let pollInterval: Duration = .seconds(2)
 
+    private let current = Mutex<LoginAttempt?>(nil)
+    private let log: @Sendable (String) -> Void
+
+    public init(log: @escaping @Sendable (String) -> Void = logLoginLine) {
+        self.log = log
+    }
+
+    /// Time on a monotonic clock, for `now`.
+    public static func monotonicNow() -> Duration { ContinuousClock.now - clockOrigin }
+    private static let clockOrigin = ContinuousClock.now
+
+    /// Starts the sign-in for `target`, ending any earlier attempt first. The stream ends after `.connected` or one `.problem`.
+    /// `status` runs the provider's status check (`loginState`, or `gh auth status` for GitHub); `pause` waits and `now` reads
+    /// the same clock, so the 5 minutes run from this call.
+    public func start(
+        _ target: LoginTarget,
+        tools: LoginTools,
+        process: any LoginProcess,
+        status: @escaping @Sendable (LoginTarget) async -> AgentLoginState,
+        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        now: @escaping @Sendable () -> Duration = LoginCapture.monotonicNow
+    ) -> AsyncStream<LoginEvent> {
+        let deadline = now() + Self.loginTimeout
+        let (stream, continuation) = AsyncStream<LoginEvent>.makeStream()
+        let attempt = LoginAttempt(continuation: continuation, process: process, log: log)
+        continuation.onTermination = { [weak attempt] reason in
+            if case .cancelled = reason { attempt?.stop(with: nil) }
+        }
+        let previous = current.withLock { slot in
+            defer { slot = attempt }
+            return slot
+        }
+        previous?.stop(with: nil)
+        attempt.begin(target, tools: tools, status: status, pause: pause, now: now, deadline: deadline)
+        return stream
+    }
+
+    /// Ends the sign-in on the person's request: the command stops and the stream ends with `.loginCancelled`.
+    public func cancel() {
+        current.withLock { $0 }?.stop(with: .problem(.loginCancelled))
+    }
+}
+
+/// One sign-in from `start` to its last event. Nothing it does reaches another attempt.
+private final class LoginAttempt: Sendable {
     private struct State {
         var continuation: AsyncStream<LoginEvent>.Continuation?
-        var process: (any LoginProcess)?
         var tasks: [Task<Void, Never>] = []
         var browserDir: URL?
+        var launched = false
         var pendingCode: String?
         var pendingDevicePage: URL?
         var opened = false
@@ -72,47 +117,45 @@ public final class LoginCapture: Sendable {
         var finished = false
     }
 
-    private let state = Mutex(State())
+    private let state: Mutex<State>
+    private let process: any LoginProcess
     private let log: @Sendable (String) -> Void
 
-    public init(log: @escaping @Sendable (String) -> Void = logLoginLine) {
+    init(continuation: AsyncStream<LoginEvent>.Continuation, process: any LoginProcess, log: @escaping @Sendable (String) -> Void) {
+        state = Mutex(State(continuation: continuation))
+        self.process = process
         self.log = log
     }
 
-    /// Starts the sign-in for `target`. The stream ends after `.connected` or one `.problem`.
-    /// `status` runs the provider's status check (`loginState`, or `gh auth status` for GitHub); `pause` waits between checks.
-    public func start(
+    func begin(
         _ target: LoginTarget,
         tools: LoginTools,
-        process: any LoginProcess,
         status: @escaping @Sendable (LoginTarget) async -> AgentLoginState,
-        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
-    ) -> AsyncStream<LoginEvent> {
-        let (stream, continuation) = AsyncStream<LoginEvent>.makeStream()
-        continuation.onTermination = { [weak self] reason in
-            if case .cancelled = reason { self?.stop(with: nil) }
-        }
-        // A new start is a fresh run, so Try again can reuse this object.
-        state.withLock { $0 = State(continuation: continuation, process: process) }
+        pause: @escaping @Sendable (Duration) async -> Void,
+        now: @escaping @Sendable () -> Duration,
+        deadline: Duration
+    ) {
         let main = Task { [self] in
-            await run(target, tools: tools, process: process, status: status, pause: pause)
+            await run(target, tools: tools, status: status, pause: pause, now: now, deadline: deadline)
         }
-        state.withLock { $0.tasks.append(main) }
-        return stream
+        let kept = state.withLock { current in
+            if !current.finished { current.tasks.append(main) }
+            return !current.finished
+        }
+        if !kept { main.cancel() }
     }
 
-    /// Ends the sign-in on the person's request: the command stops and the stream ends with `.loginCancelled`.
-    public func cancel() {
-        stop(with: .problem(.loginCancelled))
-    }
+    private var isFinished: Bool { state.withLock { $0.finished } }
 
     private func run(
         _ target: LoginTarget,
         tools: LoginTools,
-        process: any LoginProcess,
         status: @escaping @Sendable (LoginTarget) async -> AgentLoginState,
-        pause: @escaping @Sendable (Duration) async -> Void
+        pause: @escaping @Sendable (Duration) async -> Void,
+        now: @escaping @Sendable () -> Duration,
+        deadline: Duration
     ) async {
+        guard !isFinished else { return }
         guard let cli = tools.path(target.tool), let source = tools.source(target.tool) else {
             return stop(with: .problem(.loginFailed))
         }
@@ -137,70 +180,121 @@ public final class LoginCapture: Sendable {
             environment[name] = script.path
             urlFile = file
         }
+        // Launching under the lock means a cancel lands either before (no child at all) or after (the child is stopped).
+        let launched: AsyncStream<String>? = state.withLock { current in
+            guard !current.finished else { return nil }
+            current.launched = true
+            return process.start([cli] + source.arguments, environment: environment)
+        }
+        guard let lines = launched else { return }
         log("login started")
-        let lines = process.start([cli] + source.arguments, environment: environment)
-        // A cancel that came while the command was starting found nothing to stop yet.
-        if isFinished { return process.terminate() }
         let reader = Task { [self] in
             for await line in lines {
-                handle(line, source: source, process: process)
+                handle(line, source: source)
             }
         }
-        state.withLock { $0.tasks.append(reader) }
+        let kept = state.withLock { current in
+            if !current.finished { current.tasks.append(reader) }
+            return !current.finished
+        }
+        guard kept else { return reader.cancel() }
 
-        var elapsed = Duration.zero
         while !isFinished, !Task.isCancelled {
-            await pause(Self.pollInterval)
-            elapsed += Self.pollInterval
+            if now() >= deadline { return stop(with: .problem(.loginTimedOut)) }
+            await pause(min(Self.pollInterval, max(deadline - now(), .zero)))
             guard !isFinished, !Task.isCancelled else { return }
             if let urlFile { readBrowserFile(urlFile, source: source) }
-            switch await status(target) {
+            // An exit with an error before the check settles the attempt, whatever the status says afterwards.
+            if let exit = process.exitStatus, exit != 0 { return stop(with: .problem(.loginFailed)) }
+            if now() >= deadline { return stop(with: .problem(.loginTimedOut)) }
+            let checked = await statusBefore(deadline, target: target, status: status, pause: pause, now: now)
+            guard !isFinished, !Task.isCancelled else { return }
+            // A confirmation that arrives after the 5 minutes is too late.
+            guard let checked, now() < deadline else { return stop(with: .problem(.loginTimedOut)) }
+            switch checked {
             case .connected:
-                log("login connected")
                 return stop(with: .connected)
             case .apiKeyLogin:
                 return stop(with: .problem(.loginFailed))
             case .signedOut, .unknown:
                 break
             }
-            if let exit = process.exitStatus, exit != 0 { return stop(with: .problem(.loginFailed)) }
-            if elapsed >= Self.loginTimeout { return stop(with: .problem(.loginTimedOut)) }
         }
     }
 
-    private var isFinished: Bool { state.withLock { $0.finished } }
+    private static let pollInterval = LoginCapture.pollInterval
+
+    /// The status, or nil when the deadline passes first: a check that hangs cannot keep the attempt open.
+    private func statusBefore(
+        _ deadline: Duration,
+        target: LoginTarget,
+        status: @escaping @Sendable (LoginTarget) async -> AgentLoginState,
+        pause: @escaping @Sendable (Duration) async -> Void,
+        now: @escaping @Sendable () -> Duration
+    ) async -> AgentLoginState? {
+        let race = Mutex<(done: Bool, tasks: [Task<Void, Never>])>((false, []))
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<AgentLoginState?, Never>) in
+                let finish: @Sendable (AgentLoginState?) -> Void = { result in
+                    let others: [Task<Void, Never>]? = race.withLock { current in
+                        guard !current.done else { return nil }
+                        current.done = true
+                        return current.tasks
+                    }
+                    guard let others else { return }
+                    for task in others { task.cancel() }
+                    continuation.resume(returning: result)
+                }
+                let check = Task { finish(await status(target)) }
+                let timer = Task {
+                    while !Task.isCancelled, now() < deadline {
+                        await pause(max(deadline - now(), .zero))
+                    }
+                    finish(nil)
+                }
+                let late = race.withLock { current -> Bool in
+                    current.tasks = [check, timer]
+                    return current.done
+                }
+                if late { check.cancel(); timer.cancel() }
+            }
+        } onCancel: {
+            let tasks = race.withLock { $0.tasks }
+            for task in tasks { task.cancel() }
+        }
+    }
 
     /// One line of output: looked at for the page or the code, then dropped.
-    private func handle(_ line: String, source: LoginSource, process: any LoginProcess) {
+    private func handle(_ line: String, source: LoginSource) {
         guard let url = firstAllowedPage(in: line, allowed: source.allowedHosts) else {
             if source.urlCapture == .deviceCode, let code = deviceCode(in: line) {
                 state.withLock { $0.pendingCode = code }
-                emitDeviceCodeIfReady(source: source, process: process)
+                emitDeviceCodeIfReady(source: source)
             }
             return
         }
         if source.urlCapture == .deviceCode {
             if let code = deviceCode(in: line) { state.withLock { $0.pendingCode = code } }
             state.withLock { $0.pendingDevicePage = url }
-            emitDeviceCodeIfReady(source: source, process: process)
+            emitDeviceCodeIfReady(source: source)
         } else {
-            emitOpen(url, source: source, process: process)
+            emitOpen(url, source: source)
         }
     }
 
-    private func emitDeviceCodeIfReady(source: LoginSource, process: any LoginProcess) {
-        let event: LoginEvent? = state.withLock {
+    private func emitDeviceCodeIfReady(source: LoginSource) {
+        let page: URL? = state.withLock {
             guard !$0.finished, !$0.codeSent, let code = $0.pendingCode, let page = $0.pendingDevicePage else { return nil }
             $0.codeSent = true
             $0.continuation?.yield(.deviceCode(code, page))
-            return .deviceCode(code, page)
+            return page
         }
-        guard case let .deviceCode(_, page)? = event else { return }
+        guard let page else { return }
         log("login url captured \(page.host ?? "")")
         if source.needsEnter { process.write("\n") }
     }
 
-    private func emitOpen(_ url: URL, source: LoginSource, process: any LoginProcess) {
+    private func emitOpen(_ url: URL, source: LoginSource) {
         let sent = state.withLock {
             guard !$0.finished, !$0.opened else { return false }
             $0.opened = true
@@ -216,27 +310,28 @@ public final class LoginCapture: Sendable {
         guard let text = try? String(contentsOf: file, encoding: .utf8) else { return }
         try? FileManager.default.removeItem(at: file)
         guard let url = firstAllowedPage(in: text, allowed: source.allowedHosts) else { return }
-        guard let process = state.withLock({ $0.process }) else { return }
-        emitOpen(url, source: source, process: process)
+        emitOpen(url, source: source)
     }
 
-    /// Ends the run once: stops the command, deletes the temporary folder, then sends the last event (none when the reader left).
-    private func stop(with event: LoginEvent?) {
-        let ending = state.withLock { current -> (State, Bool) in
-            guard !current.finished else { return (current, false) }
+    /// Ends the attempt once: stops its command, deletes its temporary folder, then sends the last event (none when the reader left).
+    func stop(with event: LoginEvent?) {
+        let snapshot: State? = state.withLock { current in
+            guard !current.finished else { return nil }
             current.finished = true
             let snapshot = current
             current.continuation = nil
-            current.process = nil
             current.tasks = []
             current.browserDir = nil
-            return (snapshot, true)
+            return snapshot
         }
-        guard ending.1 else { return }
-        let snapshot = ending.0
-        if let process = snapshot.process, process.exitStatus == nil { process.terminate() }
+        guard let snapshot else { return }
+        if snapshot.launched, process.exitStatus == nil { process.terminate() }
         if let dir = snapshot.browserDir { try? FileManager.default.removeItem(at: dir) }
-        if event == .problem(.loginCancelled) { log("login cancelled") }
+        switch event {
+        case .connected?: log("login connected")
+        case .problem(.loginCancelled)?: log("login cancelled")
+        default: break
+        }
         if let event { snapshot.continuation?.yield(event) }
         snapshot.continuation?.finish()
         for task in snapshot.tasks { task.cancel() }
@@ -307,6 +402,8 @@ public final class LiveLoginProcess: LoginProcess {
 
     public func start(_ args: [String], environment: [String: String]) -> AsyncStream<String> {
         let (stream, continuation) = AsyncStream<String>.makeStream()
+        // A new launch forgets the previous child, its exit status included.
+        state.withLock { $0 = State() }
         guard let executable = args.first else {
             state.withLock { $0.exit = 127 }
             continuation.finish()
@@ -343,24 +440,40 @@ public final class LiveLoginProcess: LoginProcess {
                 continuation.finish()
             }
         }
+        // Only the child this launch started may set the status, not one from an earlier launch.
         process.terminationHandler = { [weak self] ended in
-            self?.state.withLock { $0.exit = ended.terminationStatus }
+            self?.state.withLock { current in
+                if current.process === ended { current.exit = ended.terminationStatus }
+            }
         }
+        #if canImport(Darwin)
+        // A write after the child closed its input fails with EPIPE instead of killing the app.
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        #else
+        _ = LiveLoginProcess.ignoreBrokenPipe
+        #endif
         do {
-            try process.run()
             state.withLock {
                 $0.process = process
                 $0.input = input.fileHandleForWriting
             }
+            try process.run()
         } catch {
             output.fileHandleForReading.readabilityHandler = nil
-            state.withLock { $0.exit = 127 }
+            state.withLock { $0 = State(exit: 127) }
             continuation.finish()
         }
-        // The pipe's write end lives on in the child only, so the reader sees the end of output when it exits.
+        // These ends live on in the child only: the reader sees the end of output when it exits,
+        // and a write fails cleanly once it closes its input.
         try? output.fileHandleForWriting.close()
+        try? input.fileHandleForReading.close()
         return stream
     }
+
+    #if !canImport(Darwin)
+    // Linux has no per-descriptor switch, so a closed pipe's signal is ignored for the process once.
+    private static let ignoreBrokenPipe: Void = { _ = signal(SIGPIPE, SIG_IGN) }()
+    #endif
 
     public func write(_ text: String) {
         let input = state.withLock { $0.input }

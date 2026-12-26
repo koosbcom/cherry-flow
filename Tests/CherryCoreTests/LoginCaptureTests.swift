@@ -65,6 +65,7 @@ private final class Probe: Sendable {
     let waited = Mutex(Duration.zero)
 
     func log(_ line: String) { logs.withLock { $0.append(line) } }
+    @Sendable func now() -> Duration { waited.withLock { $0 } }
 }
 
 @Suite struct LoginCaptureTests {
@@ -77,11 +78,13 @@ private final class Probe: Sendable {
 
     private let tools = LoginTools(path: { "/invented/bin/\($0.binary)" }, environment: ["HOME": "/invented/home", "PATH": "/usr/bin"])
 
-    /// A clock that moves without waiting, with a short real sleep so the output reader keeps up.
-    private func pause(_ probe: Probe, realSleep: Bool = true) -> @Sendable (Duration) async -> Void {
+    /// A fake clock: each pause moves it by the whole step after a short real sleep, so the output reader keeps up.
+    /// A pause cancelled before it ends moves nothing, like a real sleep cut short.
+    private func pause(_ probe: Probe) -> @Sendable (Duration) async -> Void {
         { step in
+            try? await Task.sleep(for: .milliseconds(1))
+            guard !Task.isCancelled else { return }
             probe.waited.withLock { $0 += step }
-            if realSleep { try? await Task.sleep(for: .milliseconds(2)) } else { await Task.yield() }
         }
     }
 
@@ -111,7 +114,7 @@ private final class Probe: Sendable {
         let process = FakeLoginProcess(lines: try fixtureLines("codex-login.txt"))
         let capture = LoginCapture(log: probe.log)
         let events = await collect(
-            capture.start(.agent(.codex), tools: tools, process: process, status: status(probe), pause: pause(probe)),
+            capture.start(.agent(.codex), tools: tools, process: process, status: status(probe), pause: pause(probe), now: probe.now),
             cancelling: capture
         )
         let open = try #require(events.first)
@@ -147,7 +150,7 @@ private final class Probe: Sendable {
         }
         let capture = LoginCapture(log: probe.log)
         let events = await collect(
-            capture.start(.agent(.claudeAgent), tools: tools, process: process, status: status(probe), pause: pause(probe)),
+            capture.start(.agent(.claudeAgent), tools: tools, process: process, status: status(probe), pause: pause(probe), now: probe.now),
             cancelling: capture
         )
         #expect(events == [.open(try #require(URL(string: page))), .problem(.loginCancelled)])
@@ -173,7 +176,7 @@ private final class Probe: Sendable {
         ])
         let capture = LoginCapture(log: probe.log)
         let events = await collect(
-            capture.start(.agent(.codex), tools: tools, process: process, status: status(probe, connectedOn: 3), pause: pause(probe))
+            capture.start(.agent(.codex), tools: tools, process: process, status: status(probe, connectedOn: 3), pause: pause(probe), now: probe.now)
         )
         #expect(events == [.connected])
         #expect(!probe.logs.withLock { $0 }.contains { $0.hasPrefix("login url captured") })
@@ -196,7 +199,7 @@ private final class Probe: Sendable {
         let github = LoginTools(path: tools.path, source: { _ in source }, environment: tools.environment)
         let capture = LoginCapture(log: probe.log)
         let events = await collect(
-            capture.start(.github, tools: github, process: process, status: status(probe), pause: pause(probe)),
+            capture.start(.github, tools: github, process: process, status: status(probe), pause: pause(probe), now: probe.now),
             cancelling: capture
         )
         #expect(events == [.deviceCode("ABCD-1234", try #require(URL(string: "https://github.com/login/device"))), .problem(.loginCancelled)])
@@ -211,7 +214,7 @@ private final class Probe: Sendable {
         let process = FakeLoginProcess(lines: try fixtureLines("gh-login.txt"))
         let capture = LoginCapture(log: probe.log)
         let events = await collect(
-            capture.start(.github, tools: tools, process: process, status: status(probe), pause: pause(probe)),
+            capture.start(.github, tools: tools, process: process, status: status(probe), pause: pause(probe), now: probe.now),
             cancelling: capture
         )
         #expect(events.first == .deviceCode("AB12-CD34", try #require(URL(string: "https://github.com/login/device"))))
@@ -225,7 +228,7 @@ private final class Probe: Sendable {
         let process = FakeLoginProcess(lines: [])
         let capture = LoginCapture(log: probe.log)
         let events = await collect(
-            capture.start(.agent(.antigravity), tools: tools, process: process, status: status(probe, connectedOn: 3), pause: pause(probe, realSleep: false))
+            capture.start(.agent(.antigravity), tools: tools, process: process, status: status(probe, connectedOn: 3), pause: pause(probe), now: probe.now)
         )
         #expect(events == [.connected])
         #expect(probe.checks.withLock { $0 } == 3)
@@ -238,7 +241,7 @@ private final class Probe: Sendable {
         let probe = Probe()
         let process = FakeLoginProcess(lines: [])
         let events = await collect(
-            LoginCapture(log: probe.log).start(.agent(.codex), tools: tools, process: process, status: { _ in .apiKeyLogin }, pause: pause(probe, realSleep: false))
+            LoginCapture(log: probe.log).start(.agent(.codex), tools: tools, process: process, status: { _ in .apiKeyLogin }, pause: pause(probe), now: probe.now)
         )
         #expect(events == [.problem(.loginFailed)])
         #expect(process.record.withLock { $0.terminated })
@@ -249,7 +252,7 @@ private final class Probe: Sendable {
         let probe = Probe()
         let process = FakeLoginProcess(lines: [], exit: 1)
         let events = await collect(
-            LoginCapture(log: probe.log).start(.agent(.claudeAgent), tools: tools, process: process, status: status(probe), pause: pause(probe, realSleep: false))
+            LoginCapture(log: probe.log).start(.agent(.claudeAgent), tools: tools, process: process, status: status(probe), pause: pause(probe), now: probe.now)
         )
         #expect(events == [.problem(.loginFailed)])
     }
@@ -259,7 +262,7 @@ private final class Probe: Sendable {
         let probe = Probe()
         let process = FakeLoginProcess(lines: [])
         let capture = LoginCapture(log: probe.log)
-        let stream = capture.start(.agent(.codex), tools: tools, process: process, status: status(probe), pause: pause(probe))
+        let stream = capture.start(.agent(.codex), tools: tools, process: process, status: status(probe), pause: pause(probe), now: probe.now)
         capture.cancel()
         let events = await collect(stream)
         #expect(events == [.problem(.loginCancelled)])
@@ -271,7 +274,7 @@ private final class Probe: Sendable {
         let probe = Probe()
         let process = FakeLoginProcess(lines: [])
         let events = await collect(
-            LoginCapture(log: probe.log).start(.github, tools: tools, process: process, status: status(probe), pause: pause(probe, realSleep: false))
+            LoginCapture(log: probe.log).start(.github, tools: tools, process: process, status: status(probe), pause: pause(probe), now: probe.now)
         )
         #expect(events == [.problem(.loginTimedOut)])
         #expect(probe.waited.withLock { $0 } >= LoginCapture.loginTimeout)
@@ -286,7 +289,7 @@ private final class Probe: Sendable {
         let process = FakeLoginProcess(lines: try fixtureLines("codex-login.txt") + ["access_token=\(token)", "Successfully logged in"])
         let capture = LoginCapture(log: probe.log)
         let events = await collect(
-            capture.start(.agent(.codex), tools: tools, process: process, status: status(probe, connectedOn: 3), pause: pause(probe))
+            capture.start(.agent(.codex), tools: tools, process: process, status: status(probe, connectedOn: 3), pause: pause(probe), now: probe.now)
         )
         #expect(events.last == .connected)
         let logs = probe.logs.withLock { $0 }
@@ -294,6 +297,106 @@ private final class Probe: Sendable {
         #expect(!logs.joined(separator: "\n").contains("invented-state"))
         let allowed: Set = ["login started", "login url captured auth.openai.com", "login connected", "login cancelled"]
         #expect(logs.allSatisfy(allowed.contains))
+    }
+
+    @Test("relógio parte do start e confirmação atrasada é rejeitada")
+    func lateConfirmationTimesOut() async {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [])
+        // The check itself takes the clock past 5 minutes, then says connected.
+        let status: @Sendable (LoginTarget) async -> AgentLoginState = { _ in
+            probe.waited.withLock { $0 += .seconds(302) }
+            return .connected
+        }
+        let events = await collect(LoginCapture(log: probe.log).start(.agent(.codex), tools: tools, process: process, status: status, pause: pause(probe), now: probe.now))
+        #expect(events == [.problem(.loginTimedOut)])
+        #expect(process.record.withLock { $0.terminated })
+    }
+
+    @Test("o prazo conta a partir do start")
+    func deadlineStartsAtStart() async {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [])
+        let capture = LoginCapture(log: probe.log)
+        let stream = capture.start(.agent(.codex), tools: tools, process: process, status: status(probe, connectedOn: 1), pause: pause(probe), now: probe.now)
+        // Time passes before the first check runs.
+        probe.waited.withLock { $0 += .seconds(301) }
+        #expect(await collect(stream) == [.problem(.loginTimedOut)])
+    }
+
+    @Test("status que não responde não segura o login")
+    func pendingStatusTimesOut() async {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [])
+        let status: @Sendable (LoginTarget) async -> AgentLoginState = { _ in
+            try? await Task.sleep(for: .seconds(60))
+            return .connected
+        }
+        let events = await collect(LoginCapture(log: probe.log).start(.github, tools: tools, process: process, status: status, pause: pause(probe), now: probe.now))
+        #expect(events == [.problem(.loginTimedOut)])
+        #expect(probe.now() >= LoginCapture.loginTimeout)
+    }
+
+    @Test("saída com erro antes da confirmação falha")
+    func failedExitBeforeConnectedStatus() async {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [], exit: 1)
+        let events = await collect(
+            LoginCapture(log: probe.log).start(.agent(.codex), tools: tools, process: process, status: { _ in .connected }, pause: pause(probe), now: probe.now)
+        )
+        #expect(events == [.problem(.loginFailed)])
+    }
+
+    @Test("nova tentativa não é concluída pela anterior")
+    func retryIsItsOwnAttempt() async {
+        let probe = Probe()
+        let capture = LoginCapture(log: probe.log)
+        let firstChecking = Mutex(false)
+        // The first attempt's check answers connected, but only after the retry began.
+        let slowConnected: @Sendable (LoginTarget) async -> AgentLoginState = { _ in
+            firstChecking.withLock { $0 = true }
+            try? await Task.sleep(for: .milliseconds(150))
+            return .connected
+        }
+        let first = capture.start(.agent(.codex), tools: tools, process: FakeLoginProcess(lines: []), status: slowConnected, pause: pause(probe), now: probe.now)
+        while !firstChecking.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(1)) }
+        capture.cancel()
+        #expect(await collect(first) == [.problem(.loginCancelled)])
+
+        let retryChecks = Mutex(0)
+        let signedOut: @Sendable (LoginTarget) async -> AgentLoginState = { _ in
+            retryChecks.withLock { $0 += 1 }
+            return .signedOut
+        }
+        let retryProcess = FakeLoginProcess(lines: [])
+        let retry = capture.start(.agent(.codex), tools: tools, process: retryProcess, status: signedOut, pause: pause(probe), now: probe.now)
+        // Long enough for the first attempt's check to come back.
+        try? await Task.sleep(for: .milliseconds(300))
+        capture.cancel()
+        #expect(await collect(retry) == [.problem(.loginCancelled)])
+        #expect(retryChecks.withLock { $0 } > 0)
+    }
+
+    @Test("cancelar durante a busca do CLI não abre o processo")
+    func cancelDuringLookupLaunchesNothing() async {
+        let probe = Probe()
+        let capture = LoginCapture(log: probe.log)
+        let lookingUp = Mutex(false)
+        let release = Mutex(false)
+        let slowTools = LoginTools(path: { tool in
+            lookingUp.withLock { $0 = true }
+            while !release.withLock({ $0 }) { usleep(1_000) }
+            return "/invented/bin/\(tool.binary)"
+        }, environment: [:])
+        let process = FakeLoginProcess(lines: [])
+        let stream = capture.start(.agent(.codex), tools: slowTools, process: process, status: status(probe), pause: pause(probe), now: probe.now)
+        while !lookingUp.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(1)) }
+        capture.cancel()
+        release.withLock { $0 = true }
+        #expect(await collect(stream) == [.problem(.loginCancelled)])
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(process.record.withLock { $0.args }.isEmpty)
+        #expect(!process.record.withLock { $0.terminated })
     }
 
     @Test("primeira URL https da linha")
@@ -317,6 +420,27 @@ private final class Probe: Sendable {
         #expect(seen == ["one", "two", "got yes"])
         for _ in 0..<200 where process.exitStatus == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(process.exitStatus == 3)
+
+        // The same object launched again forgets the first child's status while the new one runs.
+        _ = process.start(["/bin/sleep", "5"], environment: [:])
+        #expect(process.exitStatus == nil)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(process.exitStatus == nil)
+        process.terminate()
+        for _ in 0..<200 where process.exitStatus == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(process.exitStatus == 15)
+    }
+
+    @Test("processo real: Enter depois que o filho fechou a entrada não derruba o app")
+    func liveProcessClosedInput() async throws {
+        let process = LiveLoginProcess()
+        let lines = process.start(["/bin/sh", "-c", "exec 0<&-; echo closed; sleep 0.3; echo done"], environment: [:])
+        var iterator = lines.makeAsyncIterator()
+        #expect(await iterator.next() == "closed")
+        for _ in 0..<5 { process.write("\n") }
+        #expect(await iterator.next() == "done")
+        for _ in 0..<200 where process.exitStatus == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(process.exitStatus == 0)
     }
     #endif
 }
