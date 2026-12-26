@@ -138,19 +138,23 @@ import CherryCore
     /// Spaces and line breaks made one space, so text laid out on lines compares with the text it came from.
     private static func flat(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
-    /// Presses `element`, waits for the popover and checks it shows `full` whole. Closes it after.
-    private static func popoverShows(_ element: Element?, _ full: String, shot: String? = nil) async throws -> Bool {
-        guard click(element) else { return false }
-        guard await waited("the popover", { popover != nil }) else { return false }
-        try await Task.sleep(for: .milliseconds(300))
-        let want = flat(full)
-        let shown = await waited("the full text in the popover") {
-            let texts = elements(popover).map { flat($0.text) }
-            return texts.contains { $0.contains(want) } || flat(texts.joined(separator: " ")).contains(want)
+    /// Clicks `element`, waits for its popover and checks it shows `full` whole. Shoots the popover, or the window when no
+    /// popover came, so S4 always has its screenshot. Closes the popover after.
+    private static func popoverShows(_ element: Element?, _ full: String, shot: String? = nil) async -> (shown: Bool, shot: Bool) {
+        let opened = click(element) ? await waited("the popover") { popover != nil } : false
+        var shown = false
+        if opened {
+            try? await Task.sleep(for: .milliseconds(300))
+            let want = flat(full)
+            shown = await waited("the full text in the popover") {
+                let texts = elements(popover).map { flat($0.text) }
+                return texts.contains { $0.contains(want) } || flat(texts.joined(separator: " ")).contains(want)
+            }
         }
-        if let shot, let p = popover { try shoot(p, shot) }
+        var shotOK = true
+        if let shot, let target = popover ?? window { shotOK = shoot(target, shot) }
         await closePopover()
-        return shown
+        return (shown, shotOK)
     }
 
     private static func closePopover() async {
@@ -163,24 +167,55 @@ import CherryCore
         try? await Task.sleep(for: .milliseconds(300))
     }
 
-    /// The window as it is on screen, glass included, with `screencapture`; where that is not allowed, AppKit draws the view
-    /// again, which leaves out the glass of the feature flow.
-    private static func shoot(_ window: NSWindow, _ name: String) throws {
-        guard let folder else { return }
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    // MARK: Screenshots
+
+    /// Draws the window again with AppKit (`screencapture` and the window server need the Screen Recording permission) and
+    /// says whether a real picture of this run is on disk: a PNG written now, not all one color.
+    @discardableResult private static func shoot(_ window: NSWindow, _ name: String) -> Bool {
+        guard let folder else { return false }
         let url = URL(fileURLWithPath: folder).appendingPathComponent(name)
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: url)
-        let capture = Process()
-        capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        capture.arguments = ["-x", "-o", "-l", String(window.windowNumber), url.path]
-        capture.standardError = FileHandle.nullDevice // "could not create image" without the permission; the fallback below draws it
-        if (try? capture.run()) != nil { capture.waitUntilExit() }
-        let captured = capture.terminationStatus == 0 && ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) > 0
-        if !captured, let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-            view.cacheDisplay(in: view.bounds, to: rep)
-            try rep.representation(using: .png, properties: [:])?.write(to: url)
+        let started = Date()
+        guard let view = window.contentView, let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+        view.cacheDisplay(in: view.bounds, to: drawn)
+        // What the window server adds (the backdrop behind the feature flow, glass) is not drawn here and comes out clear;
+        // the app is dark, so it goes on black, where its white text shows.
+        let image = NSImage(size: view.bounds.size)
+        image.addRepresentation(drawn)
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: drawn.pixelsWide, pixelsHigh: drawn.pixelsHigh, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        if let rep, let context = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            NSColor.black.setFill()
+            NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh).fill()
+            image.draw(in: NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh), from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
         }
-        say("shot \(url.path)")
+        guard let rep, let png = rep.representation(using: .png, properties: [:]), (try? png.write(to: url)) != nil else {
+            say("shot \(url.path) not written")
+            return false
+        }
+        let written = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+        let picture = written >= started.addingTimeInterval(-1) && showsSomething(rep)
+        say("shot \(url.path)\(picture ? "" : " is blank")")
+        return picture
+    }
+
+    /// At least 2% of a grid of samples differ clearly from the most common color, so it is not a blank window.
+    private static func showsSomething(_ rep: NSBitmapImageRep) -> Bool {
+        guard rep.pixelsWide > 0, rep.pixelsHigh > 0 else { return false }
+        var samples: [(Int, Int, Int)] = []
+        for y in stride(from: 0, to: rep.pixelsHigh, by: max(1, rep.pixelsHigh / 60)) {
+            for x in stride(from: 0, to: rep.pixelsWide, by: max(1, rep.pixelsWide / 60)) {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                samples.append((Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255)))
+            }
+        }
+        let counts = Dictionary(samples.map { ("\($0.0 / 16)-\($0.1 / 16)-\($0.2 / 16)", 1) }, uniquingKeysWith: +)
+        guard let common = counts.values.max(), !samples.isEmpty else { return false }
+        return Double(samples.count - common) / Double(samples.count) >= 0.02
     }
 
     // MARK: The scenarios
@@ -210,97 +245,183 @@ import CherryCore
 
         let project = model.snapshot.tasks.first(where: { $0.repo != nil })?.project ?? model.snapshot.projects[0]
         let repo = model.featureRepos(project).first ?? "acme/storefront"
+        let made = await planAndCreate(model: model, project: project, repo: repo)
+        await s4(made, model: model)
+        await s5(model: model)
+    }
+
+    /// S1 to S3: locks the feature, checks the proposed plan and its list, presses Create and checks the deliverable it made.
+    /// Each scenario prints its own line, also when the one before it failed. Returns the deliverable for S4.
+    private static func planAndCreate(model: AppModel, project: String, repo: String) async -> Deliverable? {
         model.addVisualPlanProbeDraft(feature(project: project, repo: repo))
         model.openFeatureFlow(draftID)
         model.lockFeature(draftID)
-        guard model.featureDraft(draftID)?.locked == true else { stop(1, "FAIL the sample feature did not lock: \(model.featureProblems[draftID] ?? "no reason")") }
+        guard model.featureDraft(draftID)?.locked == true else {
+            check(false, "S1", "the sample feature did not lock: \(model.featureProblems[draftID] ?? "no reason")")
+            check(false, "S2", "no plan to unfold: the feature did not lock")
+            check(false, "S3", "no deliverable: the feature did not lock")
+            return nil
+        }
 
         // S1: the proposed plan shows the user flow, with the plan list folded.
-        try await wait("the proposed plan", upTo: 90) {
-            guard let d = model.featureDraft(draftID) else { return false }
-            return d.phase == .review && !model.featureEstimating(draftID) && find(window) { $0.label == userFlowWord } != nil
+        let reviewed = await waited("the proposed plan", upTo: 90) {
+            model.featureDraft(draftID).map { $0.phase == .review && !model.featureEstimating(draftID) } ?? false
         }
-        try await Task.sleep(for: .milliseconds(800)) // the review has slid in
-        guard let plan = model.featureDraft(draftID)?.plan else { stop(1, "FAIL the sample feature has no plan") }
+        guard reviewed, let plan = model.featureDraft(draftID)?.plan else {
+            check(false, "S1", "the proposed plan did not open: \(model.featureDraft(draftID).map { "\($0.phase)" } ?? "no draft"), \(model.featureProblems[draftID] ?? "no problem")")
+            check(false, "S2", "no plan to unfold: the proposed plan did not open")
+            check(false, "S3", "no deliverable: the proposed plan did not open")
+            return nil
+        }
+        let flowShown = await waited("the user flow on the plan") { find(window) { $0.label == userFlowWord } != nil }
+        try? await Task.sleep(for: .milliseconds(800)) // the review has slid in
         let row = find(window, isPlanRow)
         let cardsShown = all(window) { e in plan.cards.contains { cardMatch(e, $0) } }
-        check(plan.userFlow != nil && find(window) { $0.label == userFlowWord } != nil && row?.value == collapsedWord && cardsShown.isEmpty, "S1",
-              "plan shows User flow, list \(row?.value ?? "missing"), \(cardsShown.count) cards on screen")
-        if let w = window { try shoot(w, "S1-plan-user-flow.png") }
+        let shot1 = window.map { shoot($0, "S1-plan-user-flow.png") } ?? false
+        check(plan.userFlow != nil && flowShown && row?.value == collapsedWord && cardsShown.isEmpty && shot1, "S1",
+              "plan shows User flow: \(flowShown), list \(row?.value ?? "missing"), \(cardsShown.count) cards on screen, screenshot \(shot1)")
 
-        // S2: a click on the row shows the cards; a click on a card opens it in the side panel.
-        let pressedRow = click(row)
+        // S2: a click on the row unfolds it and shows every card once; a click on a card opens it in the side panel.
+        let clickedRow = click(row)
+        func visible() -> Set<String> { Set(plan.cards.filter { c in all(window) { cardMatch($0, c) }.count == 1 }.map(\.ref)) }
+        let expanded = await waited("the list to unfold") { find(window, isPlanRow)?.value == expandedWord && !visible().isEmpty }
+        // The lower waves are below the window's edge: scroll down through the plan and count every card seen once.
+        let seen = expanded ? await scrolledThrough(visible) : []
+        let unfolded = expanded && seen.count == plan.cards.count
         let first = plan.cards[0]
-        let unfolded = await waited("the cards") { find(window) { cardMatch($0, first) } != nil }
-        let pressedCard = click(find(window) { cardMatch($0, first) })
-        let opened = await waited("the card in the side panel") { ui?.editing == first.ref && ui?.inspectorCollapsed == false }
-        check(pressedRow && unfolded && pressedCard && opened, "S2",
-              "row opened: \(unfolded), cards: \(all(window) { e in plan.cards.contains { cardMatch(e, $0) } }.count), editing \(ui?.editing ?? "nothing"), panel \(ui?.inspectorCollapsed == false ? "open" : "closed")")
-        try await Task.sleep(for: .milliseconds(500))
-        if let w = window { try shoot(w, "S2-plan-card-open.png") }
+        let clickedCard = unfolded && click(find(window) { cardMatch($0, first) })
+        let opened = clickedCard ? await waited("the card in the side panel") { ui?.editing == first.ref && ui?.inspectorCollapsed == false } : false
+        try? await Task.sleep(for: .milliseconds(500))
+        let shot2 = window.map { shoot($0, "S2-plan-card-open.png") } ?? false
+        check(clickedRow && unfolded && opened && shot2, "S2",
+              "list \(find(window, isPlanRow)?.value ?? "missing"), \(seen.count) of \(plan.cards.count) cards shown once, editing \(ui?.editing ?? "nothing"), panel \(ui?.inspectorCollapsed == false ? "open" : "closed"), screenshot \(shot2)")
 
         // S3: Create, then the created deliverable shows the diagram, Local and Production without Dev, and a card per scenario.
         ui?.open(nil)
-        try await wait("the editor to close", upTo: 3) { ui?.inspectorCollapsed != false }
-        guard click(find(window, { $0.label == createWord })) else { stop(1, "FAIL the Create feature button was not found or did not press") }
-        try await wait("the deliverable", upTo: 30) { model.featureDraft(draftID)?.phase == .created }
+        _ = await waited("the editor to close", upTo: 3) { ui?.inspectorCollapsed != false }
+        guard click(find(window, { $0.label == createWord })),
+              await waited("the cards to be created", upTo: 30, { model.featureDraft(draftID)?.phase == .created }) else {
+            check(false, "S3", "Create feature did not create the cards: \(model.featureProblems[draftID] ?? "no problem")")
+            return nil
+        }
         if model.featureOpen { _ = await waited("the flow to close", upTo: 15) { !model.featureOpen } }
         if model.featureOpen { model.closeFeatureFlow() }
-        let feature = feature(project: project, repo: repo).deliverable.feature
-        try await wait("the deliverable to be saved", upTo: 15) { model.book.deliverables.contains { $0.project == project && $0.feature == feature } }
-        guard let made = model.book.deliverables.first(where: { $0.project == project && $0.feature == feature }) else { return }
-        try await open(made, model: model)
+        let name = feature(project: project, repo: repo).deliverable.feature
+        guard await waited("the deliverable to be saved", upTo: 15, { model.book.deliverables.contains { $0.project == project && $0.feature == name } }),
+              let made = model.book.deliverables.first(where: { $0.project == project && $0.feature == name }) else {
+            check(false, "S3", "the deliverable was not saved after Create")
+            return nil
+        }
+        let onScreen = await open(made, model: model)
         let steps = stageTimeline(made, settings: model.projectBook.projects[project])
-        let shown = try await timelineAndCards(made, steps: steps)
+        let stepsShown = await timeline(steps)
+        // Nothing was tested yet, so every card must say Not tested.
+        let expected = made.testRun == nil ? Dictionary(uniqueKeysWithValues: made.scenarios.map { ($0.id, ScenarioResult.notTested) }) : [:]
+        let cards = await scenarioCardsShown(made, expected: expected)
         let diagram = find(window) { $0.label == userFlowWord } != nil
         let dev = find(window) { e in isTile(e) && e.label.lowercased().hasPrefix("dev") } != nil
-        check(made.userFlow != nil && diagram && steps.map(\.kind) == [.local, .prod] && steps[0].short.hasPrefix(localWord) && steps[1].short.hasPrefix(productionWord)
-              && shown.steps && !dev && shown.cards == made.scenarios.count, "S3",
-              "deliverable shows User flow: \(diagram), steps \(steps.map(\.short)), Dev shown: \(dev), \(shown.cards) of \(made.scenarios.count) scenario cards with a state")
-        if let w = window { try shoot(w, "S3-deliverable.png") }
+        let shot3 = window.map { shoot($0, "S3-deliverable.png") } ?? false
+        check(onScreen && made.userFlow != nil && diagram && steps.map(\.kind) == [.local, .prod] && steps.first?.short.hasPrefix(localWord) == true
+              && steps.last?.short.hasPrefix(productionWord) == true && stepsShown && !dev && !expected.isEmpty && cards.ok && shot3, "S3",
+              "deliverable shows User flow: \(diagram), steps \(steps.map(\.short)) shown \(stepsShown), Dev shown: \(dev), cards \(cards.seen), screenshot \(shot3)")
+        return made
+    }
 
-        // S4: a box, a step and a card each open their whole text.
+    /// S4: on the created deliverable, a box, a step and a card each open their whole text.
+    private static func s4(_ made: Deliverable?, model: AppModel) async {
+        guard let made else {
+            if let w = window { shoot(w, "S4-full-text.png") }
+            check(false, "S4", "no deliverable to open: S3 did not create one")
+            return
+        }
         let nodes = made.userFlow.map(diagramNodes) ?? []
         let box = nodes.first { $0.shape == .roundedRect } ?? nodes.first
-        let boxFull = try await popoverShows(box.flatMap { b in find(window) { $0.label == b.accessibilityLabel && $0.hint.contains(b.accessibilityHint) } }, box?.accessibilityHint ?? "-")
-        let stepFull = try await popoverShows(steps.first.flatMap { s in find(window) { isTile($0) && $0.label == s.short } }, steps.first?.full ?? "-")
+        let steps = stageTimeline(made, settings: model.projectBook.projects[made.project])
+        let step = steps.first.flatMap { s in find(window) { isTile($0) && $0.label == s.short } }
+        let boxFull = await popoverShows(box.flatMap { b in find(window) { $0.label == b.accessibilityLabel && $0.hint.contains(b.accessibilityHint) } },
+                                         box?.accessibilityHint ?? "-").shown
+        let stepFull = await popoverShows(step, step.map { s in steps.first { $0.short == s.label }?.full ?? "-" } ?? "-").shown
         let scenario = made.scenarios.first
-        let cardFull = try await popoverShows(scenario.flatMap { s in find(window) { isTile($0) && $0.label.hasPrefix("\(s.id) · ") } }, scenario?.text ?? "-",
-                                              shot: "S4-full-text.png")
-        check(boxFull && stepFull && cardFull, "S4", "full text in the popover: box \(boxFull), step \(stepFull), card \(cardFull)")
+        let card = await popoverShows(scenario.flatMap { s in find(window) { isTile($0) && $0.label.hasPrefix("\(s.id) · ") } }, scenario?.text ?? "-",
+                                      shot: "S4-full-text.png")
+        check(boxFull && stepFull && card.shown && card.shot, "S4",
+              "full text in the popover: box \(boxFull), step \(stepFull), card \(card.shown), screenshot \(card.shot)")
+    }
 
-        // S5: a sample deliverable saved without a flow shows the timeline and the cards, and no diagram.
+    /// S5: a sample deliverable saved without a flow shows the timeline and the cards, and no diagram.
+    private static func s5(model: AppModel) async {
         guard let old = model.book.deliverables.first(where: { d in
             d.userFlow == nil && !d.scenarios.isEmpty && !stageTimeline(d, settings: model.projectBook.projects[d.project]).isEmpty
-        }) else { stop(1, "FAIL the sample board has no deliverable without a flow that has stages and scenarios") }
-        try await open(old, model: model)
-        let oldSteps = stageTimeline(old, settings: model.projectBook.projects[old.project])
-        let oldShown = try await timelineAndCards(old, steps: oldSteps)
-        let oldDiagram = find(window) { $0.label == userFlowWord } != nil
-        check(oldShown.steps && oldShown.cards == old.scenarios.count && !oldDiagram, "S5",
-              "\(old.name) without a flow: steps \(oldSteps.map(\.short)) shown \(oldShown.steps), \(oldShown.cards) of \(old.scenarios.count) scenario cards, User flow shown: \(oldDiagram)")
-        if let w = window { try shoot(w, "S5-old-deliverable.png") }
+        }) else {
+            if let w = window { shoot(w, "S5-old-deliverable.png") }
+            check(false, "S5", "the sample board has no deliverable without a flow that has stages and scenarios")
+            return
+        }
+        let onScreen = await open(old, model: model)
+        let steps = stageTimeline(old, settings: model.projectBook.projects[old.project])
+        let stepsShown = await timeline(steps)
+        let plan = testPlan(old, note: nil, settings: model.projectBook.projects[old.project])
+        let expected = Dictionary(uniqueKeysWithValues: scenarioCards(plan: plan, run: scenarioCardsRun(old, plan: plan)).map { ($0.id, $0.result) })
+        let cards = await scenarioCardsShown(old, expected: expected)
+        let diagram = find(window) { $0.label == userFlowWord } != nil
+        let shot5 = window.map { shoot($0, "S5-old-deliverable.png") } ?? false
+        check(onScreen && stepsShown && cards.ok && !diagram && shot5, "S5",
+              "\(old.name) without a flow: steps \(steps.map(\.short)) shown \(stepsShown), cards \(cards.seen), User flow shown: \(diagram), screenshot \(shot5)")
+    }
+
+    /// Everything `seen` finds while each scroll view in the window that can scroll goes from its top to its bottom, a screen
+    /// at a time; then every scroll view is put back where it was.
+    private static func scrolledThrough(_ seen: () -> Set<String>) async -> Set<String> {
+        var found = seen()
+        var scrolls: [NSScrollView] = []
+        func walk(_ v: NSView) { if let s = v as? NSScrollView { scrolls.append(s) }; v.subviews.forEach(walk) }
+        if let content = window?.contentView { walk(content) }
+        for scroll in scrolls {
+            let clip = scroll.contentView
+            guard let doc = scroll.documentView, doc.frame.height > clip.bounds.height + 1 else { continue }
+            let start = clip.bounds.origin
+            var y: CGFloat = 0
+            while y < doc.frame.height {
+                clip.scroll(to: NSPoint(x: start.x, y: doc.isFlipped ? y : max(0, doc.frame.height - clip.bounds.height - y)))
+                scroll.reflectScrolledClipView(clip)
+                try? await Task.sleep(for: .milliseconds(400))
+                found.formUnion(seen())
+                y += clip.bounds.height * 0.8
+            }
+            clip.scroll(to: start)
+            scroll.reflectScrolledClipView(clip)
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        return found
     }
 
     /// Opens `d` on the Deliverables screen and waits for its name.
-    private static func open(_ d: Deliverable, model: AppModel) async throws {
+    private static func open(_ d: Deliverable, model: AppModel) async -> Bool {
         model.screen = .deliverables
         model.pickedDeliverable = d.id
-        try await wait("\(d.name) on the Deliverables screen", upTo: 10) { find(window) { $0.text.contains(d.name) } != nil }
-        try await Task.sleep(for: .milliseconds(800))
+        let shown = await waited("\(d.name) on the Deliverables screen", upTo: 10) { find(window) { $0.text.contains(d.name) } != nil }
+        try? await Task.sleep(for: .milliseconds(800))
+        return shown
     }
 
-    /// Whether every timeline step shows as its tile, and how many scenario cards show with a test state.
-    private static func timelineAndCards(_ d: Deliverable, steps: [TimelineStep]) async throws -> (steps: Bool, cards: Int) {
-        let stepsShown = await waited("the timeline", upTo: 5) { steps.allSatisfy { s in find(window) { isTile($0) && $0.label == s.short } != nil } }
-        var cards = 0
-        _ = await waited("the scenario cards", upTo: 5) {
-            cards = d.scenarios.filter { s in
-                find(window) { e in isTile(e) && e.label.hasPrefix("\(s.id) · ") && stateWords.contains { e.value.hasPrefix($0) } } != nil
-            }.count
-            return cards == d.scenarios.count
+    /// Whether every timeline step shows as its tile.
+    private static func timeline(_ steps: [TimelineStep]) async -> Bool {
+        guard !steps.isEmpty else { return false }
+        return await waited("the timeline", upTo: 5) { steps.allSatisfy { s in find(window) { isTile($0) && $0.label == s.short } != nil } }
+    }
+
+    /// Whether each scenario shows as exactly one card, saying the state `expected` gives it; and what was seen, for the line.
+    private static func scenarioCardsShown(_ d: Deliverable, expected: [String: ScenarioResult]) async -> (ok: Bool, seen: String) {
+        func seen() -> [(id: String, count: Int, state: String)] {
+            d.scenarios.map { s in
+                let tiles = all(window) { isTile($0) && $0.label.hasPrefix("\(s.id) · ") }
+                return (s.id, tiles.count, stateWords.first { w in tiles.first?.value.hasPrefix(w.word) == true }.map { "\($0.result)" } ?? "none")
+            }
         }
-        return (!steps.isEmpty && stepsShown, cards)
+        let ok = await waited("the scenario cards", upTo: 5) {
+            seen().allSatisfy { c in c.count == 1 && expected[c.id].map { "\($0)" } == c.state }
+        }
+        return (ok, seen().map { "\($0.id) ×\($0.count) \($0.state) (want \(expected[$0.id].map { "\($0)" } ?? "none"))" }.joined(separator: ", "))
     }
 
     // MARK: What the screens say, in the app's language
@@ -312,8 +433,12 @@ import CherryCore
     private static var tileHint: String { String(localized: "Opens the full text", table: "UserFlow", bundle: .cherry) }
     private static var localWord: String { coreText("Local", table: "Deliverables") }
     private static var productionWord: String { coreText("Production", table: "Deliverables") }
-    private static var stateWords: [String] {
-        ["Not tested", "Works", "Doesn't work", "Couldn't try"].map { String(localized: String.LocalizationValue($0), table: "ScenarioCards", bundle: .cherry) }
+    /// Each test state and the word its card starts its value with, as ScenarioCardGrid says it.
+    private static var stateWords: [(result: ScenarioResult, word: String)] {
+        [(.notTested, String(localized: "Not tested", table: "ScenarioCards", bundle: .cherry)),
+         (.works, String(localized: "Works", table: "ScenarioCards", bundle: .cherry)),
+         (.doesntWork, String(localized: "Doesn't work", table: "ScenarioCards", bundle: .cherry)),
+         (.couldntTry, String(localized: "Couldn't try", table: "ScenarioCards", bundle: .cherry))]
     }
 
     /// The folded or unfolded row of the plan's waves and cards.
