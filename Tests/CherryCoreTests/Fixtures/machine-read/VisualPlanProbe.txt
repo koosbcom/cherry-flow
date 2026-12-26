@@ -29,6 +29,10 @@ skipped, \() failed # --visual-plan-probe's S2 or S4 FAIL line when the scenario
 plan sheet without \"User flow\" # --visual-plan-probe's S1 FAIL line when the plan never showed its user flow, read by a developer or a script
 deliverable screen without \"User flow\" # --visual-plan-probe's S3 FAIL line when the created deliverable never showed its user flow, read by a developer or a script
 deliverable screen without the stage timeline # --visual-plan-probe's S5 FAIL line when the old deliverable never showed its timeline, read by a developer or a script
-FAIL $id: the app stopped before reporting it (exit $status) # scripts/visual-plan-probe.sh FAIL line for a scenario the app never reported, read by a developer or a script
-FAIL $id: no screenshot of this run in $RUN # scripts/visual-plan-probe.sh FAIL line for a missing screenshot, read by a developer or a script
+FAIL $id: the app stopped before reporting it (exit $probe) # scripts/visual-plan-probe.sh FAIL line for a scenario the app never reported, read by a developer or a script
+FAIL $id: ${line#PASS "$id": }, but no screenshot of this run in $RUN # scripts/visual-plan-probe.sh's one FAIL line for a scenario that passed without its screenshot, read by a developer or a script
+FAIL probe: every scenario passed but the app exited $probe # scripts/visual-plan-probe.sh FAIL line when the app's exit code disagrees with its lines, read by a developer or a script
+FAIL screenshots: $DEST is not a plain folder # scripts/visual-plan-probe.sh FAIL line when the destination is a link or a file, read by a developer or a script
+FAIL screenshots: $target is a link or not a plain file; nothing was copied # scripts/visual-plan-probe.sh FAIL line when a screenshot's name in the destination is taken by a link or a folder, read by a developer or a script
+FAIL screenshots: the copy into $DEST failed; nothing was copied # scripts/visual-plan-probe.sh FAIL line when copying the screenshots failed, read by a developer or a script
 screenshots: ${#shots[@]} copied to $DEST # scripts/visual-plan-probe.sh line after the five screenshots are copied, read by a developer or a script
