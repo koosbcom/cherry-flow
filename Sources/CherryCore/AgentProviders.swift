@@ -110,6 +110,11 @@ public func agentInstallCommand(_ provider: AgentProvider) -> [String]? {
     return ["/bin/bash", "-o", "pipefail", "-c", "/usr/bin/curl -fsSL \(script.absoluteString) | /bin/bash"]
 }
 
+/// Downloads a vendor's install script to `file` without running it. HTTPS only, failing on an HTTP error.
+public func agentScriptDownload(_ script: URL, to file: String) -> [String] {
+    ["/usr/bin/curl", "-fsSL", "--proto", "=https", "-o", file, script.absoluteString]
+}
+
 func parseAgentCLIVersion(_ output: String) -> (numbers: (Int, Int, Int), prerelease: String)? {
     guard let match = output.firstMatch(of: /(?:^|\s)v?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?=$|\s)/),
           let major = Int(match.1), let minor = Int(match.2), let patch = Int(match.3) else {

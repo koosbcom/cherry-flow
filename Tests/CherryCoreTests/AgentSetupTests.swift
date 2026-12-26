@@ -8,6 +8,8 @@ private let packageSums = "codex-package_SHA256SUMS"
 private let packageSum = String(repeating: "a", count: 64)
 private let homebrewCodex = "/opt/homebrew/bin/codex"
 private let claudePath = "/invented/.local/bin/claude"
+private let npmClaude = "/opt/homebrew/bin/claude"
+private let agyPath = "/invented/.local/bin/agy"
 private let forbidden = ["npm", "brew", "sudo", "osascript", "Terminal"]
 
 /// Serves an invented Codex release from memory: no network.
@@ -30,12 +32,20 @@ private final class FakeRunner: CommandRunner, Sendable {
     let claudeVersion: String
     let claudeUpdated: String
     let scriptStatus: Int32
-    private let state = Mutex<(commands: [[String]], environments: [[String: String]], claudeUpdated: Bool)>(([], [], false))
+    let curlStatus: Int32
+    let agyWorks: Bool
+    private let state = Mutex<(commands: [[String]], environments: [[String: String]], claudeUpdated: Bool, scriptRan: Bool)>(([], [], false, false))
+    /// True once the install script ran and exited 0.
+    var scriptRan: Bool { state.withLock { $0.scriptRan } }
     var commands: [[String]] { state.withLock { $0.commands } }
     var environments: [[String: String]] { state.withLock { $0.environments } }
 
-    init(claudeVersion: String = "2.1.0 (Claude Code)", claudeUpdated: String = "2.1.400 (Claude Code)", scriptStatus: Int32 = 0) {
-        self.claudeVersion = claudeVersion; self.claudeUpdated = claudeUpdated; self.scriptStatus = scriptStatus
+    init(
+        claudeVersion: String = "2.1.0 (Claude Code)", claudeUpdated: String = "2.1.400 (Claude Code)",
+        curlStatus: Int32 = 0, scriptStatus: Int32 = 0, agyWorks: Bool = true
+    ) {
+        self.claudeVersion = claudeVersion; self.claudeUpdated = claudeUpdated
+        self.curlStatus = curlStatus; self.scriptStatus = scriptStatus; self.agyWorks = agyWorks
     }
 
     func recordingEnvironment(_ environment: [String: String]) -> FakeRunner {
@@ -56,7 +66,13 @@ private final class FakeRunner: CommandRunner, Sendable {
             try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: codex.path)
             return ok
         case "/usr/bin/codesign", "/usr/bin/xattr": return ok
-        case "/bin/bash": return CommandResult(status: scriptStatus, out: "", err: "")
+        case "/usr/bin/curl": return CommandResult(status: curlStatus, out: "", err: "")
+        case "/bin/bash":
+            // The script installs the native Claude at its current version.
+            if scriptStatus == 0 { state.withLock { $0.scriptRan = true; $0.claudeUpdated = true } }
+            return CommandResult(status: scriptStatus, out: "", err: "")
+        case npmClaude: return CommandResult(status: 0, out: claudeVersion + "\n", err: "")
+        case agyPath: return CommandResult(status: agyWorks ? 0 : 1, out: agyWorks ? "1.0.0\n" : "", err: "")
         case homebrewCodex: return CommandResult(status: 0, out: "codex-cli 0.100.0\n", err: "")
         case claudePath where args.last == "update":
             state.withLock { $0.claudeUpdated = true }
@@ -81,13 +97,15 @@ private func appCodex(_ home: URL) -> String { appToolsDirectory(home: home.path
 
 /// Looks in the real search order: files inside the temporary home on disk, and the invented paths in `elsewhere`.
 /// Nothing installed on this Mac counts.
-private func setup(_ home: URL, _ runner: FakeRunner, elsewhere: Set<String> = []) -> AgentSetup {
+/// `afterScript` paths exist only once the install script ran.
+private func setup(_ home: URL, _ runner: FakeRunner, elsewhere: Set<String> = [], afterScript: Set<String> = []) -> AgentSetup {
     AgentSetup(
         runner: { runner.recordingEnvironment($0) },
         downloader: FakeDownloader(),
         locate: { provider in
             locateAgentCLI(provider, home: home.path, path: "") { candidate in
-                elsewhere.contains(candidate) || (candidate.hasPrefix(home.path + "/") && FileManager.default.isExecutableFile(atPath: candidate))
+                elsewhere.contains(candidate) || (runner.scriptRan && afterScript.contains(candidate))
+                    || (candidate.hasPrefix(home.path + "/") && FileManager.default.isExecutableFile(atPath: candidate))
             }
         },
         home: home,
@@ -157,23 +175,92 @@ private final class Steps: Sendable {
         let runner = FakeRunner(claudeUpdated: "2.1.0 (Claude Code)")
         let result = await setup(URL(fileURLWithPath: "/invented"), runner, elsewhere: [claudePath]).ensureReady(.claudeAgent) { _ in }
         #expect(runner.commands.contains([claudePath, "update"]))
-        #expect(runner.commands.contains { $0.first == "/bin/bash" && $0.last?.contains("https://claude.ai/install.sh") == true })
+        #expect(runner.commands.contains { $0.first == "/usr/bin/curl" && $0.last == "https://claude.ai/install.sh" })
+        #expect(runner.commands.contains { $0.first == "/bin/bash" })
         // Still old after both: the person sees a failed install, never a CLI below the minimum.
         #expect(result == .failure(.installFailed))
     }
 
     @Test("sem rede na instalação", arguments: [Int32(6), 7, 28])
     func offlineInstall(status: Int32) async {
-        let runner = FakeRunner(scriptStatus: status)
+        let runner = FakeRunner(curlStatus: status)
         let steps = Steps()
         let result = await setup(URL(fileURLWithPath: "/invented"), runner).ensureReady(.claudeAgent) { steps.add($0) }
         #expect(result == .failure(.offline))
         #expect(steps.all == [.installing])
+        // A download that failed is never run.
+        #expect(!runner.commands.contains { $0.first == "/bin/bash" })
+    }
+
+    @Test("o status do curl e o do script são lidos à parte")
+    func curlAndScriptStatusesStaySeparate() async {
+        // The script itself exiting 7 is a failed install, not a Mac without a connection.
+        let scriptSeven = await setup(URL(fileURLWithPath: "/invented"), FakeRunner(curlStatus: 0, scriptStatus: 7)).ensureReady(.claudeAgent) { _ in }
+        #expect(scriptSeven == .failure(.installFailed))
+        // curl timing out is offline, whatever the script would have done.
+        let curlTimeout = await setup(URL(fileURLWithPath: "/invented"), FakeRunner(curlStatus: 28, scriptStatus: 2)).ensureReady(.claudeAgent) { _ in }
+        #expect(curlTimeout == .failure(.offline))
+        // Any other curl failure is a failed install.
+        let curlHTTP = await setup(URL(fileURLWithPath: "/invented"), FakeRunner(curlStatus: 22)).ensureReady(.claudeAgent) { _ in }
+        #expect(curlHTTP == .failure(.installFailed))
     }
 
     @Test("outra falha do script") func otherScriptFailure() async {
         let result = await setup(URL(fileURLWithPath: "/invented"), FakeRunner(scriptStatus: 1)).ensureReady(.antigravity) { _ in }
         #expect(result == .failure(.installFailed))
+    }
+
+    @Test("Claude do npm não roda claude update") func npmClaudeGetsTheOfficialInstaller() async {
+        let runner = FakeRunner()
+        let steps = Steps()
+        let result = await setup(URL(fileURLWithPath: "/invented"), runner, elsewhere: [npmClaude], afterScript: [claudePath])
+            .ensureReady(.claudeAgent) { steps.add($0) }
+        #expect(result == .success(claudePath))
+        #expect(steps.all == [.updating])
+        #expect(!runner.commands.contains { $0.first == npmClaude && $0.last == "update" })
+        #expect(runner.commands.contains { $0.first == "/usr/bin/curl" && $0.last == "https://claude.ai/install.sh" })
+    }
+
+    @Test("Claude em ~/.local/bin ligado ao npm não é nativo") func linkedNpmClaudeIsNotNative() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let files = FileManager.default
+        let package = home.appendingPathComponent(".npm-global/lib/node_modules/@anthropic-ai/claude-code/cli.js")
+        let native = home.appendingPathComponent(".local/share/claude/versions/2.1.400")
+        let link = home.appendingPathComponent(".local/bin/claude")
+        for file in [package, native] {
+            try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/sh\n".utf8).write(to: file)
+        }
+        try files.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let setup = AgentSetup(runner: { _ in FakeRunner() }, downloader: FakeDownloader(), home: home, environment: ["PATH": ""])
+        try files.createSymbolicLink(at: link, withDestinationURL: package)
+        #expect(!setup.isNativeInstall(.claudeAgent, cli: link.path))
+        try files.removeItem(at: link)
+        try files.createSymbolicLink(at: link, withDestinationURL: native)
+        #expect(setup.isNativeInstall(.claudeAgent, cli: link.path))
+        #expect(!setup.isNativeInstall(.claudeAgent, cli: npmClaude))
+    }
+
+    @Test("Antigravity instalado precisa responder --version", arguments: [true, false])
+    func antigravityMustRunAfterInstall(works: Bool) async {
+        let runner = FakeRunner(agyWorks: works)
+        let result = await setup(URL(fileURLWithPath: "/invented"), runner, afterScript: [agyPath]).ensureReady(.antigravity) { _ in }
+        #expect(result == (works ? .success(agyPath) : .failure(.installFailed)))
+        #expect(runner.commands.contains([agyPath, "--version"]))
+    }
+
+    @Test("a busca padrão usa o home e o PATH injetados") func defaultLocatorUsesInjectedHome() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let codex = home.appendingPathComponent(".local/bin/codex")
+        try FileManager.default.createDirectory(at: codex.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n".utf8).write(to: codex)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: codex.path)
+        let runner = FakeRunner()
+        let setup = AgentSetup(runner: { runner.recordingEnvironment($0) }, downloader: FakeDownloader(), home: home, arch: "arm64", environment: ["PATH": ""])
+        #expect(await setup.ensureReady(.codex) { _ in } == .success(codex.path))
+        #expect(runner.commands == [[codex.path, "--version"]])
     }
 
     @Test("nunca chama npm, brew ou Terminal") func neverCallsNpmBrewOrTerminal() async throws {
@@ -183,7 +270,7 @@ private final class Steps: Sendable {
         _ = await setup(home, runner, elsewhere: [homebrewCodex]).ensureReady(.codex) { _ in }
         _ = await setup(home, runner, elsewhere: [claudePath]).ensureReady(.claudeAgent) { _ in }
         _ = await setup(home, runner).ensureReady(.antigravity) { _ in }
-        let offline = FakeRunner(scriptStatus: 6)
+        let offline = FakeRunner(curlStatus: 6)
         _ = await setup(home, offline).ensureReady(.claudeAgent) { _ in }
         #expect(!runner.commands.isEmpty && !offline.commands.isEmpty)
         for command in runner.commands + offline.commands {

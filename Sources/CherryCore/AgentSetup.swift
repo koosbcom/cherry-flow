@@ -13,23 +13,29 @@ public struct AgentSetup: Sendable {
     private let runner: @Sendable ([String: String]) -> any CommandRunner
     private let downloader: any ToolDownloader
     private let locate: @Sendable (AgentProvider) -> String?
+    private let resolve: @Sendable (String) -> String
     private let home: URL
     private let arch: String
     private let environment: [String: String]
 
     /// `runner` gets the environment each command runs with (`agentChildEnvironment` for the provider).
     /// `locate` must search the app's tools folder first (`locateAgentCLI` does), so a fresh copy wins over an old one.
+    /// Without one, it searches `home` and the `PATH` in `environment`: the same home the install writes into.
+    /// `resolve` follows links, so a Claude installed by npm is told apart from the native one.
     public init(
         runner: @escaping @Sendable ([String: String]) -> any CommandRunner = { ProcessRunner(environment: $0) },
         downloader: any ToolDownloader = URLSessionToolDownloader(),
-        locate: @escaping @Sendable (AgentProvider) -> String? = { locateAgentCLI($0) },
+        locate: (@Sendable (AgentProvider) -> String?)? = nil,
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         arch: String = machineArchitecture(),
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        resolve: @escaping @Sendable (String) -> String = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
     ) {
         self.runner = runner
         self.downloader = downloader
-        self.locate = locate
+        let searchHome = home.path, searchPath = environment["PATH"] ?? ""
+        self.locate = locate ?? { locateAgentCLI($0, home: searchHome, path: searchPath) }
+        self.resolve = resolve
         self.home = home
         self.arch = arch
         self.environment = environment
@@ -53,8 +59,8 @@ public struct AgentSetup: Sendable {
             if case let .failure(problem) = await install(provider, runner: runner) { return .failure(problem) }
         }
 
-        // Found again, so the copy in the app's tools folder wins over an old one elsewhere.
-        guard let ready = locate(provider), await !needsUpdate(provider, cli: ready, runner: runner) else {
+        // Found again, so the copy in the app's tools folder wins over an old one elsewhere. It must also run.
+        guard let ready = locate(provider), await runs(provider, cli: ready, runner: runner) else {
             return .failure(.installFailed)
         }
         return .success(ready)
@@ -64,32 +70,62 @@ public struct AgentSetup: Sendable {
         switch toolSource(provider.managedTool).install {
         case .githubRelease:
             return await installRelease(provider.managedTool, arch: arch, home: home, downloader: downloader, runner: runner).map { _ in }
-        case .officialScript:
-            guard let command = agentInstallCommand(provider) else { return .failure(.installFailed) }
-            let result = await run(command, runner: runner)
-            guard result.status != 0 else { return .success(()) }
-            return .failure(OnboardingProblem.problem(curlExit: result.status) == .offline ? .offline : .installFailed)
+        case let .officialScript(script):
+            return await runScript(script, runner: runner)
         case .appleCommandLineTools:
             return .failure(.installFailed)
         }
     }
 
-    /// The vendor's update command first; when it fails or leaves the CLI old, the install again.
+    /// Downloads the script, then runs it, as two commands: only curl's own status can mean the Mac is offline.
+    private func runScript(_ script: URL, runner: any CommandRunner) async -> Result<Void, OnboardingProblem> {
+        var template = FileManager.default.temporaryDirectory.appendingPathComponent("cherry-install-XXXXXX").path.utf8CString
+        let made = template.withUnsafeMutableBufferPointer { buffer in buffer.baseAddress.flatMap { mkdtemp($0) } != nil }
+        guard made else { return .failure(.installFailed) }
+        let folder = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        let file = (folder as NSString).appendingPathComponent("install.sh")
+        let download = await run(agentScriptDownload(script, to: file), runner: runner)
+        guard download.status == 0 else {
+            return .failure(OnboardingProblem.problem(curlExit: download.status) == .offline ? .offline : .installFailed)
+        }
+        let installed = await run(["/bin/bash", file], runner: runner)
+        return installed.status == 0 ? .success(()) : .failure(.installFailed)
+    }
+
+    /// The vendor's update command first, but only for a copy its own installer put there: an npm or Homebrew copy
+    /// would hand the update to that package manager. When it fails or leaves the CLI old, the install runs again.
     /// A Codex outside the tools folder stays where it is: the app installs its own copy, which is found first.
     private func update(_ provider: AgentProvider, cli: String, runner: any CommandRunner) async -> Result<Void, OnboardingProblem> {
-        if case let .command(arguments) = toolSource(provider.managedTool).update {
+        if case let .command(arguments) = toolSource(provider.managedTool).update, isNativeInstall(provider, cli: cli) {
             let result = await run([cli] + arguments, runner: runner)
-            if result.status == 0, let updated = locate(provider), await !needsUpdate(provider, cli: updated, runner: runner) {
+            if result.status == 0, let updated = locate(provider), await runs(provider, cli: updated, runner: runner) {
                 return .success(())
             }
         }
         return await install(provider, runner: runner)
     }
 
+    /// True when `cli` is the copy the vendor's script installs: `~/.local/bin/<name>`, linked into the vendor's own folder.
+    func isNativeInstall(_ provider: AgentProvider, cli: String) -> Bool {
+        let home = home.path == "/" ? "" : home.path
+        guard cli == "\(home)/.local/bin/\(provider.binary)" else { return false }
+        let target = resolve(cli)
+        let packageManager = ["/node_modules/", "/Cellar/", "/Caskroom/", "/.npm", "/.bun/", "/pnpm/"]
+        return !packageManager.contains { target.contains($0) }
+    }
+
     private func needsUpdate(_ provider: AgentProvider, cli: String, runner: any CommandRunner) async -> Bool {
         guard provider.minimumVersion != nil else { return false }
         let version = await run([cli] + provider.versionArguments, runner: runner)
         return agentNeedsUpdate(provider, versionOutput: version.status == 0 ? version.out + "\n" + version.err : "")
+    }
+
+    /// The CLI answers `--version`, and at the minimum version when the provider has one.
+    private func runs(_ provider: AgentProvider, cli: String, runner: any CommandRunner) async -> Bool {
+        let version = await run([cli] + provider.versionArguments, runner: runner)
+        guard version.status == 0 else { return false }
+        return !agentNeedsUpdate(provider, versionOutput: version.out + "\n" + version.err)
     }
 
     private func run(_ arguments: [String], runner: any CommandRunner) async -> CommandResult {
