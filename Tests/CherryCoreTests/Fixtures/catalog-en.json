@@ -1528,5 +1528,25 @@
   "probe": {
    "-": "English"
   }
+ },
+ "LoginWindow": {
+  "Copied": {
+   "-": "Copied"
+  },
+  "Copy": {
+   "-": "Copy"
+  },
+  "GitHub code": {
+   "-": "GitHub code"
+  },
+  "Sign in": {
+   "-": "Sign in"
+  },
+  "Type this code on the GitHub page": {
+   "-": "Type this code on the GitHub page"
+  },
+  "probe": {
+   "-": "English"
+  }
  }
 }
