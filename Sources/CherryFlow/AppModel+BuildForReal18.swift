@@ -45,25 +45,55 @@ extension AppModel {
         }
     }
 
-    /// Confirmed (or Try again): runs every step, each one safe to run again.
+    /// Confirmed (or Try again): runs every step, each one safe to run again. The screens shown now are copied for the
+    /// feature before anything waits, so closing or changing the preview meanwhile changes nothing (F5).
     func buildForReal() {
-        guard buildForRealShown, !buildForReal18.running, firstRunState != nil else { return }
-        buildForReal18.running = true
+        guard buildForRealShown, !buildForReal18.running, let state = firstRunState else { return }
         buildForReal18.failure = nil
+        let id = UUID().uuidString
+        guard let files = buildForRealScreens(draft: id) else {
+            buildForReal18.failure = .screens
+            return
+        }
+        let description = buildForRealPlan(state: state, owner: "", taken: []).featureDescription
+        buildForReal18.running = true
         Task {
             do {
-                try await buildForRealSteps()
+                try await buildForRealSteps(state: state, feature: id, files: files, description: description)
             } catch let failure as BuildForRealFailure {
+                dropBuildForRealScreens(id)
                 buildForReal18.failure = failure
             } catch {
+                dropBuildForRealScreens(id)
                 buildForReal18.failure = .project
             }
             buildForReal18.running = false
         }
     }
 
-    private func buildForRealSteps() async throws {
-        guard let state = firstRunState else { return }
+    /// Copies the kept version's screens (the shown one when none is kept) for the feature `draft`. Nil when there is none or
+    /// one could not be copied.
+    private func buildForRealScreens(draft: String) -> [FeatureFile]? {
+        guard let history = firstRunPreview18.history, let version = history.saved ?? history.current else { return nil }
+        let folder = history.folder(of: version)
+        var files: [FeatureFile] = []
+        for screen in previewScreens(in: folder) {
+            guard let file = prepareFeatureFile(folder.appendingPathComponent(screen.file), draft: draft, have: files) else {
+                dropBuildForRealScreens(draft)
+                return nil
+            }
+            files.append(file)
+        }
+        return files.isEmpty ? nil : files
+    }
+
+    /// Removes copies made for a feature that was not started.
+    private func dropBuildForRealScreens(_ draft: String) {
+        guard !sample, featureDraft(draft) == nil else { return }
+        try? FileManager.default.removeItem(at: featureFileFolder(base: AppModel.support, draft: draft))
+    }
+
+    private func buildForRealSteps(state: FirstRunState, feature: String, files: [FeatureFile], description: String) async throws {
         let project: String
         if sample {
             // The sample board makes nothing on GitHub: it opens New Feature on a sample project.
@@ -71,7 +101,7 @@ extension AppModel {
         } else {
             let runner = setupRunner, store = FirstRunStore(folder: AppModel.support)
             let saved = store.load() ?? state
-            let known = Set(knownProjects.map { $0.lowercased() })
+            let known = buildForRealKnownNames()
             // A saved repository is reused as it is, and the account is not asked again.
             let plan: BuildForRealPlan = saved.repo == nil
                 ? try await Task.detached {
@@ -85,16 +115,25 @@ extension AppModel {
             project = repo.name
             try await addBuiltProject(project, repo: repo, purpose: saved.idea)
         }
-        try openBuiltFeature(project: project, description: buildForRealPlan(state: state, owner: "", taken: []).featureDescription)
+        try openBuiltFeature(project: project, id: feature, files: files, description: description)
     }
 
-    /// Adds the project through Add project…'s checklist, with no sheet on screen and no onboarding cards. A draft left by an
-    /// earlier try goes on from its failed step; a project already added is left as it is.
+    /// Names no new project may take: projects, the dispatcher's businesses with or without a final s, and added businesses.
+    private func buildForRealKnownNames() -> Set<String> {
+        var names = Set(knownProjects.map { $0.lowercased() })
+        names.formUnion(configData.flatMap { dispatcherBusinesses(config: $0) } ?? [])
+        for s in step9ByProject.values { if let a = s.added { names.insert(addedBusinessName(a.business).lowercased()) } }
+        for n in names { names.insert(n + "s"); if n.hasSuffix("s") { names.insert(String(n.dropLast())) } }
+        return names
+    }
+
+    /// Adds the project through Add project…'s checklist, with no sheet on screen and onboarding cards skipped in the same write
+    /// that locks it. Only the draft this flow made for this repository is resumed (F1); a project already added is left as it is.
     private func addBuiltProject(_ name: String, repo: GitHubRepo, purpose: String) async throws {
         loadProjectDraft()
         guard projectBusy == nil else { throw BuildForRealFailure.busy }
         if let d = projectDraft {
-            guard d.locked, let sheet = d.sheet, sameName(sheet.name, name) else { throw BuildForRealFailure.busy }
+            guard buildForRealDraftMatches(d, project: name, repo: repo) else { throw BuildForRealFailure.busy }
             if let failed = d.steps.first(where: { if case .failed = $0.state { true } else { false } }) {
                 await retrySetupStep(failed.id)
             } else {
@@ -106,35 +145,31 @@ extension AppModel {
             guard var sheet = try? addProjectSheet(from: [repo], project: name, existing: existingHere(name: name, folders: []),
                                                    owner: repo.owner).sheet else { throw BuildForRealFailure.project }
             sheet.purpose = purpose
-            guard lockProjectSheet(sheet).isEmpty else { throw BuildForRealFailure.project }
-            skipOnboardingCardsStep(String(localized: "Nothing is built until you plan it in New Feature.", table: "FirstRunBuild", bundle: .cherry))
+            guard lockProjectSheet(sheet, onboardingCards: false).isEmpty else { throw BuildForRealFailure.project }
             await runProjectSetup()
         }
-        guard let d = projectDraft, d.steps.allSatisfy({ if case .done = $0.state { true } else if case .skipped = $0.state { true } else { false } })
+        guard let d = projectDraft, buildForRealDraftMatches(d, project: name, repo: repo),
+              d.steps.allSatisfy({ if case .done = $0.state { true } else if case .skipped = $0.state { true } else { false } })
         else { throw BuildForRealFailure.project }
         finishAddProject()
     }
 
-    /// New Feature for the project, with the description and the kept screens attached, in its interview. A feature already
-    /// started for the project (an earlier try) is opened instead. The Create step that proposes cards is never called.
-    private func openBuiltFeature(project: String, description: String) throws {
-        if let open = featureDrafts.active.first(where: { sameName($0.project, project) && $0.description == description }) {
-            leaveFirstRunForFeature(open.id)
+    /// New Feature for the project, with the description and the screens taken at confirmation, in its interview. Only the
+    /// feature an earlier run of this flow started (kept in build-for-real.json) is reopened. The Create step is never called.
+    private func openBuiltFeature(project: String, id: String, files: [FeatureFile], description: String) throws {
+        let store = FirstRunStore(folder: AppModel.support)
+        var progress = sample ? BuildForRealProgress() : loadBuildForRealProgress(store)
+        if let started = progress.feature, let draft = featureDraft(started), sameName(draft.project, project) {
+            dropBuildForRealScreens(id)
+            leaveFirstRunForFeature(started)
             return
         }
-        let id = UUID().uuidString
-        var files: [FeatureFile] = []
-        if let history = firstRunPreview18.history, let version = history.saved ?? history.current {
-            let folder = history.folder(of: version)
-            for screen in previewScreens(in: folder) {
-                guard let file = prepareFeatureFile(folder.appendingPathComponent(screen.file), draft: id, have: files) else {
-                    throw BuildForRealFailure.screens
-                }
-                files.append(file)
-            }
+        if !sample {
+            progress.feature = id
+            do { try saveBuildForRealProgress(progress, store: store) } catch { throw BuildForRealFailure.notSaved }
         }
-        guard !files.isEmpty else { throw BuildForRealFailure.screens }
         startFeature(id: id, project: project, description: description, attachments: [], files: files)
+        guard featureDraft(id) != nil else { throw BuildForRealFailure.project }
         leaveFirstRunForFeature(id)
     }
 

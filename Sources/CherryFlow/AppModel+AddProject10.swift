@@ -333,7 +333,8 @@ extension AppModel {
     }
 
     /// Problems that block locking. Empty: locked, and the checklist is planned. Warnings about loosened rules go to `projectWarnings`.
-    func lockProjectSheet(_ sheet: ProjectSheet) -> [String] {
+    /// `onboardingCards` false (CF-603, "Build for real") plans the checklist with that step already skipped, saved in one write.
+    func lockProjectSheet(_ sheet: ProjectSheet, onboardingCards: Bool = true) -> [String] {
         guard projectBusy == nil else { return [String(localized: "Cherry Flow is still busy (\(projectBusy ?? "")). Lock when it is done.", table: "AddProject", bundle: .cherry)] }
         guard projectDraft?.locked != true else { return [String(localized: "This sheet is already locked.", table: "AddProject", bundle: .cherry)] }
         let data = configData
@@ -356,15 +357,9 @@ extension AppModel {
         guard problems.isEmpty else { return problems }
         projectWork?.cancel(); projectWork = nil
         if projectDraft == nil { projectDraft = ProjectDraft(id: UUID().uuidString, folders: sheet.repos.map(\.folder), created: Date()) }
-        changeProjectDraft { d in d.sheet = sheet; d.locked = true; d.steps = setupPlan(sheet) }
+        changeProjectDraft { d in d.sheet = sheet; d.locked = true; d.steps = onboardingCards ? setupPlan(sheet) : buildForRealSetupPlan(sheet) }
         if let t = projectDraft?.thread, !sample { settleHelper(t) }
         return []
-    }
-
-    /// CF-603: "Build for real" adds the project but never creates cards, so the locked draft's onboarding cards step is skipped.
-    func skipOnboardingCardsStep(_ why: String) {
-        guard let d = projectDraft, d.locked else { return }
-        for step in d.steps where step.kind == .onboardingCards && !isFinished(step.state) { setStep(step.id, .skipped(why), draft: d.id) }
     }
 
     /// Runs every waiting step it may run without asking; stops at a step that needs his approval, or one that failed.
