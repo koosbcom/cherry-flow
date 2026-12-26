@@ -272,6 +272,33 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: history.file.path))
     }
 
+    @Test("CF-599 a restart that cannot reach the folder keeps everything")
+    func restartUnreachableKeepsHistory() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var history = try PreviewHistory.load(root: root)
+        let v1 = try history.change()
+        let before = try Data(contentsOf: history.file)
+        // The folder holding the preview cannot be read: neither "missing" nor "empty".
+        let unreachable: (URL) throws -> Bool = { _ in throw CocoaError(.fileReadNoPermission) }
+        #expect(throws: CocoaError.self) { try history.restart(exists: unreachable, removing: { try FileManager.default.removeItem(at: $0) }) }
+        #expect(history.versions == ["v1"])
+        #expect(history.current == "v1")
+        #expect(try Data(contentsOf: history.file) == before)
+        #expect(FileManager.default.fileExists(atPath: v1.path))
+        #expect(try PreviewHistory.load(root: root).current == "v1")
+    }
+
+    @Test("CF-599 only a confirmed missing path counts as absent")
+    func pathExists() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        #expect(try previewPathExists(root) == false)
+        #expect(try previewPathExists(root.appendingPathComponent("v1/history.json")) == false)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        #expect(try previewPathExists(root) == true)
+    }
+
     @Test("CF-599 restart also deletes a version a change could not delete")
     func restartSweepsOrphans() throws {
         let root = temporaryRoot()

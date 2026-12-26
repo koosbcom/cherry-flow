@@ -198,10 +198,12 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
     /// Reads the history in `root`, or an empty one when there is none yet. Versions whose folder is gone are dropped.
     public static func load(root: URL) throws -> PreviewHistory {
         let file = root.appendingPathComponent("history.json")
-        guard FileManager.default.fileExists(atPath: file.path) else { return PreviewHistory(root: root) }
+        // Only a history file confirmed missing means "no history yet"; a folder that cannot be read throws.
+        guard try previewPathExists(file) else { return PreviewHistory(root: root) }
         var history = try JSONDecoder().decode(PreviewHistory.self, from: Data(contentsOf: file))
         history.root = root
-        history.versions = history.versions.filter { isPreviewVersion($0) && isFolder(history.folder(of: $0)) }
+        let base = history
+        history.versions = try history.versions.filter { try isPreviewVersion($0) && previewPathExists(base.folder(of: $0)) && isFolder(base.folder(of: $0)) }
         history.parents = history.parents.filter { history.versions.contains($0.key) && history.versions.contains($0.value) }
         if let current = history.current, !history.versions.contains(current) { history.current = history.versions.last }
         if let saved = history.saved, !history.versions.contains(saved) { history.saved = nil }
@@ -288,26 +290,32 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
         try restart(removing: removeItem)
     }
 
-    /// `restart`, with the calls that list the root and delete folders passed in so tests can make them fail.
+    /// `restart`, with the calls that check a path, list the root and delete folders passed in so tests can make them fail.
+    /// Nothing in memory or on disk changes until every check has passed and every folder is gone.
     mutating func restart(
+        exists: (URL) throws -> Bool = previewPathExists,
         listing list: (URL) throws -> [String] = { try FileManager.default.contentsOfDirectory(atPath: $0.path) },
         removing remove: (URL) throws -> Void
     ) throws {
-        let files = FileManager.default
-        // A missing root holds nothing; any other listing failure stops the restart, so no orphan is left unseen.
-        let entries = files.fileExists(atPath: root.path) ? try list(root) : []
+        // Only a root confirmed missing holds nothing; a root that cannot be reached, or listed, stops the restart so no
+        // version is left unseen.
+        let entries = try exists(root) ? try list(root) : []
         let orphans = entries
             .filter { isPreviewVersion($0) && !versions.contains($0) && isFolder(folder(of: $0)) }
             .sorted { Int($0.dropFirst()) ?? 0 < Int($1.dropFirst()) ?? 0 }
         var left: [String] = []
-        for name in versions + orphans where files.fileExists(atPath: folder(of: name).path) {
-            do { try remove(folder(of: name)) } catch { left.append(name) }
+        for name in versions + orphans {
+            do {
+                if try exists(folder(of: name)) { try remove(folder(of: name)) }
+            } catch {
+                left.append(name)
+            }
         }
         guard left.isEmpty else {
             previewLog("preview restart left \(left.joined(separator: ", "))")
             throw PreviewHistoryError.restartIncomplete(left)
         }
-        if files.fileExists(atPath: file.path) { try files.removeItem(at: file) }
+        if try exists(file) { try FileManager.default.removeItem(at: file) }
         versions = []
         current = nil
         saved = nil
@@ -324,6 +332,21 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
 }
 
 private func removeItem(_ url: URL) throws { try FileManager.default.removeItem(at: url) }
+
+/// True when `url` exists and false only when it is confirmed missing. Any other failure, such as a parent folder that
+/// cannot be read, throws, so it is never taken for an empty history.
+func previewPathExists(_ url: URL) throws -> Bool {
+    do {
+        _ = try FileManager.default.attributesOfItem(atPath: url.path)
+        return true
+    } catch let error as NSError {
+        let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError
+        let missing = (error.domain == NSCocoaErrorDomain && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code))
+            || (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT))
+        guard missing, underlying.map({ $0.domain != NSPOSIXErrorDomain || $0.code == Int(ENOENT) }) ?? true else { throw error }
+        return false
+    }
+}
 
 private func isPreviewVersion(_ name: String) -> Bool {
     name.hasPrefix("v") && Int(name.dropFirst()).map { $0 > 0 } == true
