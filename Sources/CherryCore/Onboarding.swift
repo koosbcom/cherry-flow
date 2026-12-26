@@ -349,23 +349,44 @@ extension Onboarding {
 
 /// What GitHub's onboarding uses: the git and gh setup, gh's own sign-in check and the official sign-in with a given gh.
 public struct GitHubOnboarding: Sendable {
+    /// The first gh that knows `auth login --clipboard`; older ones stop at the unknown flag.
+    static let clipboardGHVersion = [2, 79, 0]
+    static let host = "github.com"
+    /// Where `gh auth setup-git` points git for github.com.
+    static let credentialHelperKey = "credential.https://github.com.helper"
+
     let setup: GitHubSetup
     let loggedIn: @Sendable () -> Bool
     let login: @Sendable (_ gh: String) -> LoginSession
 
-    /// `loggedIn` defaults to `gh auth status` through the setup's runner, logging only the result; `login` defaults to
-    /// `LoginCapture` with `LoginTarget.github`.
+    /// `loggedIn` defaults to `gh auth status --hostname github.com` through the setup's runner, logging only the result;
+    /// `login` defaults to `LoginCapture` with `LoginTarget.github`, with flags the installed gh knows.
     public init(
         setup: GitHubSetup,
         loggedIn: (@Sendable () -> Bool)? = nil,
         login: (@Sendable (_ gh: String) -> LoginSession)? = nil
+    ) {
+        self.init(setup: setup, loggedIn: loggedIn, login: login, process: nil)
+    }
+
+    /// `process` starts the sign-in command of the default `login`; tests pass a fake to see its arguments.
+    init(
+        setup: GitHubSetup,
+        loggedIn: (@Sendable () -> Bool)?,
+        login: (@Sendable (_ gh: String) -> LoginSession)?,
+        process: (@Sendable () -> any LoginProcess)?
     ) {
         self.setup = setup
         let check = loggedIn ?? { Self.readLoggedIn(setup) }
         self.loggedIn = check
         self.login = login ?? { gh in
             #if os(macOS) || os(Linux)
-            Onboarding.captureLogin(.github, cli: gh, process: LiveLoginProcess(), environment: setup.tools.childEnvironment()) { _ in
+            let version = Self.version(of: gh, setup: setup)
+            let source = Self.loginSource(ghVersion: version)
+            return Onboarding.captureLogin(
+                .github, cli: gh, process: process?() ?? LiveLoginProcess(), environment: setup.tools.childEnvironment(),
+                source: { _ in source }
+            ) { _ in
                 check() ? .connected : .signedOut
             }
             #else
@@ -377,22 +398,60 @@ public struct GitHubOnboarding: Sendable {
         }
     }
 
-    /// gh's own check, read through `ghAuthLine`; only that fixed line is logged, never gh's output.
-    static func readLoggedIn(_ setup: GitHubSetup) -> Bool {
-        let line = ghAuthLine(setup.tools, runner: setup.runner, in: setup.workDir)
-        setup.log(line)
-        return line == "gh auth status: logged in"
+    /// gh's sign-in for github.com, without `--clipboard` when the gh is older than the version that added it (or its
+    /// version can't be read). The app shows the code itself, so nothing is lost.
+    static func loginSource(ghVersion: [Int]?) -> LoginSource? {
+        guard let source = toolSource(.gh).login else { return nil }
+        if let ghVersion, !ghVersion.lexicographicallyPrecedes(clipboardGHVersion) { return source }
+        return LoginSource(
+            arguments: source.arguments.filter { $0 != "--clipboard" }, urlCapture: source.urlCapture,
+            needsEnter: source.needsEnter, opensSystemBrowser: source.opensSystemBrowser, callback: source.callback,
+            allowedHosts: source.allowedHosts, window: source.window
+        )
     }
 
-    /// Where GitHub stands without installing or signing in: git and a recent gh present, then gh's check.
+    static func version(of gh: String, setup: GitHubSetup) -> [Int]? {
+        let result = setup.runner.run([gh, "--version"], in: setup.workDir)
+        return result.status == 0 ? GitHubSetup.ghVersion(result.out) : nil
+    }
+
+    /// gh's own check for github.com only: a login to another host (GitHub Enterprise) does not count. Only a fixed line
+    /// is logged, never gh's output.
+    static func readLoggedIn(_ setup: GitHubSetup) -> Bool {
+        guard let gh = setup.tools.gh else {
+            setup.log("gh not found")
+            return false
+        }
+        let result = setup.runner.run([gh, "auth", "status", "--hostname", host], in: setup.workDir)
+        setup.log(result.status == 0 ? "gh auth status: logged in" : "gh auth status: not logged in (exit \(result.status))")
+        return result.status == 0
+    }
+
+    /// True when the git that passed the check reads gh as its credential helper for github.com, as
+    /// `gh auth setup-git` leaves it. Read with the same home `finishGitHubLogin` writes to; output is read and dropped.
+    func gitUsesGH(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        guard let git = GitHubSetup.readyGit(tools: setup.tools, runner: setup.runner, in: setup.workDir) else { return false }
+        let home = setup.home
+        let isolated = (home as NSString).standardizingPath != ((environment["HOME"] ?? NSHomeDirectory()) as NSString).standardizingPath
+        let read = [git, "config", "--get-all", Self.credentialHelperKey]
+        let homeURL = URL(fileURLWithPath: home, isDirectory: true)
+        let command = isolated ? [
+            "/usr/bin/env", "-u", "GIT_CONFIG", "HOME=\(home)",
+            "GIT_CONFIG_GLOBAL=\(homeURL.appendingPathComponent(".gitconfig").path)",
+            "XDG_CONFIG_HOME=\(homeURL.appendingPathComponent(".config").path)",
+        ] + read : read
+        let result = setup.runner.run(command, in: setup.workDir)
+        guard result.status == 0 else { return false }
+        return result.out.split(whereSeparator: \.isNewline).contains { $0.contains("auth git-credential") }
+    }
+
+    /// Where GitHub stands without installing or signing in: git and a recent gh present, then gh's check for github.com,
+    /// then git pointed at that login. Signed in but git not set up stays actionable: a click runs the setup again.
     func inspect() -> OnboardingState {
         guard GitHubSetup.readyGit(tools: setup.tools, runner: setup.runner, in: setup.workDir) != nil,
               let gh = setup.tools.gh else { return .notFound }
-        let version = setup.runner.run([gh, "--version"], in: setup.workDir)
-        guard version.status == 0, let found = GitHubSetup.ghVersion(version.out), GitHubSetup.atLeastMinimum(found) else {
-            return .notFound
-        }
-        return loggedIn() ? .connected : .needsLogin
+        guard let found = Self.version(of: gh, setup: setup), GitHubSetup.atLeastMinimum(found) else { return .notFound }
+        return loggedIn() && gitUsesGH() ? .connected : .needsLogin
     }
 }
 
@@ -446,12 +505,13 @@ extension Onboarding {
         process: any LoginProcess,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        source: @escaping @Sendable (ManagedTool) -> LoginSource? = { toolSource($0).login },
         status: @escaping @Sendable (LoginTarget) -> AgentLoginState
     ) -> LoginSession {
         let capture = LoginCapture()
         let events = capture.start(
             target,
-            tools: LoginTools(path: { _ in cli }, environment: environment),
+            tools: LoginTools(path: { _ in cli }, source: source, environment: environment),
             process: process,
             status: { target in await Task.detached { status(target) }.value },
             pause: pause

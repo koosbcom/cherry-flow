@@ -39,7 +39,12 @@ private final class Mac: CommandRunner, Sendable {
         var commands: [[String]] = []
         var appleToolsAsked = false
         var loggedIn = false
+        /// Signed in to a GitHub Enterprise host only: a status check for every host passes, one for github.com fails.
+        var enterpriseOnly = false
         var setupGitExit: Int32 = 0
+        /// What `gh auth setup-git` left in git's config.
+        var gitUsesGH = false
+        var ghVersion = "2.63.0"
     }
 
     let state = Mutex(State())
@@ -56,8 +61,22 @@ private final class Mac: CommandRunner, Sendable {
             state.withLock { $0.appleToolsAsked = true }
             return CommandResult(status: 0, out: "xcode-select: note: install requested for command line developer tools\n", err: "")
         }
-        if args.suffix(2) == ["auth", "status"] { return state.withLock { $0.loggedIn } ? ok : CommandResult(status: 1, out: "", err: "") }
-        if args.contains("setup-git") { return CommandResult(status: state.withLock { $0.setupGitExit }, out: "", err: "") }
+        if args.dropFirst().starts(with: ["auth", "status"]) {
+            let signedIn = state.withLock { $0.loggedIn || ($0.enterpriseOnly && !args.contains("--hostname")) }
+            return signedIn ? ok : CommandResult(status: 1, out: "", err: "")
+        }
+        if args.contains("setup-git") {
+            let exit = state.withLock { current in
+                if current.setupGitExit == 0 { current.gitUsesGH = true }
+                return current.setupGitExit
+            }
+            return CommandResult(status: exit, out: "", err: "")
+        }
+        if args.contains("--get-all") && args.last == "credential.https://github.com.helper" {
+            return state.withLock { $0.gitUsesGH }
+                ? CommandResult(status: 0, out: "\n!/invented/gh auth git-credential\n", err: "")
+                : CommandResult(status: 1, out: "", err: "")
+        }
         switch args.first {
         case "/usr/bin/shasum": return CommandResult(status: 0, out: "\(ghSum)  \(args.last!)\n", err: "")
         case "/usr/bin/zipinfo": return CommandResult(status: 0, out: "gh_2.63.0_macOS_arm64/\n\(ghBinary)\n", err: "")
@@ -69,7 +88,9 @@ private final class Mac: CommandRunner, Sendable {
         case "/usr/bin/codesign": return ok
         case "/usr/bin/xattr": return CommandResult(status: 1, out: "", err: "")
         default:
-            if args.last == "--version" { return CommandResult(status: 0, out: "gh version 2.63.0 (2026-01-01)\n", err: "") }
+            if args.last == "--version" {
+                return CommandResult(status: 0, out: "gh version \(state.withLock { $0.ghVersion }) (2026-01-01)\n", err: "")
+            }
             guard ["/bin/chmod", "/bin/cp", "/bin/mv", "/bin/rm"].contains(args.first ?? "") else {
                 return CommandResult(status: 127, out: "", err: "")
             }
@@ -175,7 +196,7 @@ private func label(_ state: OnboardingState) -> String {
         #expect(world.downloads.count > 0)
         #expect(world.mac.setupGitCalls == 1)
         // git is pointed at the login only after the sign-in said Connected.
-        let lastStatus = try #require(world.mac.commands.lastIndex { $0.suffix(2) == ["auth", "status"] })
+        let lastStatus = try #require(world.mac.commands.lastIndex { $0.dropFirst().starts(with: ["auth", "status"]) })
         let setupGit = try #require(world.mac.commands.firstIndex { $0.contains("setup-git") })
         #expect(lastStatus < setupGit)
         #expect(world.agentCalls.withLock { $0 } == 0)
@@ -265,4 +286,67 @@ private func label(_ state: OnboardingState) -> String {
         #expect(await world.onboarding().applyFix(.github, onChange: world.record) == .connected)
         #expect(!world.labels.contains("needsFix") && !world.labels.contains("fixing"))
     }
+
+    @Test("F2 an Enterprise-only login still signs in to github.com")
+    func enterpriseOnlyStillSignsIn() async throws {
+        let world = try GitHubWorld()
+        defer { world.remove() }
+        world.mac.state.withLock { $0.enterpriseOnly = true }
+        let onboarding = world.onboarding()
+        #expect(await onboarding.connect(.github, onChange: world.record) == .connected)
+        #expect(world.logins.withLock { $0 } == 1)
+        #expect(world.labels.contains("waitingForLogin"))
+        let checks = world.mac.commands.filter { $0.dropFirst().starts(with: ["auth", "status"]) }
+        #expect(!checks.isEmpty && checks.allSatisfy { $0.suffix(2) == ["--hostname", "github.com"] })
+    }
+
+    @Test("F3 reopening after git setup failed is not Connected")
+    func reopenAfterSetupGitFailure() async throws {
+        let world = try GitHubWorld()
+        defer { world.remove() }
+        world.mac.state.withLock { $0.setupGitExit = 1 }
+        #expect(await world.onboarding().connect(.github, onChange: world.record) == .problem(.loginFailed))
+        // A new window is a new onboarding: gh says signed in, but git was never pointed at the login.
+        let reopened = world.onboarding()
+        #expect(reopened.inspect(.github) == .needsLogin)
+        world.mac.state.withLock { $0.setupGitExit = 0 }
+        #expect(await reopened.connect(.github, onChange: world.record) == .connected)
+        #expect(world.logins.withLock { $0 } == 1)
+        #expect(world.onboarding().inspect(.github) == .connected)
+    }
+
+    @Test("F1 the real sign-in uses only flags the installed gh knows", arguments: [
+        ("2.40.0", false), ("2.63.0", false), ("2.78.9", false), ("2.79.0", true), ("2.102.1", true),
+    ])
+    func loginFlagsMatchTheInstalledGH(version: String, clipboard: Bool) async throws {
+        let world = try GitHubWorld()
+        defer { world.remove() }
+        world.mac.state.withLock { $0.ghVersion = version }
+        let setup = GitHubSetup(home: world.home.path, roots: [], runner: world.mac, downloader: world.downloads, clock: fakeClock())
+        let process = RecordingProcess()
+        let github = GitHubOnboarding(setup: setup, loggedIn: { false }, login: nil, process: { process })
+        let session = github.login("/invented/gh")
+        for _ in 0..<500 where process.started == nil { try await Task.sleep(for: .milliseconds(10)) }
+        session.cancel()
+        let args = try #require(process.started)
+        #expect(Array(args.prefix(4)) == ["/invented/gh", "auth", "login", "--web"])
+        #expect(args.contains("--hostname") && args.contains("github.com"))
+        #expect(args.contains("--clipboard") == clipboard)
+    }
+}
+
+/// Records the command a sign-in starts; prints nothing and runs until stopped.
+private final class RecordingProcess: LoginProcess, Sendable {
+    private let state = Mutex<(args: [String]?, continuation: AsyncStream<String>.Continuation?)>((nil, nil))
+    var started: [String]? { state.withLock { $0.args } }
+    var exitStatus: Int32? { nil }
+
+    func start(_ args: [String], environment: [String: String]) -> AsyncStream<String> {
+        let (stream, continuation) = AsyncStream<String>.makeStream()
+        state.withLock { $0 = (args, continuation) }
+        return stream
+    }
+
+    func write(_ text: String) {}
+    func terminate() { state.withLock { $0.continuation?.finish() } }
 }
