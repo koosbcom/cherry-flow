@@ -176,7 +176,29 @@ public enum SampleFeature {
             card(4, deps: [1, 2, 3], scenarios: fixed ? ids : Array(ids.dropLast()), e2e: true),
             card(5, deps: [4], scenarios: [], rollout: true, size: .small),
         ]
-        return FeaturePlan(cards: cards, research: [], checkChanges: [])
+        return FeaturePlan(cards: cards, research: [], checkChanges: [], userFlow: userFlow(language))
+    }
+
+    /// An invented user flow for the sample plan, so `--sample` shows the diagram: five steps, one gateway.
+    private static func userFlow(_ language: OutputLanguage) -> UserFlow {
+        let text: [(String, String)] = switch language {
+        case .en: [("Adds a shoe on the phone", "I add a shoe to the cart on my phone."),
+                   ("Opens the shop on the laptop", "Later I open the shop on my laptop."),
+                   ("Signed in?", "The shop checks whether I am signed in."),
+                   ("Signs in", "I sign in with the same account."),
+                   ("Sees the saved cart", "The shoe is in the cart, where I left it."),
+                   ("yes", ""), ("no", "")]
+        case .ptBR: [("Adiciona um tênis no celular", "Adiciono um tênis ao carrinho no celular."),
+                     ("Abre a loja no computador", "Depois abro a loja no computador."),
+                     ("Entrou na conta?", "A loja vê se entrei na conta."),
+                     ("Entra na conta", "Entro com a mesma conta."),
+                     ("Vê o carrinho salvo", "O tênis está no carrinho, onde deixei."),
+                     ("sim", ""), ("não", "")]
+        }
+        let kinds: [UserFlow.Node.Kind] = [.start, .task, .gateway, .task, .end]
+        let nodes = (0..<5).map { UserFlow.Node(id: "n\($0 + 1)", kind: kinds[$0], label: text[$0].0, detail: text[$0].1) }
+        return UserFlow(nodes: nodes, edges: [.init(from: "n1", to: "n2"), .init(from: "n2", to: "n3"), .init(from: "n3", to: "n5", label: text[5].0),
+                                              .init(from: "n3", to: "n4", label: text[6].0), .init(from: "n4", to: "n5")])
     }
 }
 

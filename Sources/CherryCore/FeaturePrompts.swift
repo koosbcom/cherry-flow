@@ -221,7 +221,32 @@ private func plan(_ o: Obj) throws -> FeaturePlan {
                          size: try c.choice("size", FeatureSize.self), lookAlikes: try c.strings("lookAlikes", count: 0...5, max: 40))
     }
     let research = o.dict["research"] == nil ? [] : try o.objects("research", count: 0...15).map(note)
-    return FeaturePlan(cards: cards, research: research, checkChanges: try o.strings("checkChanges", count: 0...30, max: checkChangeMaxLength))
+    return FeaturePlan(cards: cards, research: research, checkChanges: try o.strings("checkChanges", count: 0...30, max: checkChangeMaxLength),
+                       userFlow: userFlow(o.dict["userFlow"]))
+}
+
+/// The plan's user flow, read leniently: missing, of the wrong shape or invalid gives nil and never a `ReplyProblem`,
+/// so a bad diagram never blocks the plan. Long labels are cut with `shortLabel` before the check.
+private func userFlow(_ raw: Any?) -> UserFlow? {
+    guard let dict = raw as? [String: Any], let rawNodes = dict["nodes"] as? [Any], let rawEdges = dict["edges"] as? [Any] else { return nil }
+    func trimmed(_ v: Any?) -> String? { (v as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var nodes: [UserFlow.Node] = []
+    for raw in rawNodes {
+        guard let n = raw as? [String: Any], let id = trimmed(n["id"]), let kind = trimmed(n["kind"]).flatMap(UserFlow.Node.Kind.init(rawValue:)),
+              let label = trimmed(n["label"]) else { return nil }
+        // A node without its full text keeps the label there, before it is cut.
+        let detail = trimmed(n["detail"]).flatMap { $0.isEmpty ? nil : $0 } ?? label
+        nodes.append(UserFlow.Node(id: id, kind: kind, label: shortLabel(label), detail: detail))
+    }
+    var edges: [UserFlow.Edge] = []
+    for raw in rawEdges {
+        guard let e = raw as? [String: Any], let from = trimmed(e["from"]), let to = trimmed(e["to"]) else { return nil }
+        if e["label"] != nil, !(e["label"] is NSNull), trimmed(e["label"]) == nil { return nil }
+        let label = trimmed(e["label"]).flatMap { $0.isEmpty ? nil : shortLabel($0) }
+        edges.append(UserFlow.Edge(from: from, to: to, label: label))
+    }
+    let flow = UserFlow(nodes: nodes, edges: edges)
+    return flow.validate().isEmpty ? flow : nil
 }
 
 private func verdict(_ o: Obj) throws -> RefuterVerdict {
@@ -367,9 +392,11 @@ private let shapes: [String: String] = [
         "lookAlikes": ["<past card id>"]
       }],
       "research": [{"text": "<a research note you relied on>", "source": "<url> (YYYY-MM-DD)" or null}],
-      "checkChanges": ["<one line per change made after a check or a request, and why>"]
+      "checkChanges": ["<one line per change made after a check or a request, and why>"],
+      "userFlow": {"nodes": [{"id": "n1", "kind": "start" | "task" | "gateway" | "end", "label": "<at most \(userFlowLabelMax) characters>", "detail": "<the full sentence>"}], "edges": [{"from": "n1", "to": "n2", "label": "<optional, for a gateway branch>"}]}
     }
     Refs are D1, D2…; `dependsOn` holds refs of planned cards and ids of existing cards; `lookAlikes` holds up to 5 ids.
+    `userFlow` is optional: \(userFlowNodeRange.lowerBound) to \(userFlowNodeRange.upperBound) nodes and \(userFlowEdgeRange.lowerBound) to \(userFlowEdgeRange.upperBound) edges, unique ids, exactly one start, at least one end, every node reachable from the start, every edge between existing nodes, labels at most \(userFlowLabelMax) characters and details at most \(userFlowDetailMax). A flow that breaks these is dropped and the plan shows no diagram.
     """,
     "verdict": """
     {
@@ -665,6 +692,9 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     - \(credentialRunRule)
     - Uses the research notes where they apply, cited in its Context. Return the notes you relied on in `research`.\(files.isEmpty ? "" : "\n    - Its `## Context` names the attached documents it relies on and summarises the relevant part in your own words, never a path: the agents who build the cards cannot open the copies, so a card that only points at a document leaves them without it.")
 
+    The user flow
+    - Send `userFlow` with the plan: \(userFlowNodeRange.lowerBound) to \(userFlowNodeRange.upperBound) steps showing the path the user takes through the deliverable's scenarios, what they do and see, not the cards or their dependencies. Keep labels short, at most \(userFlowLabelMax) characters, in the output language, with the full sentence in `detail`.
+
     Card contract (the `desc` of every card)
     Topic: \(feature)
     Type: build | fix | infra | ci | audit
@@ -707,7 +737,7 @@ private let verificationCorrectionOpening = "A separate check of your plan found
 public func plannerRevision(findings: [RefuterVerdict.Finding], plan: FeaturePlan? = nil, projectRules: String? = nil) -> String {
     let list = findings.map { "- \($0.card.map { "\($0): " } ?? "")\($0.problem)" }.joined(separator: "\n")
     return """
-    \(verificationCorrectionOpening) Weigh each one: fix those that are right, and where you think one is wrong, keep the plan as it is on that point and say why. Then send the whole plan again, every card included, with `checkChanges` listing each change and its reason in one line. Sergio reads those lines as what the check changed.
+    \(verificationCorrectionOpening) Weigh each one: fix those that are right, and where you think one is wrong, keep the plan as it is on that point and say why. Then send the whole plan again, every card included, with `checkChanges` listing each change and its reason in one line. Sergio reads those lines as what the check changed. Keep the `userFlow` too, changed only where a fix changes the user's path.
 
     \(plan.map { fenced("The plan now", planText($0)) + "\n\n" } ?? "")\(fenced("What the check found", list))
 
@@ -733,7 +763,7 @@ public func plannerRevision(request: String, plan: FeaturePlan? = nil, newFiles:
         "The plan as it stands now is below. Sergio may have edited the text of some cards. Start from this text, his edits included, and keep it as it is unless his request asks to change it.\n\n" + fenced("The plan now", planText($0)) + "\n\n"
     } ?? ""
     return """
-    Sergio read the plan and asks for the changes below. Make them while keeping the rules from the start; where a change would break one, keep the rule and say so. Then send the whole plan again, every card included, with `checkChanges` listing each change in one line.
+    Sergio read the plan and asks for the changes below. Make them while keeping the rules from the start; where a change would break one, keep the rule and say so. Then send the whole plan again, every card included, with `checkChanges` listing each change in one line. Keep the `userFlow` too, changed only where his request changes the user's path.
 
     \(current)\(newFilesSection(newFiles).map { $0 + "\n\n" } ?? "")\(fenced("His request", request))
 

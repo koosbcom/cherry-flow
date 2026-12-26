@@ -95,6 +95,8 @@ extension FeatureDraft {
         case let .plan(p):
             var next = p
             if next.research.isEmpty { next.research = plan?.research ?? [] }
+            // A revision without a flow, or with an invalid one, keeps the earlier flow; a new valid flow replaces it.
+            if next.userFlow == nil { next.userFlow = plan?.userFlow }
             plan = next
             phase = .check
         case let .verdict(v):

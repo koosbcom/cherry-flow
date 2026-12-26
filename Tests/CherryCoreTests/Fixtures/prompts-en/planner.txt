@@ -22,6 +22,9 @@ Every card
 - Uses the research notes where they apply, cited in its Context. Return the notes you relied on in `research`.
     - Its `## Context` names the attached documents it relies on and summarises the relevant part in your own words, never a path: the agents who build the cards cannot open the copies, so a card that only points at a document leaves them without it.
 
+The user flow
+- Send `userFlow` with the plan: 2 to 12 steps showing the path the user takes through the deliverable's scenarios, what they do and see, not the cards or their dependencies. Keep labels short, at most 32 characters, in the output language, with the full sentence in `detail`.
+
 Card contract (the `desc` of every card)
 Topic: Saved carts
 Type: build | fix | infra | ci | audit
@@ -95,6 +98,8 @@ End every reply with exactly one JSON object between a line `=== REPLY ===` and 
     "lookAlikes": ["<past card id>"]
   }],
   "research": [{"text": "<a research note you relied on>", "source": "<url> (YYYY-MM-DD)" or null}],
-  "checkChanges": ["<one line per change made after a check or a request, and why>"]
+  "checkChanges": ["<one line per change made after a check or a request, and why>"],
+  "userFlow": {"nodes": [{"id": "n1", "kind": "start" | "task" | "gateway" | "end", "label": "<at most 32 characters>", "detail": "<the full sentence>"}], "edges": [{"from": "n1", "to": "n2", "label": "<optional, for a gateway branch>"}]}
 }
 Refs are D1, D2…; `dependsOn` holds refs of planned cards and ids of existing cards; `lookAlikes` holds up to 5 ids.
+`userFlow` is optional: 2 to 12 nodes and 1 to 20 edges, unique ids, exactly one start, at least one end, every node reachable from the start, every edge between existing nodes, labels at most 32 characters and details at most 400. A flow that breaks these is dropped and the plan shows no diagram.
