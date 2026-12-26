@@ -123,6 +123,7 @@ final class LoginWindowController: NSObject {
         configuration.websiteDataStore = .default()
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 520, height: 680), configuration: configuration)
         view.navigationDelegate = self
+        view.uiDelegate = self
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = String(localized: "Sign in", table: "LoginWindow", bundle: .cherry)
         window.isReleasedWhenClosed = false
@@ -180,9 +181,9 @@ extension LoginWindowController: WKNavigationDelegate {
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
         MainActor.assumeIsolated {
-            // Every frame, redirects included, stays on the allowed pages; requests for a new window are refused.
-            guard navigationAction.targetFrame != nil, allows(navigationAction.request.url) else { return decisionHandler(.cancel) }
-            decisionHandler(.allow)
+            // Every action, in any frame or for a new window, redirects included, runs the same check. A blocked page
+            // only stops that navigation: no existing problem says "this link leaves the sign-in", and the page stays usable.
+            decisionHandler(allows(navigationAction.request.url) ? .allow : .cancel)
         }
     }
 
@@ -207,6 +208,21 @@ extension LoginWindowController: WKNavigationDelegate {
     private func allows(_ url: URL?) -> Bool {
         guard let url, let page else { return false }
         return loginWindowAllows(url, for: target, page: page)
+    }
+}
+
+extension LoginWindowController: WKUIDelegate {
+    /// Never a second window: an allowed popup opens in this web view, any other is dropped.
+    nonisolated func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        MainActor.assumeIsolated {
+            if allows(navigationAction.request.url) { webView.load(navigationAction.request) }
+            return nil
+        }
     }
 }
 

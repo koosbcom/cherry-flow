@@ -32,6 +32,12 @@ import Testing
         #expect(loginWindowStep(for: .deviceCode("ABCD-1234", device)) == .showCode(deviceCodeLines(code: "ABCD-1234"), device))
     }
 
+    @Test("uma página num host que a tentativa não registrou é recusada") func rejectsUnregisteredHost() throws {
+        let page = try #require(URL(string: "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback"))
+        let elsewhere = try #require(URL(string: "https://accounts.google.com/signin"))
+        #expect(!loginWindowAllows(elsewhere, for: .agent(.codex), page: page))
+    }
+
     @Test("o web view só carrega as origens registradas e o callback da tentativa") func webViewHosts() throws {
         func url(_ text: String) throws -> URL { try #require(URL(string: text)) }
         let claudePage = try url("https://claude.ai/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A54321%2Fcallback")
