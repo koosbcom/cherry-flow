@@ -13,7 +13,7 @@ extension AppModel {
         let connected = await withTaskGroup(of: AgentProvider?.self, returning: [AgentProvider].self) { group in
             for provider in registered {
                 group.addTask {
-                    onboarding.inspect(provider, allowsAntigravity: true) == .connected ? provider : nil
+                    onboarding.inspect(.agent(provider), allowsAntigravity: true) == .connected ? provider : nil
                 }
             }
             var connected: [AgentProvider] = []
@@ -52,10 +52,11 @@ private enum ProviderSetupWindow {
 @MainActor
 @Observable
 final class OnboardingSession {
+    // One instance per session: the fixes confirmed here are forgotten when the window's session ends.
     private let onboarding = Onboarding.live()
     private let model: AppModel
-    private(set) var states: [AgentProvider: OnboardingState] = [:]
-    private(set) var busy: Set<AgentProvider> = []
+    private(set) var states: [OnboardingTarget: OnboardingState] = [:]
+    private(set) var busy: Set<OnboardingTarget> = []
     private(set) var saveFailed = false
     private var allowsAntigravity: Bool
 
@@ -65,35 +66,70 @@ final class OnboardingSession {
     }
 
     var connected: [AgentProvider] {
-        AgentProvider.allCases.filter { states[$0] == .connected }
+        AgentProvider.allCases.filter { states[.agent($0)] == .connected }
     }
 
     func refresh() {
-        for provider in AgentProvider.allCases where !busy.contains(provider) {
-            busy.insert(provider)
+        for target in OnboardingTarget.all where !busy.contains(target) {
+            busy.insert(target)
             let onboarding = onboarding, consent = allowsAntigravity
             Task {
-                states[provider] = await Task.detached {
-                    onboarding.inspect(provider, allowsAntigravity: consent)
+                states[target] = await Task.detached {
+                    onboarding.inspect(target, allowsAntigravity: consent)
                 }.value
-                busy.remove(provider)
+                busy.remove(target)
             }
         }
     }
 
-    func connect(_ provider: AgentProvider, acceptsTerms: Bool = false) {
-        guard busy.insert(provider).inserted else { return }
-        if provider == .antigravity && acceptsTerms { allowsAntigravity = true }
+    func connect(_ target: OnboardingTarget, acceptsTerms: Bool = false) {
+        if target == .agent(.antigravity) && acceptsTerms { allowsAntigravity = true }
+        run(target) { onboarding, consent, onChange in
+            await onboarding.connect(target, allowsAntigravity: consent, onChange: onChange)
+        }
+    }
+
+    /// The person clicked Fix: copy the settings, fix them, then sign in.
+    func applyFix(_ target: OnboardingTarget) {
+        run(target) { onboarding, _, onChange in
+            await onboarding.applyFix(target, onChange: onChange)
+        }
+    }
+
+    /// Try again after a problem: starts over from the internet check.
+    func retry(_ target: OnboardingTarget) {
+        run(target) { onboarding, consent, onChange in
+            await onboarding.retry(target, allowsAntigravity: consent, onChange: onChange)
+        }
+    }
+
+    private func run(
+        _ target: OnboardingTarget,
+        _ step: @escaping @Sendable (Onboarding, Bool, @escaping @Sendable (OnboardingState) async -> Void) async -> OnboardingState
+    ) {
+        guard busy.insert(target).inserted else { return }
+        let onboarding = onboarding, consent = allowsAntigravity
         Task {
-            states[provider] = await onboarding.connect(provider, allowsAntigravity: allowsAntigravity) { state in
-                await self.update(state, for: provider)
+            states[target] = await step(onboarding, consent) { state in
+                await self.update(state, for: target)
             }
-            busy.remove(provider)
+            busy.remove(target)
         }
     }
 
-    private func update(_ state: OnboardingState, for provider: AgentProvider) {
-        states[provider] = state
+    private func update(_ state: OnboardingState, for target: OnboardingTarget) {
+        states[target] = state
+        // Until the in-app sign-in window lands, the page opens in the default browser.
+        if case let .waitingForLogin(session) = state {
+            Task {
+                for await event in session.events {
+                    switch event {
+                    case .open(let page), .deviceCode(_, let page): NSWorkspace.shared.open(page)
+                    case .connected, .problem: break
+                    }
+                }
+            }
+        }
     }
 
     func finish() -> Bool {
