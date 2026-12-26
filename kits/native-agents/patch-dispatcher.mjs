@@ -179,9 +179,12 @@ export const lostSessionEngine = [
     catch (error) {
       if (dry || !/\\bagent session not found\\b/i.test(error.message)) throw error;
       const swap = s.sessionSwaps?.[role];
+      if (swap?.lost === thread && swap.launching) {
+        return replacementInterrupted(card, s, role, role === "decider" ? s.decision?.resume : { to: "ci" }).then(() => null);
+      }
       if (swap && (swap.lost === thread || swap.thread === thread)) throw error; // this step had its replacement
       const d = s.decision, launch = s.verifierStart?.thread === thread ? s.verifierStart : null;
-      if (role === "decider" ? !d : !launch && pi34Scoped(s)) throw error; // a scoped review is reconciled by hand
+      if (role === "decider" && !d) throw error;
       (s.sessionSwaps ??= {})[role] = { lost: thread, thread: null, ...(role === "decider" ? { ask: d.ask } : {}) };
       log({ card: s.shortLink, note: \`\${role} session not found; replacing it\`, role, lost: thread });
       save();
@@ -190,7 +193,7 @@ export const lostSessionEngine = [
         return null;
       }
       if (launch) {
-        const tid = await act(\`restart verifier \${s.shortLink}\`, () => t3.start(launch.args));
+        const tid = await act(\`restart verifier \${s.shortLink}\`, () => replacementLaunch(s, "verifier") && t3.start(launch.args));
         if (!tid) return null;
         replacedSession(s, "verifier", tid);
         s.verifier = tid;
@@ -200,9 +203,10 @@ export const lostSessionEngine = [
         await say(card, \`The verifier session \${thread} was gone. Started a new verifier on the same commit: thread \${tid}.\`);
         return null;
       }
-      // A verifier started before this kit saved no launch: CI starts it again, in the same round.
-      s.verifierRelaunch = { confirm: !!s.confirmRun };
+      // A verifier started before this kit saved no launch: CI (or the scoped gate) starts it again, in the same round.
+      s.verifierRelaunch = { confirm: !!s.confirmRun, head: s.verifiedHead };
       delete s.verifier;
+      if (pi34Scoped(s)) { delete s.pi34Attempted; delete s.pi34Route; }
       await removeTaskClone(card, s);
       enter(s, "ci");
       save();
@@ -210,28 +214,47 @@ export const lostSessionEngine = [
     }
   }
 
+  // A replacement waiting for its session: CI or a quota wait starts it later.
+  const pendingSwap = (s, role) => (s.sessionSwaps?.[role]?.thread === null ? s.sessionSwaps[role] : null);
+
+  // Saved right before the replacement starts. Found again after a restart, the start may have happened: Sergio checks.
+  function replacementLaunch(s, role) {
+    const swap = pendingSwap(s, role);
+    if (swap) { swap.launching = true; save(); }
+    return true;
+  }
+
+  async function replacementInterrupted(card, s, role, resume) {
+    const swap = pendingSwap(s, role);
+    swap.thread = "unknown"; // the step keeps its one replacement
+    delete swap.launching;
+    log({ card: s.shortLink, note: \`\${role} replacement interrupted by a restart\`, role, lost: swap.lost });
+    return needSergio(card, s, \`The \${role} session \${swap.lost} was gone, and the dispatcher stopped while it started a new one. Check for an orphan "DSP \${s.shortLink} \${role === "decider" ? "decide" : "verify"}" thread, then reply anything to continue.\`, resume);
+  }
+
   // Ties a replacement to its new session as soon as that session exists.
   function replacedSession(s, role, tid) {
-    const swap = s.sessionSwaps?.[role];
-    if (!swap || swap.thread !== null) return false;
+    const swap = pendingSwap(s, role);
+    if (!swap) return false;
     swap.thread = tid;
+    delete swap.launching;
     log({ card: s.shortLink, note: \`\${role} session not found; started a new one\`, role, lost: swap.lost, thread: tid });
     return true;
   }
 
   async function threadTrouble(card, s, tid, st, role) {`],
   ["        const tid = await act(`start verifier ${s.shortLink}`, () => t3.start({",
-    "        let verifierArgs;\n        const tid = await act(`start verifier ${s.shortLink}`, () => t3.start(verifierArgs = {"],
+    "        let verifierArgs;\n        const tid = await act(`start verifier ${s.shortLink}`, () => replacementLaunch(s, \"verifier\") && t3.start(verifierArgs = {"],
   ["        s.verifier = tid; s.verifiedHead = s.head;",
     "        s.verifier = tid; s.verifierStart = { thread: tid, args: verifierArgs }; replacedSession(s, \"verifier\", tid); delete s.verifierRelaunch; s.verifiedHead = s.head;"],
   ["        const prev = s.verifiedHead, recheck = rc.converge && (s.ledger || []).length > 0, confirm = recheck && (!!s.confirm || prev === s.head);",
-    "        const relaunch = s.verifierRelaunch, prev = relaunch && !relaunch.confirm ? null : s.verifiedHead, recheck = rc.converge && (s.ledger || []).length > 0, confirm = recheck && (relaunch ? relaunch.confirm : (!!s.confirm || prev === s.head));"],
+    "        if (pendingSwap(s, \"verifier\")?.launching) return replacementInterrupted(card, s, \"verifier\", { to: \"ci\" });\n        if (s.verifierRelaunch?.head !== s.head) delete s.verifierRelaunch; // new commits get a normal review\n        const relaunch = s.verifierRelaunch, prev = relaunch && !relaunch.confirm ? null : s.verifiedHead, recheck = rc.converge && (s.ledger || []).length > 0, confirm = recheck && (relaunch ? relaunch.confirm : (!!s.confirm || prev === s.head));"],
   ["            scope: confirm ?",
     "            scope: !prev && !confirm ? \"New findings are allowed only for defects in lines this PR changed since the previous review. Anything you notice elsewhere goes under Follow-ups, even if it is real.\"\n              : confirm ?"],
   ["      const thread = await act(`start scoped verifier ${s.shortLink}`, () => t3.start({",
-    "      let verifierArgs;\n      const thread = await act(`start scoped verifier ${s.shortLink}`, () => t3.start(verifierArgs = {"],
+    "      let verifierArgs;\n      const thread = await act(`start scoped verifier ${s.shortLink}`, () => replacementLaunch(s, \"verifier\") && t3.start(verifierArgs = {"],
   ["      s.verifier = thread;\n      s.verifiedHead = head;",
-    "      s.verifier = thread;\n      s.verifierStart = { thread, args: verifierArgs };\n      s.verifiedHead = head;"],
+    "      s.verifier = thread;\n      s.verifierStart = { thread, args: verifierArgs };\n      replacedSession(s, \"verifier\", thread);\n      delete s.verifierRelaunch;\n      s.verifiedHead = head;"],
   ["      reviewer = await t3.status(s.verifier);",
     '      reviewer = await liveSession(card, s, "verifier", s.verifier);\n      if (!reviewer) return true;'],
   ['      const st = await t3.status(s.verifier);\n      if (await threadTrouble(card, s, s.verifier, st, "Verifier")) return;',
@@ -239,27 +262,32 @@ export const lostSessionEngine = [
   ["      const d = s.decision;\n      const st = await t3.status(d.thread);",
     '      const d = s.decision;\n      const st = await liveSession(card, s, "decider", d.thread);\n      if (!st) return;'],
   ["    if (!rc.decider || (ruling ? (s.rulings || 0) >= rc.maxRulings : (s.decisions || 0) >= cfg.maxDecisions)) return needSergio(card, s, ask, resume);",
-    "    const replacing = s.sessionSwaps?.decider?.thread === null && s.sessionSwaps.decider.ask === ask; // the same question again\n    if (!rc.decider || (!replacing && (ruling ? (s.rulings || 0) >= rc.maxRulings : (s.decisions || 0) >= cfg.maxDecisions))) return needSergio(card, s, ask, resume);"],
+    "    const replacing = s.sessionSwaps?.decider?.thread === null && s.sessionSwaps.decider.ask === ask; // the same question again\n    if (replacing && s.sessionSwaps.decider.launching) return replacementInterrupted(card, s, \"decider\", resume);\n    if (!rc.decider || (!replacing && (ruling ? (s.rulings || 0) >= rc.maxRulings : (s.decisions || 0) >= cfg.maxDecisions))) return needSergio(card, s, ask, resume);"],
+  ["`start decider ${s.shortLink}`, () => t3.start({",
+    "`start decider ${s.shortLink}`, () => (!replacing || replacementLaunch(s, \"decider\")) && t3.start({"],
   ["    if (ruling) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1;",
     "    if (!replacing || !replacedSession(s, \"decider\", tid)) { if (ruling) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1; }"],
 ];
 
 export function patch(source, file, edits) {
-  let upgrade = false;
+  const installedEdits = [];
   for (const [before, after] of edits) {
     const occurrences = (value) => source.split(value).length - 1;
     const installed = occurrences(after);
-    if (installed === 1 && occurrences(before) === Number(after.includes(before))) { upgrade = true; continue; }
+    if (installed === 1 && occurrences(before) === Number(after.includes(before))) { installedEdits.push([before, after]); continue; }
     if (installed || occurrences(before) !== 1) {
       throw new Error(`${file}: expected one anchor for ${before.trim().split("\n")[0]}`);
     }
     source = source.replace(before, () => after);
   }
-  return { output: source, upgrade };
+  return { output: source, installedEdits };
 }
 
-function earlierInstall(backup, file, edits, output) {
-  try { return patch(backup, file, edits).output === output; }
+// A backup from an earlier kit has none of the kit's edits, and the edits that kit installed, applied to it, give the
+// current file exactly.
+function earlierInstall(backup, file, edits, source, installedEdits) {
+  if (edits.some(([, after]) => backup.includes(after))) return false;
+  try { return patch(backup, file, installedEdits).output === source; }
   catch { return false; }
 }
 
@@ -293,13 +321,17 @@ export function run([mode, dir, extra], files = patches) {
   for (const [file, edits] of files) {
     const path = join(dir, file);
     const source = readFileSync(path, "utf8");
-    const { output, upgrade } = patch(source, file, edits);
+    const { output, installedEdits } = patch(source, file, edits);
     if (source === output) continue;
     const backup = path + ".before-native-agents";
     const existing = readIfPresent(backup);
-    // An earlier kit installed part of these edits. Its backup stays only if it is the file from before any kit:
-    // patched now, it must give exactly the file this upgrade writes.
-    if (existing !== undefined && existing !== source && !(upgrade && earlierInstall(existing, file, edits, output))) {
+    if (installedEdits.length) {
+      // An earlier kit installed part of these edits. Its backup stays only if it is the file from before that kit.
+      if (existing === undefined) throw new Error(`${file}: an earlier kit is installed but its backup is missing`);
+      if (!earlierInstall(existing, file, edits, source, installedEdits)) {
+        throw new Error(`${file}: the existing backup differs from the current file`);
+      }
+    } else if (existing !== undefined && existing !== source) {
       throw new Error(`${file}: the existing backup differs from the current file`);
     }
     changes.push({ path, backup, output, mode: statSync(path).mode & 0o777 });

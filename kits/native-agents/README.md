@@ -24,18 +24,22 @@ If CherryAgent answers `agent session not found` for a verifier or decider
 session, for example after a power cut before the session was saved, the
 dispatcher starts a new session for the same step. The verifier gets the same
 launch on the same commit, and the review round does not advance. This
-includes the scoped review. A verifier started before this kit was updated has
-no saved launch. CI starts that one again in the same round and with the same
-recheck rules. A scoped review in that state still goes to Needs you. The
-decider gets the same question, which does not count as a second decision,
-even after a wait for quota.
+includes the scoped review.
 
-The dispatcher saves the attempt before it starts the new session, so a
-restart cannot open a second one. It writes one line to `events.jsonl` when the
-session is found missing and another, with the new session ID, as soon as that
-session exists. It replaces a session once per step. If the new session is also
-lost, the dispatcher stops the card in Needs you, as it did before. Builder
-sessions and other agent errors work as before.
+A verifier started before this kit was updated has no saved launch. CI, or the
+scoped gate for a scoped review, starts that verifier again in the same round,
+with the same recheck rules. If commits were pushed in the meantime, the new
+commit gets a normal review instead. The decider gets the same question, which
+does not count as a second decision, even after a wait for quota.
+
+The dispatcher saves the attempt right before it starts the new session. If it
+restarts at that point, it does not start another session. The card goes to
+Needs you with a request to check for an orphan thread. The dispatcher writes
+one line to `events.jsonl` when it finds the session missing. It writes another,
+with the new session ID, as soon as that session exists. It replaces a session
+once per step. If the new session is also lost, the dispatcher stops the card in
+Needs you, as it did before. Builder sessions and other agent errors work as
+before.
 
 ## Check and apply
 
@@ -55,9 +59,10 @@ when `patch-dispatcher.mjs` lists its SHA-256 in `previousAdapterHashes`; a
 change to the adapter adds the hash of the version it replaces. Running
 `apply` again leaves matching files and backups untouched. A dispatcher with an
 earlier version of the kit gets only the missing edits. It keeps a backup only
-when the kit, applied to that backup, gives exactly the file it writes, so the
-backups still hold the files from before any version of the kit. Any other
-backup stops the installation, as before.
+when the backup has none of the kit's edits and the edits already installed,
+applied to it, give the current file exactly. The backups still hold the files
+from before any version of the kit. A missing backup or any other backup stops
+the installation.
 
 ## Restore the previous dispatcher
 

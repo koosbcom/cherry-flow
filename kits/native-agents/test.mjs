@@ -299,13 +299,36 @@ test("CF-597 AC1 a lost scoped verifier is replaced with the same launch", async
   assert.equal(f.s.phase, "verifying");
   f.gone.add("cf-session-2");
   await assert.rejects(f.engine.pi34Gate(f.card, f.s), /agent session not found/);
-  // A scoped review started before the kit update has no launch to repeat: it is reconciled by hand, as before.
+  // A scoped review started before the kit update has no launch to repeat: the scoped gate starts it again.
   const legacy = await lostSessionEngine(t);
-  Object.assign(legacy.s, { pi34: true, phase: "verifying", verifier: "cf-legacy" });
+  Object.assign(legacy.s, { pi34: true, pi34Attempted: true, pi34Route: { provider: "claudeAgent" },
+    phase: "verifying", verifier: "cf-legacy", verifiedHead: "abc1234" });
   legacy.gone.add("cf-legacy");
+  assert.equal(await legacy.engine.pi34Gate(legacy.card, legacy.s), true);
+  assert.equal(legacy.s.phase, "ci");
+  assert.equal(legacy.s.verifier, undefined);
+  assert.equal(legacy.s.pi34Attempted, undefined);
+  assert.equal(legacy.s.pi34Route, undefined);
+  await legacy.engine.scopedReview(legacy.card, legacy.s, {}, "claudeAgent", "Review abc1234 for both cards.");
+  assert.equal(legacy.s.verifier, "cf-session-1");
+  assert.equal(legacy.s.verifiedHead, "abc1234");
+  assert.deepEqual(legacy.s.sessionSwaps.verifier, { lost: "cf-legacy", thread: "cf-session-1" });
+  legacy.gone.add("cf-session-1");
   await assert.rejects(legacy.engine.pi34Gate(legacy.card, legacy.s), /agent session not found/);
-  assert.deepEqual(legacy.starts, []);
-  assert.equal(legacy.s.sessionSwaps, undefined);
+  assert.equal(legacy.starts.length, 1);
+});
+
+test("CF-597 AC1 a legacy verifier whose PR moved gets a normal review of the new commit", async (t) => {
+  const f = await lostSessionEngine(t, { repo: { converge: true } });
+  Object.assign(f.s, { phase: "verifying", verifier: "cf-legacy", verifiedHead: "abc1234", confirmRun: true,
+    ledger: [{ id: "F1", status: "open" }] });
+  f.gone.add("cf-legacy");
+  await f.engine.steps.verifying(f.card, f.s);
+  f.s.head = "def5678"; // the builder pushed while the session was lost
+  await f.engine.steps.ci(f.card, f.s);
+  assert.match(f.starts[0].prompt, /between abc1234 and def5678/);
+  assert.equal(f.s.verifiedHead, "def5678");
+  assert.equal(f.s.reviews, 2);
 });
 
 test("CF-597 AC2 a lost decider session is replaced with the same question", async (t) => {
@@ -404,8 +427,46 @@ test("CF-597 AC3 a restart after the attempt was saved never opens a second repl
 
     const restarted = await lostSessionEngine(t, { dir: f.dir, state: saved });
     restarted.gone.add("cf-session-1");
-    await assert.rejects(restarted.engine.steps[step](restarted.card, restarted.s), /agent session not found/);
+    await restarted.engine.steps[step](restarted.card, restarted.s);
     assert.deepEqual(restarted.starts, []);
+    assert.equal(restarted.s.phase, "asking", "Needs you: the new session may have started");
+    assert.match(restarted.comments.at(-1), /stopped while it started a new one/);
+    await assert.rejects(restarted.engine.steps[step](restarted.card, { ...restarted.s, phase: step }), /agent session not found/);
+    assert.deepEqual(restarted.starts, []);
+  }
+});
+
+test("CF-597 AC3 a restart while a later replacement starts never starts it twice", async (t) => {
+  // The verifier that CI starts again, and the decider that waited for quota.
+  for (const role of ["verifier", "decider"]) {
+    const f = await lostSessionEngine(t, { repo: { converge: true } });
+    if (role === "verifier") {
+      Object.assign(f.s, { phase: "verifying", verifier: "cf-legacy", verifiedHead: "abc1234", ledger: [{ id: "F1", status: "open" }] });
+      f.gone.add("cf-legacy");
+      await f.engine.steps.verifying(f.card, f.s);
+      f.failStart = new Error("power cut");
+      await assert.rejects(f.engine.steps.ci(f.card, f.s), /power cut/);
+    } else {
+      await f.engine.decide(f.card, f.s, "Builder asks: compost?", { to: "building" });
+      f.gone.add("cf-session-1");
+      f.state.depleted = { claudeAgent: Date.now() + 3600e3 };
+      await f.engine.steps.deciding(f.card, f.s);
+      delete f.state.depleted;
+      f.failStart = new Error("power cut");
+      const { ask, resume, kind, findings } = f.s.quotaDecision;
+      await assert.rejects(f.engine.decide(f.card, f.s, ask, resume, kind, findings), /power cut/);
+    }
+    const saved = f.saved.at(-1);
+    assert.equal(saved.cards.card.sessionSwaps[role].launching, true, "saved before the start");
+
+    const restarted = await lostSessionEngine(t, { dir: f.dir, state: saved, repo: { converge: true } });
+    const s = restarted.s;
+    restarted.gone.add("cf-session-1");
+    await restarted.engine.steps[role === "verifier" ? "ci" : "deciding"](restarted.card, s);
+    assert.deepEqual(restarted.starts, []);
+    assert.equal(s.phase, "asking");
+    assert.match(restarted.comments.at(-1), /stopped while it started a new one/);
+    assert.equal(s.sessionSwaps[role].thread, "unknown");
   }
 });
 
@@ -466,5 +527,22 @@ test("CF-597 AC6 apply upgrades a dispatcher with today's kit, and applying agai
   for (const mode of ["check", "apply"]) {
     assert.throws(() => runPatch(mode, unrelated), /existing backup differs/);
     assert.deepEqual(snapshot(unrelated), kept);
+  }
+  // Nor is a copy of the installed engine, with or without this card's edits.
+  for (const backupOf of ["today", "upgraded"]) {
+    const copy = setup(t);
+    run(["apply", copy], patches.map(([file, edits]) => [file, edits.filter((edit) => !added.includes(edit))]));
+    const engineFile = join(copy, "lib/engine.mjs");
+    const installed = readFileSync(engineFile, "utf8");
+    if (backupOf === "upgraded") {
+      runPatch("apply", setup(t)); // the kit itself is unchanged by this
+      const { patch: apply } = await import("./patch-dispatcher.mjs");
+      writeFileSync(engineFile + ".before-native-agents", apply(installed, "lib/engine.mjs", patches[2][1]).output);
+    } else writeFileSync(engineFile + ".before-native-agents", installed);
+    const before = snapshot(copy);
+    for (const mode of ["check", "apply"]) {
+      assert.throws(() => runPatch(mode, copy), /existing backup differs/);
+      assert.deepEqual(snapshot(copy), before);
+    }
   }
 });
