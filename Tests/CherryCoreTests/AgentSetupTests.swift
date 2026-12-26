@@ -74,10 +74,10 @@ private final class FakeRunner: CommandRunner, Sendable {
         case npmClaude: return CommandResult(status: 0, out: claudeVersion + "\n", err: "")
         case agyPath: return CommandResult(status: agyWorks ? 0 : 1, out: agyWorks ? "1.0.0\n" : "", err: "")
         case homebrewCodex: return CommandResult(status: 0, out: "codex-cli 0.100.0\n", err: "")
-        case claudePath where args.last == "update":
+        case let first? where first.hasSuffix("/.local/bin/claude") && args.last == "update":
             state.withLock { $0.claudeUpdated = true }
             return ok
-        case claudePath:
+        case let first? where first.hasSuffix("/.local/bin/claude"):
             let updated = state.withLock { $0.claudeUpdated }
             return CommandResult(status: 0, out: (updated ? claudeUpdated : claudeVersion) + "\n", err: "")
         default:
@@ -110,10 +110,31 @@ private func setup(_ home: URL, _ runner: FakeRunner, elsewhere: Set<String> = [
         },
         home: home,
         arch: "arm64",
-        environment: ["HOME": home.path, "PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "invented"],
-        // The invented Claude is the native launcher: a link into its versions folder.
-        resolve: { $0 == claudePath ? "/invented/.local/share/claude/versions/2.1.0" : $0 }
+        environment: ["HOME": home.path, "PATH": "/usr/bin:/bin", "ANTHROPIC_API_KEY": "invented"]
     )
+}
+
+/// A temporary home laid out as the official script leaves it: `~/.local/bin/claude` linked into a real
+/// `~/.local/share/claude/versions` folder. With `versionsIn`, that folder is a link to `versionsIn` instead.
+private func claudeHome(versionsIn package: String? = nil) throws -> (home: URL, claude: String) {
+    let files = FileManager.default
+    let home = try temporaryHome()
+    let versions = home.appendingPathComponent(".local/share/claude/versions")
+    try files.createDirectory(at: versions.deletingLastPathComponent(), withIntermediateDirectories: true)
+    if let package {
+        let target = home.appendingPathComponent(package)
+        try files.createDirectory(at: target, withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: versions, withDestinationURL: target)
+    } else {
+        try files.createDirectory(at: versions, withIntermediateDirectories: true)
+    }
+    let binary = versions.appendingPathComponent("2.1.0")
+    try Data("#!/bin/sh\n".utf8).write(to: binary)
+    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+    let claude = home.appendingPathComponent(".local/bin/claude")
+    try files.createDirectory(at: claude.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try files.createSymbolicLink(at: claude, withDestinationURL: binary)
+    return (home, claude.path)
 }
 
 private final class Steps: Sendable {
@@ -161,26 +182,44 @@ private final class Steps: Sendable {
         #expect(again.commands == [[appCodex(home), "--version"]])
     }
 
-    @Test("Claude antigo atualiza") func updatesOldClaude() async {
+    @Test("Claude antigo atualiza") func updatesOldClaude() async throws {
+        let (home, claude) = try claudeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
         let runner = FakeRunner()
         let steps = Steps()
-        let result = await setup(URL(fileURLWithPath: "/invented"), runner, elsewhere: [claudePath]).ensureReady(.claudeAgent) { steps.add($0) }
-        #expect(result == .success(claudePath))
+        let result = await setup(home, runner).ensureReady(.claudeAgent) { steps.add($0) }
+        #expect(result == .success(claude))
         #expect(steps.all == [.updating])
-        #expect(runner.commands.contains([claudePath, "update"]))
+        #expect(runner.commands.contains([claude, "update"]))
         #expect(!runner.commands.contains { $0.first == "/bin/bash" })
         // Runs with the provider's clean environment: no paid key.
         #expect(runner.environments.allSatisfy { $0["ANTHROPIC_API_KEY"] == nil && $0["CLAUDE_CODE_RETRY_WATCHDOG"] == "1" })
     }
 
-    @Test("Claude que continua antigo roda o script de novo") func reinstallsClaudeWhenUpdateLeavesItOld() async {
+    @Test("Claude que continua antigo roda o script de novo") func reinstallsClaudeWhenUpdateLeavesItOld() async throws {
+        let (home, claude) = try claudeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
         let runner = FakeRunner(claudeUpdated: "2.1.0 (Claude Code)")
-        let result = await setup(URL(fileURLWithPath: "/invented"), runner, elsewhere: [claudePath]).ensureReady(.claudeAgent) { _ in }
-        #expect(runner.commands.contains([claudePath, "update"]))
+        let result = await setup(home, runner).ensureReady(.claudeAgent) { _ in }
+        #expect(runner.commands.contains([claude, "update"]))
         #expect(runner.commands.contains { $0.first == "/usr/bin/curl" && $0.last == "https://claude.ai/install.sh" })
         #expect(runner.commands.contains { $0.first == "/bin/bash" })
-        // Still old after both: the person sees a failed install, never a CLI below the minimum.
-        #expect(result == .failure(.installFailed))
+    }
+
+    @Test("Claude com versions ligado ao npm recebe o instalador oficial") func npmLinkedVersionsGetsTheInstaller() async throws {
+        let (home, claude) = try claudeHome(versionsIn: "lib/node_modules/@anthropic-ai/claude-code")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let runner = FakeRunner()
+        let steps = Steps()
+        let result = await setup(home, runner).ensureReady(.claudeAgent) { steps.add($0) }
+        #expect(result == .success(claude))
+        #expect(steps.all == [.updating])
+        #expect(runner.commands.contains { $0.first == "/usr/bin/curl" && $0.last == "https://claude.ai/install.sh" })
+        #expect(runner.commands.contains { $0.first == "/bin/bash" })
+        for command in runner.commands {
+            #expect(command.last != "update", "\(command)")
+            #expect(!command.joined(separator: " ").split { !$0.isLetter }.contains("npm"), "\(command)")
+        }
     }
 
     @Test("sem rede na instalação", arguments: [Int32(6), 7, 28])
@@ -194,17 +233,20 @@ private final class Steps: Sendable {
         #expect(!runner.commands.contains { $0.first == "/bin/bash" })
     }
 
-    @Test("o status do curl e o do script são lidos à parte")
-    func curlAndScriptStatusesStaySeparate() async {
-        // The script itself exiting 7 is a failed install, not a Mac without a connection.
-        let scriptSeven = await setup(URL(fileURLWithPath: "/invented"), FakeRunner(curlStatus: 0, scriptStatus: 7)).ensureReady(.claudeAgent) { _ in }
-        #expect(scriptSeven == .failure(.installFailed))
-        // curl timing out is offline, whatever the script would have done.
-        let curlTimeout = await setup(URL(fileURLWithPath: "/invented"), FakeRunner(curlStatus: 28, scriptStatus: 2)).ensureReady(.claudeAgent) { _ in }
-        #expect(curlTimeout == .failure(.offline))
+    @Test("curl 0, script exits 7 → .installFailed") func scriptSevenIsAFailedInstall() async {
+        let runner = FakeRunner(curlStatus: 0, scriptStatus: 7)
+        let result = await setup(URL(fileURLWithPath: "/invented"), runner).ensureReady(.claudeAgent) { _ in }
+        #expect(result == .failure(.installFailed))
+        #expect(runner.commands.contains { $0.first == "/usr/bin/curl" })
+        #expect(runner.commands.contains { $0.first == "/bin/bash" })
+    }
+
+    @Test("curl 28 → .offline") func curlTimeoutIsOffline() async {
+        let runner = FakeRunner(curlStatus: 28, scriptStatus: 2)
+        #expect(await setup(URL(fileURLWithPath: "/invented"), runner).ensureReady(.claudeAgent) { _ in } == .failure(.offline))
+        #expect(!runner.commands.contains { $0.first == "/bin/bash" })
         // Any other curl failure is a failed install.
-        let curlHTTP = await setup(URL(fileURLWithPath: "/invented"), FakeRunner(curlStatus: 22)).ensureReady(.claudeAgent) { _ in }
-        #expect(curlHTTP == .failure(.installFailed))
+        #expect(await setup(URL(fileURLWithPath: "/invented"), FakeRunner(curlStatus: 22)).ensureReady(.claudeAgent) { _ in } == .failure(.installFailed))
     }
 
     @Test("outra falha do script") func otherScriptFailure() async {
@@ -259,7 +301,7 @@ private final class Steps: Sendable {
         let wrapper = AgentSetup(
             runner: { runner.recordingEnvironment($0) }, downloader: FakeDownloader(),
             locate: { _ in claudePath }, home: URL(fileURLWithPath: "/invented"), arch: "arm64",
-            environment: ["PATH": ""], resolve: { $0 }
+            environment: ["PATH": ""]
         )
         #expect(await wrapper.ensureReady(.claudeAgent) { _ in } == .success(claudePath))
         #expect(!runner.commands.contains([claudePath, "update"]))

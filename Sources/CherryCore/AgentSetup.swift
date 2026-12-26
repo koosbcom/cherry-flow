@@ -13,7 +13,6 @@ public struct AgentSetup: Sendable {
     private let runner: @Sendable ([String: String]) -> any CommandRunner
     private let downloader: any ToolDownloader
     private let locate: @Sendable (AgentProvider) -> String?
-    private let resolve: @Sendable (String) -> String
     private let home: URL
     private let arch: String
     private let environment: [String: String]
@@ -21,21 +20,18 @@ public struct AgentSetup: Sendable {
     /// `runner` gets the environment each command runs with (`agentChildEnvironment` for the provider).
     /// `locate` must search the app's tools folder first (`locateAgentCLI` does), so a fresh copy wins over an old one.
     /// Without one, it searches `home` and the `PATH` in `environment`: the same home the install writes into.
-    /// `resolve` follows links, so a Claude installed by npm is told apart from the native one.
     public init(
         runner: @escaping @Sendable ([String: String]) -> any CommandRunner = { ProcessRunner(environment: $0) },
         downloader: any ToolDownloader = URLSessionToolDownloader(),
         locate: (@Sendable (AgentProvider) -> String?)? = nil,
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         arch: String = machineArchitecture(),
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        resolve: @escaping @Sendable (String) -> String = { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+        environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
         self.runner = runner
         self.downloader = downloader
         let searchHome = home.path, searchPath = environment["PATH"] ?? ""
         self.locate = locate ?? { locateAgentCLI($0, home: searchHome, path: searchPath) }
-        self.resolve = resolve
         self.home = home
         self.arch = arch
         self.environment = environment
@@ -106,14 +102,15 @@ public struct AgentSetup: Sendable {
         return await install(provider, runner: runner)
     }
 
-    /// True only when `cli` is the launcher the vendor's script installs: `~/.local/bin/claude`, a link into
-    /// `~/.local/share/claude/versions/`. A wrapper, an npm, Homebrew or any other copy is unverified and gets the installer.
+    /// True only for the Claude the official script installed: the real path of `cli` sits under the real
+    /// `~/.local/share/claude/versions`, and that folder is a real folder, not a link (into npm's packages, say).
+    /// Anything else is unverified and gets the official installer, never `claude update`.
     func isNativeInstall(_ provider: AgentProvider, cli: String) -> Bool {
-        guard provider == .claudeAgent else { return false }
-        let home = home.path == "/" ? "" : home.path
-        guard cli == "\(home)/.local/bin/claude", resolve(cli) != cli else { return false }
-        let versions = resolve("\(home)/.local/share/claude/versions")
-        return resolve(cli).hasPrefix(versions + "/")
+        guard provider == .claudeAgent, let home = canonicalPath(home.path), let binary = canonicalPath(cli) else { return false }
+        let versions = (home as NSString).appendingPathComponent(".local/share/claude/versions")
+        var info = stat()
+        guard lstat(versions, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, canonicalPath(versions) == versions else { return false }
+        return binary.hasPrefix(versions + "/")
     }
 
     private func needsUpdate(_ provider: AgentProvider, cli: String, runner: any CommandRunner) async -> Bool {
@@ -137,6 +134,13 @@ public struct AgentSetup: Sendable {
             }
         }
     }
+}
+
+/// `realpath(3)`: the absolute path with every link followed. Nil when the path does not exist.
+func canonicalPath(_ path: String) -> String? {
+    guard let resolved = realpath(path, nil) else { return nil }
+    defer { free(resolved) }
+    return String(cString: resolved)
 }
 
 /// The Mac's processor as `uname -m` names it: `arm64` or `x86_64`.
