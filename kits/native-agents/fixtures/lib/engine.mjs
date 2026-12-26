@@ -1,6 +1,6 @@
 import { makeProviders } from "./providers.mjs";
 
-export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () => {} }) {
+export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () => {}, save = () => {} }) {
   const providers = makeProviders({ cfg, state, t3, now });
   const dry = false;
   const riskHook = { tick: async () => {} };
@@ -14,6 +14,8 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
   const rcOf = () => cfg.repo;
   const decisionsOf = async () => "none";
   const enter = (s, phase) => { log({ card: s.shortLink, from: s.phase, to: phase }); s.phase = phase; s.phaseAt = now(); };
+  const pi34Scoped = (s) => s.pi34 === true;
+  async function removeTaskClone(card, s) { if (s.clone) s.removedClones = [...(s.removedClones || []), s.clone]; delete s.clone; }
   async function needSergio(card, s, ask, resume) { s.ask = ask; s.resume = resume; enter(s, "asking"); await say(card, `Sergio ask: ${ask}`); }
 
   async function sendTaskBuilder(s, action, prompt) {
@@ -56,13 +58,15 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
 
   async function decide(card, s, ask, resume, kind = "question", findings = "") {
     const rc = rcOf(s), who = rc.decider && (providers.pick("decider", rc) || rc.decider);
+    const ruling = !!rc.converge && (kind === "dispute" || kind === "drift");
+    if (!rc.decider || (ruling ? (s.rulings || 0) >= rc.maxRulings : (s.decisions || 0) >= cfg.maxDecisions)) return needSergio(card, s, ask, resume);
     const decisions = await decisionsOf(card);
     const tid = await act(`start decider ${s.shortLink}`, () => t3.start({
       project: rc.t3Project, title: `DSP ${s.shortLink} decide`, provider: who.provider,
       prompt: decisions,
     }));
     if (!tid) return; // dry-run
-    if (!!rc.converge && (kind === "dispute" || kind === "drift")) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1;
+    if (ruling) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1;
     s.decision = { thread: tid, ask, resume, kind, findings };
     enter(s, "deciding");
     await say(card, `Decider started on: ${ask.slice(0, 300)} (T3 thread ${tid}).`);
@@ -85,11 +89,16 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
         const reviewer = await providers.reviewer(s, rc);
         if (!reviewer) { if (!s.reviewerNoted) { s.reviewerNoted = true; await say(card, "The review waits: every provider that did not write this code ran out of usage. It starts by itself after a reset."); } s.phaseAt = now(); return; }
         s.reviewerNoted = false;
+        if (!s.clone) s.clone = { path: `/clones/${s.shortLink}-${s.head}` };
+        const prev = s.verifiedHead, recheck = rc.converge && (s.ledger || []).length > 0, confirm = recheck && (!!s.confirm || prev === s.head);
+        prompt = !recheck ? prompt : `${prompt}\n${JSON.stringify({ prev_head: prev || "unknown",
+            scope: confirm ? `The head did not change since the last review: no new findings are allowed.`
+              : `New findings are allowed only for defects in lines changed between ${prev} and ${s.head}.` })}`;
         const tid = await act(`start verifier ${s.shortLink}`, () => t3.start({
           project: rc.t3Project, worktree: null, title: `DSP ${s.shortLink} verify`, ...reviewer, prompt,
         }));
         if (!tid) return;
-        s.verifier = tid; s.verifiedHead = s.head; enter(s, "verifying");
+        s.verifier = tid; s.verifiedHead = s.head; if (rc.converge) { s.confirmRun = confirm; s.confirm = false; } enter(s, "verifying");
         await say(card, `Verifier started: T3 thread ${tid}`);
     }
   }
@@ -100,6 +109,10 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
   }
 
   const steps = {
+    async ci(card, s) {
+      return review(card, s, rcOf(s), `Review ${s.head}.`);
+    },
+
     async verifying(card, s) {
       const st = await t3.status(s.verifier);
       if (await threadTrouble(card, s, s.verifier, st, "Verifier")) return;
@@ -116,11 +129,30 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
     },
   };
 
-  async function scopedReview(s, rc, provider, prompt) {
-    return t3.start({
+  async function scopedReview(card, s, rc, provider, prompt) {
+      const head = s.head;
+      s.pi34Attempted = true;
+      save();
+      const thread = await act(`start scoped verifier ${s.shortLink}`, () => t3.start({
         project: rc.t3Project, worktree: null, title: `DSP ${s.shortLink} verify`,
         provider: provider, prompt,
-    });
+      }));
+      if (!thread) return true;
+      s.verifier = thread;
+      s.verifiedHead = head;
+      enter(s, "verifying");
+      await say(card, `Scoped verifier started for ${head}: ${provider}, thread ${thread}.`);
+      return thread;
+  }
+
+  async function pi34Gate(card, s) {
+    if (!pi34Scoped(s)) return false;
+    let reviewer;
+    if (s.phase === "verifying" && s.verifier) {
+      reviewer = await t3.status(s.verifier);
+      if (reviewer.state === "idle") s.pi34Review = { head: s.verifiedHead, thread: s.verifier };
+    }
+    return true;
   }
 
   async function step(card, s, cards) {
@@ -131,5 +163,5 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
     }
   }
 
-  return { tick, sendTaskBuilder, decide, groomStart, recoverBuilder, review, scopedReview, step, steps };
+  return { tick, sendTaskBuilder, decide, groomStart, recoverBuilder, review, scopedReview, pi34Gate, step, steps };
 }
