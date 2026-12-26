@@ -46,9 +46,11 @@ public func scenarioCardsRun(_ d: Deliverable, plan: TestPlan) -> TestRun? {
 private func withoutID(_ text: String, _ id: String) -> String {
     guard !id.isEmpty, text.hasPrefix(id) else { return text }
     let rest = text.dropFirst(id.count)
+    // A space or one of these marks ends the id; any other character means the id runs into more of a word.
+    let separates: (Character) -> Bool = { $0.isWhitespace || ":-.–—)".contains($0) }
     guard let first = rest.first else { return "" }
-    guard first.isWhitespace || ":-.–—)".contains(first) else { return text }
-    return String(rest.drop { $0.isWhitespace || ":-.–—)".contains($0) })
+    guard separates(first) else { return text }
+    return String(rest.drop(while: separates))
 }
 
 private func present(_ s: String?) -> String? {
