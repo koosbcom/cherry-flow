@@ -27,13 +27,14 @@ private struct FakeGHDownloader: ToolDownloader {
 /// and chmod, cp, mv and rm run for real inside the temporary home.
 private final class FakeRunner: CommandRunner, Sendable {
     let answer: @Sendable ([String]) -> CommandResult?
-    private let recorded = Mutex<[[String]]>([])
-    var commands: [[String]] { recorded.withLock { $0 } }
+    private let recorded = Mutex<[([String], URL)]>([])
+    var commands: [[String]] { recorded.withLock { $0.map(\.0) } }
+    var dirs: [URL] { recorded.withLock { $0.map(\.1) } }
 
     init(answer: @escaping @Sendable ([String]) -> CommandResult? = { _ in nil }) { self.answer = answer }
 
     func run(_ args: [String], in dir: URL) -> CommandResult {
-        recorded.withLock { $0.append(args) }
+        recorded.withLock { $0.append((args, dir)) }
         if let result = answer(args) { return result }
         let ok = CommandResult(status: 0, out: "", err: "")
         switch args.first {
@@ -48,6 +49,8 @@ private final class FakeRunner: CommandRunner, Sendable {
         case "/usr/bin/xattr": return CommandResult(status: 1, out: "", err: "")
         default:
             if args.last == "--version" { return CommandResult(status: 0, out: "gh version 2.63.0 (2026-01-01)\n", err: "") }
+            // Only file moves inside the temporary home run for real; anything else (xcode-select, gh) never does.
+            guard ["/bin/chmod", "/bin/cp", "/bin/mv", "/bin/rm"].contains(args.first ?? "") else { return CommandResult(status: 127, out: "", err: "") }
             return ProcessRunner().run(args, in: dir)
         }
     }
@@ -60,9 +63,17 @@ private final class FakeRunner: CommandRunner, Sendable {
 /// Moves forward only when the code sleeps.
 private final class FakeClock: Sendable {
     private let time = Mutex<TimeInterval>(1000)
+    /// Seconds each sleep runs over, as a busy Mac may.
+    let overshoot: TimeInterval
+    private let slept = Mutex<[TimeInterval]>([])
+    init(overshoot: TimeInterval = 0) { self.overshoot = overshoot }
     var now: TimeInterval { time.withLock { $0 } }
+    var sleeps: [TimeInterval] { slept.withLock { $0 } }
     var clock: GitHubSetupClock {
-        GitHubSetupClock(now: { [self] in now }, sleep: { [self] seconds in time.withLock { $0 += seconds } })
+        GitHubSetupClock(now: { [self] in now }, sleep: { [self] seconds in
+            slept.withLock { $0.append(seconds) }
+            time.withLock { $0 += seconds + overshoot }
+        })
     }
 }
 
@@ -228,7 +239,7 @@ private let xcodeSelect = "/usr/bin/xcode-select"
         #expect(runner.commands == [[gh, "--version"]])
     }
 
-    @Test(arguments: ["gh version 2.39.9 (2023-11-01)\n", "something else\n"])
+    @Test(arguments: ["gh version 2.39.9 (2023-11-01)\n", "something else\n", "gh version 2.40.0.1 (2024-01-01)\n"])
     func oldOrUnreadableGHIsReplaced(output: String) async throws {
         let home = try temporaryHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -246,6 +257,10 @@ private let xcodeSelect = "/usr/bin/xcode-select"
     @Test func ghVersionParsing() {
         #expect(GitHubSetup.ghVersion("gh version 2.63.2 (2024-12-05)\nhttps://github.com/cli/cli/releases/tag/v2.63.2\n") == [2, 63, 2])
         #expect(GitHubSetup.ghVersion("gh version 3.0\n") == nil)
+        #expect(GitHubSetup.ghVersion("gh version 2.40.0\n") == [2, 40, 0])
+        #expect(GitHubSetup.ghVersion("gh version 2.40.0.1 (2024-01-01)\n") == nil)
+        #expect(GitHubSetup.ghVersion("gh version 2.40.0-rc1\n") == nil)
+        #expect(GitHubSetup.ghVersion("gh version 2.40.01x\n") == nil)
         #expect(GitHubSetup.atLeastMinimum([2, 40, 0]))
         #expect(GitHubSetup.atLeastMinimum([10, 0, 0]))
         #expect(!GitHubSetup.atLeastMinimum([2, 39, 99]))
@@ -257,14 +272,113 @@ private let xcodeSelect = "/usr/bin/xcode-select"
         let dir = try folderWith("gh", in: home)
         let gh = dir.appendingPathComponent("gh").path
         for status: Int32 in [0, 1] {
-            let runner = FakeRunner { _ in result(status, "user-invented", "user-invented token gho_invented") }
+            let runner = FakeRunner { args in
+                if args == [xcodeSelect, "-p"] || args == ["/usr/bin/git", "--version"] { return result(0) }
+                return result(status, "user-invented", "user-invented token gho_invented")
+            }
             let lines = Lines()
-            let outcome = GitHubSetup.finishGitHubLogin(tools: ToolPaths(roots: [dir.path]), runner: runner) { lines.add($0) }
-            #expect(runner.commands == [[gh, "auth", "setup-git", "--hostname", "github.com"]])
+            let outcome = GitHubSetup.finishGitHubLogin(tools: ToolPaths(roots: [dir.path]), runner: runner, home: home.path) { lines.add($0) }
+            #expect(runner.commands.last == [
+                "/usr/bin/env", "HOME=\(home.path)", "PATH=/usr/bin:\(dir.path):/bin", gh, "auth", "setup-git", "--hostname", "github.com",
+            ])
             #expect(status == 0 ? (try? outcome.get()) != nil : outcome.failureProblem == .loginFailed)
-            #expect(!lines.all.isEmpty)
+            #expect(lines.all == [status == 0 ? GitHubSetupLog.setupGitDone.line() : GitHubSetupLog.setupGitFailed.line(exit: 1)])
             #expect(!lines.all.contains { $0.contains("user-invented") || $0.contains("gho_") })
         }
+    }
+
+    @Test func loginUsesTheGitThatPassedTheCheck() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let ghDir = try folderWith("gh", in: home)
+        let gitDir = try folderWith("git", in: home)
+        let git = gitDir.appendingPathComponent("git").path
+        let tools = ToolPaths(roots: [gitDir.path, ghDir.path])
+        // A broken git first on PATH: the Apple git passes, and goes first on gh's PATH.
+        let broken = FakeRunner { args in
+            if args == [git, "--version"] { return result(1) }
+            return args.first == "/usr/bin/env" || args == [xcodeSelect, "-p"] || args == ["/usr/bin/git", "--version"] ? result(0) : nil
+        }
+        #expect((try? GitHubSetup.finishGitHubLogin(tools: tools, runner: broken, home: home.path).get()) != nil)
+        #expect(broken.commands.last?[2] == "PATH=/usr/bin:\(gitDir.path):\(ghDir.path):/bin")
+        // A working git first: it is the one gh finds, and Apple's tools are never asked.
+        let working = FakeRunner { args in args == [git, "--version"] || args.first == "/usr/bin/env" ? result(0) : nil }
+        #expect((try? GitHubSetup.finishGitHubLogin(tools: tools, runner: working, home: home.path).get()) != nil)
+        #expect(working.commands.last?[2] == "PATH=\(gitDir.path):\(ghDir.path):/bin")
+        #expect(working.ran(xcodeSelect, "-p") == 0)
+        // No git at all: gh is never run.
+        let none = FakeRunner { _ in result(2) }
+        #expect(GitHubSetup.finishGitHubLogin(tools: tools, runner: none, home: home.path).failureProblem == .loginFailed)
+        #expect(!none.commands.contains { $0.first == "/usr/bin/env" })
+    }
+
+    @Test func loginUsesTheInjectedHome() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let dir = try folderWith("gh", in: home)
+        let runner = FakeRunner { args in args.first == "/usr/bin/env" || args == [xcodeSelect, "-p"] || args == ["/usr/bin/git", "--version"] ? result(0) : nil }
+        let setup = GitHubSetup(home: home.path, roots: [dir.path], runner: runner, downloader: FakeGHDownloader(), clock: FakeClock().clock)
+        #expect((try? setup.finishGitHubLogin().get()) != nil)
+        #expect(runner.commands.last?[1] == "HOME=\(home.path)")
+        #expect(runner.dirs.allSatisfy { $0.standardizedFileURL.path == home.standardizedFileURL.path })
+    }
+
+    @Test func linkToSystemGitCountsAsTheShortcut() throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let dir = home.appendingPathComponent("linked", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: dir.appendingPathComponent("git").path, withDestinationPath: "/usr/bin/git")
+        let hop = home.appendingPathComponent("hop", isDirectory: true)
+        try FileManager.default.createDirectory(at: hop, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: hop.appendingPathComponent("git").path, withDestinationPath: "../linked/git")
+        for link in [dir, hop] {
+            #expect(GitHubSetup.isSystemGit(link.appendingPathComponent("git").path))
+            let runner = FakeRunner { $0 == [xcodeSelect, "-p"] ? result(2) : result(0) }
+            let tools = ToolPaths(roots: [link.path])
+            #expect(!GitHubSetup.gitReady(tools: tools, runner: runner))
+            #expect(runner.commands == [[xcodeSelect, "-p"]])
+        }
+        #expect(!GitHubSetup.isSystemGit("/opt/homebrew/bin/git"))
+    }
+
+    @Test func aCheckPastTheDeadlineNeverCounts() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let clock = FakeClock(overshoot: 7), start = clock.now
+        // The tools only show up after 45 minutes: a late check must not turn that into success.
+        let runner = FakeRunner { args in
+            if args == [xcodeSelect, "--install"] { return result(0) }
+            if args == [xcodeSelect, "-p"] { return clock.now - start > 45 * 60 ? result(0) : result(2) }
+            return nil
+        }
+        let setup = GitHubSetup(home: home.path, roots: [], runner: runner, downloader: FakeGHDownloader(), clock: clock.clock)
+        #expect(await setup.ensureGit().failureProblem == .appleToolsNotInstalled)
+        #expect(!runner.commands.contains { $0.first == "/usr/bin/git" })
+        // Every sleep stays within the time left.
+        #expect(clock.sleeps.allSatisfy { $0 <= 10 && $0 > 0 })
+    }
+
+    @Test func lastSleepIsCutToTheTimeLeft() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let clock = FakeClock(overshoot: 0.5)
+        let runner = FakeRunner { $0 == [xcodeSelect, "--install"] ? result(0) : ($0.first == xcodeSelect ? result(2) : nil) }
+        let setup = GitHubSetup(home: home.path, roots: [], runner: runner, downloader: FakeGHDownloader(), clock: clock.clock)
+        _ = await setup.ensureGit()
+        let total = clock.sleeps.reduce(0, +)
+        #expect(clock.sleeps.last! < 10)
+        #expect(total <= 45 * 60)
+    }
+
+    @Test("every log line is listed as machine-read") func machineRead() throws {
+        let file = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/machine-read/GitHubSetup.txt")
+        let listed = parseMachineRead(try String(contentsOf: file, encoding: .utf8))
+        #expect(listed.missingReason == [])
+        for line in GitHubSetupLog.allCases {
+            #expect(listed.allowed.contains(line.rawValue), "\(line)")
+        }
+        #expect(untranslatedSentences(in: try sourceLines("Sources/CherryCore/GitHubSetup.swift"), allow: "GitHubSetup") == [])
     }
 
     @Test func loginWithoutGHFails() {
@@ -278,7 +392,7 @@ private let xcodeSelect = "/usr/bin/xcode-select"
         defer { try? FileManager.default.removeItem(at: home) }
         let probes = Mutex(0)
         let runner = FakeRunner { args in
-            if args.dropFirst().first == "auth" { return result(0) }
+            if args.contains("setup-git") || args == [xcodeSelect, "--install"] { return result(0) }
             guard args == [xcodeSelect, "-p"] else { return nil }
             return probes.withLock { $0 += 1; return $0 } >= 2 ? result(0) : result(2)
         }
