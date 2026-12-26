@@ -599,7 +599,7 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
             d.stages[i].decided = .approved; d.stages[i].pins = pins; d.stages[i].link = link; d.stages[i].at = now
             if let note, isStageNote(note) { d.stages[i].note = note }
             // CF-622: approving dev ends its test link.
-            if kind == .dev { d.markTestLinkDeleting() }
+            if kind == .dev { d.markTestLinkDeleting(now: now) }
             d.announced = false
             if !d.stages[(i + 1)...].contains(where: { $0.decided == nil }) { d.settle(); d.acceptedAt = now }
         }

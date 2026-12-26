@@ -359,7 +359,7 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
 
     @Test("CF-622 F8 a slash is fine before the @ and still refused in the domain") func slashInLocalPart() {
         #expect(emailHashes(["sales/support@example.com"]) == [judgeSHA256Hex("sales/support@example.com")])
-        #expect(emailHashes(["a@bad/domain.com", "a..b@example.com", "sales/@example.com", "/sales@example.com"]) == [])
+        #expect(emailHashes(["a@bad/domain.com", "a..b@example.com", "a@example/.com"]) == [])
     }
 
     @Test("CF-622 F4 an empty list read before the link was last listed, or before deleting began, proves nothing") func staleEmptyList() {
@@ -374,7 +374,7 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
         #expect(d.stages[1].testLink?.state == .deleting)
         let replaced = d.startTestLink(id: "xyz234", url: "u2", mode: .link, emailCount: 0, pins: [], now: noon)
         #expect(!replaced, "the original link is not yet known to be gone")
-        _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .deleteFailed, failure: "Bucket not empty")], now: noon)
+        _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .deleteFailed, failure: "Bucket not empty")], now: ago(3))
         #expect(d.stages[1].testLink?.state == .deleteFailed && d.stages[1].testLink?.failure == "Bucket not empty")
         _ = d.markTestLinkDeleting(now: ago(2))
         let fresh = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: ago(1)), now: noon)

@@ -53,8 +53,10 @@ public struct TestLink: Codable, Equatable, Sendable {
     public var deploy: Int
     /// When the current deploy started; time to ready counts from here.
     public var deployedAt: Date
-    /// The sandbox list has shown the current deploy, so its absence from a complete list later means it is gone.
-    public var listed: Bool
+    /// When the newest read that showed the current deploy began. Only a complete read begun after it can prove the link gone.
+    public var listedAt: Date?
+    /// When deleting last began. A read begun before it cannot show the deletion.
+    public var deletingAt: Date?
     /// Deleted only because it was missing from a complete list: an explicit deletion result still overrides it.
     public var deletionInferred: Bool
     public var expiresAt: Date
@@ -66,7 +68,7 @@ public struct TestLink: Codable, Equatable, Sendable {
 
     public init(id: String, url: String, mode: TestLinkMode, emailCount: Int = 0, pins: [String], createdAt: Date, expiry: TestLinkExpiry = .default) {
         self.id = id; self.url = url; self.mode = mode; self.emailCount = emailCount; self.pins = pins
-        self.createdAt = createdAt; deploy = 1; deployedAt = createdAt; listed = false; deletionInferred = false
+        self.createdAt = createdAt; deploy = 1; deployedAt = createdAt; deletionInferred = false
         maxExpiresAt = createdAt.addingTimeInterval(Self.maxLifetime)
         expiresAt = min(createdAt.addingTimeInterval(expiry.seconds), maxExpiresAt)
         state = .building; cost = .pending
@@ -78,7 +80,7 @@ public struct TestLink: Codable, Equatable, Sendable {
     /// The same link deployed again with other commits: id, URL, creation and cap stay; the deploy's own facts start over.
     mutating func redeploy(url: String, mode: TestLinkMode, emailCount: Int, pins: [String], now: Date, expiry: TestLinkExpiry) {
         self.url = url; self.mode = mode; self.emailCount = emailCount; self.pins = pins
-        deploy += 1; deployedAt = now; listed = false; deletionInferred = false
+        deploy += 1; deployedAt = now; listedAt = nil; deletingAt = nil; deletionInferred = false
         expiresAt = min(now.addingTimeInterval(expiry.seconds), maxExpiresAt)
         state = .building; readyAt = nil; failure = nil; cost = .pending
     }
@@ -118,10 +120,10 @@ public func emailHashes(_ emails: [String]) -> [String] {
     return clean.map(judgeSHA256Hex).sorted()
 }
 
-/// A plain address, already lowercased: dot-separated atoms before the @, and a host name of letter-digit-hyphen labels
+/// A plain address, already lowercased: dot-separated atoms before the @ (RFC 5322 atext, `/` included), and a host name of letter-digit-hyphen labels
 /// (no leading or trailing hyphen) ending in a letters-only top-level label. Quoted local parts and IP literals are refused.
 private func isEmail(_ s: String) -> Bool {
-    s.wholeMatch(of: #/[a-z0-9!#$%&'*+=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+=?^_`{|}~-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}/#) != nil
+    s.wholeMatch(of: #/[a-z0-9!#$%&'*+\/=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+\/=?^_`{|}~-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}/#) != nil
 }
 
 /// What the sandbox list says about one deploy of a link.
@@ -139,29 +141,36 @@ public struct SandboxStatus: Codable, Equatable, Sendable {
 }
 
 /// One read of the sandbox list. `complete` only when every page was read: only then does a missing link prove anything.
+/// `readAt` is when the read began; a read that arrives late still says only what was true then.
 public struct SandboxList: Codable, Equatable, Sendable {
     public var statuses: [SandboxStatus]
     public var complete: Bool
-    public init(statuses: [SandboxStatus], complete: Bool) { self.statuses = statuses; self.complete = complete }
+    public var readAt: Date
+    public init(statuses: [SandboxStatus], complete: Bool, readAt: Date) {
+        self.statuses = statuses; self.complete = complete; self.readAt = readAt
+    }
 }
 
 extension TestLink {
-    /// Takes in the sandbox list. True when anything changed.
+    /// Takes in the sandbox list. True when anything other than the time it was last listed changed.
     mutating func update(from list: SandboxList, now: Date) -> Bool {
-        let before = self
+        var before = self
         let mine = list.statuses.filter { $0.id == id }
         if let s = mine.first(where: { $0.deploy == deploy }) {
+            listedAt = max(listedAt ?? list.readAt, list.readAt)
+            if before.listedAt != nil { before.listedAt = listedAt }
             apply(s, now: now)
-        } else if mine.isEmpty, list.complete, state != .deleted {
-            // Missing from a complete list: gone if it was deleting and had been listed, or if it expired (the sandbox
-            // removes itself, even with the Mac off). A deploy never listed may simply not have shown up yet.
-            if (state == .deleting && listed) || now >= expiresAt { state = .deleted; deletionInferred = true }
+        } else if mine.isEmpty, list.complete, state != .deleted, listedAt.map({ list.readAt > $0 }) ?? true {
+            // Missing from a complete list begun after the last read that showed it: gone if that read also began after
+            // deleting did, or after it expired (the sandbox removes itself, even with the Mac off). A deploy never
+            // listed may simply not have shown up yet, and an older read that arrives late proves nothing.
+            let deletedSince = state == .deleting && listedAt != nil && deletingAt.map { list.readAt >= $0 } == true
+            if deletedSince || list.readAt >= expiresAt { state = .deleted; deletionInferred = true }
         }
         return self != before
     }
 
     private mutating func apply(_ s: SandboxStatus, now: Date) {
-        listed = true
         // Once deleting started only a deletion result counts, so an older status never brings the link back.
         // An explicit deletion is final; one only inferred from a missing entry gives way to the real result.
         let accepted: Bool
@@ -236,19 +245,22 @@ extension Deliverable {
 
     /// Takes in the sandbox list for the dev stage's link. True when it changed.
     @discardableResult public mutating func updateTestLink(from list: SandboxList, now: Date) -> Bool {
-        guard let i = devIndex, var l = stages[i].testLink, l.update(from: list, now: now) else { return false }
+        // The link is always written back, so a newer listing time is kept even when nothing else moved.
+        guard let i = devIndex, var l = stages[i].testLink else { return false }
+        let changed = l.update(from: list, now: now)
         stages[i].testLink = l
-        return true
+        return changed
     }
     /// Statuses from a read that may be partial: they update the link, and a missing link proves nothing.
     @discardableResult public mutating func updateTestLink(from statuses: [SandboxStatus], now: Date) -> Bool {
-        updateTestLink(from: SandboxList(statuses: statuses, complete: false), now: now)
+        updateTestLink(from: SandboxList(statuses: statuses, complete: false, readAt: now), now: now)
     }
 
     /// Starts deleting the dev stage's link: a live one, or one whose delete failed before. True when it changed.
-    @discardableResult public mutating func markTestLinkDeleting() -> Bool {
+    @discardableResult public mutating func markTestLinkDeleting(now: Date) -> Bool {
         guard let i = devIndex, let l = stages[i].testLink, l.state.isLive || l.state == .deleteFailed else { return false }
         stages[i].testLink?.state = .deleting
+        stages[i].testLink?.deletingAt = now
         return true
     }
 }
