@@ -136,6 +136,9 @@ import Testing
         #expect(launch == .overviewContinue)
         let noProjects = firstRunLaunch(arguments: ["CherryFlow"], dispatcherInstalled: true, hasProjects: false, state: state(.kind))
         #expect(noProjects == .overviewContinue)
+        // Projects but no dispatcher is not a new Mac either: offer to continue, don't take over the window.
+        let projectsOnly = firstRunLaunch(arguments: ["CherryFlow"], dispatcherInstalled: false, hasProjects: true, state: state(.look))
+        #expect(projectsOnly == .overviewContinue)
     }
 
     @Test("S2 a state at .preview opens from 'Your idea'") func previewGoesToOverview() {
