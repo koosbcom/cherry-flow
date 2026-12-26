@@ -1,0 +1,322 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import CherryCore
+
+/// Stands in for the sign-in command: prints the given lines, records what the capture sends it, and stays running
+/// until terminated unless `exit` is set.
+private final class FakeLoginProcess: LoginProcess {
+    struct Record {
+        var args: [String] = []
+        var environment: [String: String] = [:]
+        var writes: [String] = []
+        var terminated = false
+        var exit: Int32?
+        var continuation: AsyncStream<String>.Continuation?
+    }
+
+    let record = Mutex(Record())
+    private let lines: [String]
+    private let exit: Int32?
+    private let onStart: @Sendable ([String: String]) -> Void
+
+    init(lines: [String], exit: Int32? = nil, onStart: @escaping @Sendable ([String: String]) -> Void = { _ in }) {
+        self.lines = lines
+        self.exit = exit
+        self.onStart = onStart
+    }
+
+    var exitStatus: Int32? { record.withLock { $0.exit } }
+
+    func start(_ args: [String], environment: [String: String]) -> AsyncStream<String> {
+        let (stream, continuation) = AsyncStream<String>.makeStream()
+        record.withLock {
+            $0.args = args
+            $0.environment = environment
+            $0.continuation = continuation
+        }
+        onStart(environment)
+        for line in lines { continuation.yield(line) }
+        if let exit {
+            record.withLock { $0.exit = exit }
+            continuation.finish()
+        }
+        return stream
+    }
+
+    func write(_ text: String) {
+        record.withLock { $0.writes.append(text) }
+    }
+
+    func terminate() {
+        let continuation = record.withLock { state -> AsyncStream<String>.Continuation? in
+            state.terminated = true
+            state.exit = 15
+            return state.continuation
+        }
+        continuation?.finish()
+    }
+}
+
+/// Collects log lines and counts the status checks and the time the fake clock has moved.
+private final class Probe: Sendable {
+    let logs = Mutex<[String]>([])
+    let checks = Mutex(0)
+    let waited = Mutex(Duration.zero)
+
+    func log(_ line: String) { logs.withLock { $0.append(line) } }
+}
+
+@Suite struct LoginCaptureTests {
+    private let testsFolder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+
+    private func fixtureLines(_ name: String) throws -> [String] {
+        let text = try String(contentsOf: testsFolder.appendingPathComponent("Fixtures/tool-sources/\(name)"), encoding: .utf8)
+        return text.components(separatedBy: "\n")
+    }
+
+    private let tools = LoginTools(path: { "/invented/bin/\($0.binary)" }, environment: ["HOME": "/invented/home", "PATH": "/usr/bin"])
+
+    /// A clock that moves without waiting, with a short real sleep so the output reader keeps up.
+    private func pause(_ probe: Probe, realSleep: Bool = true) -> @Sendable (Duration) async -> Void {
+        { step in
+            probe.waited.withLock { $0 += step }
+            if realSleep { try? await Task.sleep(for: .milliseconds(2)) } else { await Task.yield() }
+        }
+    }
+
+    private func status(_ probe: Probe, connectedOn cycle: Int? = nil) -> @Sendable (LoginTarget) async -> AgentLoginState {
+        { _ in
+            let count = probe.checks.withLock { $0 += 1; return $0 }
+            return count == cycle ? .connected : .signedOut
+        }
+    }
+
+    /// Reads events until the stream ends; cancels after the first page or code so tests that only look at capture end quickly.
+    private func collect(_ stream: AsyncStream<LoginEvent>, cancelling capture: LoginCapture? = nil) async -> [LoginEvent] {
+        var events: [LoginEvent] = []
+        for await event in stream {
+            events.append(event)
+            switch event {
+            case .open, .deviceCode: capture?.cancel()
+            default: break
+            }
+        }
+        return events
+    }
+
+    @Test("URL pela saída")
+    func urlFromOutput() async throws {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: try fixtureLines("codex-login.txt"))
+        let capture = LoginCapture(log: probe.log)
+        let events = await collect(
+            capture.start(.agent(.codex), tools: tools, process: process, status: status(probe), pause: pause(probe)),
+            cancelling: capture
+        )
+        let open = try #require(events.first)
+        guard case let .open(url) = open else {
+            Issue.record("expected .open, got \(open)")
+            return
+        }
+        #expect(url.host == "auth.openai.com")
+        #expect(url.scheme == "https")
+        #expect(events.last == .problem(.loginCancelled))
+        #expect(process.record.withLock { $0.args } == ["/invented/bin/codex", "login"])
+        #expect(probe.logs.withLock { $0 }.contains("login url captured auth.openai.com"))
+    }
+
+    @Test("URL pelo BROWSER")
+    func urlFromBrowserScript() async throws {
+        let probe = Probe()
+        let page = try #require(fixtureLines("claude-login-browser.txt").first)
+        let seen = Mutex<(dir: Int?, file: Int?, script: String?)>((nil, nil, nil))
+        // The CLI calls the BROWSER program with the page, as Claude Code does; the real script runs.
+        let process = FakeLoginProcess(lines: []) { environment in
+            guard let script = environment["BROWSER"] else { return }
+            let run = Process()
+            run.executableURL = URL(fileURLWithPath: "/bin/sh")
+            run.arguments = [script, page]
+            try? run.run()
+            run.waitUntilExit()
+            let dir = URL(fileURLWithPath: script).deletingLastPathComponent()
+            let manager = FileManager.default
+            let dirMode = (try? manager.attributesOfItem(atPath: dir.path)[.posixPermissions]) as? Int
+            let fileMode = (try? manager.attributesOfItem(atPath: dir.appendingPathComponent("url").path)[.posixPermissions]) as? Int
+            seen.withLock { $0 = (dirMode, fileMode, script) }
+        }
+        let capture = LoginCapture(log: probe.log)
+        let events = await collect(
+            capture.start(.agent(.claudeAgent), tools: tools, process: process, status: status(probe), pause: pause(probe)),
+            cancelling: capture
+        )
+        #expect(events == [.open(try #require(URL(string: page))), .problem(.loginCancelled)])
+        let recorded = seen.withLock { $0 }
+        let script = try #require(recorded.script)
+        #expect(script != "/usr/bin/open")
+        #expect(!script.contains("/usr/bin/open"))
+        #expect(recorded.dir == 0o700)
+        #expect(recorded.file == 0o600)
+        // The temporary folder is gone once the sign-in ends.
+        #expect(!FileManager.default.fileExists(atPath: URL(fileURLWithPath: script).deletingLastPathComponent().path))
+        #expect(probe.logs.withLock { $0 }.contains("login url captured claude.com"))
+    }
+
+    @Test("host fora da lista")
+    func hostOutsideTheListIsIgnored() async throws {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [
+            "Starting local login server on http://localhost:1455.",
+            "https://auth.openai.example/oauth/authorize?state=invented",
+            "http://auth.openai.com/oauth/authorize?state=invented",
+            "https://auth.openai.com:8443/oauth/authorize?state=invented",
+        ])
+        let capture = LoginCapture(log: probe.log)
+        let events = await collect(
+            capture.start(.agent(.codex), tools: tools, process: process, status: status(probe, connectedOn: 3), pause: pause(probe))
+        )
+        #expect(events == [.connected])
+        #expect(!probe.logs.withLock { $0 }.contains { $0.hasPrefix("login url captured") })
+    }
+
+    @Test("código do GitHub")
+    func githubDeviceCode() async throws {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [
+            "",
+            "! First copy your one-time code: ABCD-1234",
+            "Press Enter to open https://github.com/login/device in your browser...",
+        ])
+        // gh waits for Enter when it has a terminal; the capture sends it whenever the source says so.
+        let base = try #require(toolSource(.gh).login)
+        let source = LoginSource(
+            arguments: base.arguments, urlCapture: base.urlCapture, needsEnter: true, opensSystemBrowser: base.opensSystemBrowser,
+            callback: base.callback, allowedHosts: base.allowedHosts, window: base.window
+        )
+        let github = LoginTools(path: tools.path, source: { _ in source }, environment: tools.environment)
+        let capture = LoginCapture(log: probe.log)
+        let events = await collect(
+            capture.start(.github, tools: github, process: process, status: status(probe), pause: pause(probe)),
+            cancelling: capture
+        )
+        #expect(events == [.deviceCode("ABCD-1234", try #require(URL(string: "https://github.com/login/device"))), .problem(.loginCancelled)])
+        #expect(process.record.withLock { $0.writes } == ["\n"])
+        #expect(process.record.withLock { $0.args } == ["/invented/bin/gh"] + base.arguments)
+        #expect(process.record.withLock { $0.environment["GH_PROMPT_DISABLED"] } == "1")
+    }
+
+    @Test("código do GitHub com a fixture do D2, sem Enter")
+    func githubDeviceCodeFromFixture() async throws {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: try fixtureLines("gh-login.txt"))
+        let capture = LoginCapture(log: probe.log)
+        let events = await collect(
+            capture.start(.github, tools: tools, process: process, status: status(probe), pause: pause(probe)),
+            cancelling: capture
+        )
+        #expect(events.first == .deviceCode("AB12-CD34", try #require(URL(string: "https://github.com/login/device"))))
+        // D2: without a terminal gh never waits for Enter.
+        #expect(process.record.withLock { $0.writes }.isEmpty)
+    }
+
+    @Test("conectado pelo status")
+    func connectedByStatus() async throws {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [])
+        let capture = LoginCapture(log: probe.log)
+        let events = await collect(
+            capture.start(.agent(.antigravity), tools: tools, process: process, status: status(probe, connectedOn: 3), pause: pause(probe, realSleep: false))
+        )
+        #expect(events == [.connected])
+        #expect(probe.checks.withLock { $0 } == 3)
+        #expect(process.record.withLock { $0.terminated })
+        #expect(probe.logs.withLock { $0 } == ["login started", "login connected"])
+    }
+
+    @Test("chave de API no status")
+    func apiKeyStatusFails() async {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [])
+        let events = await collect(
+            LoginCapture(log: probe.log).start(.agent(.codex), tools: tools, process: process, status: { _ in .apiKeyLogin }, pause: pause(probe, realSleep: false))
+        )
+        #expect(events == [.problem(.loginFailed)])
+        #expect(process.record.withLock { $0.terminated })
+    }
+
+    @Test("processo sai com erro")
+    func processFailsFirst() async {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [], exit: 1)
+        let events = await collect(
+            LoginCapture(log: probe.log).start(.agent(.claudeAgent), tools: tools, process: process, status: status(probe), pause: pause(probe, realSleep: false))
+        )
+        #expect(events == [.problem(.loginFailed)])
+    }
+
+    @Test("cancelado")
+    func cancelled() async {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [])
+        let capture = LoginCapture(log: probe.log)
+        let stream = capture.start(.agent(.codex), tools: tools, process: process, status: status(probe), pause: pause(probe))
+        capture.cancel()
+        let events = await collect(stream)
+        #expect(events == [.problem(.loginCancelled)])
+        #expect(probe.logs.withLock { $0 }.contains("login cancelled"))
+    }
+
+    @Test("tempo esgotado")
+    func timedOut() async {
+        let probe = Probe()
+        let process = FakeLoginProcess(lines: [])
+        let events = await collect(
+            LoginCapture(log: probe.log).start(.github, tools: tools, process: process, status: status(probe), pause: pause(probe, realSleep: false))
+        )
+        #expect(events == [.problem(.loginTimedOut)])
+        #expect(probe.waited.withLock { $0 } >= LoginCapture.loginTimeout)
+        #expect(probe.waited.withLock { $0 } <= LoginCapture.loginTimeout + LoginCapture.pollInterval)
+        #expect(process.record.withLock { $0.terminated })
+    }
+
+    @Test("não registra a saída")
+    func neverLogsOutput() async throws {
+        let probe = Probe()
+        let token = "gho_inventedToken0000000000000000000000"
+        let process = FakeLoginProcess(lines: try fixtureLines("codex-login.txt") + ["access_token=\(token)", "Successfully logged in"])
+        let capture = LoginCapture(log: probe.log)
+        let events = await collect(
+            capture.start(.agent(.codex), tools: tools, process: process, status: status(probe, connectedOn: 3), pause: pause(probe))
+        )
+        #expect(events.last == .connected)
+        let logs = probe.logs.withLock { $0 }
+        #expect(!logs.joined(separator: "\n").contains(token))
+        #expect(!logs.joined(separator: "\n").contains("invented-state"))
+        let allowed: Set = ["login started", "login url captured auth.openai.com", "login connected", "login cancelled"]
+        #expect(logs.allSatisfy(allowed.contains))
+    }
+
+    @Test("primeira URL https da linha")
+    func pageParsing() throws {
+        let allowed = [try #require(URL(string: "https://github.com"))]
+        #expect(firstAllowedPage(in: "Open https://github.com/login/device.", allowed: allowed)?.absoluteString == "https://github.com/login/device")
+        #expect(firstAllowedPage(in: "http://localhost:1455 https://github.com/x", allowed: allowed)?.path == "/x")
+        #expect(firstAllowedPage(in: "http://github.com/x", allowed: allowed) == nil)
+        #expect(deviceCode(in: "code (AB12-CD34) copied") == "AB12-CD34")
+        #expect(deviceCode(in: "XABCD-12345") == nil)
+    }
+
+    #if os(macOS) || os(Linux)
+    @Test("processo real: linhas de stdout e stderr, Enter e código de saída")
+    func liveProcess() async throws {
+        let process = LiveLoginProcess()
+        let lines = process.start(["/bin/sh", "-c", "echo one; echo two >&2; read answer; echo \"got $answer\"; exit 3"], environment: [:])
+        process.write("yes\n")
+        var seen: [String] = []
+        for await line in lines { seen.append(line) }
+        #expect(seen == ["one", "two", "got yes"])
+        for _ in 0..<200 where process.exitStatus == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(process.exitStatus == 3)
+    }
+    #endif
+}
