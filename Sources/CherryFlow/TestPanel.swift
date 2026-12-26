@@ -63,7 +63,8 @@ struct TestPanel: View {
     let deliverable: Deliverable
     /// The plan, when the caller built it already. Built here otherwise.
     var plan: TestPlan? = nil
-    /// Brings a scenario's row into view, in the scroll view around the panel.
+    /// Brings a scenario's row into view, in the scroll view around the panel. Takes the raw scenario id ("S1");
+    /// the caller applies `rowID` once, the same id the row carries.
     var scrollTo: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @State private var open = true
@@ -870,7 +871,7 @@ private struct TestPreview: View {
 /// A click opens the full text. While testing, the popover's "Go to the test" brings the scenario's row into view.
 struct ScenarioCardGrid: View {
     let cards: [ScenarioCard]
-    /// Set only while a test runs; the rows are still where results are marked.
+    /// Set only while a test runs; the rows are still where results are marked. Takes the raw scenario id ("S1"), never `rowID`.
     var scrollTo: ((String) -> Void)?
 
     var body: some View {
