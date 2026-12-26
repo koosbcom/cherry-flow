@@ -232,7 +232,7 @@ private actor SessionDriverFake: AgentDriver {
         }
     }
 
-    @Test("Startup resumes running sessions with a provider id and marks the rest as errors")
+    @Test("Startup sets running sessions with a provider id to work again and marks the rest as errors")
     func recoverRunning() async throws {
         try await withDatabase { path in
             let active: String
@@ -247,7 +247,10 @@ private actor SessionDriverFake: AgentDriver {
             let reopened = try sessions(path: path)
             try await reopened.recover()
             #expect(await claude.resumed == ["garden-provider-id"])
+            // The turn ended with the old process, so only a new message sets the agent to work again.
+            #expect(await claude.sent == ["Continue where you stopped."])
             #expect(await codex.resumed.isEmpty)
+            #expect(await codex.sent.isEmpty)
             #expect(try await reopened.status(active).state == "running")
             #expect(try await reopened.status(missing).state == "error")
             #expect(try await reopened.status(missing).lastError == "agent restarted")
