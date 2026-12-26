@@ -823,6 +823,16 @@
         }
       }
     },
+    "Card: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cartão: %@"
+          }
+        }
+      }
+    },
     "Cards": {
       "localizations": {
         "pt-BR": {
@@ -1073,6 +1083,16 @@
         }
       }
     },
+    "Decided on: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decidido em: %@"
+          }
+        }
+      }
+    },
     "Decider": {
       "localizations": {
         "pt-BR": {
@@ -1219,6 +1239,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Editar entrega"
+          }
+        }
+      }
+    },
+    "Environment: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ambiente: %@"
           }
         }
       }
@@ -1479,6 +1509,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Está bom"
+          }
+        }
+      }
+    },
+    "Its card is at work": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cartão está em andamento"
           }
         }
       }
@@ -1853,6 +1893,16 @@
         }
       }
     },
+    "Other code": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outro código"
+          }
+        }
+      }
+    },
     "PR #%@": {
       "localizations": {
         "pt-BR": {
@@ -1909,6 +1959,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Commits fixados não registrados: aprovada no cartão"
+          }
+        }
+      }
+    },
+    "Pins: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pins: %@"
           }
         }
       }
@@ -2023,6 +2083,16 @@
         }
       }
     },
+    "Question": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pergunta"
+          }
+        }
+      }
+    },
     "Quit Cherry Flow": {
       "localizations": {
         "pt-BR": {
@@ -2109,6 +2179,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Pronta para testar localmente"
+          }
+        }
+      }
+    },
+    "Reason: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Motivo: %@"
           }
         }
       }
@@ -2219,6 +2299,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rodada %lld"
+          }
+        }
+      }
+    },
+    "Round: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rodada: %@"
+          }
+        }
+      }
+    },
+    "Running": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Em andamento"
           }
         }
       }
@@ -2439,6 +2539,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Comece o teste: cole isto no Terminal"
+          }
+        }
+      }
+    },
+    "State: %@": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estado: %@"
           }
         }
       }
@@ -2883,6 +2993,16 @@
         }
       }
     },
+    "Waiting": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aguardando"
+          }
+        }
+      }
+    },
     "Waiting for %@": {
       "localizations": {
         "pt-BR": {
@@ -3159,6 +3279,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Você deve ver:"
+          }
+        }
+      }
+    },
+    "Your turn": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sua vez"
           }
         }
       }

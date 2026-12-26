@@ -101,10 +101,10 @@ private func dispatcher(_ cards: [String: (Phase, String?)]) -> DispatcherData {
     @Test("the full text is built with coreText from the Deliverables table") func translated() {
         var b = book()
         _ = b.look(board(["CF-914": (.done, true), "CF-916": (.needsYou, true)]), dispatcher: dispatcher(["CF-916": (.asking, "stage")]))
-        var tables: Set<String> = []
-        let steps = withCoreText({ key, table in tables.insert(table); return "«\(key)»" }) { stageTimeline(b.deliverables[0], settings: settings) }
-        #expect(tables == ["Deliverables"])
-        #expect(steps[1].full.contains("«"))
+        let steps = withCoreText({ key, table in "«\(table)»\(key)" }) { stageTimeline(b.deliverables[0], settings: settings) }
+        #expect(steps[1].full.contains("«Deliverables»Environment: "))
+        #expect(steps[1].full.contains("«Deliverables»Card: "))
+        #expect(!steps[1].full.replacingOccurrences(of: "«Deliverables»", with: "").contains("«"))
     }
 
     @Test("S5 old deliverable timeline") func oldDeliverable() throws {
