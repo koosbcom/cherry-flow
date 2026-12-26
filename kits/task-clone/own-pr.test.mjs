@@ -78,7 +78,7 @@ test("an earlier kit upgrades after the native agents kit changed its correction
 
   const current = patchEngine(readFileSync(new URL("fixtures/engine.mjs", import.meta.url), "utf8")).replace(cloneSend, () => nativeSend);
   assert.ok(current.includes(nativeSend));
-  const earlier = current.replace("  // task-clone kit revision 3\n", "")
+  const earlier = current.replace(/  \/\/ task-clone kit revision \d+\n/, "")
     .replace(/  \/\/ A builder that waits for its own pull request[\s\S]*?\n  }\n\n(?=  async function cloneCommand)/, "")
     .replace("await builderResult(s, reply)", "parseResult(reply)");
   assert.ok(!earlier.includes("builderResult"));
