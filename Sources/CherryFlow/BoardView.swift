@@ -371,6 +371,8 @@ struct TaskDetail: View {
                         .buttonStyle(.glass).keyboardShortcut(.cancelAction).boardPerfID("perf-close")
                 }
                 VStack(alignment: .leading, spacing: 6) {
+                    // CF-596: the card's id as stored, on its own line so the header keeps its space; selectable to paste into a chat or a comment.
+                    Text(verbatim: task.id).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(Color.soft).textSelection(.enabled)
                     Text(task.title).font(.system(size: 22, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     let headerRepos = model.displayedCardRepos(for: task)
                     if !headerRepos.isEmpty {
