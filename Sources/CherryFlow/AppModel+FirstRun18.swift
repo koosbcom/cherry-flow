@@ -14,6 +14,8 @@ struct FirstRunUIState {
     var offerContinue = false
     /// The last save failed; shown on the screen until a save works.
     var saveFailed = false
+    /// Close found the answers still unsaved and said so; the next Close leaves anyway.
+    var closeWarned = false
 }
 
 extension AppModel {
@@ -25,11 +27,12 @@ extension AppModel {
 
     var firstRunState: FirstRunState? { firstRun18.state }
 
-    private var firstRunStore: FirstRunStore { FirstRunStore(folder: AppModel.support) }
+    /// Nil on the sample board, which keeps its first run in memory and never reads or writes the real one.
+    private var firstRunStore: FirstRunStore? { sample ? nil : FirstRunStore(folder: AppModel.support) }
 
     /// What the launch decision reads (S5), and the saved answers kept for the screens. The sample board has none saved.
     func loadFirstRunInputs() -> (dispatcherInstalled: Bool, hasProjects: Bool, state: FirstRunState?) {
-        let saved = sample ? nil : firstRunStore.load()
+        let saved = firstRunStore?.load()
         firstRun18.state = saved
         let dispatcher = AppModel.support.appendingPathComponent("dispatcher", isDirectory: true)
         // Any kit will do: the plan says .notInstalled only when the dispatcher folder is missing.
@@ -55,7 +58,7 @@ extension AppModel {
     /// Gets the first run ready at `step`, with the answers saved before. The caller sets `firstRunOpen`.
     func prepareFirstRun(at step: FirstRunStep) {
         let now = Date()
-        var state = firstRun18.state ?? firstRunStore.load() ?? FirstRunState(startedAt: now, updatedAt: now)
+        var state = firstRun18.state ?? firstRunStore?.load() ?? FirstRunState(startedAt: now, updatedAt: now)
         state.step = step
         saveFirstRun(state)
         firstRun18.offerContinue = false
@@ -71,9 +74,18 @@ extension AppModel {
         showWindow()
     }
 
-    /// Close. The answers are already saved; the Overview offers to continue.
+    /// Close. The answers are normally saved already; after a failed save it tries once more. If that fails too, the screen
+    /// stays open with the warning, and a second Close leaves without them.
     func closeFirstRun() {
         guard firstRunOpen else { return }
+        if firstRun18.saveFailed, let state = firstRun18.state {
+            saveFirstRun(state)
+            if firstRun18.saveFailed && !firstRun18.closeWarned {
+                firstRun18.closeWarned = true
+                return
+            }
+        }
+        firstRun18.closeWarned = false
         firstRunOpen = false
         firstRun18.offerContinue = firstRun18.state != nil
     }
@@ -121,10 +133,11 @@ extension AppModel {
     /// Saved on every change, not only on quit (S3). The sample board keeps it in memory.
     private func saveFirstRun(_ state: FirstRunState) {
         firstRun18.state = state
-        guard !sample else { return }
+        guard let store = firstRunStore else { return }
         do {
-            try firstRunStore.save(state)
+            try store.save(state)
             firstRun18.saveFailed = false
+            firstRun18.closeWarned = false
         } catch {
             firstRun18.saveFailed = true
         }

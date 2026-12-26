@@ -231,6 +231,16 @@
         }
       }
     },
+    "Your answers are still not kept. Close again to leave without them." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suas respostas ainda não foram guardadas. Feche de novo para sair sem elas."
+          }
+        }
+      }
+    },
     "Your answers could not be kept. Check that the Mac has free space." : {
       "localizations" : {
         "pt-BR" : {

@@ -60,7 +60,13 @@ struct FirstRunView: View {
             .padding(.horizontal, 28)
             Spacer(minLength: 20)
             if model.firstRun18.saveFailed {
-                Text("Your answers could not be kept. Check that the Mac has free space.", tableName: "FirstRun", bundle: .cherry)
+                Group {
+                    if model.firstRun18.closeWarned {
+                        Text("Your answers are still not kept. Close again to leave without them.", tableName: "FirstRun", bundle: .cherry)
+                    } else {
+                        Text("Your answers could not be kept. Check that the Mac has free space.", tableName: "FirstRun", bundle: .cherry)
+                    }
+                }
                     .foregroundStyle(.yellow)
                     .padding(.bottom, 22)
             }

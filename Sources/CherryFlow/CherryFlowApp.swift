@@ -29,11 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                     hasProjects: firstRun.hasProjects, state: firstRun.state)
         AppModel.shared.showFirstRunLaunch(launch)
         switch launch {
-        case .open(let step) where !atLogin:
+        case .open(let step):
             checkedOnboarding = true // the first run's own AI step stands in for it, so it never opens this session
             AppModel.shared.prepareFirstRun(at: step)
-            AppModel.shared.firstRunOpen = true
-            AppModel.shared.showWindow()
+            AppModel.shared.firstRunOpen = true // at login it waits, and shows the first time the window opens
+            if !atLogin { AppModel.shared.showWindow() }
         default:
             let requested = CommandLine.arguments.contains("--onboarding")
             if requested || !atLogin { openOnboardingIfNeeded(requested: requested) }
