@@ -253,7 +253,11 @@ public func dispatcherOverrides(settings: AppSettings, projects: [String: Projec
         guard let business = businessOf(name) ?? added else { continue }
         let s = projects[name]
         // Two projects of one business: the one that sets a value gives it (Settings refuses two that disagree).
-        if let wip = s?.wip, o.wip[business] == nil { o.wip[business] = wip }
+        // An added business: a value saved before Settings kept the kit's range goes as the nearest one it takes, not one it ignores.
+        if let wip = s?.wip, o.wip[business] == nil {
+            let isAdded = o.added?.businesses[business] != nil
+            o.wip[business] = isAdded ? min(max(wip, addedWipRange.lowerBound), addedWipRange.upperBound) : wip
+        }
         // Per project, default on (Sergio): only off is written, and off in any project of the business wins.
         if s?.graphify == false { o.graphify[business] = false }
         // The folder chosen in Settings, else the project named like the business, else the first by name.
