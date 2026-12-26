@@ -1,0 +1,15 @@
+# CF-572: ToolDownload.swift log lines, one per step, in English; %@ is the tool's binary name. They never hold tool output.
+tool download: %@ release found # log line: the latest release and its artifact were found
+tool download: %@ downloaded # log line: artifact (and checksums) are in staging
+tool download: %@ checksum ok # log line: SHA-256 matches the release's checksums file
+tool download: %@ checksum wrong # log line: SHA-256 differs, nothing installed
+tool download: %@ no checksum, refused # log line: unsigned release without a checksum, nothing installed
+tool download: %@ no checksum, checking signature # log line: signed release without a checksum, codesign decides
+tool download: %@ archive refused # log line: an archive entry points outside staging
+tool download: %@ extracted # log line: archive extracted inside staging
+tool download: %@ signature ok # log line: codesign --verify --strict passed
+tool download: %@ signature failed # log line: codesign --verify --strict failed, nothing installed
+tool download: %@ quarantine removed # log line: quarantine flag removed after the checks
+tool download: %@ installed # log line: new binary in tools/bin ran --version
+tool download: %@ version failed, previous restored # log line: --version failed, previous binary put back
+tool download: %@ failed # log line: a step failed; the OnboardingProblem names the outcome
