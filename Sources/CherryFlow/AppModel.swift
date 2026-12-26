@@ -179,6 +179,7 @@ final class AppModel {
     var sendBack15 = SendBackState() // CF-287: cards sent back to the builder from approval, saved across restarts
     var credentials16 = CredentialsState() // CF-307: the open credentials sheet, see AppModel+Credentials16.swift
     var firstRun18 = FirstRunUIState() // CF-600: the first-run screens, see AppModel+FirstRun18.swift
+    var firstRunPreview18 = FirstRunPreviewUIState() // CF-602: the generating and preview steps, see AppModel+FirstRunPreview18.swift
     var projectRulesScreen: ProjectRulesScreen? // CF-413: the open Rules… sheet, see AppModel+ProjectRules.swift
     var credentialWaits16: [Decision] = [] // CF-308: cards in To Do waiting for a credential name, see AppModel+Credentials16.swift
     var delivered16 = DeliveredState() // CF-312: decision cards marked delivered from the Decisions screen

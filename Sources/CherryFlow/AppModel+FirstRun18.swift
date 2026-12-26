@@ -122,7 +122,7 @@ extension AppModel {
         }
     }
 
-    private func editFirstRun(_ change: (inout FirstRunState) -> Void) {
+    func editFirstRun(_ change: (inout FirstRunState) -> Void) {
         let now = Date()
         var state = firstRun18.state ?? FirstRunState(startedAt: now, updatedAt: now)
         let before = state
