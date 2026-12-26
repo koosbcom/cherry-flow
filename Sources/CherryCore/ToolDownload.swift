@@ -3,8 +3,8 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// CF-572: the app downloads a tool's official binary from its GitHub release, checks it, and only then puts it in
-// `tools/bin`. Every command goes through a `CommandRunner`; any failure leaves the installed tool as it was.
+// CF-572: the app downloads a tool's official release from GitHub, checks it, and only then exposes it as `tools/bin/<name>`.
+// Every command goes through a `CommandRunner`; any failure leaves the installed tool as it was.
 
 /// Fetches release metadata and artifacts. Tests pass a fake; nothing in the suite touches the network.
 public protocol ToolDownloader: Sendable {
@@ -22,37 +22,89 @@ public struct ToolDownloadHTTPError: Error, Equatable, Sendable {
 }
 
 #if os(macOS) || os(Linux)
-/// Downloads with `URLSession`, without credentials.
+/// Downloads with a fresh ephemeral `URLSession` per call: no cookies, no stored credentials, no cache.
+/// Files are streamed straight into the path given, never through the system's temporary folder.
 public struct URLSessionToolDownloader: ToolDownloader {
-    let session: URLSession
-    public init(session: URLSession = .shared) { self.session = session }
+    public init() {}
+
+    static func configuration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCredentialStorage = nil
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return configuration
+    }
 
     public func data(_ url: URL) async throws -> Data {
+        let session = URLSession(configuration: Self.configuration())
+        defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)
-        try Self.check(response)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            throw ToolDownloadHTTPError(status: http.statusCode)
+        }
         return data
     }
 
     public func file(_ url: URL, to: URL) async throws {
-        let request = URLRequest(url: url)
-        #if os(macOS)
-        let (temporary, response) = try await session.download(for: request)
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        try Self.check(response)
-        try FileManager.default.moveItem(at: temporary, to: to)
-        #else
-        let (data, response) = try await session.data(for: request)
-        try Self.check(response)
-        try data.write(to: to)
-        #endif
+        guard FileManager.default.createFile(atPath: to.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let handle = try FileHandle(forWritingTo: to)
+        defer { try? handle.close() }
+        let writer = StagingWriter(handle: handle)
+        let session = URLSession(configuration: Self.configuration(), delegate: writer, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        try await writer.run(session.dataTask(with: URLRequest(url: url)))
+    }
+}
+
+/// Writes each chunk to the staging file as it arrives; a write error (a full disk) cancels the transfer and is thrown as is.
+private final class StagingWriter: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let handle: FileHandle
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var failure: Error?
+
+    init(handle: FileHandle) { self.handle = handle }
+
+    func run(_ task: URLSessionDataTask) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            lock.withLock { self.continuation = continuation }
+            task.resume()
+        }
     }
 
-    private static func check(_ response: URLResponse) throws {
+    private func remember(_ error: Error) { lock.withLock { if failure == nil { failure = error } } }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw ToolDownloadHTTPError(status: http.statusCode)
+            remember(ToolDownloadHTTPError(status: http.statusCode))
+            completionHandler(.cancel)
+            return
         }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        do { try handle.write(contentsOf: data) } catch {
+            remember(error)
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let (continuation, stored) = lock.withLock { () -> (CheckedContinuation<Void, Error>?, Error?) in
+            defer { self.continuation = nil }
+            return (self.continuation, failure)
+        }
+        if let problem = stored ?? error { continuation?.resume(throwing: problem) } else { continuation?.resume() }
     }
 }
 #endif
@@ -72,12 +124,14 @@ public enum ToolDownloadStep: String, CaseIterable, Sendable {
     case quarantineRemoved = "quarantine removed"
     case installed = "installed"
     case versionFailed = "version failed, previous restored"
+    case restoreFailed = "version failed, previous not restored"
+    case foldersRefused = "tools folder refused"
     case failed = "failed"
 
     public func line(_ tool: ManagedTool) -> String { "tool download: \(tool.binary) \(rawValue)" }
 }
 
-/// The app's tools folder (`…/Cherry Flow/tools`), parent of `tools/bin` and `tools/.staging`.
+/// The app's tools folder (`…/Cherry Flow/tools`), parent of `tools/bin`, `tools/packages` and `tools/.staging`.
 func appToolsRoot(home: String) -> URL {
     appToolsDirectory(home: home).deletingLastPathComponent()
 }
@@ -91,17 +145,26 @@ private struct GitHubRelease: Decodable {
     let assets: [Asset]
 }
 
-/// Maps a download or file error to the problem the person sees.
+/// Maps a download or file error to the problem the person sees. A full disk anywhere in the chain of
+/// underlying errors wins, so a transfer that died writing to disk is not reported as a network problem.
 func toolDownloadProblem(_ error: Error) -> OnboardingProblem {
-    if let http = error as? ToolDownloadHTTPError { return OnboardingProblem.problem(httpStatus: http.status) ?? .installFailed }
-    if let url = error as? URLError { return OnboardingProblem.problem(urlErrorCode: url.code.rawValue) ?? .installFailed }
     var current: NSError? = error as NSError
     while let ns = current {
-        if ns.domain == NSPOSIXErrorDomain, let problem = OnboardingProblem.problem(posixErrno: Int32(ns.code)) { return problem }
+        if ns.domain == NSPOSIXErrorDomain, OnboardingProblem.problem(posixErrno: Int32(ns.code)) == .noSpace { return .noSpace }
         if ns.domain == NSCocoaErrorDomain, ns.code == CocoaError.fileWriteOutOfSpace.rawValue { return .noSpace }
         current = ns.userInfo[NSUnderlyingErrorKey] as? NSError
     }
+    if let http = error as? ToolDownloadHTTPError { return OnboardingProblem.problem(httpStatus: http.status) ?? .installFailed }
+    if let url = error as? URLError { return OnboardingProblem.problem(urlErrorCode: url.code.rawValue) ?? .installFailed }
+    if let posix = error as? POSIXError, let problem = OnboardingProblem.problem(posixErrno: posix.code.rawValue) { return problem }
     return .installFailed
+}
+
+/// `.noSpace` when a command failed because the disk is full (ENOSPC or EDQUOT in its message), else `otherwise`.
+func commandProblem(_ result: CommandResult, otherwise: OnboardingProblem) -> OnboardingProblem {
+    let text = result.err + result.out
+    let full = ["No space left on device", "Disc quota exceeded", "Disk quota exceeded"].contains { text.contains($0) }
+    return full ? .noSpace : otherwise
 }
 
 /// The SHA-256 a checksums file gives for `name` (`<hex>  <name>` or `<hex> *<name>`), lowercased.
@@ -121,8 +184,76 @@ func archiveEntryEscapes(_ entry: String) -> Bool {
     entry.hasPrefix("/") || entry.split(separator: "/").contains("..")
 }
 
-/// Downloads the latest GitHub release of `tool`, checks it, installs its binary as `tools/bin/<name>` and returns that path.
-/// Writes only inside the app's tools folder; nothing changes when a step fails.
+/// The type of the item itself at `url`, never following a link in its last component.
+private func itemType(_ url: URL) -> FileAttributeType? {
+    (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType
+}
+
+/// The item's inode, read without following a link: a rename keeps it, a copy does not.
+private func itemNumber(_ url: URL) -> Int? {
+    ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? NSNumber)?.intValue
+}
+
+/// True when `relative` below `base` names real folders and ends in a regular file, with no link anywhere on the way,
+/// so the path that is checked is the file that runs.
+func isPlainFile(_ relative: String, under base: URL) -> Bool {
+    let parts = relative.split(separator: "/").map(String.init)
+    guard !parts.isEmpty, !archiveEntryEscapes(relative) else { return false }
+    var url = base
+    for (index, part) in parts.enumerated() {
+        url.appendPathComponent(part)
+        let expected: FileAttributeType = index == parts.count - 1 ? .typeRegular : .typeDirectory
+        guard itemType(url) == expected else { return false }
+    }
+    return true
+}
+
+/// Walks from `home` down to `folder`, creating what is missing one level at a time, and answers false as soon as
+/// a level is not a real folder (a link, a file): nothing is ever created through a link, so no write leaves the tools folder.
+func ensureRealFolders(_ folder: URL, home: URL, mode: Int? = nil) throws -> Bool {
+    let fm = FileManager.default
+    let base = home.standardizedFileURL.pathComponents
+    let parts = folder.standardizedFileURL.pathComponents
+    guard parts.count > base.count, Array(parts.prefix(base.count)) == base else { return false }
+    var url = home.standardizedFileURL
+    for part in parts.dropFirst(base.count) {
+        url.appendPathComponent(part)
+        // Another install may create the same folder at the same moment; what counts is what is there afterwards.
+        if itemType(url) == nil {
+            do { try fm.createDirectory(at: url, withIntermediateDirectories: false) } catch { if itemType(url) == nil { throw error } }
+        }
+        guard itemType(url) == .typeDirectory else { return false }
+    }
+    if let mode { try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path) }
+    return true
+}
+
+/// An exclusive lock per tool, shared by every process, so two installs of one tool never swap at the same time.
+private final class ToolLock {
+    private let fd: Int32
+    private init(fd: Int32) { self.fd = fd }
+    deinit {
+        _ = flock(fd, LOCK_UN)
+        close(fd)
+    }
+
+    static func acquire(_ path: String, timeout: Duration = .seconds(900)) async -> ToolLock? {
+        let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return nil }
+        let clock = ContinuousClock(), start = clock.now
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard clock.now - start < timeout, (try? await Task.sleep(for: .milliseconds(200))) != nil else {
+                close(fd)
+                return nil
+            }
+        }
+        return ToolLock(fd: fd)
+    }
+}
+
+/// Downloads the latest GitHub release of `tool`, checks it, keeps the whole package in `tools/packages/<name>/<id>`
+/// and points `tools/bin/<name>` at its binary. Returns the entry's path. Writes only inside the app's tools folder;
+/// nothing changes when a step fails.
 public func installRelease(
     _ tool: ManagedTool, arch: String, home: URL, downloader: some ToolDownloader, runner: some CommandRunner,
     log: @Sendable (String) -> Void = { _ in }
@@ -139,12 +270,29 @@ public func installRelease(
     let fm = FileManager.default
     let root = appToolsRoot(home: home.path)
     let bin = appToolsDirectory(home: home.path)
-    let staging = root.appendingPathComponent(".staging/\(UUID().uuidString)", isDirectory: true)
+    let packages = root.appendingPathComponent("packages/\(tool.binary)", isDirectory: true)
+    let stagingParent = root.appendingPathComponent(".staging", isDirectory: true)
+    let locks = root.appendingPathComponent(".locks", isDirectory: true)
+    let staging = stagingParent.appendingPathComponent(UUID().uuidString, isDirectory: true)
     func fail(_ problem: OnboardingProblem, _ step: ToolDownloadStep = .failed) -> Result<String, OnboardingProblem> {
         log(step.line(tool))
         return .failure(problem)
     }
+
+    // Every folder written to is a real folder inside the tools folder; a link could send writes elsewhere.
+    do {
+        let real = try ensureRealFolders(bin, home: home)
+            && ensureRealFolders(packages, home: home)
+            && ensureRealFolders(locks, home: home, mode: 0o700)
+            && ensureRealFolders(stagingParent, home: home, mode: 0o700)
+            && ensureRealFolders(staging, home: home, mode: 0o700)
+        guard real else { return fail(.installFailed, .foldersRefused) }
+    } catch {
+        return fail(toolDownloadProblem(error))
+    }
     defer { try? fm.removeItem(at: staging) }
+    guard let lock = await ToolLock.acquire(locks.appendingPathComponent("\(tool.binary).lock").path) else { return fail(.installFailed) }
+    defer { withExtendedLifetime(lock) {} }
 
     // 1. The latest release, read without credentials.
     let release: GitHubRelease
@@ -156,25 +304,23 @@ public func installRelease(
         return fail(toolDownloadProblem(error))
     }
     let assetName = releaseName(arm64 ? assetArm64 : assetX64, tag: release.tag_name, arm64: arm64)
-    guard let asset = release.assets.first(where: { $0.name == assetName }) else { return fail(.installFailed) }
+    guard !assetName.contains("/"), let asset = release.assets.first(where: { $0.name == assetName }) else { return fail(.installFailed) }
     let sums = checksumAsset.flatMap { template in
         release.assets.first { $0.name == releaseName(template, tag: release.tag_name, arm64: arm64) }
     }
     let signedBy: String? = if case let .notarized(teamID) = trust { teamID } else { nil }
     log(ToolDownloadStep.releaseFound.line(tool))
 
-    // 2. Artifact and checksums into a private staging folder beside `tools/bin`, so the final move is a rename.
+    // 2. Artifact and checksums into the private staging folder beside `tools/bin`, so later moves are renames.
     let artifact = staging.appendingPathComponent(assetName)
     var expected: String?
     do {
-        try fm.createDirectory(at: staging, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: staging.deletingLastPathComponent().path)
         if let sums {
             let sumsFile = staging.appendingPathComponent("checksums-\(UUID().uuidString)")
             try await downloader.file(sums.browser_download_url, to: sumsFile)
             expected = checksum(for: assetName, in: (try? String(contentsOf: sumsFile, encoding: .utf8)) ?? "")
         }
-        // A release without a checksum is only trusted when the binary carries the vendor's signature.
+        // A release without a checksum is only trusted when the binary carries the vendor's signature and notarization.
         if expected == nil {
             guard signedBy != nil else { return fail(.installFailed, .noChecksumRefused) }
             log(ToolDownloadStep.noChecksumSigned.line(tool))
@@ -206,22 +352,27 @@ public func installRelease(
         zip ? ["/usr/bin/ditto", "-x", "-k", artifact.path, extracted.path] : ["/usr/bin/tar", "-xzf", artifact.path, "-C", extracted.path],
         in: staging
     )
-    guard unpack.status == 0 else { return fail(.downloadDamaged) }
+    guard unpack.status == 0 else { return fail(commandProblem(unpack, otherwise: .downloadDamaged)) }
     let binaryRelative = releaseName(binaryPath, tag: release.tag_name, arm64: arm64)
-    guard !archiveEntryEscapes(binaryRelative) else { return fail(.installFailed) }
-    let binary = extracted.appendingPathComponent(binaryRelative)
-    // A link inside the archive could still point elsewhere; the real file must sit inside the extracted folder.
-    let resolved = binary.resolvingSymlinksInPath().path
-    let inside = extracted.resolvingSymlinksInPath().path + "/"
-    var isFolder: ObjCBool = false
-    guard resolved.hasPrefix(inside), fm.fileExists(atPath: resolved, isDirectory: &isFolder), !isFolder.boolValue else {
-        return fail(.downloadDamaged, .archiveRefused)
-    }
+    // No link anywhere on the binary's path: the file checked below is the file that runs.
+    guard isPlainFile(binaryRelative, under: extracted) else { return fail(.downloadDamaged, .archiveRefused) }
     log(ToolDownloadStep.extracted.line(tool))
 
-    // 5. The vendor's signature, when the source says the binary is signed and notarized.
+    // The whole package moves (a rename) to its own folder, so helpers beside the binary stay where the vendor put them.
+    // Nothing points at it yet; it is removed again unless the swap below succeeds.
+    let package = packages.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let moved = runner.run(["/bin/mv", extracted.path, package.path], in: root)
+    guard moved.status == 0 else { return fail(commandProblem(moved, otherwise: .installFailed)) }
+    var keepPackage = false
+    defer { if !keepPackage { try? fm.removeItem(at: package) } }
+    let binary = package.appendingPathComponent(binaryRelative)
+    guard isPlainFile(binaryRelative, under: package), let verifiedNumber = itemNumber(binary) else {
+        return fail(.downloadDamaged, .archiveRefused)
+    }
+
+    // 5. The vendor's signature and Apple's notarization, when the source says the binary is notarized.
     if let teamID = signedBy {
-        let requirement = "-R=anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\""
+        let requirement = "-R=notarized and anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\""
         guard runner.run(["/usr/bin/codesign", "--verify", "--strict", requirement, binary.path], in: staging).status == 0 else {
             return fail(.downloadDamaged, .signatureFailed)
         }
@@ -236,24 +387,55 @@ public func installRelease(
         log(ToolDownloadStep.quarantineRemoved.line(tool))
     }
 
-    // 7. Swap it in with a rename, keeping the current one until the new one runs.
-    let target = bin.appendingPathComponent(tool.binary)
-    let previous = bin.appendingPathComponent("\(tool.binary).previous")
-    do { try fm.createDirectory(at: bin, withIntermediateDirectories: true) } catch { return fail(toolDownloadProblem(error)) }
-    guard runner.run(["/bin/chmod", "755", binary.path], in: staging).status == 0 else { return fail(.installFailed) }
-    let hadPrevious = fm.fileExists(atPath: target.path)
-    if hadPrevious {
-        guard runner.run(["/bin/cp", "-p", target.path, previous.path], in: bin).status == 0 else { return fail(.installFailed) }
+    // 7. Swap the entry with a rename, keeping a copy of the exact current entry until the new one runs.
+    let chmod = runner.run(["/bin/chmod", "755", binary.path], in: root)
+    guard chmod.status == 0 else { return fail(commandProblem(chmod, otherwise: .installFailed)) }
+    guard isPlainFile(binaryRelative, under: package), itemNumber(binary) == verifiedNumber else { return fail(.downloadDamaged, .archiveRefused) }
+    let entry = bin.appendingPathComponent(tool.binary)
+    let token = UUID().uuidString
+    let fresh = bin.appendingPathComponent(".\(tool.binary).\(token).new")
+    let previous = bin.appendingPathComponent("\(tool.binary).previous-\(token)")
+    let current = itemType(entry)
+    // `mv` onto a link to a folder would move into that folder; only a file, a link or nothing may be replaced.
+    if current == .typeSymbolicLink, (try? fm.destinationOfSymbolicLink(atPath: entry.path)).map({ itemType(URL(fileURLWithPath: $0, relativeTo: bin)) }) == .typeDirectory {
+        return fail(.installFailed, .foldersRefused)
     }
-    guard runner.run(["/bin/mv", "-f", binary.path, target.path], in: bin).status == 0 else {
-        if hadPrevious { _ = runner.run(["/bin/rm", "-f", previous.path], in: bin) }
-        return fail(.installFailed)
+    guard current == nil || current == .typeRegular || current == .typeSymbolicLink else { return fail(.installFailed, .foldersRefused) }
+    let link = runner.run(["/bin/ln", "-s", binary.path, fresh.path], in: bin)
+    guard link.status == 0 else { return fail(commandProblem(link, otherwise: .installFailed)) }
+    var backupNumber: Int?
+    if current != nil {
+        let copy = runner.run(["/bin/cp", "-P", "-p", entry.path, previous.path], in: bin)
+        backupNumber = itemNumber(previous)
+        guard copy.status == 0, backupNumber != nil else {
+            _ = runner.run(["/bin/rm", "-f", fresh.path, previous.path], in: bin)
+            return fail(commandProblem(copy, otherwise: .installFailed))
+        }
     }
-    guard runner.run([target.path, "--version"], in: bin).status == 0 else {
-        _ = runner.run(hadPrevious ? ["/bin/mv", "-f", previous.path, target.path] : ["/bin/rm", "-f", target.path], in: bin)
-        return fail(.installFailed, .versionFailed)
+    let swap = runner.run(["/bin/mv", "-f", fresh.path, entry.path], in: bin)
+    guard swap.status == 0 else {
+        _ = runner.run(["/bin/rm", "-f", fresh.path, previous.path], in: bin)
+        return fail(commandProblem(swap, otherwise: .installFailed))
     }
-    if hadPrevious { _ = runner.run(["/bin/rm", "-f", previous.path], in: bin) }
+    guard runner.run([entry.path, "--version"], in: bin).status == 0 else {
+        // Restored only when the entry is the very backup again (same inode) and the backup name is gone.
+        let restored: Bool
+        if let backupNumber {
+            restored = runner.run(["/bin/mv", "-f", previous.path, entry.path], in: bin).status == 0
+                && itemNumber(entry) == backupNumber && itemType(previous) == nil
+        } else {
+            restored = runner.run(["/bin/rm", "-f", entry.path], in: bin).status == 0 && itemType(entry) == nil
+        }
+        // The new package stays when the entry still points at it, so the entry never dangles.
+        if !restored, (try? fm.destinationOfSymbolicLink(atPath: entry.path)) == binary.path { keepPackage = true }
+        return fail(.installFailed, restored ? .versionFailed : .restoreFailed)
+    }
+    keepPackage = true
+    if current != nil { _ = runner.run(["/bin/rm", "-f", previous.path], in: bin) }
+    // Older packages of this tool are no longer pointed at; the lock keeps another install from using them meanwhile.
+    for old in (try? fm.contentsOfDirectory(at: packages, includingPropertiesForKeys: nil)) ?? [] where old.lastPathComponent != package.lastPathComponent {
+        try? fm.removeItem(at: old)
+    }
     log(ToolDownloadStep.installed.line(tool))
-    return .success(target.path)
+    return .success(entry.path)
 }
