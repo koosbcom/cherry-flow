@@ -1,0 +1,235 @@
+import Foundation
+import Testing
+@testable import CherryCore
+
+// CF-622: the dev stage keeps its test link (id, URL, access, pins, state, expiry, time to ready and cost). No network here.
+
+private let day: Double = 24 * 60
+private let devSettings = ProjectSettings(stages: [.local, .dev, .prod], devName: "staging", devURL: "https://staging.example.com", prodName: "production", prodURL: "https://example.com")
+
+private func staged() -> Deliverable {
+    let draft = DeliverableDraft(feature: "Saved cart", name: "Saved cart", promise: "People find their cart again.", stages: defaultStageChoices(devSettings))
+    return Deliverable(draft: draft, project: "Storefront", rollout: nil, estimate: nil, at: noon,
+                       stageCards: [.local: "CF-10", .dev: "CF-12", .prod: "CF-13"], settings: devSettings)
+}
+private func board(_ stages: [String: CardStage]) -> [FeatureCard] {
+    stages.sorted { $0.key < $1.key }.map { id, stage in
+        FeatureCard(id: id, project: "Storefront", feature: "Saved cart", seen: SeenCard(title: id, shortLink: id, stage: stage, started: stage != .resting))
+    }
+}
+private func link(createdAt: Date = noon, state: TestLinkState = .building, pins: [String] = ["acme/storefront@abc1234"]) -> TestLink {
+    var l = TestLink(id: "abcdefghijklmnopqrstuvwxyz", url: "https://abcdefghijklmnopqrstuvwxyz.test.example.com", mode: .link,
+                     pins: pins, createdAt: createdAt)
+    l.state = state
+    return l
+}
+private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?/) != nil }
+
+@Suite struct TestLinkTests {
+    @Test("CF-622 ids are 26 lowercase base32 characters, valid DNS labels, all different in 1,000 calls") func ids() {
+        let ids = (0..<1000).map { _ in newTestLinkID() }
+        #expect(Set(ids).count == 1000)
+        for id in ids {
+            #expect(id.count == 26)
+            #expect(id.allSatisfy { "abcdefghijklmnopqrstuvwxyz234567".contains($0) })
+            #expect(isDNSLabel(id))
+        }
+    }
+
+    @Test("CF-622 the URL is the id as a subdomain of his domain") func url() {
+        #expect(testLinkURL(id: "abc234", domain: "test.example.com") == "https://abc234.test.example.com")
+        #expect(testLinkURL(id: "abc234", domain: " .Test.Example.com. ") == "https://abc234.test.example.com")
+    }
+
+    @Test("CF-622 a new link builds, costs pending, expires in 48 h and never past creation + 7 d") func newLink() {
+        let l = link()
+        #expect(l.state == .building && l.cost == .pending && l.readyAt == nil && l.failure == nil)
+        #expect(l.expiresAt == noon.addingTimeInterval(48 * 3600))
+        #expect(l.maxExpiresAt == noon.addingTimeInterval(7 * 24 * 3600))
+        #expect(TestLinkExpiry.default == .h48)
+        #expect(TestLinkExpiry.allCases.map(\.seconds) == [3600, 24 * 3600, 48 * 3600, 7 * 24 * 3600])
+        let short = TestLink(id: "a", url: "u", mode: .emails, emailCount: 2, pins: [], createdAt: noon, expiry: .h1)
+        #expect(short.expiresAt == noon.addingTimeInterval(3600) && short.emailCount == 2 && short.mode == .emails)
+    }
+
+    @Test("CF-622 extending 7 d a link made 6 d ago stops at maxExpiresAt") func extendCaps() {
+        var l = link(createdAt: ago(6 * day), state: .ready)
+        #expect(l.extend(by: .d7, now: noon))
+        #expect(l.expiresAt == l.createdAt.addingTimeInterval(7 * 24 * 3600))
+        #expect(l.expiresAt == l.maxExpiresAt)
+        #expect(!l.extend(by: .h1, now: noon), "already at the cap: nothing moves")
+    }
+
+    @Test("CF-622 extending adds to the later of expiry and now, and never shortens") func extendFromNow() {
+        var l = link(createdAt: ago(3 * day), state: .ready) // expired a day ago
+        #expect(l.extend(by: .h1, now: noon))
+        #expect(l.expiresAt == noon.addingTimeInterval(3600))
+        var fresh = link(state: .ready)
+        #expect(fresh.extend(by: .h24, now: noon))
+        #expect(fresh.expiresAt == noon.addingTimeInterval(72 * 3600))
+    }
+
+    @Test("CF-622 a link being deleted, deleted or failed to delete is not extended") func extendRefused() {
+        for state in [TestLinkState.deleting, .deleted, .deleteFailed] {
+            var l = link(state: state)
+            let before = l.expiresAt
+            #expect(!l.extend(by: .h24, now: noon))
+            #expect(l.expiresAt == before)
+        }
+    }
+
+    @Test("CF-622 changed pins make the link stale; the same pins in another order do not") func stale() {
+        let l = link(pins: ["acme/storefront@abc1234", "acme/api@def5678"])
+        #expect(!l.isStale(currentPins: ["acme/api@def5678", "acme/storefront@abc1234"]))
+        #expect(l.isStale(currentPins: ["acme/api@0000000", "acme/storefront@abc1234"]))
+        #expect(l.isStale(currentPins: ["acme/storefront@abc1234"]))
+        #expect(l.isStale(currentPins: ["acme/storefront@abc1234", "acme/api@def5678", "acme/web@1111111"]))
+    }
+
+    @Test("CF-622 e-mails are hashed lowercase, trimmed, once each; text that is no e-mail is dropped") func hashes() {
+        #expect(emailHashes([" Ana@Exemplo.com "]) == emailHashes(["ana@exemplo.com"]))
+        #expect(emailHashes(["ana@exemplo.com"]) == [judgeSHA256Hex("ana@exemplo.com")])
+        #expect(emailHashes(["ana@exemplo.com", "ANA@exemplo.com", "bia@exemplo.com"]).count == 2)
+        #expect(emailHashes(["not an e-mail", "", "ana@", "@exemplo.com", "a b@exemplo.com", "ana@exemplo"]) == [])
+        #expect(!emailHashes(["ana@exemplo.com"]).contains { $0.contains("@") })
+    }
+
+    @Test("CF-622 25 min to ready and US$ 12 become notes and never fail the stage") func targets() {
+        var book = DeliverableBook(); _ = book.save(staged(), board: [], dispatcher: DispatcherData())
+        _ = book.look(board(["CF-10": .done, "CF-12": .needsYou, "CF-13": .resting]), dispatcher: DispatcherData())
+        var l = link(createdAt: ago(25), state: .ready)
+        l.readyAt = noon; l.cost = .final(12)
+        book.change(book.deliverables[0].id) { d in d.stages[1].testLink = l }
+        let d = book.deliverables[0]
+        let before = d.passed(d.stages[1])
+        let notes = TestLinkTargets.standard.notes(for: l)
+        #expect(notes == [.slowToReady(minutes: 25, target: 20), .overCost(usd: 12, target: 10)])
+        #expect(notes.allSatisfy { !$0.text.isEmpty })
+        #expect(d.passed(d.stages[1]) == before && d.stages[1].decided == nil && d.status == .ready)
+        var quick = link(createdAt: ago(5), state: .ready)
+        quick.readyAt = noon; quick.cost = .estimated(3)
+        #expect(TestLinkTargets.standard.notes(for: quick) == [])
+        #expect(TestLinkTargets.standard.notes(for: link()) == [], "no time or cost yet: no note")
+    }
+
+    @Test("CF-622 approving the dev stage with a ready link moves the link to deleting") func approveDeletes() {
+        var book = DeliverableBook(); _ = book.save(staged(), board: [], dispatcher: DispatcherData())
+        let id = book.deliverables[0].id
+        _ = book.look(board(["CF-10": .done, "CF-12": .needsYou, "CF-13": .resting]), dispatcher: DispatcherData())
+        book.change(id) { d in
+            #expect(d.startTestLink(id: "abc234", url: "https://abc234.test.example.com", mode: .link, emailCount: 0, pins: ["acme/storefront@abc1234"], now: ago(30)))
+            #expect(d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready)], now: ago(10)))
+        }
+        #expect(book.deliverables[0].stages[1].testLink?.state == .ready)
+        #expect(book.deliverables[0].awaiting?.kind == .dev)
+        book.approveStage(id, pins: ["acme/storefront@abc1234"], link: nil, now: noon)
+        #expect(book.deliverables[0].stages[1].decided == .approved)
+        #expect(book.deliverables[0].stages[1].testLink?.state == .deleting)
+    }
+
+    @Test("CF-622 approving another stage leaves the dev link alone") func approveLocalKeeps() {
+        var book = DeliverableBook(); _ = book.save(staged(), board: [], dispatcher: DispatcherData())
+        let id = book.deliverables[0].id
+        book.change(id) { d in _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: noon) }
+        _ = book.look(board(["CF-10": .needsYou, "CF-12": .resting, "CF-13": .resting]), dispatcher: DispatcherData())
+        book.approveStage(id, pins: [], link: nil, now: noon)
+        #expect(book.deliverables[0].stages[1].testLink?.state == .building)
+    }
+
+    @Test("CF-622 a deliverable saved before the test link decodes with none") func oldDeliverable() throws {
+        let d = staged()
+        var raw = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(d)) as? [String: Any])
+        var stages = try #require(raw["stages"] as? [[String: Any]])
+        for i in stages.indices { stages[i]["testLink"] = nil }
+        raw["stages"] = stages
+        let back = try JSONDecoder().decode(Deliverable.self, from: JSONSerialization.data(withJSONObject: raw))
+        #expect(back.stages.count == 3 && back.stages.allSatisfy { $0.testLink == nil })
+    }
+
+    @Test("CF-622 a link round-trips through JSON, cost included") func roundTrip() throws {
+        for cost in [TestLinkCost.pending, .estimated(1.25), .final(12)] {
+            var l = link(state: .failed); l.cost = cost; l.failure = "Stack rolled back"; l.readyAt = noon
+            var d = staged(); d.stages[1].testLink = l
+            let back = try JSONDecoder().decode(Deliverable.self, from: JSONEncoder().encode(d))
+            #expect(back.stages[1].testLink == l)
+        }
+    }
+
+    @Test("CF-622 start puts a building link on the dev stage, and refuses without one or while one is busy") func start() {
+        var d = staged()
+        #expect(d.startTestLink(id: "abc234", url: "u", mode: .emails, emailCount: 3, pins: ["acme/storefront@abc1234"], now: noon, expiry: .h1))
+        let l = d.stages[1].testLink
+        #expect(l?.state == .building && l?.emailCount == 3 && l?.mode == .emails && l?.expiresAt == noon.addingTimeInterval(3600))
+        #expect(!d.startTestLink(id: "xyz234", url: "u2", mode: .link, emailCount: 0, pins: [], now: noon), "already building")
+        #expect(d.stages[1].testLink?.id == "abc234")
+        #expect(d.markTestLinkDeleting(now: noon))
+        #expect(!d.startTestLink(id: "xyz234", url: "u2", mode: .link, emailCount: 0, pins: [], now: noon), "still deleting")
+        var noDev = Deliverable(project: "Storefront", feature: "Saved cart", name: "Saved cart")
+        #expect(!noDev.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: noon))
+    }
+
+    @Test("CF-622 a ready link may be redeployed under its id, never replaced by another id") func redeploy() {
+        var d = staged()
+        _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: ["acme/storefront@abc1234"], now: ago(60))
+        _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready, cost: .estimated(2))], now: ago(50))
+        #expect(!d.startTestLink(id: "xyz234", url: "u2", mode: .link, emailCount: 0, pins: [], now: noon), "the old one would be left running")
+        #expect(d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: ["acme/storefront@fff9999"], now: noon))
+        let l = d.stages[1].testLink
+        #expect(l?.state == .building && l?.pins == ["acme/storefront@fff9999"] && l?.readyAt == nil && l?.cost == .pending && l?.createdAt == noon)
+        _ = d.markTestLinkDeleting(now: noon)
+        _ = d.updateTestLink(from: [], now: noon)
+        #expect(d.stages[1].testLink?.state == .deleted)
+        #expect(d.startTestLink(id: "xyz234", url: "u2", mode: .link, emailCount: 0, pins: [], now: noon), "gone: a new id is fine")
+    }
+
+    @Test("CF-622 the sandbox list moves the link: ready once, failed with its reason, costs only go forward") func update() {
+        var d = staged()
+        _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: ago(25))
+        #expect(!d.updateTestLink(from: [SandboxStatus(id: "other", state: .ready)], now: ago(20)), "another link's status")
+        #expect(d.stages[1].testLink?.state == .building)
+        #expect(d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready, cost: .estimated(4))], now: noon))
+        #expect(d.stages[1].testLink?.readyAt == noon && d.stages[1].testLink?.cost == .estimated(4))
+        #expect(!d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready, cost: .estimated(4))], now: noon.addingTimeInterval(60)), "twice: no change")
+        #expect(d.stages[1].testLink?.readyAt == noon)
+        _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready, cost: .final(5))], now: noon)
+        _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready, cost: .pending)], now: noon)
+        _ = d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready, cost: .estimated(9))], now: noon)
+        #expect(d.stages[1].testLink?.cost == .final(5))
+        #expect(d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .failed, failure: "Stack rolled back")], now: noon))
+        #expect(d.stages[1].testLink?.state == .failed && d.stages[1].testLink?.failure == "Stack rolled back")
+    }
+
+    @Test("CF-622 a link being deleted never comes back from an older status, and ends deleted or deleteFailed") func deleting() {
+        var d = staged()
+        _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: ago(25))
+        #expect(d.markTestLinkDeleting(now: noon))
+        #expect(!d.markTestLinkDeleting(now: noon), "twice: no change")
+        #expect(!d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready)], now: noon))
+        #expect(d.stages[1].testLink?.state == .deleting)
+        #expect(d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .deleteFailed, failure: "Bucket not empty")], now: noon))
+        #expect(d.stages[1].testLink?.state == .deleteFailed && d.stages[1].testLink?.failure == "Bucket not empty")
+        #expect(d.markTestLinkDeleting(now: noon), "a failed delete may be tried again")
+        #expect(d.updateTestLink(from: [], now: noon), "gone from the list while deleting: deleted")
+        #expect(d.stages[1].testLink?.state == .deleted)
+        #expect(!d.updateTestLink(from: [SandboxStatus(id: "abc234", state: .ready)], now: noon))
+        #expect(!d.markTestLinkDeleting(now: noon))
+    }
+
+    @Test("CF-622 a live link missing from the list counts as deleted only once it expired") func expiredOffList() {
+        var d = staged()
+        _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: noon, expiry: .h1)
+        #expect(!d.updateTestLink(from: [], now: noon.addingTimeInterval(1800)))
+        #expect(d.stages[1].testLink?.state == .building)
+        #expect(d.updateTestLink(from: [], now: noon.addingTimeInterval(3600)))
+        #expect(d.stages[1].testLink?.state == .deleted)
+    }
+
+    @Test("CF-622 a fix that restarts the stages keeps the dev link, so it shows stale instead of being forgotten") func restartKeeps() {
+        var book = DeliverableBook(); _ = book.save(staged(), board: [], dispatcher: DispatcherData())
+        let id = book.deliverables[0].id
+        book.change(id) { d in _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: ["acme/storefront@abc1234"], now: noon) }
+        book.restartStages(id, cards: [.local: "CF-20", .dev: "CF-22", .prod: "CF-23"])
+        #expect(book.deliverables[0].stages[1].testLink?.id == "abc234")
+        #expect(book.deliverables[0].stages[1].card == "CF-22")
+    }
+}
