@@ -82,8 +82,9 @@ public func removeClone(path: String, root: String, tools: ToolPaths, runner: Co
 
         let flags = runGit(["ls-files", "-v", "-z"])
         guard flags.status == 0 else { return cloneGitFailure(path, "ls-files", flags) }
+        // A new folder counts as one entry. An agent's scratch folder can hold thousands of files, more than the dispatcher can read.
         let status = runGit(["-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--no-renames",
-                             "--untracked-files=all", "--ignore-submodules=none"])
+                             "--untracked-files=normal", "--ignore-submodules=none"])
         guard status.status == 0 else { return cloneGitFailure(path, "status", status) }
 
         var files = status.out.split(separator: "\0").map(String.init)

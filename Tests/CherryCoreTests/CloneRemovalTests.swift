@@ -31,6 +31,16 @@ import Testing
         }
     }
 
+    @Test("an untracked folder keeps the clone and is reported once, not file by file") func untrackedFolder() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try FileManager.default.createDirectory(at: clone.appendingPathComponent("scratch"), withIntermediateDirectories: true)
+            for name in ["one.txt", "two.txt", "three.txt"] { try fixture.write("scratch/\(name)", in: clone) }
+            #expect(fixture.remove(clone) == .unsent(path: clone.path, files: ["?? scratch/"], commits: [], stashes: []))
+            #expect(fixture.exists(clone.appendingPathComponent("scratch/two.txt")))
+        }
+    }
+
     @Test("S3 unpushed commits keep the clone", arguments: ["main", "no-upstream", "other-branch"])
     func localCommit(branch: String) throws {
         try withClones { fixture in
