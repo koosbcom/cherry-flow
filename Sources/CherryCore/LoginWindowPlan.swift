@@ -60,7 +60,12 @@ public func loginWindowAllows(_ url: URL, for target: LoginTarget, page: URL) ->
         return source.allowedHosts.contains { sameOrigin($0, url) }
     }
     guard let callback = loopbackCallback(in: page, for: source) else { return false }
-    return sameOrigin(callback, url) && url.path == callback.path
+    return sameOrigin(callback, url) && encodedPath(url) == encodedPath(callback)
+}
+
+/// The path as written, still percent-encoded and with its trailing slash, unlike `URL.path`.
+private func encodedPath(_ url: URL) -> String? {
+    URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath
 }
 
 /// The loopback `redirect_uri` of `page`, when the target's sign-in has a callback and the port is one it may use.

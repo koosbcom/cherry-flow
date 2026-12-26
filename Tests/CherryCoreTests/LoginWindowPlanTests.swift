@@ -49,6 +49,9 @@ import Testing
         // Only this attempt's callback: same port and path.
         #expect(!(try claude("http://localhost:54322/callback")))
         #expect(!(try claude("http://localhost:54321/other")))
+        #expect(!(try claude("http://localhost:54321/callback/")))
+        #expect(!(try claude("http://localhost:54321/callback%2F")))
+        #expect(!(try claude("http://localhost:54321/%63allback")))
         #expect(!(try claude("http://127.0.0.1:54321/callback")))
         #expect(!loginWindowAllows(try url("http://localhost:54321/callback"), for: .agent(.claudeAgent), page: try url("https://claude.ai/login")))
 

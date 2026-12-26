@@ -197,6 +197,13 @@ extension LoginWindowController: WKNavigationDelegate {
         }
     }
 
+    nonisolated func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        MainActor.assumeIsolated {
+            // A redirect to a page outside the list stops at once, before anything from it loads.
+            if !allows(webView.url) { webView.stopLoading() }
+        }
+    }
+
     private func allows(_ url: URL?) -> Bool {
         guard let url, let page else { return false }
         return loginWindowAllows(url, for: target, page: page)
