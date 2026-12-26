@@ -19,6 +19,16 @@ public func previewNavigationAllowed(_ url: URL, versionFolder: URL) -> Bool {
     return target.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
 }
 
+/// WebKit content rules that keep a preview offline: every load is blocked, then loads from the version's own files (and
+/// inline `about:`, `data:` and `blob:` content) are let through. Navigation is still decided only by
+/// `previewNavigationAllowed`; these rules stop images, scripts, fetches and sockets from reaching the network.
+public let previewOfflineRules = """
+[
+  {"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
+  {"trigger": {"url-filter": "^(file|about|data|blob):"}, "action": {"type": "ignore-previous-rules"}}
+]
+"""
+
 /// The canonical path of an existing item, or nil when it does not exist.
 private func realPath(_ path: String) -> String? {
     guard !path.isEmpty, let resolved = realpath(path, nil) else { return nil }
@@ -44,8 +54,147 @@ public func previewResume(state: FirstRunState?, history: PreviewHistory?) -> Pr
     guard let state, let history, let current = history.current else { return .startGeneration }
     switch state.step {
     case .preview: return .showPreview(version: current)
-    case .generating: return .retryGeneration(version: current, readyScreens: previewScreens(in: history.folder(of: current)))
+    case .generating: return .retryGeneration(version: current, readyScreens: previewReadyScreens(in: history.folder(of: current)))
     case .idea, .kind, .look, .ai: return .startGeneration
+    }
+}
+
+/// The screens ready so far while the AI still writes: the rule the engine reports them by, so a screen linking to a listed
+/// screen not written yet counts. The clickable preview keeps the final rule, `previewScreens(in:)`.
+public func previewReadyScreens(in folder: URL) -> [PreviewScreen] {
+    let listed = previewManifest(in: folder) ?? []
+    let approved = previewApproved(in: folder, listed: listed, allowPending: true)
+    return listed.filter { approved[$0.file] != nil }
+}
+
+/// The screen the clickable preview opens first: the first one that passes the final check, or nil when none does.
+public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
+    previewScreens(in: folder).first
+}
+
+// MARK: Attempts
+
+/// Runs one `PreviewGeneration` for the preview screen. One listener reads its events for its whole life, so every retry
+/// reports on the same stream. An attempt waits for `after` (the previous run stopping) before it begins, and a cancel stops
+/// it whether it is still waiting, beginning or under way.
+@MainActor public final class PreviewRun {
+    public let generation: PreviewGeneration
+    /// An attempt was asked for and has not ended (finished, failed or cancelled).
+    public private(set) var running = false
+
+    private let after: Task<Void, Never>?
+    private let onEvent: @MainActor (PreviewEvent) -> Void
+    private var listener: Task<Void, Never>?
+    private var attempt: Task<Void, Never>?
+    /// The attempt reached the generation: from here only the generation itself reports `.cancelled`.
+    private var begun = false
+    private var cancelRequested = false
+    private var stopped = false
+
+    public init(generation: PreviewGeneration, after: Task<Void, Never>?, onEvent: @escaping @MainActor (PreviewEvent) -> Void) {
+        self.generation = generation
+        self.after = after
+        self.onEvent = onEvent
+        listener = Task { [weak self] in
+            for await event in generation.events {
+                guard let self, !self.stopped else { return }
+                self.receive(event)
+            }
+        }
+    }
+
+    /// The first attempt.
+    public func start() { begin { await $0.start() } }
+
+    /// Goes on in the same folder after a failure or a cancel, keeping the screens made.
+    public func retry() { begin { await $0.retry() } }
+
+    /// Stops the attempt. One still waiting to begin never begins and reports `.cancelled` here.
+    public func cancel() {
+        guard running, !cancelRequested else { return }
+        cancelRequested = true
+        if begun {
+            let generation = generation
+            Task { await generation.cancel() }
+        } else {
+            attempt?.cancel()
+            running = false
+            onEvent(.cancelled)
+        }
+    }
+
+    /// Stops for good, without reporting anything more; returns once the generation is no longer active.
+    public func stop() async {
+        stopped = true
+        cancelRequested = true
+        attempt?.cancel()
+        await attempt?.value
+        await generation.cancel()
+        listener?.cancel()
+        running = false
+    }
+
+    private func begin(_ call: @escaping @Sendable (PreviewGeneration) async -> Void) {
+        guard !running, !stopped else { return }
+        running = true
+        begun = false
+        cancelRequested = false
+        let (generation, after) = (self.generation, self.after)
+        attempt = Task { [weak self] in
+            await after?.value
+            guard let self, !self.cancelRequested, !Task.isCancelled else { return }
+            self.begun = true
+            await call(generation)
+            // A cancel that came while the attempt was still setting up found nothing active to stop.
+            if self.cancelRequested { await generation.cancel() }
+        }
+    }
+
+    private func receive(_ event: PreviewEvent) {
+        switch event {
+        case .screenReady: break
+        case .finished, .failed: running = false
+        case .cancelled:
+            // A cancel of an attempt that never began was reported already.
+            guard running else { return }
+            running = false
+        }
+        onEvent(event)
+    }
+}
+
+// MARK: Pending change
+
+/// A change asked for on the preview that has not finished: `version` is the draft the AI edits, copied from `from`.
+/// Kept in `<preview>/pending-change.json`, so the preview keeps showing `from` and the change can be retried or undone
+/// after the app opens again (S2).
+public struct PreviewPendingChange: Codable, Equatable, Sendable {
+    public var version: String
+    public var from: String?
+    public var request: String
+
+    public init(version: String, from: String?, request: String) {
+        self.version = version
+        self.from = from
+        self.request = request
+    }
+
+    public static func file(root: URL) -> URL { root.appendingPathComponent("pending-change.json") }
+
+    /// The pending change still about `history`'s current version, or nil.
+    public static func load(root: URL, history: PreviewHistory) -> PreviewPendingChange? {
+        guard let data = try? Data(contentsOf: file(root: root)),
+              let pending = try? JSONDecoder().decode(PreviewPendingChange.self, from: data) else { return nil }
+        return pending.version == history.current ? pending : nil
+    }
+
+    public func save(root: URL) throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try JSONEncoder().encode(self).write(to: Self.file(root: root), options: .atomic)
+    }
+
+    public static func clear(root: URL) {
+        try? FileManager.default.removeItem(at: file(root: root))
     }
 }
 

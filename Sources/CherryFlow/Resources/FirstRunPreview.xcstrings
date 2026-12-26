@@ -181,6 +181,16 @@
         }
       }
     },
+    "This version has no screen to show. Undo it, or start over." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versão não tem tela para mostrar. Desfaça ou recomece."
+          }
+        }
+      }
+    },
     "Try again" : {
       "localizations" : {
         "pt-BR" : {
@@ -207,6 +217,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O que você quer mudar?"
+          }
+        }
+      }
+    },
+    "Your change did not finish. Try again, or undo it." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua mudança não terminou. Tente de novo ou desfaça."
           }
         }
       }

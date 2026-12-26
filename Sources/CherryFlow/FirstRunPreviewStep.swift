@@ -126,7 +126,7 @@ private struct FirstRunPreviewScreen: View {
         let message = firstRunPreviewMessage(failure: ui.failure, problem: ui.problem)
         VStack(spacing: 16) {
             FirstRunPreviewArea()
-            if ui.changing && ui.running {
+            if ui.pending != nil && ui.running {
                 HStack(spacing: 12) {
                     ProgressView().controlSize(.small)
                     Text("Changing your screens…", tableName: "FirstRunPreview", bundle: .cherry)
@@ -138,9 +138,9 @@ private struct FirstRunPreviewScreen: View {
                     Text(verbatim: message).foregroundStyle(.yellow)
                     if ui.failure != nil { retry }
                 }
-            } else if ui.stopped {
+            } else if ui.stopped || ui.pending != nil {
                 HStack(spacing: 12) {
-                    Text("Stopped. The screens made so far are kept.", tableName: "FirstRunPreview", bundle: .cherry).foregroundStyle(.secondary)
+                    Text("Your change did not finish. Try again, or undo it.", tableName: "FirstRunPreview", bundle: .cherry).foregroundStyle(.secondary)
                     retry
                 }
             }
@@ -166,7 +166,7 @@ private struct FirstRunPreviewScreen: View {
                     }
                 }
                 .buttonStyle(.glass)
-                .disabled(ui.running || model.firstRunPreviewKept)
+                .disabled(!model.firstRunPreviewCanKeep)
                 Spacer()
                 FirstRunPreviewActions()
                 Button { confirmRestart = true } label: { Label(String(localized: "Start over", table: "FirstRunPreview", bundle: .cherry), systemImage: "arrow.counterclockwise") }
@@ -202,21 +202,29 @@ private struct FirstRunPreviewArea: View {
     var body: some View {
         if let version = model.firstRunShownVersion, let history = model.firstRunPreview18.history {
             let folder = history.folder(of: version)
-            let first = previewScreens(in: folder).first?.file ?? "tela-01.html"
-            let file = folder.appendingPathComponent(first)
-            Group {
-                if model.firstRunState?.kind == .phone {
-                    FirstRunPhoneFrame(folder: folder, file: file)
-                } else {
-                    PreviewWebView(folder: folder, file: file)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                }
+            if let entry = previewEntryScreen(in: folder) {
+                area(folder: folder, file: folder.appendingPathComponent(entry.file)).id(version) // a new version opens at its first screen
+            } else {
+                // Nothing in this version passes the check: say so, and Undo or Start over below get out of it.
+                Text("This version has no screen to show. Undo it, or start over.", tableName: "FirstRunPreview", bundle: .cherry)
+                    .font(.title3).foregroundStyle(.yellow).multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .id(version) // a new version opens at its first screen
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func area(folder: URL, file: URL) -> some View {
+        Group {
+            if model.firstRunState?.kind == .phone {
+                FirstRunPhoneFrame(folder: folder, file: file)
+            } else {
+                PreviewWebView(folder: folder, file: file)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -231,11 +239,14 @@ private struct FirstRunPhoneFrame: View {
         GeometryReader { space in
             let outer = CGSize(width: Self.screen.width + 2 * Self.bezel, height: Self.screen.height + 2 * Self.bezel)
             let scale = min(1, space.size.width / outer.width, space.size.height / outer.height)
-            PreviewWebView(folder: folder, file: file, zoom: scale)
-                .frame(width: Self.screen.width * scale, height: Self.screen.height * scale)
-                .clipShape(RoundedRectangle(cornerRadius: 40 * scale))
-                .padding(Self.bezel * scale)
-                .overlay { RoundedRectangle(cornerRadius: (40 + Self.bezel) * scale).strokeBorder(.white.opacity(0.4), lineWidth: 1.5) }
+            // The web view stays 390 × 844 points; the whole frame around it scales evenly about its center.
+            PreviewWebView(folder: folder, file: file)
+                .frame(width: Self.screen.width, height: Self.screen.height)
+                .clipShape(RoundedRectangle(cornerRadius: 40))
+                .padding(Self.bezel)
+                .overlay { RoundedRectangle(cornerRadius: 40 + Self.bezel).strokeBorder(.white.opacity(0.4), lineWidth: 1.5 / scale) }
+                .frame(width: outer.width, height: outer.height)
+                .scaleEffect(scale, anchor: .center)
                 .frame(width: space.size.width, height: space.size.height)
         }
     }

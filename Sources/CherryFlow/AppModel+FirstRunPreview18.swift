@@ -3,7 +3,8 @@ import Foundation
 
 // CF-602: the first run's generating and preview steps. The screens appear one by one, and the preview can be changed,
 // undone, kept or started over. Where the step picks up comes from previewResume (S2, S3); every change, undo and keep
-// writes history.json at once through PreviewHistory. The rules live in CherryCore; this file only calls them.
+// writes history.json at once through PreviewHistory, and an unfinished change is kept in pending-change.json. The rules
+// and the attempts (PreviewRun) live in CherryCore; this file only calls them.
 
 /// Why the preview step cannot go on, beyond the AI's own failures.
 enum FirstRunPreviewProblem: Equatable {
@@ -18,13 +19,13 @@ enum FirstRunPreviewProblem: Equatable {
 /// What the generating and preview steps need while the app runs.
 struct FirstRunPreviewUIState {
     var history: PreviewHistory?
-    var generation: PreviewGeneration?
-    var listener: Task<Void, Never>?
-    /// The cancel of a generation left behind; the next one waits for it.
+    /// The generation of the open step, with its one listener.
+    var run: PreviewRun?
+    /// The stop of the run left behind; the next run waits for it.
     var stopping: Task<Void, Never>?
     /// The version folder the AI is writing.
     var folder: URL?
-    /// Valid screens in `folder`, in order.
+    /// Screens ready so far in `folder`, by the rule the engine reports them with.
     var ready: [PreviewScreen] = []
     /// How many screens `telas.json` lists, once it is written.
     var total: Int?
@@ -32,9 +33,8 @@ struct FirstRunPreviewUIState {
     var failure: PreviewFailure?
     /// Cancel was pressed.
     var stopped = false
-    /// A change asked for on the preview is being made; the preview keeps showing `changeFrom` meanwhile.
-    var changing = false
-    var changeFrom: String?
+    /// A change asked for on the preview that has not finished. The preview shows the version it started from until it does.
+    var pending: PreviewPendingChange?
     var problem: FirstRunPreviewProblem?
 }
 
@@ -45,19 +45,28 @@ extension AppModel {
         return PreviewHistory.folder(support: support)
     }
 
-    /// The version the preview shows: the current one, or the one a running change started from.
+    /// The version the preview shows: the current one, or the one an unfinished change started from.
     var firstRunShownVersion: String? {
-        firstRunPreview18.changing ? firstRunPreview18.changeFrom : firstRunPreview18.history?.current
+        if let pending = firstRunPreview18.pending { return pending.from }
+        return firstRunPreview18.history?.current
     }
 
+    /// Undo goes back a version, or drops an unfinished change.
     var firstRunPreviewCanUndo: Bool {
         guard let history = firstRunPreview18.history, let current = history.current, !firstRunPreview18.running else { return false }
+        if firstRunPreview18.pending != nil { return true }
         return history.parents[current] != nil || (history.versions.firstIndex(of: current) ?? 0) > 0
     }
 
+    /// The shown version is the kept one.
     var firstRunPreviewKept: Bool {
-        guard let history = firstRunPreview18.history else { return false }
-        return history.current != nil && history.saved == history.current
+        guard let shown = firstRunShownVersion else { return false }
+        return firstRunPreview18.history?.saved == shown
+    }
+
+    /// Keep marks the current version, so it waits while a change is unfinished: the person would keep a draft they can't see.
+    var firstRunPreviewCanKeep: Bool {
+        !firstRunPreview18.running && firstRunPreview18.pending == nil && !firstRunPreviewKept
     }
 
     /// "Your idea" on the Overview shows when the launch decision would say `.overviewIdea`: the first run reached the preview.
@@ -77,35 +86,49 @@ extension AppModel {
     /// The step opened: pick up where previewResume says (S2, S3). Does nothing while a generation already runs.
     func openFirstRunPreviewStep() {
         guard !firstRunPreview18.running else { return }
+        let root = firstRunPreviewRoot
         let history: PreviewHistory
         do {
-            history = try PreviewHistory.load(root: firstRunPreviewRoot)
+            history = try PreviewHistory.load(root: root)
         } catch {
             firstRunPreview18.problem = .unreadable
             return
         }
         firstRunPreview18.history = history
         firstRunPreview18.problem = nil
+        firstRunPreview18.pending = PreviewPendingChange.load(root: root, history: history)
         switch previewResume(state: firstRunState, history: history) {
         case .startGeneration:
+            PreviewPendingChange.clear(root: root)
+            firstRunPreview18.pending = nil
             if firstRunState?.step != .generating { editFirstRun { $0.step = .generating } }
             startFirstRunGeneration()
         case .retryGeneration(let version, let readyScreens):
-            let folder = history.folder(of: version)
             firstRunPreview18.ready = readyScreens
-            guard let generation = makeFirstRunGeneration(folder: folder, prompt: firstRunPreviewPrompt()) else { return }
-            run(generation) { await generation.retry() }
+            launchFirstRun(folder: history.folder(of: version), prompt: firstRunPreviewPrompt()) { $0.retry() }
         case .showPreview:
-            break
+            break // an unfinished change waits for Try again or Undo
         }
     }
 
-    /// The step closed (Back, Close or a new screen): the AI stops, and opening the step again retries (S3).
+    /// The step closed (Back, Close or a new screen): the AI stops, and opening the step again picks up (S3).
     func leaveFirstRunPreviewStep() {
-        let generation = firstRunPreview18.generation
-        firstRunPreview18.listener?.cancel()
+        let stopping = stopFirstRunRun()
         firstRunPreview18 = FirstRunPreviewUIState()
-        if let generation { firstRunPreview18.stopping = Task { await generation.cancel() } }
+        firstRunPreview18.stopping = stopping
+    }
+
+    /// Stops the open run, if any, after any earlier stop. The next run waits for the returned task.
+    private func stopFirstRunRun() -> Task<Void, Never>? {
+        guard let old = firstRunPreview18.run else { return firstRunPreview18.stopping }
+        firstRunPreview18.run = nil
+        let previous = firstRunPreview18.stopping
+        let stopping = Task { @MainActor in
+            await previous?.value
+            await old.stop()
+        }
+        firstRunPreview18.stopping = stopping
+        return stopping
     }
 
     // MARK: Generating
@@ -133,40 +156,35 @@ extension AppModel {
         }
         firstRunPreview18.history = history
         firstRunPreview18.ready = []
-        guard let generation = makeFirstRunGeneration(folder: folder, prompt: firstRunPreviewPrompt()) else { return }
-        run(generation) { await generation.start() }
+        launchFirstRun(folder: folder, prompt: firstRunPreviewPrompt()) { $0.start() }
     }
 
-    /// A generation with the chosen AI, writing into `folder`. Nil, with the problem shown, when no AI was chosen.
-    private func makeFirstRunGeneration(folder: URL, prompt: String) -> PreviewGeneration? {
+    /// A new run with the chosen AI writing into `folder`, begun by `begin` once the run it replaces has stopped.
+    private func launchFirstRun(folder: URL, prompt: String, begin: (PreviewRun) -> Void) {
         guard let provider = firstRunState?.provider.flatMap(AgentProvider.init(rawValue:)) else {
             firstRunPreview18.problem = .noAI
-            return nil
+            return
         }
+        let after = stopFirstRunRun()
+        let generation = PreviewGeneration(driver: agentDriver(for: provider), folder: folder, prompt: prompt,
+                                           model: previewModel(for: provider), effort: .medium, language: firstRunPreviewLanguage)
+        let run = PreviewRun(generation: generation, after: after) { [weak self] event in
+            guard let self, self.firstRunPreview18.run?.generation === generation else { return }
+            self.firstRunPreviewEvent(event)
+        }
+        firstRunPreview18.run = run
         firstRunPreview18.folder = folder
         firstRunPreview18.total = nil
-        return PreviewGeneration(driver: agentDriver(for: provider), folder: folder, prompt: prompt,
-                                 model: previewModel(for: provider), effort: .medium, language: firstRunPreviewLanguage)
+        markFirstRunRunning()
+        begin(run)
     }
 
-    /// Listens to `generation`, then runs `begin` once any earlier generation has stopped.
-    private func run(_ generation: PreviewGeneration, begin: @escaping @Sendable () async -> Void) {
-        firstRunPreview18.listener?.cancel()
-        firstRunPreview18.generation = generation
+    private func markFirstRunRunning() {
         firstRunPreview18.running = true
         firstRunPreview18.failure = nil
         firstRunPreview18.stopped = false
+        firstRunPreview18.problem = nil
         refreshFirstRunScreens()
-        let stopping = firstRunPreview18.stopping
-        firstRunPreview18.stopping = nil
-        firstRunPreview18.listener = Task { [weak self] in
-            await stopping?.value
-            await begin()
-            for await event in generation.events {
-                guard let self, !Task.isCancelled, self.firstRunPreview18.generation === generation else { return }
-                self.firstRunPreviewEvent(event)
-            }
-        }
     }
 
     private func firstRunPreviewEvent(_ event: PreviewEvent) {
@@ -176,8 +194,10 @@ extension AppModel {
         case .finished:
             refreshFirstRunScreens()
             firstRunPreview18.running = false
-            firstRunPreview18.changing = false
-            firstRunPreview18.changeFrom = nil
+            if firstRunPreview18.pending != nil {
+                PreviewPendingChange.clear(root: firstRunPreviewRoot)
+                firstRunPreview18.pending = nil
+            }
             if firstRunState?.step == .generating { editFirstRun { $0.step = .preview } }
         case .failed(let failure):
             firstRunPreview18.running = false
@@ -190,70 +210,86 @@ extension AppModel {
 
     private func refreshFirstRunScreens() {
         guard let folder = firstRunPreview18.folder else { return }
-        firstRunPreview18.ready = previewScreens(in: folder)
+        firstRunPreview18.ready = previewReadyScreens(in: folder)
         let listed = previewScreens(in: folder, validOnly: false).count
         firstRunPreview18.total = listed > 0 ? listed : nil
     }
 
-    /// Cancel: the AI stops and the screens made so far stay.
+    /// Cancel: the AI stops, or never begins if it was still waiting, and the screens made so far stay.
     func cancelFirstRunGeneration() {
-        guard let generation = firstRunPreview18.generation, firstRunPreview18.running else { return }
-        Task { await generation.cancel() }
+        guard firstRunPreview18.running else { return }
+        firstRunPreview18.run?.cancel()
     }
 
-    /// Try again, after a failure or a cancel: goes on in the same folder.
+    /// Try again, after a failure or a cancel. The first version goes on in its folder; an unfinished change starts again from
+    /// the version it was asked on, so screens copied before the change are never kept as if done.
     func retryFirstRunGeneration() {
         guard !firstRunPreview18.running else { return }
-        guard let generation = firstRunPreview18.generation else {
+        if let pending = firstRunPreview18.pending {
+            changeFirstRunPreview(pending.request)
+        } else if let run = firstRunPreview18.run {
+            markFirstRunRunning()
+            run.retry()
+        } else {
             openFirstRunPreviewStep()
-            return
         }
-        run(generation) { await generation.retry() }
     }
 
     // MARK: The preview
 
-    /// Change: a new version, copied from the shown one and recorded in history.json at once, that the AI then edits (S2).
+    /// Change: a new version copied from the shown one, recorded in history.json and pending-change.json at once, that the AI
+    /// then edits (S2). The preview keeps showing the version it came from until the change finishes. An unfinished change is
+    /// dropped first.
     func changeFirstRunPreview(_ request: String) {
         let request = request.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !request.isEmpty, !firstRunPreview18.running, var history = firstRunPreview18.history else { return }
-        let from = history.current
+        let root = firstRunPreviewRoot
         let folder: URL
         do {
+            if firstRunPreview18.pending != nil { try history.undo() }
+            let from = history.current
             folder = try history.change()
+            guard let draft = history.current else { return }
+            do {
+                try PreviewPendingChange(version: draft, from: from, request: request).save(root: root)
+            } catch {
+                try? history.undo()
+                throw error
+            }
+            firstRunPreview18.pending = PreviewPendingChange(version: draft, from: from, request: request)
         } catch {
+            firstRunPreview18.history = history
             firstRunPreview18.problem = .notKept
             return
         }
         firstRunPreview18.history = history
-        firstRunPreview18.problem = nil
-        firstRunPreview18.changing = true
-        firstRunPreview18.changeFrom = from
         let prompt = previewChangePrompt(request: request, language: firstRunPreviewLanguage)
-        guard let generation = makeFirstRunGeneration(folder: folder, prompt: prompt) else { return }
-        run(generation) { await generation.start() }
+        launchFirstRun(folder: folder, prompt: prompt) { $0.start() }
     }
 
-    /// Undo: back to the version before, written to history.json at once (S2).
+    /// Undo: back to the version before, or drops an unfinished change, written to history.json at once (S2).
     func undoFirstRunPreview() {
         guard firstRunPreviewCanUndo else { return }
-        editFirstRunHistory { try $0.undo() }
+        guard editFirstRunHistory({ try $0.undo() }) else { return }
+        if firstRunPreview18.pending != nil {
+            PreviewPendingChange.clear(root: firstRunPreviewRoot)
+            firstRunPreview18.pending = nil
+        }
+        _ = stopFirstRunRun()
         firstRunPreview18.failure = nil
         firstRunPreview18.stopped = false
-        firstRunPreview18.changing = false
-        firstRunPreview18.changeFrom = nil
-        firstRunPreview18.generation = nil
     }
 
     /// Keep: marks the shown version as the one to keep, written to history.json at once (S2).
     func keepFirstRunPreview() {
-        guard !firstRunPreview18.running else { return }
+        guard firstRunPreviewCanKeep else { return }
         editFirstRunHistory { try $0.save() }
     }
 
     /// Start over, once confirmed: every version is deleted and the first run goes back to the idea, answers kept.
     func restartFirstRunPreview() {
-        guard editFirstRunHistory({ try $0.restart() }) else { return }
+        guard !firstRunPreview18.running, editFirstRunHistory({ try $0.restart() }) else { return }
+        PreviewPendingChange.clear(root: firstRunPreviewRoot)
         leaveFirstRunPreviewStep()
         editFirstRun { $0.step = .idea }
     }
