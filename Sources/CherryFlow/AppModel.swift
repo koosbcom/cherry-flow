@@ -87,6 +87,8 @@ final class AppModel {
     }
     var pickedDecision: String?
     var pickedDeliverable: String?
+    /// CF-607: the deliverable whose Approve single PR panel the Deliverables screen scrolls to, once.
+    var singlePRFocus: String?
     var testPanel = TestPanelState() // step 12: link checks, wording in progress, problems; see AppModel+TestPanel.swift
     private(set) var book = DeliverableBook()
     /// Step 8: per project, default stages and environments (projects.json).

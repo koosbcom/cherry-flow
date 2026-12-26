@@ -11,6 +11,14 @@ extension AppModel {
         return withSinglePRApproval(board, deliverables: book.deliverables) { cardComments(card) }
     }
 
+    /// Opens the deliverable at its Approve single PR panel, leaving a project filter that would hide it.
+    func openSinglePRApproval(_ id: String) {
+        guard let d = book.deliverables.first(where: { $0.id == id }) else { return }
+        project = projectShowing(d, selected: project)
+        openDeliverable(id)
+        singlePRFocus = id
+    }
+
     /// The single PR approval waiting on this card, for the card panel.
     func singlePRApproval(_ card: String) -> SinglePRApprovalAsk? {
         allDecisions.first { $0.card?.id == card }?.singlePR

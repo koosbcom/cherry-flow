@@ -82,7 +82,8 @@ struct DecisionsView: View {
                                 if d.askedAt != nil { Text("waiting \(age(d.askedAt, model.now))", tableName: "Decisions", bundle: .cherry).foregroundStyle(Color.soft) } // CF-308: no time, no age
                             }
                             .font(.system(size: 12))
-                            Text(d.question).lineLimit(2)
+                            // CF-607: a single PR approval names the PR, the merge and the deploy; none of it is cut.
+                            Text(d.question).lineLimit(d.singlePR == nil ? 2 : nil).fixedSize(horizontal: false, vertical: d.singlePR != nil)
                             Text(d.card?.title ?? "").font(.system(size: 12)).foregroundStyle(Color.soft).lineLimit(1)
                         }
                         .padding(.horizontal, 13).padding(.vertical, 11)
@@ -794,7 +795,7 @@ struct SinglePRHandoff: View {
             Text("You approve it on the deliverable, in Approve single PR, which records the commits you approved.", tableName: "Decisions", bundle: .cherry)
                 .font(.system(size: 14)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .center, spacing: 16) {
-                Button { model.openDeliverable(approval.deliverable) } label: {
+                Button { model.openSinglePRApproval(approval.deliverable) } label: {
                     Text("Review and approve", tableName: "Decisions", bundle: .cherry).font(.system(size: 16, weight: .semibold)).padding(.horizontal, 12).padding(.vertical, 5)
                 }
                 .buttonStyle(.glassProminent).buttonBorderShape(.capsule).tint(Color.cherry).controlSize(.large)

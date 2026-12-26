@@ -112,6 +112,40 @@ extension SinglePRRolloutTests {
         #expect(withSinglePRApproval(stale, deliverables: [ok]) { newer }.singlePR == nil)
     }
 
+    @Test("CF-607 F4 cada PR mostra o estado dos checks, também quando a nota não traz") func checksPerRepo() throws {
+        let two = "Single PR: owner/one#1@aaaaaaa\nSingle PR: owner/two#2@bbbbbbb\nChecks: owner/one: green"
+        let c = rolloutComments(two)
+        let a = try #require(withSinglePRApproval(singlePRDecision(c), deliverables: [singlePRDeliverable()]) { c }.singlePR)
+        #expect(a.checks == [SinglePRRolloutLine(label: "Checks", value: "owner/one: green"),
+                             SinglePRRolloutLine(label: "Checks", value: "owner/two: not reported", isProblem: true)])
+        // The approval rule is the rollout panel's: a repo without a Checks line does not block it.
+        #expect(a.canApprove == (pendingRollout(comments: c)?.choice.canApprove ?? false))
+    }
+
+    @Test("CF-607 F5 F6 um novo pedido sem nota nova ou um PR número 0 ficam como hoje") func staleOrZeroNote() {
+        let ok = singlePRDeliverable()
+        // A second ask with no answer and no note between the two asks: the old note is not this ask's.
+        let again = rolloutComments(note) + [TrelloComment(at: ago(2), text: askText)]
+        #expect(withSinglePRApproval(singlePRDecision(again), deliverables: [ok]) { again }.singlePR == nil)
+        // A fresh note between the two asks is this ask's.
+        let fresh = again.dropLast() + [TrelloComment(at: ago(5), text: note), TrelloComment(at: ago(2), text: askText)]
+        #expect(withSinglePRApproval(singlePRDecision(Array(fresh)), deliverables: [ok]) { Array(fresh) }.singlePR != nil)
+        // A note posted after the ask still belongs to it.
+        let after = [TrelloComment(at: ago(10), text: askText), TrelloComment(at: ago(5), text: note)]
+        #expect(withSinglePRApproval(singlePRDecision(after), deliverables: [ok]) { after }.singlePR != nil)
+
+        let zero = rolloutComments("Single PR: owner/repo#0@abc1234\nChecks: owner/repo: green")
+        let before = singlePRDecision(zero)
+        #expect(withSinglePRApproval(before, deliverables: [ok]) { zero } == before)
+    }
+
+    @Test("CF-607 F2 Revisar e aprovar tira o filtro de outro projeto e mantém o certo") func projectFilter() {
+        let d = singlePRDeliverable()
+        #expect(projectShowing(d, selected: nil) == nil)
+        #expect(projectShowing(d, selected: "Shop") == "Shop")
+        #expect(projectShowing(d, selected: "Garden") == "Shop")
+    }
+
     @Test("CF-607 AC5 Abrir o cartão só fala em Trello no quadro do Trello") func openCardDetail() {
         let d = classify(ask: "Builder is blocked (decision): something else", pr: URL(string: "https://github.com/owner/repo/pull/3"))
         #expect(onBoard(d, trello: true) == d)

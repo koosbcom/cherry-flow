@@ -36,11 +36,14 @@ public func isApproveSinglePRAsk(_ text: String) -> Bool {
 /// `comments` is read only once the ask and the deliverable match, so callers may pass something costly.
 public func singlePRApprovalAsk(card: String, ask: TrelloComment?, deliverables: [Deliverable], comments: () -> [TrelloComment]) -> SinglePRApprovalAsk? {
     guard let ask, isApproveSinglePRAsk(ask.text),
-          let d = deliverables.first(where: { singlePRRolloutStage(for: $0)?.card == card }),
-          let pending = pendingRollout(comments: comments()),
+          let d = deliverables.first(where: { singlePRRolloutStage(for: $0)?.card == card }) else { return nil }
+    // Only what came after the previous ask belongs to this one: a repeated ask without a new note shows as before.
+    let all = comments()
+    let previous = all.filter { latestAsk([$0]) != nil && $0.at < ask.at }.map(\.at).max()
+    guard let pending = pendingRollout(comments: all.filter { c in previous.map { c.at > $0 } ?? true }),
           pending.ask.at == ask.at, pending.ask.text == ask.text else { return nil }
     let choice = pending.choice
-    guard !choice.prs.isEmpty, choice.invalid.isEmpty else { return nil }
+    guard !choice.prs.isEmpty, choice.invalid.isEmpty, choice.prs.allSatisfy({ $0.number > 0 }) else { return nil }
 
     let prs = choice.prs.map { SinglePRApprovalAsk.PR(label: "\($0.repo)#\($0.number)", url: choice.link(for: $0)) }
     let names = prs.map(\.label).joined(separator: ", ")
@@ -61,7 +64,13 @@ public func singlePRApprovalAsk(card: String, ask: TrelloComment?, deliverables:
     if !choice.canApprove, blockers.isEmpty {
         blockers.append(coreText("It cannot be approved yet. The deliverable shows why.", table: "Decisions"))
     }
-    return SinglePRApprovalAsk(deliverable: d.id, question: question, prs: prs, checks: choice.checks, blockers: blockers)
+    // One line per repo; a repo the note gave no Checks line for says so, without changing the approval rule.
+    let label = coreText("Checks", table: "Decisions")
+    var checks = choice.checks
+    for repo in choice.prs.map(\.repo) where !checks.contains(where: { repoOf($0.value) == repo }) {
+        checks.append(SinglePRRolloutLine(label: label, value: coreText("%@: not reported", table: "Decisions", repo), isProblem: true))
+    }
+    return SinglePRApprovalAsk(deliverable: d.id, question: question, prs: prs, checks: checks, blockers: blockers)
 }
 
 /// `owner/repo: red` -> `owner/repo`.
@@ -80,6 +89,11 @@ public func withSinglePRApproval(_ d: Decision, deliverables: [Deliverable], com
     out.alternatives = []
     out.singlePR = approval
     return out
+}
+
+/// The project filter that shows this deliverable: the one selected, unless it would hide the deliverable.
+public func projectShowing(_ d: Deliverable, selected: String?) -> String? {
+    selected == nil || selected == d.project ? selected : d.project
 }
 
 /// "Open the card" names Trello only on a Trello board; on Cherry Flow's own board it says to read the card (AC5).

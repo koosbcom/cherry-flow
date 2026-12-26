@@ -109,6 +109,16 @@
         }
       }
     },
+    "%@: not reported" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: sem resultado"
+          }
+        }
+      }
+    },
     "%lld asks to you" : {
       "localizations" : {
         "en" : {
@@ -498,6 +508,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Verificar de novo"
+          }
+        }
+      }
+    },
+    "Checks" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks"
           }
         }
       }
