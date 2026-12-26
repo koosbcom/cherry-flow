@@ -159,7 +159,7 @@ extension TestLink {
         if let s = mine.first(where: { $0.deploy == deploy }) {
             listedAt = max(listedAt ?? list.readAt, list.readAt)
             if before.listedAt != nil { before.listedAt = listedAt }
-            apply(s, now: now)
+            apply(s, now: now, observedAt: list.readAt)
         } else if mine.isEmpty, list.complete, state != .deleted, listedAt.map({ list.readAt > $0 }) ?? true {
             // Missing from a complete list begun after the last read that showed it: gone if that read also began after
             // deleting did, or after it expired (the sandbox removes itself, even with the Mac off). A deploy never
@@ -170,7 +170,7 @@ extension TestLink {
         return self != before
     }
 
-    private mutating func apply(_ s: SandboxStatus, now: Date) {
+    private mutating func apply(_ s: SandboxStatus, now: Date, observedAt: Date) {
         // Once deleting started only a deletion result counts, so an older status never brings the link back.
         // An explicit deletion is final; one only inferred from a missing entry gives way to the real result.
         let accepted: Bool
@@ -180,6 +180,8 @@ extension TestLink {
         default: accepted = true
         }
         if accepted {
+            // The sandbox itself started deleting: the deletion clock starts at this read, as it would from markTestLinkDeleting.
+            if s.state == .deleting, state != .deleting, deletingAt == nil { deletingAt = observedAt }
             state = s.state
             deletionInferred = false
             if s.state == .failed || s.state == .deleteFailed, let f = s.failure { failure = f }
