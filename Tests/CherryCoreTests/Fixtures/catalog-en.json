@@ -1067,6 +1067,10 @@
   }
  },
  "Feature": {
+  "%lld cards": {
+   "plural.one": "%lld card",
+   "plural.other": "%lld cards"
+  },
   "%lld cards drafted": {
    "plural.one": "%lld cards drafted",
    "plural.other": "%lld cards drafted"
@@ -1091,6 +1095,10 @@
   "%lld problems": {
    "plural.one": "%lld problems",
    "plural.other": "%lld problems"
+  },
+  "%lld waves": {
+   "plural.one": "%lld wave",
+   "plural.other": "%lld waves"
   },
   "Delete": {
    "-": "Delete"
