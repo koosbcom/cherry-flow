@@ -122,6 +122,7 @@ private struct DeliverableDetail: View {
                     // CF-589: the user's path through the feature, when the plan drew one. Old deliverables have none and leave no gap.
                     if let flow = d.userFlow { UserFlowDiagram(flow: flow) }
                     TestPanel(deliverable: d, plan: plan) { id in withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(TestPanel.rowID(id), anchor: .top) } }
+                        .id(singlePRPanelID)
                     StatusLine(deliverable: d, plan: plan).frame(maxWidth: 420)
                     if d.stuck?.trouble == .pinsDiffer { PinsChoice(deliverable: d) }
                     if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel && model.singlePRRolloutChoice(d) == nil) }
@@ -159,6 +160,9 @@ private struct DeliverableDetail: View {
                 .padding(.horizontal, 34).padding(.vertical, 30)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // CF-607: "Review and approve" lands on the Approve single PR panel, also when this deliverable was already open.
+            .onAppear { focusSinglePR(proxy) }
+            .onChange(of: model.singlePRFocus) { _, _ in focusSinglePR(proxy) }
         }
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 24))
@@ -166,6 +170,12 @@ private struct DeliverableDetail: View {
         .confirmationDialog(Text("Delete \(d.name)?", tableName: "Deliverables", bundle: .cherry), isPresented: $removing) {
             Button(role: .destructive) { model.removeDeliverable(d.id) } label: { Text("Delete", tableName: "Deliverables", bundle: .cherry) }
         } message: { Text("Its text and your answers are gone. The cards stay as they are.", tableName: "Deliverables", bundle: .cherry) }
+    }
+
+    private func focusSinglePR(_ proxy: ScrollViewProxy) {
+        guard model.singlePRFocus == d.id else { return }
+        model.singlePRFocus = nil
+        withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(singlePRPanelID, anchor: .top) }
     }
 
     private var cards: some View {
@@ -675,6 +685,9 @@ struct StageHandoff: View {
         }
     }
 }
+
+/// Where "Review and approve" scrolls the deliverable to: the panel that holds Approve single PR.
+private let singlePRPanelID = "single-pr-rollout-panel"
 
 /// CF-276: whether the deliverable runs in single PR mode, and the single PR of each repo once opened (`owner/repo`).
 /// Deliverables locked before the mode existed have no value and show nothing.
