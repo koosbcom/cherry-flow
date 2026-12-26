@@ -163,8 +163,9 @@ struct CherryFlowApp: App {
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1120, minHeight: 720)
         }
-        .defaultLaunchBehavior(BoardPerf.active ? .presented : .automatic)
-        .restorationBehavior(BoardPerf.active ? .disabled : .automatic)
+        // The probes need the window open at launch, whatever the last run left in the saved state.
+        .defaultLaunchBehavior(BoardPerf.active || VisualPlanProbe.on ? .presented : .automatic)
+        .restorationBehavior(BoardPerf.active || VisualPlanProbe.on ? .disabled : .automatic)
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1440, height: 900)
         .commands { GoCommands(model: model) }

@@ -31,8 +31,12 @@ import CherryCore
         exit(code)
     }
     private static func say(_ line: String) { FileHandle.standardOutput.write(Data((line + "\n").utf8)) }
+    /// The scenarios that have printed their line.
+    private static var reported = Set<String>()
+    private static let scenarios = ["S1", "S2", "S3", "S4", "S5"]
     private static func check(_ ok: Bool, _ id: String, _ what: String) {
         say("\(ok ? "PASS" : "FAIL") \(id) \(what)")
+        reported.insert(id)
         if !ok { failed = true }
     }
 
@@ -40,8 +44,11 @@ import CherryCore
         guard on, !started else { return }
         started = true
         Task {
-            do { try await run(model: model) } catch { stop(1, "FAIL \(error)") }
-            exit(failed ? 1 : 0)
+            do { try await run(model: model) } catch {
+                // The board or the window never came: every scenario still gets its own line, saying why it did not run.
+                for id in scenarios where !reported.contains(id) { check(false, id, "did not run: \(error)") }
+            }
+            exit(failed || reported.count < scenarios.count ? 1 : 0)
         }
     }
 
@@ -52,7 +59,7 @@ import CherryCore
         while !done() {
             guard Date() < end else {
                 let windows = NSApp.windows.map { "\(type(of: $0)) visible \($0.isVisible) main \($0.canBecomeMain)" }.joined(separator: "; ")
-                throw Timeout(description: "timed out waiting for \(what) (windows: \(windows))")
+                throw Timeout(description: "timed out waiting for \(what) (windows: \(windows); policy \(NSApp.activationPolicy().rawValue), active \(NSApp.isActive), screens \(NSScreen.screens.count))")
             }
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -78,6 +85,18 @@ import CherryCore
 
     private static var window: NSWindow? { NSApp.windows.first { $0.isVisible && $0.canBecomeMain } }
     private static var popover: NSWindow? { NSApp.windows.first { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
+
+    /// Presses the Window menu's item that opens the main window, the way a click on it would.
+    private static func openFromWindowMenu() {
+        func walk(_ menu: NSMenu) -> (NSMenu, Int)? {
+            for (i, item) in menu.items.enumerated() {
+                if item.title == "Cherry Flow", item.action != nil, !item.hasSubmenu { return (menu, i) }
+                if let sub = item.submenu, let found = walk(sub) { return found }
+            }
+            return nil
+        }
+        if let main = NSApp.mainMenu, let (menu, i) = walk(main) { menu.performActionForItem(at: i) }
+    }
 
     /// SwiftUI builds its accessibility elements only once an assistive app asks for them. One question through the
     /// accessibility API, the way VoiceOver would ask, from another thread so the main thread is free to answer it.
@@ -151,8 +170,17 @@ import CherryCore
                 return texts.contains { $0.contains(want) } || flat(texts.joined(separator: " ")).contains(want)
             }
         }
+        // The screenshot is of the popover itself, taken while it is still on screen and still shows the text; without a
+        // popover the window is written for the record, and the screenshot does not count.
         var shotOK = true
-        if let shot, let target = popover ?? window { shotOK = shoot(target, shot) }
+        if let shot {
+            if let open = popover, open.isVisible {
+                shotOK = shoot(open, shot) && open.isVisible && popover === open
+            } else {
+                if let w = window { shoot(w, shot) }
+                shotOK = false
+            }
+        }
         await closePopover()
         return (shown, shotOK)
     }
@@ -237,6 +265,8 @@ import CherryCore
         NSApp.activate(ignoringOtherApps: true)
         try await wait("the sample board", upTo: 15) { model.canPlanFeatures && !model.snapshot.projects.isEmpty }
         model.showWindow()
+        // `showWindow` goes through RootView, so it can't open the first window; SwiftUI's own Window menu item can.
+        if !(await waited("the main window", upTo: 3) { window != nil }) { openFromWindowMenu() }
         try await wait("the main window", upTo: 10) { window != nil }
         await wakeAccessibility()
         // Big enough that the diagram, the timeline and the cards are all laid out at once.
