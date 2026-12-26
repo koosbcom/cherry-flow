@@ -16,6 +16,17 @@ struct PlanReviewView: View {
     @State private var panelShown = false
     @State private var panelWidth: CGFloat = 420
     @State private var dragStart: CGFloat?
+    /// The draft whose waves and cards are unfolded (CF-588). Held here, not in the row, so it survives the review giving way
+    /// to the checklist during a revision; tied to the draft, so another plan opens folded. Never saved.
+    @State private var listOpenFor: String?
+
+    private var listOpen: Binding<Bool> {
+        Binding(get: { listOpenFor == draft.id }, set: { listOpenFor = $0 ? draft.id : nil })
+    }
+
+    private func updateList() {
+        listOpen.wrappedValue = planListExpanded(was: listOpen.wrappedValue, editing: ui.editing, creating: ui.creating)
+    }
 
     private var reviewing: Bool { draft.plan != nil && (draft.phase == .review || draft.phase == .created) && !model.featureEstimating(draft.id) }
 
@@ -61,7 +72,10 @@ struct PlanReviewView: View {
         }
         .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { ui.open(card) } }
         .onChange(of: ui.editing) { _, _ in ui.unsaved = false }
-        .onDisappear { ui.inspectorCollapsed = true }
+        .onChange(of: ui.editing, initial: true) { _, _ in updateList() }
+        .onChange(of: ui.creating) { _, _ in updateList() }
+        .onChange(of: draft.id) { _, _ in updateList() }
+        .onDisappear { ui.inspectorCollapsed = true; listOpenFor = nil }
         // Opens with the move animation; closes with none, so the panel is gone in the same update that closed it.
         .onChange(of: ui.editing != nil && reviewing, initial: true) { _, want in
             guard want != panelShown else { return }
@@ -140,7 +154,7 @@ struct PlanReviewView: View {
                         ForEach(plan.checkChanges, id: \.self) { Text(verbatim: "• \($0)").font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
-                PlanList(summary: planListSummary(plan, problems: problems.count)) {
+                PlanList(summary: planListSummary(plan, problems: problems.count), expanded: listOpen) {
                     WaveBoard(plan: plan, estimate: draft.estimate, problems: problems, armed: ui.creating, settleAfter: landing)
                 }
                 if !plan.research.isEmpty { ResearchNotes(notes: plan.research) }
@@ -399,13 +413,17 @@ private struct DependencyLine: Shape, Identifiable {
 }
 
 /// The waves and cards folded into one row, "3 waves, 7 cards ›", that opens with a click (CF-588). It starts folded each
-/// time the plan opens and is never saved. Editing a card or pressing Create opens it, so the board's card frames exist.
+/// time the plan opens and is never saved. Editing a card or pressing Create opens it, so the board's card frames exist; from
+/// Create until the flow closes it can't be folded, so the cards stay on the board to fly from.
 private struct PlanList<Board: View>: View {
     let summary: (waves: Int, cards: Int, problems: Int)
+    @Binding var expanded: Bool
     @ViewBuilder let board: () -> Board
     @Environment(FlowUI.self) private var ui
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var expanded = false
+
+    /// Create runs from the press until the flow closes: folding then would take away the cards that fly to the pill.
+    private var pinned: Bool { expanded && (ui.createLocked || ui.creating) }
 
     private var counts: String {
         let waves = String(localized: "\(summary.waves) waves", table: "Feature", bundle: .cherry)
@@ -429,14 +447,13 @@ private struct PlanList<Board: View>: View {
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(PlainButton())
+            .disabled(pinned)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(summary.problems > 0 ? counts + ", " + problems : counts)
             .accessibilityValue(expanded ? String(localized: "expanded", table: "Feature", bundle: .cherry) : String(localized: "collapsed", table: "Feature", bundle: .cherry))
             .accessibilityAddTraits(.isButton)
             if expanded { board() }
         }
-        .onChange(of: ui.editing, initial: true) { _, editing in expanded = planListExpanded(was: expanded, editing: editing, creating: ui.creating) }
-        .onChange(of: ui.creating) { _, creating in expanded = planListExpanded(was: expanded, editing: ui.editing, creating: creating) }
     }
 }
 
