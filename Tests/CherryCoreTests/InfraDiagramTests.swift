@@ -35,7 +35,7 @@ private let cardJSON = #"{"ref":"D1","title":"[Exemplo] Orders","repo":"acme/sho
 
 private let validDiagramJSON = """
 {"items":[{"id":"web","kind":"web","label":"Shop site","detail":"Calls the new service.","change":"changed","fake":false},
- {"id":"orders","kind":"service","label":"Orders service","detail":"Takes orders.","change":"added"},
+ {"id":"orders","kind":"service","label":"Orders service","detail":"Takes orders.","change":"added","fake":false},
  {"id":"pay","kind":"external","label":"Payment provider","detail":"A stub.","change":"added","fake":true}],
  "links":[{"from":"web","to":"orders","label":"HTTPS"},{"from":"orders","to":"pay"}],
  "support":[{"label":"DNS record for orders","change":"added"}]}
@@ -86,7 +86,8 @@ private func validJSON(replacing old: String, with new: String) -> String {
     @Test("link to a missing item") func linkToMissingItem() {
         #expect(problems { $0.links.append(Link(from: "orders", to: "nowhere")) } == ["link orders -> nowhere: unknown item nowhere"])
         #expect(problems { $0.links[0].label = " " } == ["empty link label: web -> orders"])
-        #expect(problems { $0.links[0].label = String(repeating: "a", count: 33) } == ["link label too long: web -> orders (33 > 32)"])
+        // F4: link labels have no length limit; only a blank one is refused.
+        #expect(problems { $0.links[0].label = String(repeating: "a", count: 40) }.isEmpty)
     }
 
     @Test("labels and details") func labelsAndDetails() {
@@ -95,7 +96,8 @@ private func validJSON(replacing old: String, with new: String) -> String {
         #expect(problems { $0.items[0].label = String(repeating: "a", count: 32) }.isEmpty)
         #expect(problems { $0.items[0].detail = String(repeating: "b", count: 401) } == ["detail too long: web (401 > 400)"])
         #expect(problems { $0.support[0].label = "" } == ["empty support label"])
-        #expect(problems { $0.support[0].label = String(repeating: "c", count: 401) } == ["support label too long: 401 > 400"])
+        // F4: support labels have no length limit either.
+        #expect(problems { $0.support[0].label = String(repeating: "c", count: 500) }.isEmpty)
     }
 
     @Test("16 items refused") func sixteenItems() throws {
@@ -108,7 +110,7 @@ private func validJSON(replacing old: String, with new: String) -> String {
         #expect(problems { $0.support += (1...14).map { Support(label: "Rule \($0)", change: .changed) } } == ["too many support items: 16 > 15"])
 
         // Read from a plan, 16 items give no diagram.
-        let items = (1...16).map { #"{"id":"i\#($0)","kind":"service","label":"Service \#($0)","detail":"","change":"added"}"# }.joined(separator: ",")
+        let items = (1...16).map { #"{"id":"i\#($0)","kind":"service","label":"Service \#($0)","detail":"","change":"added","fake":false}"# }.joined(separator: ",")
         #expect(try parsedPlan(diagram: #"{"items":[\#(items)],"links":[],"support":[]}"#).infraDiagram == nil)
     }
 
@@ -117,7 +119,6 @@ private func validJSON(replacing old: String, with new: String) -> String {
         #expect(diagram.items.map(\.id) == ["web", "orders", "pay"])
         #expect(diagram.items.map(\.kind) == [.web, .service, .external])
         #expect(diagram.items.map(\.change) == [.changed, .added, .added])
-        // `fake` left out means a real item.
         #expect(diagram.items.map(\.fake) == [false, false, true])
         #expect(diagram.links == [Link(from: "web", to: "orders", label: "HTTPS"), Link(from: "orders", to: "pay")])
         #expect(diagram.support == [Support(label: "DNS record for orders", change: .added)])
@@ -139,6 +140,43 @@ private func validJSON(replacing old: String, with new: String) -> String {
         #expect(cut.count <= 32)
         #expect(cut == shortLabel(label, max: 32))
         #expect(cut.hasSuffix("…"))
+    }
+
+    @Test("F1 fake must be a JSON boolean, links and support must be lists") func strictShapes() throws {
+        let fakeVariants = [#""fake":0"#, #""fake":1"#, #""fake":null"#, #""fake":"true""#]
+        for variant in fakeVariants {
+            let plan = try parsedPlan(diagram: validJSON(replacing: #""fake":true"#, with: variant))
+            #expect(plan.infraDiagram == nil, "fake: \(variant)")
+            #expect(plan.cards.map(\.ref) == ["D1"])
+        }
+        // `fake` left out.
+        #expect(try parsedPlan(diagram: validJSON(replacing: #","fake":true"#, with: "")).infraDiagram == nil)
+        let links = #""links":[{"from":"web","to":"orders","label":"HTTPS"},{"from":"orders","to":"pay"}],"#
+        let support = #","support":[{"label":"DNS record for orders","change":"added"}]"#
+        for broken in [validJSON(replacing: links, with: ""), validJSON(replacing: links, with: #""links":null,"#),
+                       validJSON(replacing: links, with: #""links":{},"#),
+                       validJSON(replacing: support, with: ""), validJSON(replacing: support, with: #","support":null"#),
+                       validJSON(replacing: support, with: #","support":"none""#)] {
+            let plan = try parsedPlan(diagram: broken)
+            #expect(plan.infraDiagram == nil, "diagram: \(broken)")
+            #expect(plan.cards.map(\.ref) == ["D1"])
+        }
+        // Empty lists are fine.
+        let bare = #"{"items":[{"id":"q","kind":"queue","label":"Jobs","detail":"","change":"removed","fake":false}],"links":[],"support":[]}"#
+        #expect(try parsedPlan(diagram: bare).infraDiagram?.items.map(\.change) == [.removed])
+    }
+
+    @Test("F4 link and support labels are kept whole") func linkAndSupportLabelsKept() throws {
+        let longLink = "Signed HTTPS calls with retries and backoff"
+        let longSupport = "IAM role that lets the orders service write to the orders table and read the payment secret"
+        let json = validJSON(replacing: #""label":"HTTPS""#, with: #""label":"\#(longLink)""#)
+            .replacingOccurrences(of: "DNS record for orders", with: longSupport)
+        let diagram = try #require(try parsedPlan(diagram: json).infraDiagram)
+        #expect(diagram.links[0].label == longLink)
+        #expect(diagram.support[0].label == longSupport)
+        // Blank ones are still refused.
+        #expect(try parsedPlan(diagram: validJSON(replacing: #""label":"HTTPS""#, with: #""label":" ""#)).infraDiagram == nil)
+        #expect(try parsedPlan(diagram: validDiagramJSON.replacingOccurrences(of: "DNS record for orders", with: "")).infraDiagram == nil)
     }
 
     @Test("plan without infraDiagram reads as before") func planWithout() throws {
@@ -206,7 +244,7 @@ private func validJSON(replacing old: String, with new: String) -> String {
         #expect(draft(nil, stages: nil).createdDeliverable(rollout: "CF-9", stageCards: [:], settings: nil, at: noon).infraDiagram == nil)
     }
 
-    @Test("revision without a diagram keeps the earlier one") func revisionKeeps() throws {
+    @Test("F3 revision without a diagram clears it, and the deliverable gets none") func revisionClears() throws {
         var d = FeatureDraft(id: "f", project: "Exemplo", description: "Orders", at: noon)
         d.deliverable = DeliverableDraft(feature: "Orders", name: "Orders", promise: "Orders work.",
                                          scenarios: [AcceptanceScenario(id: "S1", text: "I order, I see it")])
@@ -217,7 +255,14 @@ private func validJSON(replacing old: String, with new: String) -> String {
         let next = try parsedPlan(diagram: nil)
         let second = d.apply(.plan(next), revision: d.revision, now: ago(5))
         #expect(second)
-        #expect(d.plan?.infraDiagram == sample())
+        #expect(d.plan?.infraDiagram == nil)
+        #expect(d.plan?.cards.map(\.ref) == ["D1"])
+        #expect(d.createdDeliverable(rollout: "CF-9", stageCards: [:], settings: nil, at: noon).infraDiagram == nil)
+        // A later revision with a valid diagram brings one back, and it is copied.
+        let third = d.apply(.plan(try parsedPlan(diagram: validDiagramJSON)), revision: d.revision, now: ago(1))
+        #expect(third)
+        #expect(d.plan?.infraDiagram?.items.map(\.id) == ["web", "orders", "pay"])
+        #expect(d.createdDeliverable(rollout: "CF-9", stageCards: [:], settings: nil, at: noon).infraDiagram == d.plan?.infraDiagram)
     }
 
     @Test("plannerPrompt asks for infraDiagram") func plannerPromptAsks() {
@@ -238,9 +283,15 @@ private func validJSON(replacing old: String, with new: String) -> String {
         let request = plannerRevision(request: "Split D1", plan: plan)
         for text in [check, request] {
             #expect(text.contains("Keep the `infraDiagram` too"))
+            // F2: create one when the plan now touches infrastructure, removal-only included.
+            #expect(text.contains("send a new one if the plan now adds, changes or removes infrastructure and has none"))
+            #expect(text.contains("A delivery that only removes infrastructure gets one too, with every item and every removed support item marked \"removed\""))
+            #expect(text.contains("leaving it out removes the diagram"))
             #expect(text.contains("The infra diagram now"))
             #expect(text.contains("\"orders\""))
         }
-        #expect(!plannerRevision(request: "Split D1", plan: FeaturePlan()).contains("The infra diagram now"))
+        let none = plannerRevision(request: "Split D1", plan: FeaturePlan())
+        #expect(!none.contains("The infra diagram now"))
+        #expect(none.contains("send a new one if the plan now adds, changes or removes infrastructure and has none"))
     }
 }
