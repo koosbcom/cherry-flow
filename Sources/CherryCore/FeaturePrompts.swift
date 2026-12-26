@@ -268,8 +268,8 @@ private func infraDiagram(_ raw: Any?) -> InfraDiagram? {
         // `fake` left out means a real item; anything but true or false is the wrong shape.
         var fake = false
         if let raw = i["fake"], !(raw is NSNull) {
-            guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
-            fake = number.boolValue
+            guard let flag = raw as? Bool else { return nil }
+            fake = flag
         }
         items.append(InfraDiagram.Item(id: id, kind: kind, label: shortLabel(label, max: infraLabelMax), detail: detail, change: change, fake: fake))
     }
