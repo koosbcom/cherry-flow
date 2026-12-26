@@ -6,6 +6,7 @@ import WebKit
 
 /// Shows a provider's or GitHub's official sign-in page inside Cherry Flow, never in the browser or the Terminal.
 /// The window closes by itself when `LoginCapture` says Connected; closing it cancels the sign-in.
+/// One controller shows one sign-in: Try again makes a new `LoginCapture` and a new controller.
 @MainActor
 final class LoginWindowController: NSObject {
     private let target: LoginTarget
@@ -17,15 +18,20 @@ final class LoginWindowController: NSObject {
     private var session: ASWebAuthenticationSession?
     private var webWindow: NSWindow?
     private var codePanel: NSPanel?
-    private var pageShown = false
+    private var presented = false
+    /// The sign-in page shown, whose `redirect_uri` is the only loopback page the web view may load.
+    private var page: URL?
 
     init(target: LoginTarget) {
         self.target = target
         kind = loginWindowKind(for: target)
     }
 
-    /// Follows `events` until the sign-in ends, then calls `done` once.
+    /// Follows `events` until the sign-in ends, then calls `done` once. A second call shows nothing, leaves the first
+    /// sign-in alone and reports `.loginFailed` to its own `done` at once.
     func present(events: AsyncStream<LoginEvent>, anchor: NSWindow, capture: LoginCapture, done: @escaping (LoginOutcome) -> Void) {
+        guard !presented else { return done(.problem(.loginFailed)) }
+        presented = true
         self.anchor = anchor
         self.capture = capture
         self.done = done
@@ -77,8 +83,8 @@ final class LoginWindowController: NSObject {
     // MARK: - The page
 
     private func showPage(_ url: URL) {
-        guard !pageShown, done != nil else { return }
-        pageShown = true
+        guard page == nil, done != nil else { return }
+        page = url
         switch kind {
         case .authSession: startSession(url)
         case .webView: openWebWindow(url)
@@ -132,13 +138,13 @@ final class LoginWindowController: NSObject {
 
     private func showCode(_ lines: DeviceCodeLines) {
         guard codePanel == nil, done != nil else { return }
-        let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
+        // No close button: `LoginCapture` sends the code once, so the panel stays until the sign-in ends.
+        let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .utilityWindow], backing: .buffered, defer: false)
         panel.title = String(localized: "GitHub code", table: "LoginWindow", bundle: .cherry)
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.contentViewController = NSHostingController(rootView: DeviceCodeView(lines: lines))
-        panel.delegate = self
         position(panel)
         codePanel = panel
         panel.orderFront(nil)
@@ -160,14 +166,9 @@ extension LoginWindowController: ASWebAuthenticationPresentationContextProviding
 extension LoginWindowController: NSWindowDelegate {
     nonisolated func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated {
-            guard let window = notification.object as? NSWindow else { return }
-            if window === webWindow {
-                webWindow = nil
-                cancelByPerson()
-            } else if window === codePanel {
-                // The code panel only helps; closing it leaves the page open.
-                codePanel = nil
-            }
+            guard let window = notification.object as? NSWindow, window === webWindow else { return }
+            webWindow = nil
+            cancelByPerson()
         }
     }
 }
@@ -179,11 +180,26 @@ extension LoginWindowController: WKNavigationDelegate {
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
         MainActor.assumeIsolated {
-            // Frames inside the page (captchas and the like) load freely; the page itself stays on the allowed hosts.
-            guard navigationAction.targetFrame?.isMainFrame ?? true else { return decisionHandler(.allow) }
-            guard let url = navigationAction.request.url, loginWindowAllows(url, for: target) else { return decisionHandler(.cancel) }
+            // Every frame, redirects included, stays on the allowed pages; requests for a new window are refused.
+            guard navigationAction.targetFrame != nil, allows(navigationAction.request.url) else { return decisionHandler(.cancel) }
             decisionHandler(.allow)
         }
+    }
+
+    nonisolated func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
+    ) {
+        MainActor.assumeIsolated {
+            // The URL that actually answered, after every redirect.
+            decisionHandler(allows(navigationResponse.response.url) ? .allow : .cancel)
+        }
+    }
+
+    private func allows(_ url: URL?) -> Bool {
+        guard let url, let page else { return false }
+        return loginWindowAllows(url, for: target, page: page)
     }
 }
 

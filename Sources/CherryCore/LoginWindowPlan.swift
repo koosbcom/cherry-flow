@@ -51,15 +51,34 @@ public func loginWindowStep(for event: LoginEvent) -> LoginWindowStep {
 /// The outcome when the event stream ends with no `.connected` and no `.problem`.
 public let loginStreamEndedOutcome = LoginOutcome.problem(.loginFailed)
 
-/// True when the web view may load `url` for `target`: an `https` page on one of the target's sign-in origins (or a
-/// subdomain of one), or the CLI's own callback on this Mac's loopback address.
-public func loginWindowAllows(_ url: URL, for target: LoginTarget) -> Bool {
-    guard let host = url.host?.lowercased() else { return false }
-    if url.scheme == "http", ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) { return true }
-    guard url.scheme == "https" else { return false }
-    let allowed = toolSource(target.tool).login?.allowedHosts ?? []
-    return allowed.contains { origin in
-        guard let base = origin.host?.lowercased() else { return false }
-        return host == base || host.hasSuffix("." + base)
+/// True when the web view may load `url` for `target`: an `https` page on exactly one of the origins D2 registered for the
+/// target (same host and port, no subdomains), or this attempt's own callback, the loopback `redirect_uri` named in `page`
+/// (the sign-in page `LoginCapture` opened). Targets with no callback (GitHub's device flow) never reach loopback.
+public func loginWindowAllows(_ url: URL, for target: LoginTarget, page: URL) -> Bool {
+    guard let source = toolSource(target.tool).login else { return false }
+    if url.scheme?.lowercased() == "https" {
+        return source.allowedHosts.contains { sameOrigin($0, url) }
     }
+    guard let callback = loopbackCallback(in: page, for: source) else { return false }
+    return sameOrigin(callback, url) && url.path == callback.path
+}
+
+/// The loopback `redirect_uri` of `page`, when the target's sign-in has a callback and the port is one it may use.
+func loopbackCallback(in page: URL, for source: LoginSource) -> URL? {
+    let query = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    guard let value = query.first(where: { $0.name == "redirect_uri" })?.value, let redirect = URL(string: value),
+          redirect.scheme?.lowercased() == "http", let host = redirect.host?.lowercased(),
+          ["127.0.0.1", "localhost", "::1"].contains(host), let port = redirect.port else { return nil }
+    switch source.callback {
+    case .none: return nil
+    case .localhostAnyPort: return redirect
+    case .localhost(let ports): return ports.contains(port) ? redirect : nil
+    }
+}
+
+private func sameOrigin(_ a: URL, _ b: URL) -> Bool {
+    func port(_ url: URL) -> Int? {
+        url.port ?? ["https": 443, "http": 80][url.scheme?.lowercased() ?? ""]
+    }
+    return a.scheme?.lowercased() == b.scheme?.lowercased() && a.host?.lowercased() == b.host?.lowercased() && port(a) == port(b)
 }

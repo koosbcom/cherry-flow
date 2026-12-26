@@ -32,15 +32,36 @@ import Testing
         #expect(loginWindowStep(for: .deviceCode("ABCD-1234", device)) == .showCode(deviceCodeLines(code: "ABCD-1234"), device))
     }
 
-    @Test("o web view só carrega hosts permitidos") func webViewHosts() throws {
+    @Test("o web view só carrega as origens registradas e o callback da tentativa") func webViewHosts() throws {
         func url(_ text: String) throws -> URL { try #require(URL(string: text)) }
-        #expect(loginWindowAllows(try url("https://claude.ai/login"), for: .agent(.claudeAgent)))
-        #expect(loginWindowAllows(try url("https://www.claude.com/x"), for: .agent(.claudeAgent)))
-        #expect(loginWindowAllows(try url("http://localhost:54321/callback?code=x"), for: .agent(.claudeAgent)))
-        #expect(!loginWindowAllows(try url("http://claude.ai/login"), for: .agent(.claudeAgent)))
-        #expect(!loginWindowAllows(try url("https://evil.example/claude.ai"), for: .agent(.claudeAgent)))
-        #expect(!loginWindowAllows(try url("https://notclaude.ai/"), for: .agent(.claudeAgent)))
-        #expect(!loginWindowAllows(try url("https://claude.ai/"), for: .github))
-        #expect(loginWindowAllows(try url("https://github.com/login/device"), for: .github))
+        let claudePage = try url("https://claude.ai/oauth/authorize?client_id=x&redirect_uri=http%3A%2F%2Flocalhost%3A54321%2Fcallback")
+        func claude(_ text: String) throws -> Bool { loginWindowAllows(try url(text), for: .agent(.claudeAgent), page: claudePage) }
+        #expect(try claude("https://claude.ai/login"))
+        #expect(try claude("https://claude.com/x"))
+        #expect(try claude("https://claude.ai:443/login"))
+        #expect(try claude("http://localhost:54321/callback?code=x"))
+        // Subdomains and ports D2 did not register stay out.
+        #expect(!(try claude("https://www.claude.com/x")))
+        #expect(!(try claude("https://claude.ai:8443/login")))
+        #expect(!(try claude("http://claude.ai/login")))
+        #expect(!(try claude("https://evil.example/claude.ai")))
+        #expect(!(try claude("https://notclaude.ai/")))
+        // Only this attempt's callback: same port and path.
+        #expect(!(try claude("http://localhost:54322/callback")))
+        #expect(!(try claude("http://localhost:54321/other")))
+        #expect(!(try claude("http://127.0.0.1:54321/callback")))
+        #expect(!loginWindowAllows(try url("http://localhost:54321/callback"), for: .agent(.claudeAgent), page: try url("https://claude.ai/login")))
+
+        // GitHub's device flow has no callback, so no loopback at all.
+        let githubPage = try url("https://github.com/login/device?redirect_uri=http%3A%2F%2Flocalhost%3A1455%2F")
+        #expect(loginWindowAllows(try url("https://github.com/login/device"), for: .github, page: githubPage))
+        #expect(!loginWindowAllows(try url("http://localhost:1455/"), for: .github, page: githubPage))
+        #expect(!loginWindowAllows(try url("https://claude.ai/"), for: .github, page: githubPage))
+
+        // Codex takes only its fixed ports.
+        let codexPage = try url("https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1457%2Fauth%2Fcallback")
+        #expect(loginWindowAllows(try url("http://localhost:1457/auth/callback?code=x"), for: .agent(.codex), page: codexPage))
+        let oddPort = try url("https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A9999%2Fauth%2Fcallback")
+        #expect(!loginWindowAllows(try url("http://localhost:9999/auth/callback"), for: .agent(.codex), page: oddPort))
     }
 }
