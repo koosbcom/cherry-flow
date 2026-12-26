@@ -64,6 +64,15 @@ work. They treat `read_paths` as read-only and leave clone cleanup to the engine
 The builder establishes the working directory before the existing-PR
 instructions because D6 renders that nested prompt without clone variables.
 
+## Failures that are not the PR's
+
+The verifier can run in a session that blocks local sockets, the Keychain and
+app windows. A full test run then fails on tests the PR never touched. Both
+verifier prompts say when such a failure is not a finding: the output shows the
+blocked access or the test fails the same way on the base, and the PR reports
+that command's result on the reviewed commit. A missing report is still a
+finding. The builder prompt asks for that report.
+
 ## Check and apply by hand
 
 The app handles installation. To check an installation or run the kit from the
