@@ -212,6 +212,24 @@ import Testing
         #expect(s.stuck().map(\.id) == ["CF-3"])
     }
 
+    @Test("F1 AC5 in pt-BR, one card with a recent failure and a pending dependency shows \"Aguardando CF-2\" on the Board and counts in the Overview")
+    func waitInPortuguese() throws {
+        let data = try Data(contentsOf: packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/Shell.xcstrings"))
+        let strings = try #require((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["strings"] as? [String: [String: Any]])
+        let values: [String: String] = strings.compactMapValues { entry in
+            ((entry["localizations"] as? [String: Any])?["pt-BR"] as? [String: Any]).flatMap { ($0["stringUnit"] as? [String: Any])?["value"] as? String }
+        }
+        let pt: CoreTextHook = { key, table in table == "Shell" ? values[key] ?? key : key }
+        let s = try withCoreText(pt) {
+            try board([.toDo: [cf(3, dependsOn: 2)], .building: [cf(2)]], groom: #"{"CF-3":{"failedAt":\#(ms(ago(10)))}}"#)
+        }
+        let t = try task(s, "CF-3")
+        #expect(t.boardLine == "Aguardando CF-2")
+        #expect(!t.boardLine.contains("A preparação falhou"))
+        #expect(t.groomFailure?.hasPrefix("A preparação falhou. Tenta de novo às ") == true)
+        #expect(s.stuck().map(\.id) == ["CF-3"])
+    }
+
     @Test("AC6 a missing or half-written event log still loads the Board")
     func tolerantLog() throws {
         let missing = try board([.toDo: [cf(1)]], groom: #"{"CF-1":{"failedAt":\#(ms(ago(5)))}}"#, log: nil)
