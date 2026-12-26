@@ -169,13 +169,15 @@ public enum SampleFeature {
         // the end-to-end card, so the check finds it and the fixed plan shows what the check changed.
         let ids = (draft.deliverable.scenarios.isEmpty ? deliverable(draft, language: language).scenarios : draft.deliverable.scenarios).map(\.id)
         let early = ids.count > 1 ? Array(ids.dropLast()) : ids, late = ids.last.map { [$0] } ?? []
-        let cards = [
+        var cards = [
             card(1, deps: [], scenarios: early),
             card(2, deps: [1], scenarios: early, size: .small),
             card(3, deps: [1], scenarios: late, size: .small),
             card(4, deps: [1, 2, 3], scenarios: fixed ? ids : Array(ids.dropLast()), e2e: true),
             card(5, deps: [4], scenarios: [], rollout: true, size: .small),
         ]
+        // With stages on, Cherry Flow adds the stage cards itself and a rollout card blocks Create, as the planner prompt says.
+        if draft.deliverable.stages?.contains(where: \.on) == true { cards.removeAll(where: \.isRollout) }
         return FeaturePlan(cards: cards, research: [], checkChanges: [], userFlow: userFlow(language))
     }
 

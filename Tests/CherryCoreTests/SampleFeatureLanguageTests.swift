@@ -334,4 +334,20 @@ import Testing
         let enReply = SampleFeature.reply(.interviewer, draft: makeDraft(language: .en), expecting: startKinds, reopened: nil, repo: repo)
         #expect(ptReply != enReply)
     }
+
+    @Test("CF-591 with stages on the sample plan has no rollout card, so Create is not blocked") func stagedSamplePlanHasNoRollout() {
+        var d = FeatureDraft(id: "f", project: "Storefront", description: "Saved carts", at: noon, language: .en)
+        d.deliverable.scenarios = [AcceptanceScenario(id: "S1", text: "I see my cart on another device")]
+        guard case .plan(let plain) = SampleFeature.reply(.planner, draft: d, expecting: ["plan"], reopened: nil, repo: "acme/storefront") else {
+            Issue.record("no plan"); return
+        }
+        #expect(plain.cards.contains { $0.isRollout })
+        d.deliverable.stages = [StageChoice(kind: .local, on: true), StageChoice(kind: .dev, on: false, reason: "none"), StageChoice(kind: .prod, on: true)]
+        guard case .plan(let staged) = SampleFeature.reply(.planner, draft: d, expecting: ["plan"], reopened: nil, repo: "acme/storefront") else {
+            Issue.record("no plan"); return
+        }
+        #expect(!staged.cards.contains { $0.isRollout })
+        #expect(staged.cards.contains { $0.isEndToEnd })
+        #expect(staged.userFlow != nil)
+    }
 }
