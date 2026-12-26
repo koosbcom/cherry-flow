@@ -1,0 +1,633 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "cherry-preview-edge: shared front door for test links at https://<id>.<PreviewDomain>. Deploy in us-east-1 (the CloudFront certificate, the ALB, the KeyValueStore, DynamoDB and SES receiving all live there). The viewer function is inlined from kits/test-link/edge/viewer.js.",
+  "Parameters": {
+    "PreviewDomain": {
+      "Type": "String",
+      "Description": "Preview domain, for example preview.example.com. Links are https://<id>.<PreviewDomain>.",
+      "AllowedPattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    },
+    "HostedZoneId": {
+      "Type": "AWS::Route53::HostedZone::Id",
+      "Description": "Route 53 public hosted zone that holds PreviewDomain."
+    },
+    "KitBucket": {
+      "Type": "String",
+      "Description": "S3 bucket with the kit's code bundles; the email gate added by a later card reads its Lambda code from here."
+    }
+  },
+  "Mappings": {
+    "CloudFront": {
+      "us-east-1": {
+        "OriginFacingPrefixList": "pl-3b927c52"
+      }
+    }
+  },
+  "Resources": {
+    "Vpc": {
+      "Type": "AWS::EC2::VPC",
+      "Properties": {
+        "CidrBlock": "10.60.0.0/16",
+        "EnableDnsSupport": true,
+        "EnableDnsHostnames": true,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-vpc"
+            }
+          }
+        ]
+      }
+    },
+    "InternetGateway": {
+      "Type": "AWS::EC2::InternetGateway",
+      "Properties": {
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-igw"
+            }
+          }
+        ]
+      }
+    },
+    "GatewayAttachment": {
+      "Type": "AWS::EC2::VPCGatewayAttachment",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "InternetGatewayId": {
+          "Ref": "InternetGateway"
+        }
+      }
+    },
+    "PublicSubnetA": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "CidrBlock": "10.60.0.0/20",
+        "AvailabilityZone": {
+          "Fn::Select": [
+            0,
+            {
+              "Fn::GetAZs": {
+                "Ref": "AWS::Region"
+              }
+            }
+          ]
+        },
+        "MapPublicIpOnLaunch": true,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-PublicSubnetA"
+            }
+          }
+        ]
+      }
+    },
+    "PublicSubnetB": {
+      "Type": "AWS::EC2::Subnet",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "CidrBlock": "10.60.16.0/20",
+        "AvailabilityZone": {
+          "Fn::Select": [
+            1,
+            {
+              "Fn::GetAZs": {
+                "Ref": "AWS::Region"
+              }
+            }
+          ]
+        },
+        "MapPublicIpOnLaunch": true,
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-PublicSubnetB"
+            }
+          }
+        ]
+      }
+    },
+    "PublicRouteTable": {
+      "Type": "AWS::EC2::RouteTable",
+      "Properties": {
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-public"
+            }
+          }
+        ]
+      }
+    },
+    "PublicDefaultRoute": {
+      "Type": "AWS::EC2::Route",
+      "DependsOn": "GatewayAttachment",
+      "Properties": {
+        "RouteTableId": {
+          "Ref": "PublicRouteTable"
+        },
+        "DestinationCidrBlock": "0.0.0.0/0",
+        "GatewayId": {
+          "Ref": "InternetGateway"
+        }
+      }
+    },
+    "PublicSubnetARoutes": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "PublicSubnetA"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRouteTable"
+        }
+      }
+    },
+    "PublicSubnetBRoutes": {
+      "Type": "AWS::EC2::SubnetRouteTableAssociation",
+      "Properties": {
+        "SubnetId": {
+          "Ref": "PublicSubnetB"
+        },
+        "RouteTableId": {
+          "Ref": "PublicRouteTable"
+        }
+      }
+    },
+    "AlbSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Preview ALB: HTTPS from CloudFront origin-facing addresses only",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "SourcePrefixListId": {
+              "Fn::FindInMap": [
+                "CloudFront",
+                {
+                  "Ref": "AWS::Region"
+                },
+                "OriginFacingPrefixList"
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-alb"
+            }
+          }
+        ]
+      }
+    },
+    "AppSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "Preview apps: traffic from the preview ALB only",
+        "VpcId": {
+          "Ref": "Vpc"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 0,
+            "ToPort": 65535,
+            "SourceSecurityGroupId": {
+              "Fn::GetAtt": [
+                "AlbSecurityGroup",
+                "GroupId"
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": {
+              "Fn::Sub": "${AWS::StackName}-apps"
+            }
+          }
+        ]
+      }
+    },
+    "Certificate": {
+      "Type": "AWS::CertificateManager::Certificate",
+      "Properties": {
+        "DomainName": {
+          "Fn::Sub": "*.${PreviewDomain}"
+        },
+        "ValidationMethod": "DNS",
+        "DomainValidationOptions": [
+          {
+            "DomainName": {
+              "Fn::Sub": "*.${PreviewDomain}"
+            },
+            "HostedZoneId": {
+              "Ref": "HostedZoneId"
+            }
+          }
+        ]
+      }
+    },
+    "Alb": {
+      "Type": "AWS::ElasticLoadBalancingV2::LoadBalancer",
+      "Properties": {
+        "Type": "application",
+        "Scheme": "internet-facing",
+        "IpAddressType": "ipv4",
+        "Subnets": [
+          {
+            "Ref": "PublicSubnetA"
+          },
+          {
+            "Ref": "PublicSubnetB"
+          }
+        ],
+        "SecurityGroups": [
+          {
+            "Fn::GetAtt": [
+              "AlbSecurityGroup",
+              "GroupId"
+            ]
+          }
+        ],
+        "LoadBalancerAttributes": [
+          {
+            "Key": "routing.http.drop_invalid_header_fields.enabled",
+            "Value": "true"
+          }
+        ]
+      }
+    },
+    "AlbListener": {
+      "Type": "AWS::ElasticLoadBalancingV2::Listener",
+      "Properties": {
+        "LoadBalancerArn": {
+          "Ref": "Alb"
+        },
+        "Port": 443,
+        "Protocol": "HTTPS",
+        "SslPolicy": "ELBSecurityPolicy-TLS13-1-2-2021-06",
+        "Certificates": [
+          {
+            "CertificateArn": {
+              "Ref": "Certificate"
+            }
+          }
+        ],
+        "DefaultActions": [
+          {
+            "Type": "fixed-response",
+            "FixedResponseConfig": {
+              "StatusCode": "404",
+              "ContentType": "text/plain",
+              "MessageBody": "Not found"
+            }
+          }
+        ]
+      }
+    },
+    "OriginRecord": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Fn::Sub": "origin.${PreviewDomain}"
+        },
+        "Type": "A",
+        "AliasTarget": {
+          "DNSName": {
+            "Fn::GetAtt": [
+              "Alb",
+              "DNSName"
+            ]
+          },
+          "HostedZoneId": {
+            "Fn::GetAtt": [
+              "Alb",
+              "CanonicalHostedZoneID"
+            ]
+          },
+          "EvaluateTargetHealth": false
+        }
+      }
+    },
+    "AccessKvs": {
+      "Type": "AWS::CloudFront::KeyValueStore",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}-access"
+        },
+        "Comment": "Preview access entries by id, plus __hmac"
+      }
+    },
+    "ViewerFunction": {
+      "Type": "AWS::CloudFront::Function",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "${AWS::StackName}-viewer"
+        },
+        "AutoPublish": true,
+        "FunctionConfig": {
+          "Comment": "404 for unknown ids, link pass, email gate",
+          "Runtime": "cloudfront-js-2.0",
+          "KeyValueStoreAssociations": [
+            {
+              "KeyValueStoreARN": {
+                "Fn::GetAtt": [
+                  "AccessKvs",
+                  "Arn"
+                ]
+              }
+            }
+          ]
+        },
+        "FunctionCode": "// Viewer-request function for https://<id>.<preview domain> (CloudFront Functions, cloudfront-js-2.0).\n// The KeyValueStore maps id -> {\"mode\":\"link\"|\"emails\",\"exp\":<epoch seconds>} and holds the HMAC key under \"__hmac\".\n// Unknown id: 404. Link mode: pass. Emails mode: needs cookie cf_preview = hex HMAC-SHA256(key, \"<id>|<exp>\") before exp,\n// else 302 to /_cherry/login. /_cherry/* passes for a known id. The id is a bearer secret, so nothing here logs.\n// shared-edge.json inlines this file as FunctionCode; edge_template_test.py keeps the two equal.\nimport cf from 'cloudfront';\nimport crypto from 'crypto';\n\nconst kvs = cf.kvs();\nconst ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;\n\nfunction generated(statusCode, statusDescription, extraHeaders) {\n  const headers = {\n    'x-robots-tag': { value: 'noindex' },\n    'cache-control': { value: 'no-store' },\n  };\n  for (const name in extraHeaders) headers[name] = extraHeaders[name];\n  return { statusCode: statusCode, statusDescription: statusDescription, headers: headers };\n}\n\nfunction notFound() {\n  return generated(404, 'Not Found', { 'content-type': { value: 'text/plain' } });\n}\n\nfunction toLogin() {\n  return generated(302, 'Found', { location: { value: '/_cherry/login' } });\n}\n\nasync function lookup(key) {\n  try {\n    return await kvs.get(key);\n  } catch (e) {\n    return null;\n  }\n}\n\nfunction sameText(a, b) {\n  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;\n  let diff = 0;\n  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  return diff === 0;\n}\n\nasync function handler(event) {\n  const request = event.request;\n  const host = request.headers.host ? request.headers.host.value.toLowerCase() : '';\n  const id = host.split('.')[0];\n  if (host.indexOf('.') < 0 || !ID_PATTERN.test(id)) return notFound();\n\n  const raw = await lookup(id);\n  if (raw === null) return notFound();\n  let entry;\n  try {\n    entry = JSON.parse(raw);\n  } catch (e) {\n    return notFound();\n  }\n  if (!entry || typeof entry.exp !== 'number') return notFound();\n\n  if (entry.mode === 'link') return request;\n  if (entry.mode !== 'emails') return notFound();\n  if (request.uri.startsWith('/_cherry/')) return request;\n\n  const now = Math.floor(Date.now() / 1000);\n  const cookie = request.cookies && request.cookies.cf_preview ? request.cookies.cf_preview.value : '';\n  if (!cookie || now >= entry.exp) return toLogin();\n  const key = await lookup('__hmac');\n  if (!key) return toLogin();\n  const expected = crypto.createHmac('sha256', key).update(id + '|' + entry.exp).digest('hex');\n  return sameText(cookie, expected) ? request : toLogin();\n}\n"
+      }
+    },
+    "NoIndexHeaders": {
+      "Type": "AWS::CloudFront::ResponseHeadersPolicy",
+      "Properties": {
+        "ResponseHeadersPolicyConfig": {
+          "Name": {
+            "Fn::Sub": "${AWS::StackName}-noindex"
+          },
+          "Comment": "Keep preview links out of search engines",
+          "CustomHeadersConfig": {
+            "Items": [
+              {
+                "Header": "X-Robots-Tag",
+                "Value": "noindex",
+                "Override": true
+              }
+            ]
+          },
+          "SecurityHeadersConfig": {
+            "ReferrerPolicy": {
+              "ReferrerPolicy": "no-referrer",
+              "Override": true
+            }
+          }
+        }
+      }
+    },
+    "Distribution": {
+      "Type": "AWS::CloudFront::Distribution",
+      "Properties": {
+        "DistributionConfig": {
+          "Enabled": true,
+          "Comment": "cherry-preview-edge",
+          "Aliases": [
+            {
+              "Fn::Sub": "*.${PreviewDomain}"
+            }
+          ],
+          "HttpVersion": "http2and3",
+          "IPV6Enabled": true,
+          "PriceClass": "PriceClass_100",
+          "ViewerCertificate": {
+            "AcmCertificateArn": {
+              "Ref": "Certificate"
+            },
+            "SslSupportMethod": "sni-only",
+            "MinimumProtocolVersion": "TLSv1.2_2021"
+          },
+          "Origins": [
+            {
+              "Id": "preview-alb",
+              "DomainName": {
+                "Fn::Sub": "origin.${PreviewDomain}"
+              },
+              "CustomOriginConfig": {
+                "OriginProtocolPolicy": "https-only",
+                "HTTPSPort": 443,
+                "OriginSSLProtocols": [
+                  "TLSv1.2"
+                ]
+              }
+            }
+          ],
+          "DefaultCacheBehavior": {
+            "TargetOriginId": "preview-alb",
+            "ViewerProtocolPolicy": "redirect-to-https",
+            "AllowedMethods": [
+              "GET",
+              "HEAD",
+              "OPTIONS",
+              "PUT",
+              "PATCH",
+              "POST",
+              "DELETE"
+            ],
+            "CachedMethods": [
+              "GET",
+              "HEAD"
+            ],
+            "Compress": true,
+            "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
+            "OriginRequestPolicyId": "216adef6-5c7f-47e4-b989-5492eafa07d3",
+            "ResponseHeadersPolicyId": {
+              "Ref": "NoIndexHeaders"
+            },
+            "FunctionAssociations": [
+              {
+                "EventType": "viewer-request",
+                "FunctionARN": {
+                  "Fn::GetAtt": [
+                    "ViewerFunction",
+                    "FunctionARN"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "WildcardRecordA": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Fn::Sub": "*.${PreviewDomain}"
+        },
+        "Type": "A",
+        "AliasTarget": {
+          "DNSName": {
+            "Fn::GetAtt": [
+              "Distribution",
+              "DomainName"
+            ]
+          },
+          "HostedZoneId": "Z2FDTNDATAQYW2",
+          "EvaluateTargetHealth": false
+        }
+      }
+    },
+    "WildcardRecordAAAA": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Fn::Sub": "*.${PreviewDomain}"
+        },
+        "Type": "AAAA",
+        "AliasTarget": {
+          "DNSName": {
+            "Fn::GetAtt": [
+              "Distribution",
+              "DomainName"
+            ]
+          },
+          "HostedZoneId": "Z2FDTNDATAQYW2",
+          "EvaluateTargetHealth": false
+        }
+      }
+    },
+    "AccessTable": {
+      "Type": "AWS::DynamoDB::Table",
+      "Properties": {
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "id",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "id",
+            "KeyType": "HASH"
+          }
+        ],
+        "TimeToLiveSpecification": {
+          "AttributeName": "exp",
+          "Enabled": true
+        },
+        "SSESpecification": {
+          "SSEEnabled": true
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "VpcId": {
+      "Description": "Shared preview VPC",
+      "Value": {
+        "Ref": "Vpc"
+      },
+      "Export": {
+        "Name": "CherryPreview-VpcId"
+      }
+    },
+    "PublicSubnetIds": {
+      "Description": "Public subnets, comma separated",
+      "Value": {
+        "Fn::Join": [
+          ",",
+          [
+            {
+              "Ref": "PublicSubnetA"
+            },
+            {
+              "Ref": "PublicSubnetB"
+            }
+          ]
+        ]
+      },
+      "Export": {
+        "Name": "CherryPreview-PublicSubnetIds"
+      }
+    },
+    "AppSecurityGroupId": {
+      "Description": "Security group for preview apps; accepts the ALB only",
+      "Value": {
+        "Fn::GetAtt": [
+          "AppSecurityGroup",
+          "GroupId"
+        ]
+      },
+      "Export": {
+        "Name": "CherryPreview-AppSecurityGroupId"
+      }
+    },
+    "AlbListenerArn": {
+      "Description": "HTTPS listener; apps add host-header rules, the default is 404",
+      "Value": {
+        "Ref": "AlbListener"
+      },
+      "Export": {
+        "Name": "CherryPreview-AlbListenerArn"
+      }
+    },
+    "Domain": {
+      "Description": "Preview domain; links are https://<id>.<domain>",
+      "Value": {
+        "Ref": "PreviewDomain"
+      },
+      "Export": {
+        "Name": "CherryPreview-Domain"
+      }
+    },
+    "AccessKvsArn": {
+      "Description": "KeyValueStore read by the viewer function",
+      "Value": {
+        "Fn::GetAtt": [
+          "AccessKvs",
+          "Arn"
+        ]
+      },
+      "Export": {
+        "Name": "CherryPreview-AccessKvsArn"
+      }
+    },
+    "AccessTableName": {
+      "Description": "Access table; key id, TTL on exp; writers update their own fields only",
+      "Value": {
+        "Ref": "AccessTable"
+      },
+      "Export": {
+        "Name": "CherryPreview-AccessTableName"
+      }
+    },
+    "DistributionId": {
+      "Description": "CloudFront distribution for *.<domain>",
+      "Value": {
+        "Ref": "Distribution"
+      },
+      "Export": {
+        "Name": "CherryPreview-DistributionId"
+      }
+    }
+  }
+}
