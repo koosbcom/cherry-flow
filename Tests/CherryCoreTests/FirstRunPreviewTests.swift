@@ -76,6 +76,16 @@ import Testing
         #expect(previewScreens(in: folder).map(\.title) == ["Início", "Detalhe"])
     }
 
+    @Test("CF-599 a screen that links to a listed but refused screen is not valid")
+    func refusedTarget() throws {
+        let folder = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try writeScreens(["Início", "Lista", "Detalhe", "Vazia"], in: folder)
+        try Data().write(to: folder.appendingPathComponent("tela-04.html"))
+        try Data(screen("Lista", link: "tela-04.html").utf8).write(to: folder.appendingPathComponent("tela-02.html"))
+        #expect(previewScreens(in: folder).map(\.title) == ["Início", "Detalhe"])
+    }
+
     // MARK: Manifest
 
     @Test("CF-599 more than 6 screens keeps the first 6 entries")
@@ -96,6 +106,16 @@ import Testing
         try JSONSerialization.data(withJSONObject: entries).write(to: folder.appendingPathComponent("telas.json"))
         for file in files { try Data(screen(file).utf8).write(to: folder.appendingPathComponent(file)) }
         #expect(previewScreens(in: folder).map(\.file) == ["tela-01.html", "tela-03.html", "tela-04.html", "tela-05.html", "tela-06.html"])
+    }
+
+    @Test("CF-599 a screen name must match whole, with nothing after it")
+    func wholeName() throws {
+        let folder = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try writeScreens(["Início", "Lista", "Detalhe"], in: folder)
+        let entries = [["file": "tela-01.html", "title": "Início"], ["file": "tela-03.html\n", "title": "Detalhe"]]
+        try JSONSerialization.data(withJSONObject: entries).write(to: folder.appendingPathComponent("telas.json"))
+        #expect(previewScreens(in: folder, validOnly: false).map(\.file) == ["tela-01.html"])
     }
 
     // MARK: History
@@ -188,21 +208,42 @@ import Testing
         #expect(try PreviewHistory.load(root: root).versions.isEmpty)
     }
 
-    @Test("CF-599 a restart that cannot delete a version keeps history.json", .enabled(if: getuid() != 0))
+    @Test("CF-599 a restart that cannot delete a version keeps history.json")
     func restartFailureKeepsHistory() throws {
         let root = temporaryRoot()
-        defer {
-            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
-            try? FileManager.default.removeItem(at: root)
-        }
+        defer { try? FileManager.default.removeItem(at: root) }
         var history = try PreviewHistory.load(root: root)
         let v1 = try history.change()
         try writeScreens(["Início", "Lista", "Detalhe"], in: v1)
-        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
-        #expect(throws: PreviewHistoryError.restartIncomplete(["v1"])) { try history.restart() }
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+        try history.change()
+        let refuseV1: (URL) throws -> Void = { url in
+            if url.lastPathComponent == "v1" { throw CocoaError(.fileWriteNoPermission) }
+            try FileManager.default.removeItem(at: url)
+        }
+        #expect(throws: PreviewHistoryError.restartIncomplete(["v1"])) { try history.restart(removing: refuseV1) }
         #expect(FileManager.default.fileExists(atPath: history.file.path))
-        #expect(try PreviewHistory.load(root: root).current == "v1")
+        let reopened = try PreviewHistory.load(root: root)
+        #expect(reopened.versions == ["v1"])
+        #expect(reopened.current == "v1")
+        try history.restart()
+        #expect(!FileManager.default.fileExists(atPath: v1.path))
+        #expect(!FileManager.default.fileExists(atPath: history.file.path))
+    }
+
+    @Test("CF-599 restart also deletes a version a change could not delete")
+    func restartSweepsOrphans() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var history = try PreviewHistory.load(root: root)
+        try history.change()
+        let v2 = try history.change()
+        try history.undo()
+        try history.change(removing: { _ in throw CocoaError(.fileWriteNoPermission) })
+        #expect(history.versions == ["v1", "v3"])
+        #expect(FileManager.default.fileExists(atPath: v2.path))
+        try history.restart()
+        #expect(!FileManager.default.fileExists(atPath: v2.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 
     // MARK: Generation
@@ -331,9 +372,9 @@ import Testing
         #expect(await events.next() == .screenReady(index: 3, title: "Detalhe"))
         #expect(await events.next() == .finished)
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("tela-01.html").path))
-        // The retry goes into the session already open: the drivers refuse a second start.
-        #expect(driver.cwds == [folder])
-        #expect(driver.sent.last?.contains("tela-01.html") == true)
+        // Each attempt has its own session; the first was closed, so the late interrupt confirmation never reached the retry.
+        #expect(driver.cwds == [folder, folder])
+        #expect(driver.prompts.last?.contains("tela-01.html") == true)
     }
 
     @Test("CF-599 retry keeps a valid screen that was written but not reported yet")
@@ -358,7 +399,7 @@ import Testing
         #expect(await events.next() == .screenReady(index: 2, title: "Lista"))
         #expect(await events.next() == .screenReady(index: 3, title: "Detalhe"))
         #expect(await events.next() == .finished)
-        #expect(driver.sent.last?.contains("tela-02.html") == true)
+        #expect(driver.prompts.last?.contains("tela-02.html") == true)
     }
 
     @Test("CF-599 a changed screen is reported while the copied ones stay as they were")
@@ -404,6 +445,59 @@ import Testing
         await generation.cancel()
         #expect(await events.next() == .cancelled)
         #expect(await generation.outsideWrites == ["preview", "preview/history.json"])
+    }
+
+    @Test("CF-599 cancel before the first turn starts keeps it from ever starting")
+    func cancelBeforeFirstTurn() async throws {
+        let (base, folder) = versionFolder()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let driver = FakePreviewDriver(runs: [.init(titles: ["Início", "Lista", "Detalhe"], ends: true, pendingFirstTurn: true)])
+        let generation = PreviewGeneration(driver: driver, folder: folder, prompt: "faça", model: "sonnet", effort: .low, clock: FakePreviewClock())
+        var events = generation.events.makeAsyncIterator()
+        await generation.start()
+        while driver.cwds.isEmpty { try await Task.sleep(nanoseconds: 1_000_000) }
+        await generation.cancel()
+        #expect(await events.next() == .cancelled)
+        driver.releaseFirstTurn()
+        try await Task.sleep(nanoseconds: 30_000_000)
+        #expect(driver.turns == 0)
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("telas.json").path))
+    }
+
+    @Test("CF-599 a timeout before the first turn starts keeps it from ever starting")
+    func timeoutBeforeFirstTurn() async throws {
+        let (base, folder) = versionFolder()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let clock = FakePreviewClock()
+        let driver = FakePreviewDriver(runs: [.init(titles: ["Início", "Lista", "Detalhe"], ends: true, pendingFirstTurn: true)])
+        let generation = PreviewGeneration(driver: driver, folder: folder, prompt: "faça", model: "sonnet", effort: .low, clock: clock)
+        var events = generation.events.makeAsyncIterator()
+        await generation.start()
+        while driver.cwds.isEmpty { try await Task.sleep(nanoseconds: 1_000_000) }
+        clock.advance(by: 10 * 60 + 1)
+        #expect(await events.next() == .failed(.timedOut))
+        driver.releaseFirstTurn()
+        try await Task.sleep(nanoseconds: 30_000_000)
+        #expect(driver.turns == 0)
+    }
+
+    @Test("CF-599 each screen written once is reported once")
+    func reportedOnce() async throws {
+        for _ in 1...10 {
+            let (base, folder) = versionFolder()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let driver = FakePreviewDriver(runs: [.init(titles: ["Início", "Lista", "Detalhe"], ends: true)])
+            let generation = PreviewGeneration(driver: driver, folder: folder, prompt: "faça", model: "sonnet", effort: .low, clock: FakePreviewClock())
+            var events = generation.events.makeAsyncIterator()
+            await generation.start()
+            var seen: [PreviewEvent] = []
+            while let event = await events.next() {
+                seen.append(event)
+                if event == .finished || event == .cancelled { break }
+                if case .failed = event { break }
+            }
+            #expect(seen == [.screenReady(index: 1, title: "Início"), .screenReady(index: 2, title: "Lista"), .screenReady(index: 3, title: "Detalhe"), .finished])
+        }
     }
 
     @Test("CF-599 a quota event fails with the quota cause")
@@ -473,8 +567,9 @@ final class FakePreviewClock: PreviewClock, @unchecked Sendable {
 }
 
 /// Writes screens into `cwd` the way an AI would: the list first, then one screen at a time. It keeps the real drivers'
-/// contract: one session at a time (`start` refuses while one is open), `interrupt` ends the turn with an error, and
-/// `send` starts the next turn in the open session.
+/// contract: one session at a time (`start` refuses while one is open, and a closed session is let go a moment later, as
+/// Claude does), `interrupt` stops a running turn and confirms it late, a first turn may wait for the session to be ready
+/// (as Codex and Antigravity do) and is dropped when the session closes first, and `send` starts a turn in the open session.
 final class FakePreviewDriver: AgentDriver, @unchecked Sendable {
     struct Run {
         var titles: [String]
@@ -485,6 +580,8 @@ final class FakePreviewDriver: AgentDriver, @unchecked Sendable {
         var final: AgentEvent?
         /// `start` waits until it is cancelled, then throws, like a driver still probing the CLI.
         var slowOpen = false
+        /// `start` returns at once and the turn begins when the test calls `releaseFirstTurn()`, if the session is still open.
+        var pendingFirstTurn = false
         /// A file written outside `cwd`, relative to it.
         var outside: String?
         /// Also writes a file that is not a screen.
@@ -496,6 +593,10 @@ final class FakePreviewDriver: AgentDriver, @unchecked Sendable {
     private let lock = NSLock()
     private var runs: [Run]
     private var continuation: AsyncStream<AgentEvent>.Continuation?
+    private var sessionID = 0
+    /// Sessions whose stream ended; set at once, while the driver lets the session go a moment later.
+    private var ended = Set<Int>()
+    private var pending: (() -> Void)?
     private var folder: URL?
     private var turn: Task<Void, Never>?
     private var _cwds: [URL] = []
@@ -522,16 +623,54 @@ final class FakePreviewDriver: AgentDriver, @unchecked Sendable {
             throw CancellationError()
         }
         let (stream, continuation) = AsyncStream<AgentEvent>.makeStream()
-        continuation.onTermination = { [weak self] _ in self?.lock.withLock { self?.continuation = nil } }
-        let run: Run = lock.withLock {
+        let (run, id): (Run, Int) = try lock.withLock {
+            guard self.continuation == nil else { throw Busy() }
             _cwds.append(cwd)
             _prompts.append(prompt)
             self.continuation = continuation
+            sessionID += 1
             folder = cwd
-            return runs.removeFirst()
+            return (runs.removeFirst(), sessionID)
         }
-        begin(run, in: cwd, continuation: continuation)
+        continuation.onTermination = { [weak self] _ in
+            self?.lock.withLock { _ = self?.ended.insert(id) }
+            // Like Claude, the session is let go a moment after its stream ends.
+            Task {
+                try? await Task.sleep(nanoseconds: 3_000_000)
+                self?.close(id)
+            }
+            self?.lock.withLock { self?.turn?.cancel() }
+        }
+        if run.pendingFirstTurn {
+            lock.withLock {
+                pending = { [weak self] in
+                    guard let self, self.lock.withLock({ !self.ended.contains(id) }) else { return }
+                    self.begin(run, in: cwd, continuation: continuation)
+                }
+            }
+        } else {
+            begin(run, in: cwd, continuation: continuation)
+        }
         return stream
+    }
+
+    /// Lets a waiting first turn begin, as a driver does once its session is ready.
+    func releaseFirstTurn() {
+        let start = lock.withLock { () -> (() -> Void)? in
+            defer { pending = nil }
+            return pending
+        }
+        start?()
+    }
+
+    private func close(_ id: Int) {
+        lock.withLock {
+            guard sessionID == id else { return }
+            continuation = nil
+            turn?.cancel()
+            turn = nil
+            sessionID += 1
+        }
     }
 
     private func begin(_ run: Run, in cwd: URL, continuation: AsyncStream<AgentEvent>.Continuation) {
@@ -548,7 +687,10 @@ final class FakePreviewDriver: AgentDriver, @unchecked Sendable {
                 try? Data("fuga".utf8).write(to: cwd.appendingPathComponent(outside).standardizedFileURL)
             }
             if let final = run.final { continuation.yield(final) }
-            if run.ends { self.endTurn(.turnEnded(isError: false, text: "pronto")) }
+            if run.ends {
+                self.lock.withLock { self.turn = nil }
+                continuation.yield(.turnEnded(isError: false, text: "pronto"))
+            }
         }
         lock.withLock {
             _turns += 1
@@ -556,25 +698,13 @@ final class FakePreviewDriver: AgentDriver, @unchecked Sendable {
         }
     }
 
-    private func endTurn(_ event: AgentEvent) {
-        let continuation: AsyncStream<AgentEvent>.Continuation? = lock.withLock {
-            turn = nil
-            return self.continuation
-        }
-        continuation?.yield(event)
-    }
-
     func send(_ text: String) async throws {
-        let (continuation, folder, next): (AsyncStream<AgentEvent>.Continuation?, URL?, Run?) = try lock.withLock {
+        let (continuation, folder): (AsyncStream<AgentEvent>.Continuation?, URL?) = try lock.withLock {
             guard turn == nil else { throw Busy() }
             _sent.append(text)
-            return (self.continuation, self.folder, runs.isEmpty ? nil : runs.removeFirst())
+            return (self.continuation, self.folder)
         }
         guard let continuation, let folder else { throw Busy() }
-        if let next {
-            begin(next, in: folder, continuation: continuation)
-            return
-        }
         // Fixes only the listed screens that are missing or refused.
         for entry in previewScreens(in: folder, validOnly: false) {
             let file = folder.appendingPathComponent(entry.file)
@@ -587,16 +717,20 @@ final class FakePreviewDriver: AgentDriver, @unchecked Sendable {
 
     func answer(requestId: String, text: String) async throws {}
 
+    /// Stops a running turn and confirms it a little later. With no turn running (a first turn still waiting), it does
+    /// nothing, as Codex and Antigravity do.
     func interrupt() async {
-        let active: Task<Void, Never>? = lock.withLock {
+        let (active, continuation): (Task<Void, Never>?, AsyncStream<AgentEvent>.Continuation?) = lock.withLock {
             _interrupts += 1
             defer { turn = nil }
-            return turn
+            return (turn, self.continuation)
         }
         guard let active else { return }
         active.cancel()
-        let continuation = lock.withLock { self.continuation }
-        continuation?.yield(.turnEnded(isError: true, text: "interrompido"))
+        Task {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            continuation?.yield(.turnEnded(isError: true, text: "interrompido"))
+        }
     }
 
     func resume(sessionID: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent> {

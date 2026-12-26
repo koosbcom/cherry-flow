@@ -27,7 +27,7 @@ public let previewMinScreens = 3
 public let previewMaxBytes = 512 * 1024
 
 private let previewManifestName = "telas.json"
-private let screenName = try! NSRegularExpression(pattern: #"^tela-0[1-6]\.html$"#)
+private let screenName = try! NSRegularExpression(pattern: #"\Atela-0[1-6]\.html\z"#)
 
 private func isScreenName(_ name: String) -> Bool {
     screenName.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
@@ -35,12 +35,46 @@ private func isScreenName(_ name: String) -> Bool {
 
 /// The screens listed in `telas.json` in `folder`. Only the first 6 entries count; within them, entries not named
 /// `tela-01.html` … `tela-06.html` are dropped, so a listed path can never point outside the folder. With `validOnly`, only
-/// screens whose file exists, passes `previewProblems` and links only to listed screens are kept.
+/// screens approved by `previewApproved` are kept: the file passes `previewProblems` and every screen it links to is
+/// approved too.
 public func previewScreens(in folder: URL, validOnly: Bool = true) -> [PreviewScreen] {
     let all = previewManifest(in: folder) ?? []
     guard validOnly else { return all }
-    let listed = Set(all.map(\.file))
-    return all.filter { previewFileProblems(folder.appendingPathComponent($0.file), listed: listed).isEmpty }
+    let approved = previewApproved(in: folder, listed: all, allowPending: false)
+    return all.filter { approved[$0.file] != nil }
+}
+
+/// The listed screens that pass the offline check, each with the exact content that passed. A screen linking to a screen
+/// that is not approved is not approved either, repeated until nothing changes. With `allowPending`, a link to a listed
+/// screen not written yet still counts, so screens can be reported while the AI writes the rest.
+func previewApproved(in folder: URL, listed: [PreviewScreen], allowPending: Bool) -> [String: Data] {
+    let names = Set(listed.map(\.file))
+    var approved: [String: Data] = [:]
+    var links: [String: Set<String>] = [:]
+    var missing = Set<String>()
+    for screen in listed {
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent(screen.file)) else {
+            missing.insert(screen.file)
+            continue
+        }
+        guard data.count <= previewMaxBytes else { continue }
+        let html = String(decoding: data, as: UTF8.self)
+        let targets = previewLinkedFiles(html: html)
+        guard previewProblems(html: html).isEmpty, targets.isSubset(of: names) else { continue }
+        approved[screen.file] = data
+        links[screen.file] = targets
+    }
+    var changed = true
+    while changed {
+        changed = false
+        for (file, targets) in links where approved[file] != nil {
+            if !targets.allSatisfy({ approved[$0] != nil || (allowPending && missing.contains($0)) }) {
+                approved[file] = nil
+                changed = true
+            }
+        }
+    }
+    return approved
 }
 
 func previewManifest(in folder: URL) -> [PreviewScreen]? {
@@ -179,6 +213,12 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
     /// until the copy and `history.json` are both written; old folders are only deleted after that.
     @discardableResult
     public mutating func change() throws -> URL {
+        try change(removing: removeItem)
+    }
+
+    /// `change`, with the call that deletes dropped versions passed in so tests can make it fail.
+    @discardableResult
+    mutating func change(removing remove: (URL) throws -> Void) throws -> URL {
         let files = FileManager.default
         try files.createDirectory(at: root, withIntermediateDirectories: true)
         let next = "v\((versions.compactMap { Int($0.dropFirst()) }.max() ?? 0) + 1)"
@@ -212,7 +252,8 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
             throw error
         }
         self = updated
-        for name in dropped { try? files.removeItem(at: folder(of: name)) }
+        // A folder that cannot be deleted now stays on disk as an orphan; `restart` sweeps orphans too.
+        for name in dropped { try? remove(folder(of: name)) }
         previewLog("preview version \(next) created")
         return target
     }
@@ -236,17 +277,25 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
         self = updated
     }
 
-    /// Deletes every version and then the history file. When a folder cannot be deleted, the history keeps the versions
-    /// still on disk and this throws `restartIncomplete`.
+    /// Deletes every version folder, the ones in the history and any `vN` folder left behind, and then the history file.
+    /// When a folder cannot be deleted, the history keeps the versions still on disk and this throws `restartIncomplete`.
     public mutating func restart() throws {
+        try restart(removing: removeItem)
+    }
+
+    /// `restart`, with the call that deletes folders passed in so tests can make it fail.
+    mutating func restart(removing remove: (URL) throws -> Void) throws {
         let files = FileManager.default
+        let orphans = ((try? files.contentsOfDirectory(atPath: root.path)) ?? [])
+            .filter { isPreviewVersion($0) && !versions.contains($0) && isFolder(folder(of: $0)) }
+            .sorted { Int($0.dropFirst()) ?? 0 < Int($1.dropFirst()) ?? 0 }
         var left: [String] = []
-        for name in versions where files.fileExists(atPath: folder(of: name).path) {
-            do { try files.removeItem(at: folder(of: name)) } catch { left.append(name) }
+        for name in versions + orphans where files.fileExists(atPath: folder(of: name).path) {
+            do { try remove(folder(of: name)) } catch { left.append(name) }
         }
         guard left.isEmpty else {
             var updated = self
-            updated.versions = versions.filter(left.contains)
+            updated.versions = (versions + orphans).filter(left.contains)
             updated.parents = parents.filter { left.contains($0.key) && left.contains($0.value) }
             if let current, !left.contains(current) { updated.current = left.last }
             if let saved, !left.contains(saved) { updated.saved = nil }
@@ -270,6 +319,8 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
         try encoder.encode(self).write(to: file, options: .atomic)
     }
 }
+
+private func removeItem(_ url: URL) throws { try FileManager.default.removeItem(at: url) }
 
 private func isPreviewVersion(_ name: String) -> Bool {
     name.hasPrefix("v") && Int(name.dropFirst()).map { $0 > 0 } == true
@@ -323,11 +374,14 @@ public func previewFailure(for message: String) -> PreviewFailure {
 }
 
 /// Runs the AI that writes the preview screens into a version folder and reports each screen as it becomes valid.
-/// One driver session serves every attempt: a retry sends its prompt into the open session, because the drivers refuse a
-/// second `start` while one is open.
+/// Each attempt owns one driver session and closes it when the attempt ends, however it ends. Closing the session (ending
+/// its event stream) is what makes every driver drop a turn still waiting to start, and it keeps a late event from one
+/// attempt out of the next.
 public actor PreviewGeneration {
     /// The ceiling for one generation, in seconds.
     public static let limit: TimeInterval = 10 * 60
+    /// How many times an attempt tries to open its session while the driver may still be closing the previous one.
+    static let openTries = 5
 
     public nonisolated let events: AsyncStream<PreviewEvent>
     private let continuation: AsyncStream<PreviewEvent>.Continuation
@@ -341,23 +395,23 @@ public actor PreviewGeneration {
     private let language: String
     private let clock: any PreviewClock
 
-    /// Paths outside the version folder that changed during the last attempt; the AI was told never to touch them.
+    /// Paths under the audited folder, outside the version folder, that changed during the last attempt; the AI was told
+    /// never to touch them.
     public private(set) var outsideWrites: [String] = []
 
     /// Bumped by every start, retry and cancel, so an older attempt's tasks stop on their own.
     private var run = 0
     private var active = false
-    /// The stamp of each screen when it was last reported (or when the generation began, for screens already there).
-    private var reported: [String: FileStamp] = [:]
+    /// The exact content of each screen when it was last reported (or when the generation began, for screens already there).
+    private var reported: [String: Data] = [:]
     private var began = false
+    private var openedBefore = false
     private var audit: [String: FileStamp] = [:]
 
-    // The driver session, shared by every attempt.
+    // The session of the current attempt. Events from any other session are ignored.
+    private var session = 0
     private var opening: Task<Void, Never>?
-    private var openingStart: Task<AsyncStream<AgentEvent>, Error>?
     private var consumer: Task<Void, Never>?
-    private var sessionOpen = false
-    private var turnActive = false
 
     // One attempt.
     private var turnEnded = false
@@ -389,21 +443,23 @@ public actor PreviewGeneration {
         await begin(prompt: prompt)
     }
 
-    /// Starts again in the same folder after a failure or cancel. Every valid screen on disk stays; screens already
-    /// reported are not reported again unless the AI changes them.
+    /// Starts again in the same folder after a failure or cancel, in a new session. Every valid screen on disk stays;
+    /// screens already reported are not reported again unless the AI changes them.
     public func retry() async {
         guard !active, began else { return }
-        let ready = previewScreens(in: folder).map(\.file)
+        // Screens that pass the check, even when they link to a screen not written yet: the retry writes those.
+        let listed = previewManifest(in: folder) ?? []
+        let approved = previewApproved(in: folder, listed: listed, allowPending: true)
+        let ready = listed.map(\.file).filter { approved[$0] != nil }
         await begin(prompt: previewRetryPrompt(base: prompt, ready: ready))
     }
 
-    /// Stops the AI and reports `.cancelled`. A session still opening is stopped before its turn can start.
+    /// Stops the AI and reports `.cancelled`. A session still opening, or a turn still waiting to start, never runs.
     public func cancel() async {
         guard active else { return }
         run += 1
         active = false
-        openingStart?.cancel()
-        await driver.interrupt()
+        await closeSession()
         checkOutside()
         log("cancelled")
         continuation.yield(.cancelled)
@@ -411,7 +467,7 @@ public actor PreviewGeneration {
 
     private func begin(prompt: String) async {
         guard !active else { return }
-        // A cancelled or timed-out open may still be settling; wait so the session state is known.
+        // A cancelled or timed-out open may still be settling; wait so it cannot attach to this attempt.
         if let opening { await opening.value }
         guard !active else { return }
         run += 1
@@ -425,98 +481,95 @@ public actor PreviewGeneration {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         } catch {
-            finish(.failed(.invalidResponse), id: id)
+            await finishAfterClosing(.failed(.invalidResponse), id: id)
             return
         }
         if !began {
             began = true
             // Screens copied from the previous version count as reported until the AI changes them.
-            let listed = Set((previewManifest(in: folder) ?? []).map(\.file))
-            for screen in previewScreens(in: folder) {
-                if let stamp = stamp(of: folder.appendingPathComponent(screen.file)), listed.contains(screen.file) { reported[screen.file] = stamp }
-            }
+            reported = previewApproved(in: folder, listed: previewManifest(in: folder) ?? [], allowPending: false)
         }
         audit = stamps(in: auditRoot, skipping: relativePath(of: folder, in: auditRoot))
         outsideWrites = []
         log("generation started")
-        // The deadline runs from here, while the session opens and while a correction is sent.
+        // The deadline runs from here: while the session opens and while a correction is sent.
         Task { [weak self] in await self?.watch(id: id) }
-        if sessionOpen {
-            Task { [weak self] in await self?.sendIntoSession(prompt, id: id) }
-        } else {
-            open(prompt: prompt, id: id)
-        }
+        open(prompt: prompt, id: id)
     }
 
     private func open(prompt: String, id: Int) {
-        let (driver, folder, model, effort) = (self.driver, self.folder, self.model, self.effort)
-        // AgentAccess has only `.full` and `.readOnly`; writing screens needs `.full`. The prompt keeps the AI inside
-        // `cwd`, and `checkOutside` refuses the attempt when anything else under `auditRoot` changed.
-        let starting = Task { try await driver.start(prompt: prompt, cwd: folder, model: model, effort: effort, access: .full) }
-        openingStart = starting
+        let (driver, folder, model, effort, clock) = (self.driver, self.folder, self.model, self.effort, self.clock)
         opening = Task { [weak self] in
-            let result = await starting.result
-            await self?.opened(result, id: id)
-        }
-    }
-
-    private func opened(_ result: Result<AsyncStream<AgentEvent>, Error>, id: Int) async {
-        opening = nil
-        openingStart = nil
-        switch result {
-        case .failure(let error):
-            if id == run { finish(.failed(previewFailure(for: String(describing: error))), id: id) }
-        case .success(let stream):
-            sessionOpen = true
-            turnActive = true
-            consumer = Task { [weak self] in
-                for await event in stream { await self?.note(event) }
-                await self?.sessionClosed()
+            var tries = 0
+            while true {
+                do {
+                    // AgentAccess has only `.full` and `.readOnly`; writing screens needs `.full`. The prompt keeps the AI
+                    // inside `cwd`, and `checkOutside` refuses the attempt when anything else under `auditRoot` changed.
+                    let stream = try await driver.start(prompt: prompt, cwd: folder, model: model, effort: effort, access: .full)
+                    await self?.opened(stream, id: id)
+                    return
+                } catch {
+                    tries += 1
+                    // The previous attempt's session may still be closing inside the driver; give it a moment.
+                    guard tries < Self.openTries, !Task.isCancelled, await self?.mayTryOpenAgain(id: id) == true else {
+                        await self?.openFailed(error, id: id)
+                        return
+                    }
+                    await clock.sleep()
+                }
             }
-            // Cancelled or timed out while the session opened: stop the turn it just started.
-            if id != run || !active { await driver.interrupt() }
         }
     }
 
-    private func sendIntoSession(_ text: String, id: Int) async {
-        while turnActive, sessionOpen, id == run, active { await clock.sleep() }
-        guard id == run, active else { return }
-        guard sessionOpen else {
-            open(prompt: text, id: id)
+    private func mayTryOpenAgain(id: Int) -> Bool { openedBefore && id == run && active }
+
+    private func openFailed(_ error: any Error, id: Int) async {
+        opening = nil
+        await finishAfterClosing(.failed(previewFailure(for: String(describing: error))), id: id)
+    }
+
+    private func opened(_ stream: AsyncStream<AgentEvent>, id: Int) {
+        opening = nil
+        openedBefore = true
+        guard id == run, active else {
+            // Cancelled or timed out while the session opened: end the stream so its turn never runs.
+            Task { for await _ in stream {} }.cancel()
             return
         }
-        turnActive = true
-        do {
-            try await driver.send(text)
-        } catch {
-            turnActive = false
-            // The session no longer takes turns: drop it so the next attempt opens a new one.
-            consumer?.cancel()
-            consumer = nil
-            sessionOpen = false
-            if id == run { finish(.failed(previewFailure(for: String(describing: error))), id: id) }
+        session += 1
+        let token = session
+        consumer = Task { [weak self] in
+            for await event in stream { await self?.note(event, session: token) }
+            await self?.sessionClosed(token)
         }
     }
 
-    private func note(_ event: AgentEvent) {
+    /// Ends the current session: stops a session still opening, interrupts the turn and ends the event stream, which makes
+    /// the driver close the session and drop any prompt still waiting for its turn.
+    private func closeSession() async {
+        opening?.cancel()
+        session += 1
+        await driver.interrupt()
+        consumer?.cancel()
+        consumer = nil
+    }
+
+    private func note(_ event: AgentEvent, session token: Int) {
+        guard token == session, active else { return }
         switch event {
         case .turnEnded(let isError, let text):
-            turnActive = false
-            guard active else { return }
             if isError { agentFailure = previewFailure(for: text) } else { turnEnded = true }
         case .quota:
-            if active { agentFailure = .quota }
+            agentFailure = .quota
         case .error(let text):
-            turnActive = false
-            if active { agentFailure = previewFailure(for: text) }
+            agentFailure = previewFailure(for: text)
         default:
             break
         }
     }
 
-    private func sessionClosed() {
-        sessionOpen = false
-        turnActive = false
+    private func sessionClosed(_ token: Int) {
+        guard token == session else { return }
         consumer = nil
         if active { streamClosed = true }
     }
@@ -525,21 +578,18 @@ public actor PreviewGeneration {
         while id == run, active {
             // The deadline wins over a turn that ends after it.
             if clock.now().timeIntervalSince(startedAt) > Self.limit {
-                openingStart?.cancel()
-                await driver.interrupt()
-                finish(.failed(.timedOut), id: id)
+                await finishAfterClosing(.failed(.timedOut), id: id)
                 return
             }
             report(final: false)
             if let failure = agentFailure {
-                await driver.interrupt()
-                finish(.failed(failure), id: id)
+                await finishAfterClosing(.failed(failure), id: id)
                 return
             }
             if turnEnded {
-                if settle(id: id) { return }
+                if await settle(id: id) { return }
             } else if streamClosed {
-                finish(.failed(.invalidResponse), id: id)
+                await finishAfterClosing(.failed(.invalidResponse), id: id)
                 return
             }
             await clock.sleep()
@@ -548,13 +598,14 @@ public actor PreviewGeneration {
 
     /// The AI ended its turn. Asks once more for missing or refused screens; otherwise ends the attempt. Returns true when
     /// it ended.
-    private func settle(id: Int) -> Bool {
+    private func settle(id: Int) async -> Bool {
         let listed = previewManifest(in: folder) ?? []
         let names = Set(listed.map(\.file))
+        let approved = previewApproved(in: folder, listed: listed, allowPending: false)
         var problems: [String: [String]] = [:]
-        for screen in listed {
+        for screen in listed where approved[screen.file] == nil {
             let found = previewFileProblems(folder.appendingPathComponent(screen.file), listed: names)
-            if !found.isEmpty { problems[screen.file] = found }
+            problems[screen.file] = found.isEmpty ? ["links to a screen that is missing or refused"] : found
         }
         if listed.isEmpty { problems[previewManifestName] = ["is missing or not a JSON list of {\"file\",\"title\"}"] }
         if !problems.isEmpty, !fixSent {
@@ -568,46 +619,42 @@ public actor PreviewGeneration {
         }
         report(final: true)
         if previewScreens(in: folder).count < previewMinScreens {
-            finish(.failed(.invalidResponse), id: id)
+            await finishAfterClosing(.failed(.invalidResponse), id: id)
         } else {
             keepOnlyValidScreens()
-            finish(.finished, id: id)
+            await finishAfterClosing(.finished, id: id)
         }
         return true
     }
 
     private func sendFix(_ text: String, id: Int) async {
         guard id == run, active else { return }
-        turnActive = true
         do {
             try await driver.send(text)
         } catch {
-            turnActive = false
             log("could not ask again: \(error)")
             if id == run, active { turnEnded = true }
         }
     }
 
-    /// Reports valid screens in list order. While the AI works, it stops at the first listed screen that is not ready yet so
-    /// the order holds; screens already reported and unchanged never hold it up. At the end it reports every valid screen
-    /// left and skips refused ones.
+    /// Reports approved screens in list order, using the same content that passed the check to tell whether a screen is
+    /// new or changed. While the AI works, it stops at the first listed screen that is not ready and was never reported,
+    /// so the order holds; at the end it reports every approved screen left and skips refused ones.
     private func report(final: Bool) {
         guard let listed = previewManifest(in: folder) else { return }
-        let names = Set(listed.map(\.file))
+        let approved = previewApproved(in: folder, listed: listed, allowPending: !final)
         for (offset, screen) in listed.enumerated() {
-            let file = folder.appendingPathComponent(screen.file)
-            let now = stamp(of: file)
-            if let now, reported[screen.file] == now { continue }
-            guard now != nil, previewFileProblems(file, listed: names).isEmpty else {
-                if final { continue } else { return }
+            guard let data = approved[screen.file] else {
+                if final || reported[screen.file] != nil { continue } else { return }
             }
-            reported[screen.file] = now
+            if reported[screen.file] == data { continue }
+            reported[screen.file] = data
             log("screen \(offset + 1) ready")
             continuation.yield(.screenReady(index: offset + 1, title: screen.title))
         }
     }
 
-    /// Leaves only `telas.json` and the screens that passed the check, so a valid screen can never open a refused file.
+    /// Leaves only `telas.json` and the approved screens, so a valid screen can never open a refused file.
     private func keepOnlyValidScreens() {
         let valid = previewScreens(in: folder)
         let keep = Set(valid.map(\.file) + [previewManifestName])
@@ -632,9 +679,11 @@ public actor PreviewGeneration {
         return true
     }
 
-    private func finish(_ event: PreviewEvent, id: Int) {
+    /// Ends the attempt and its session. Writes outside the version folder turn any ending but a cancel into a failure.
+    private func finishAfterClosing(_ event: PreviewEvent, id: Int) async {
         guard id == run, active else { return }
         active = false
+        await closeSession()
         var event = event
         if checkOutside() { event = .failed(.invalidResponse) }
         switch event {
