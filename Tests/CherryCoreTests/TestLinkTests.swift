@@ -390,4 +390,16 @@ private func isDNSLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9]([a-z0-
         let late = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: ago(30)), now: noon)
         #expect(late && d.stages[1].testLink?.state == .deleted)
     }
+
+    // Verifier round 3 (F9).
+
+    @Test("CF-622 F9 a deleting status from the sandbox sets deletingAt, so a newer empty list then proves the deletion") func deletingFromStatus() {
+        var d = staged()
+        _ = d.startTestLink(id: "abc234", url: "u", mode: .link, emailCount: 0, pins: [], now: ago(30))
+        let t = ago(10)
+        _ = d.updateTestLink(from: SandboxList(statuses: [SandboxStatus(id: "abc234", state: .deleting)], complete: true, readAt: t), now: t)
+        #expect(d.stages[1].testLink?.state == .deleting && d.stages[1].testLink?.deletingAt == t)
+        let gone = d.updateTestLink(from: SandboxList(statuses: [], complete: true, readAt: t.addingTimeInterval(60)), now: t.addingTimeInterval(60))
+        #expect(gone && d.stages[1].testLink?.state == .deleted)
+    }
 }
