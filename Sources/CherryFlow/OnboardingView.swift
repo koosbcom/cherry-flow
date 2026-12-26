@@ -78,16 +78,11 @@ struct OnboardingView: View {
     }
 
     private func providerButton(_ provider: AgentProvider) -> some View {
-        let target = OnboardingTarget.agent(provider)
-        let state = session.states[target]
-        let isBusy = session.busy.contains(target)
+        let state = session.states[.agent(provider)]
+        let isBusy = session.busy.contains(.agent(provider))
         return Button {
-            switch state {
-            case .needsConsent: showsAntigravityTerms = true
-            case .needsFix: session.applyFix(target)
-            case .problem: session.retry(target)
-            default: session.connect(target)
-            }
+            if state == .needsConsent { showsAntigravityTerms = true }
+            else { session.connect(.agent(provider)) }
         } label: {
             VStack(spacing: 12) {
                 ZStack(alignment: .topTrailing) {
@@ -131,23 +126,30 @@ struct OnboardingView: View {
         case .none: Text("Checking…", tableName: "Onboarding", bundle: .cherry)
         case .needsConsent: Text("Optional · Review terms", tableName: "Onboarding", bundle: .cherry)
         case .notFound: Text("Install and sign in", tableName: "Onboarding", bundle: .cherry)
-        case .installing: Text("Installing…", tableName: "Onboarding", bundle: .cherry)
-        case .updating: Text("Updating…", tableName: "Onboarding", bundle: .cherry)
-        case .needsFix: Text("Fix", tableName: "Onboarding", bundle: .cherry)
-        case .fixing: Text("Fixing…", tableName: "Onboarding", bundle: .cherry)
+        case .installing, .updating: Text("Installing…", tableName: "Onboarding", bundle: .cherry)
         case .needsLogin: isBusy
             ? Text("Opening sign-in…", tableName: "Onboarding", bundle: .cherry)
             : Text("Sign in", tableName: "Onboarding", bundle: .cherry)
         case .waitingForLogin: Text("Waiting for browser sign-in…", tableName: "Onboarding", bundle: .cherry)
         case .connected: Text("Connected", tableName: "Onboarding", bundle: .cherry)
+        case .needsFix, .fixing: Text("API key detected", tableName: "Onboarding", bundle: .cherry)
         case .problem: Text("Try again", tableName: "Onboarding", bundle: .cherry)
         }
     }
 
     private func guidance(for provider: AgentProvider) -> Text? {
         switch session.states[.agent(provider)] {
-        case .needsFix(let issues):
-            Text(verbatim: Set(issues.map(\.summary)).sorted().joined(separator: " "))
+        case .needsFix:
+            switch provider {
+            case .claudeAgent:
+                Text("Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry.",
+                     tableName: "Onboarding", bundle: .cherry)
+            case .codex:
+                Text("Sign out of Codex in Terminal, sign back in with ChatGPT, then retry.", tableName: "Onboarding", bundle: .cherry)
+            case .antigravity:
+                Text("Remove the Gemini model provider from your Antigravity settings to use your subscription.",
+                     tableName: "Onboarding", bundle: .cherry)
+            }
         case .problem(let problem):
             Text(verbatim: problem.message)
         default:

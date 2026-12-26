@@ -1255,15 +1255,6 @@
   "Installation failed. Install the CLI in Terminal, then retry.": {
    "-": "Installation failed. Install the CLI in Terminal, then retry."
   },
-  "Fix": {
-   "-": "Fix"
-  },
-  "Fixing…": {
-   "-": "Fixing…"
-  },
-  "Updating…": {
-   "-": "Updating…"
-  },
   "Installing…": {
    "-": "Installing…"
   },

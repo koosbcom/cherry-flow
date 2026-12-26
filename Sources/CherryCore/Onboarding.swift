@@ -71,9 +71,11 @@ public struct Onboarding: Sendable {
     private let home: URL
     private let memory = Memory()
 
-    /// Fixes confirmed in this session and the CLI each target was last made ready with. Never written to disk.
+    /// Fixes confirmed in this session, the issues last shown with `.needsFix` (what Fix confirms), and the CLI each target
+    /// was last made ready with. Never written to disk.
     private final class Memory: Sendable {
         let confirmedFixes = Mutex<[OnboardingTarget: Set<ConfigIssue>]>([:])
+        let shown = Mutex<[OnboardingTarget: Set<ConfigIssue>]>([:])
         let ready = Mutex<[OnboardingTarget: String]>([:])
     }
 
@@ -113,7 +115,7 @@ public struct Onboarding: Sendable {
         guard let cli = locate(provider), versionWorks(provider, cli: cli) else { return .notFound }
         let login = status(provider, cli)
         let found = issues(provider, login)
-        if needsConfirmation(found, for: target) { return .needsFix(found) }
+        if !unconfirmed(found, for: target).isEmpty { return askToFix(found, for: target) }
         return login == .connected ? .connected : .needsLogin
     }
 
@@ -124,42 +126,43 @@ public struct Onboarding: Sendable {
         allowsAntigravity: Bool = false,
         onChange: @escaping @Sendable (OnboardingState) async -> Void
     ) async -> OnboardingState {
-        let provider = target.provider
-        guard provider != .antigravity || allowsAntigravity else { return .needsConsent }
-        guard await connectivity.isOnline() else { return .problem(.offline) }
-        let cli: String
-        switch await setup(provider, { step in await onChange(step == .installing ? .installing : .updating) }) {
+        guard target.provider != .antigravity || allowsAntigravity else { return .needsConsent }
+        switch await prepare(target, onChange: onChange) {
         case .failure(let problem): return .problem(problem)
-        case .success(let ready): cli = ready
+        case .success(let cli): return await checkSettingsThenSignIn(target, cli: cli, onChange: onChange)
         }
-        memory.ready.withLock { $0[target] = cli }
-        let (status, issues) = (status, issues)
-        let login = await Task.detached { status(provider, cli) }.value
-        let found = await Task.detached { issues(provider, login) }.value
-        if needsConfirmation(found, for: target) { return .needsFix(found) }
-        return await signIn(target, cli: cli, current: login, onChange: onChange)
     }
 
-    /// The person confirmed the fix: copies and fixes the settings, remembers the confirmation for this session, then signs in.
+    /// The person confirmed the issues last shown with `.needsFix`: copies and fixes only those, remembers the confirmation
+    /// for this session, then signs in. An issue that was not shown is asked about first.
     public func applyFix(
         _ target: OnboardingTarget,
+        allowsAntigravity: Bool = false,
         onChange: @escaping @Sendable (OnboardingState) async -> Void
     ) async -> OnboardingState {
         let provider = target.provider
-        guard let cli = memory.ready.withLock({ $0[target] }) else {
-            return await connect(target, allowsAntigravity: true, onChange: onChange)
+        guard provider != .antigravity || allowsAntigravity else { return .needsConsent }
+        let shown = memory.shown.withLock { $0[target] ?? [] }
+        // Nothing was shown, so nothing was confirmed: the normal flow asks when there is something to fix.
+        guard !shown.isEmpty else { return await connect(target, allowsAntigravity: allowsAntigravity, onChange: onChange) }
+        // `inspect` can show the question before anything was installed or updated.
+        let cli: String
+        if let ready = memory.ready.withLock({ $0[target] }) {
+            cli = ready
+        } else {
+            switch await prepare(target, onChange: onChange) {
+            case .failure(let problem): return .problem(problem)
+            case .success(let ready): cli = ready
+            }
         }
         await onChange(.fixing)
-        let (status, issues, fix) = (status, issues, fix)
+        let (status, issues) = (status, issues)
         let found = await Task.detached { issues(provider, status(provider, cli)) }.value
-        do {
-            try await Task.detached { try fix(found) }.value
-        } catch {
-            return .problem(.configNotSaved)
-        }
-        memory.confirmedFixes.withLock { $0[target, default: []].formUnion(found) }
-        let login = await Task.detached { status(provider, cli) }.value
-        return await signIn(target, cli: cli, current: login, onChange: onChange)
+        let approved = found.filter(shown.contains)
+        if let problem = await runFix(approved) { return .problem(problem) }
+        memory.confirmedFixes.withLock { $0[target, default: []].formUnion(shown) }
+        memory.shown.withLock { $0[target] = nil }
+        return await checkSettingsThenSignIn(target, cli: cli, onChange: onChange)
     }
 
     /// Try again: starts over from the internet check.
@@ -171,11 +174,58 @@ public struct Onboarding: Sendable {
         await connect(target, allowsAntigravity: allowsAntigravity, onChange: onChange)
     }
 
-    /// True when some current issue has not been confirmed in this session.
-    private func needsConfirmation(_ found: [ConfigIssue], for target: OnboardingTarget) -> Bool {
-        guard !found.isEmpty else { return false }
+    /// Steps 1 and 2: internet, then install or update.
+    private func prepare(
+        _ target: OnboardingTarget,
+        onChange: @escaping @Sendable (OnboardingState) async -> Void
+    ) async -> Result<String, OnboardingProblem> {
+        guard await connectivity.isOnline() else { return .failure(.offline) }
+        let result = await setup(target.provider) { step in await onChange(step == .installing ? .installing : .updating) }
+        if case let .success(cli) = result { memory.ready.withLock { $0[target] = cli } }
+        return result
+    }
+
+    /// Steps 3 and 4. A new issue stops at `.needsFix`. Issues all confirmed earlier in this session came back: they are
+    /// fixed again without asking, before the sign-in, which would otherwise stop at the key sign-in.
+    private func checkSettingsThenSignIn(
+        _ target: OnboardingTarget,
+        cli: String,
+        onChange: @escaping @Sendable (OnboardingState) async -> Void
+    ) async -> OnboardingState {
+        let provider = target.provider
+        let (status, issues) = (status, issues)
+        let before = await Task.detached { status(provider, cli) }.value
+        let found = await Task.detached { issues(provider, before) }.value
+        if !unconfirmed(found, for: target).isEmpty { return askToFix(found, for: target) }
+        guard !found.isEmpty else { return await signIn(target, cli: cli, current: before, onChange: onChange) }
+        await onChange(.fixing)
+        if let problem = await runFix(found) { return .problem(problem) }
+        let after = await Task.detached { status(provider, cli) }.value
+        return await signIn(target, cli: cli, current: after, onChange: onChange)
+    }
+
+    /// Copies and fixes `found`; nil when it worked or there was nothing to fix.
+    private func runFix(_ found: [ConfigIssue]) async -> OnboardingProblem? {
+        guard !found.isEmpty else { return nil }
+        let fix = fix
+        do {
+            try await Task.detached { try fix(found) }.value
+            return nil
+        } catch {
+            return .configNotSaved
+        }
+    }
+
+    /// Remembers what the person is asked about, so Fix applies exactly that.
+    private func askToFix(_ found: [ConfigIssue], for target: OnboardingTarget) -> OnboardingState {
+        memory.shown.withLock { $0[target] = Set(found) }
+        return .needsFix(found)
+    }
+
+    /// The current issues not confirmed in this session.
+    private func unconfirmed(_ found: [ConfigIssue], for target: OnboardingTarget) -> [ConfigIssue] {
         let confirmed = memory.confirmedFixes.withLock { $0[target] ?? [] }
-        return !Set(found).isSubset(of: confirmed)
+        return found.filter { !confirmed.contains($0) }
     }
 
     private func versionWorks(_ provider: AgentProvider, cli: String) -> Bool {

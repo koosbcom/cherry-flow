@@ -36,8 +36,11 @@ extension AppModel {
     }
 
     /// Opens the Provider setup window, reusing the one already open so there is only ever one.
+    /// Closing the window ends its session, so reopening starts one with no confirmed fixes.
     func showProviderSetup() {
-        let window = ProviderSetupWindow.current ?? OnboardingWindow(model: self)
+        let window = ProviderSetupWindow.current ?? OnboardingWindow(model: self) { closed in
+            if ProviderSetupWindow.current === closed { ProviderSetupWindow.current = nil }
+        }
         ProviderSetupWindow.current = window
         window.show()
     }
@@ -59,6 +62,7 @@ final class OnboardingSession {
     private(set) var busy: Set<OnboardingTarget> = []
     private(set) var saveFailed = false
     private var allowsAntigravity: Bool
+    @ObservationIgnored private var running: [OnboardingTarget: Task<Void, Never>] = [:]
 
     init(model: AppModel) {
         self.model = model
@@ -91,8 +95,8 @@ final class OnboardingSession {
 
     /// The person clicked Fix: copy the settings, fix them, then sign in.
     func applyFix(_ target: OnboardingTarget) {
-        run(target) { onboarding, _, onChange in
-            await onboarding.applyFix(target, onChange: onChange)
+        run(target) { onboarding, consent, onChange in
+            await onboarding.applyFix(target, allowsAntigravity: consent, onChange: onChange)
         }
     }
 
@@ -109,18 +113,29 @@ final class OnboardingSession {
     ) {
         guard busy.insert(target).inserted else { return }
         let onboarding = onboarding, consent = allowsAntigravity
-        Task {
-            states[target] = await step(onboarding, consent) { state in
+        running[target] = Task {
+            let final = await step(onboarding, consent) { state in
                 await self.update(state, for: target)
             }
+            running[target] = nil
             busy.remove(target)
+            guard !Task.isCancelled else { return }
+            states[target] = final
         }
+    }
+
+    /// The window closed: stops every install, fix or sign-in still running. Cancelling the task stops its sign-in.
+    func end() {
+        for task in running.values { task.cancel() }
+        running = [:]
     }
 
     private func update(_ state: OnboardingState, for target: OnboardingTarget) {
         states[target] = state
         // Until the in-app sign-in window lands, the page opens in the default browser.
-        if case let .waitingForLogin(session) = state {
+        // Codex and Antigravity open the browser themselves, so their page is not opened a second time.
+        let opensItself = toolSource(target.provider.managedTool).login?.opensSystemBrowser ?? false
+        if case let .waitingForLogin(session) = state, !opensItself {
             Task {
                 for await event in session.events {
                     switch event {
@@ -148,8 +163,9 @@ final class OnboardingSession {
 final class OnboardingWindow {
     private let session: OnboardingSession
     private let window: NSWindow
+    private var closeObserver: NSObjectProtocol?
 
-    init(model: AppModel) {
+    init(model: AppModel, closed: @escaping @MainActor (OnboardingWindow) -> Void) {
         session = OnboardingSession(model: model)
         window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = String(localized: "Provider setup", table: "Onboarding", bundle: .cherry)
@@ -158,6 +174,16 @@ final class OnboardingWindow {
             window?.close()
         })
         window.center()
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.session.end()
+                if let observer = self.closeObserver { NotificationCenter.default.removeObserver(observer) }
+                closed(self)
+            }
+        }
     }
 
     func show() {

@@ -38,6 +38,8 @@ private final class World: Sendable {
         var logins = 0
         var ending: LoginEnding = .connects
         var signedIn = false
+        var keyLogin = false
+        var fixes: [[ConfigIssue]] = []
     }
 
     let state: Mutex<State>
@@ -57,7 +59,8 @@ private final class World: Sendable {
     /// The steps the person saw, with the sign-in session reduced to its name.
     var labels: [String] { changes.withLock { $0 }.map(label) }
 
-    func onboarding(online: Bool = true, runner: FakeRunner = FakeRunner()) -> Onboarding {
+    /// `fakeFix` replaces the real copy-and-fix with one that signs a key login out and records what it was given.
+    func onboarding(online: Bool = true, runner: FakeRunner = FakeRunner(), fakeFix: Bool = false) -> Onboarding {
         Onboarding(
             runner: { _ in runner },
             locate: { [self] provider in state.withLock { $0.installed } ? "/test/\(provider.binary)" : nil },
@@ -74,7 +77,15 @@ private final class World: Sendable {
                 }
                 return .success("/test/\(provider.binary)")
             },
-            status: { [self] _, _ in state.withLock { $0.signedIn } ? .connected : .signedOut },
+            status: { [self] _, _ in
+                state.withLock { $0.keyLogin ? .apiKeyLogin : $0.signedIn ? .connected : .signedOut }
+            },
+            fix: fakeFix ? { @Sendable [self] issues in
+                state.withLock {
+                    $0.fixes.append(issues)
+                    if issues.contains(.loginUsesKey(.codex)) { $0.keyLogin = false }
+                }
+            } : nil,
             login: { [self] _, _ in
                 let ending = state.withLock { current -> LoginEnding in
                     current.logins += 1
@@ -96,10 +107,11 @@ private final class World: Sendable {
         )
     }
 
-    func writeClaudeKey() throws {
-        let folder = home.appendingPathComponent(".claude")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data(#"{"env":{"ANTHROPIC_API_KEY":"invented"}}"#.utf8).write(to: folder.appendingPathComponent("settings.json"))
+    var claudeSettings: URL { home.appendingPathComponent(".claude/settings.json") }
+
+    func writeClaudeKey(_ json: String = #"{"env":{"ANTHROPIC_API_KEY":"invented"}}"#) throws {
+        try FileManager.default.createDirectory(at: claudeSettings.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: claudeSettings)
     }
 }
 
@@ -173,14 +185,20 @@ private func label(_ state: OnboardingState) -> String {
         #expect(backups.count == 1)
         #expect(configIssues(.claudeAgent, home: world.home).isEmpty)
 
-        // The same setting comes back: this session does not ask again.
+        // The same setting comes back: this session does not ask again, and fixes it again before the sign-in.
         try world.writeClaudeKey()
         world.state.withLock { $0.signedIn = false }
+        world.changes.withLock { $0 = [] }
         let again = await onboarding.connect(target, onChange: world.record)
         #expect(again == .connected)
+        #expect(world.labels == ["fixing", "waitingForLogin"])
         #expect(world.state.withLock { $0.logins } == 2)
+        #expect(configIssues(.claudeAgent, home: world.home).isEmpty)
+        let backupsNow = try FileManager.default.contentsOfDirectory(atPath: providerConfigBackupRoot(.claudeAgent, home: world.home).path)
+        #expect(backupsNow.count == 2)
 
         // A new session asks again.
+        try world.writeClaudeKey()
         #expect(await world.onboarding().connect(target, onChange: world.record) == .needsFix(issues))
     }
 
@@ -253,11 +271,63 @@ private func label(_ state: OnboardingState) -> String {
     func antigravityConsent() async throws {
         let world = try World()
         defer { world.remove() }
-        let onboarding = world.onboarding()
+        let runner = FakeRunner()
+        let onboarding = world.onboarding(runner: runner)
         #expect(onboarding.inspect(.agent(.antigravity)) == .needsConsent)
         #expect(await onboarding.connect(.agent(.antigravity), onChange: world.record) == .needsConsent)
+        #expect(await onboarding.applyFix(.agent(.antigravity), onChange: world.record) == .needsConsent)
         #expect(world.state.withLock { $0.setupCalls } == 0)
+        #expect(runner.commands.withLock { $0 }.isEmpty)
         #expect(onboarding.inspect(.agent(.antigravity), allowsAntigravity: true) == .needsLogin)
+        #expect(runner.commands.withLock { $0 } == [])  // agy has no minimum version; the fake status answers without a command
+    }
+
+    @Test("Fix right after the check prepares the provider and fixes without asking again", .timeLimit(.minutes(1)))
+    func fixAfterInspect() async throws {
+        let world = try World()
+        defer { world.remove() }
+        try world.writeClaudeKey()
+        let onboarding = world.onboarding()
+        let target = OnboardingTarget.agent(.claudeAgent)
+        guard case .needsFix = onboarding.inspect(target) else { Issue.record("inspect should ask to fix"); return }
+        #expect(await onboarding.applyFix(target, onChange: world.record) == .connected)
+        #expect(world.labels == ["fixing", "waitingForLogin"])
+        #expect(world.state.withLock { ($0.setupCalls, $0.logins) } == (1, 1))
+        #expect(configIssues(.claudeAgent, home: world.home).isEmpty)
+    }
+
+    @Test("Fix changes only what was shown and asks about an issue that appeared after", .timeLimit(.minutes(1)))
+    func fixOnlyWhatWasShown() async throws {
+        let world = try World()
+        defer { world.remove() }
+        try world.writeClaudeKey()
+        let onboarding = world.onboarding()
+        let target = OnboardingTarget.agent(.claudeAgent)
+        guard case .needsFix = await onboarding.connect(target, onChange: world.record) else { Issue.record("expected a question"); return }
+        try world.writeClaudeKey(#"{"apiKeyHelper":"invented","env":{"ANTHROPIC_API_KEY":"invented"}}"#)
+        let helper = ConfigIssue.jsonKey(.claudeAgent, file: world.claudeSettings, path: ["apiKeyHelper"])
+        #expect(await onboarding.applyFix(target, onChange: world.record) == .needsFix([helper]))
+        #expect(configIssues(.claudeAgent, home: world.home) == [helper])
+        #expect(world.state.withLock { $0.logins } == 0)
+        // Confirming the new one fixes it too and signs in.
+        #expect(await onboarding.applyFix(target, onChange: world.record) == .connected)
+        #expect(configIssues(.claudeAgent, home: world.home).isEmpty)
+    }
+
+    @Test("A key sign-in confirmed earlier that comes back is signed out again before the sign-in", .timeLimit(.minutes(1)))
+    func confirmedKeyLoginComesBack() async throws {
+        let world = try World()
+        defer { world.remove() }
+        world.state.withLock { $0.keyLogin = true }
+        let onboarding = world.onboarding(fakeFix: true)
+        let target = OnboardingTarget.agent(.codex)
+        #expect(await onboarding.connect(target, onChange: world.record) == .needsFix([.loginUsesKey(.codex)]))
+        #expect(await onboarding.applyFix(target, onChange: world.record) == .connected)
+
+        world.state.withLock { $0.keyLogin = true; $0.signedIn = false }
+        #expect(await onboarding.retry(target, onChange: world.record) == .connected)
+        #expect(world.state.withLock { $0.fixes } == [[.loginUsesKey(.codex)], [.loginUsesKey(.codex)]])
+        #expect(world.state.withLock { $0.logins } == 2)
     }
 
     @Test("Every agent is an onboarding target")
