@@ -222,7 +222,7 @@ private func plan(_ o: Obj) throws -> FeaturePlan {
     }
     let research = o.dict["research"] == nil ? [] : try o.objects("research", count: 0...15).map(note)
     return FeaturePlan(cards: cards, research: research, checkChanges: try o.strings("checkChanges", count: 0...30, max: checkChangeMaxLength),
-                       userFlow: userFlow(o.dict["userFlow"]))
+                       userFlow: userFlow(o.dict["userFlow"]), infraDiagram: infraDiagram(o.dict["infraDiagram"]))
 }
 
 /// The plan's user flow, read leniently: missing, of the wrong shape or invalid gives nil and never a `ReplyProblem`,
@@ -250,6 +250,46 @@ private func userFlow(_ raw: Any?) -> UserFlow? {
     }
     let flow = UserFlow(nodes: nodes, edges: edges)
     return flow.validate().isEmpty ? flow : nil
+}
+
+/// The plan's infra diagram, read leniently like the user flow: missing, of the wrong shape, with an unknown kind or change,
+/// or invalid gives nil and never a `ReplyProblem`. Long item and link labels are cut with `shortLabel` before the check.
+private func infraDiagram(_ raw: Any?) -> InfraDiagram? {
+    guard let dict = raw as? [String: Any], let rawItems = dict["items"] as? [Any] else { return nil }
+    func trimmed(_ v: Any?) -> String? { (v as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+    func change(_ v: Any?) -> InfraDiagram.Change? { trimmed(v).flatMap(InfraDiagram.Change.init(rawValue:)) }
+    // Links and support may be left out; when present they must be lists.
+    func list(_ key: String) -> [Any]? { dict[key] == nil || dict[key] is NSNull ? [] : dict[key] as? [Any] }
+    guard let rawLinks = list("links"), let rawSupport = list("support") else { return nil }
+    var items: [InfraDiagram.Item] = []
+    for raw in rawItems {
+        guard let i = raw as? [String: Any], let id = trimmed(i["id"]), let kind = trimmed(i["kind"]).flatMap(InfraDiagram.Item.Kind.init(rawValue:)),
+              let label = trimmed(i["label"]), let detail = trimmed(i["detail"]), let change = change(i["change"]) else { return nil }
+        // `fake` left out means a real item; anything but true or false is the wrong shape.
+        var fake = false
+        if let raw = i["fake"], !(raw is NSNull) {
+            guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            fake = number.boolValue
+        }
+        items.append(InfraDiagram.Item(id: id, kind: kind, label: shortLabel(label, max: infraLabelMax), detail: detail, change: change, fake: fake))
+    }
+    var links: [InfraDiagram.Link] = []
+    for raw in rawLinks {
+        guard let l = raw as? [String: Any], let from = trimmed(l["from"]), let to = trimmed(l["to"]) else { return nil }
+        var label: String?
+        if let raw = l["label"], !(raw is NSNull) {
+            guard let text = raw as? String else { return nil }
+            label = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : shortLabel(text, max: infraLabelMax)
+        }
+        links.append(InfraDiagram.Link(from: from, to: to, label: label))
+    }
+    var support: [InfraDiagram.Support] = []
+    for raw in rawSupport {
+        guard let s = raw as? [String: Any], let label = trimmed(s["label"]), let change = change(s["change"]) else { return nil }
+        support.append(InfraDiagram.Support(label: label, change: change))
+    }
+    let diagram = InfraDiagram(items: items, links: links, support: support)
+    return diagram.validate().isEmpty ? diagram : nil
 }
 
 private func verdict(_ o: Obj) throws -> RefuterVerdict {
@@ -396,10 +436,12 @@ private let shapes: [String: String] = [
       }],
       "research": [{"text": "<a research note you relied on>", "source": "<url> (YYYY-MM-DD)" or null}],
       "checkChanges": ["<one line per change made after a check or a request, and why>"],
-      "userFlow": {"nodes": [{"id": "n1", "kind": "start" | "task" | "gateway" | "end", "label": "<at most \(userFlowLabelMax) characters>", "detail": "<the full sentence>"}], "edges": [{"from": "n1", "to": "n2", "label": "<optional, for a gateway branch>"}]}
+      "userFlow": {"nodes": [{"id": "n1", "kind": "start" | "task" | "gateway" | "end", "label": "<at most \(userFlowLabelMax) characters>", "detail": "<the full sentence>"}], "edges": [{"from": "n1", "to": "n2", "label": "<optional, for a gateway branch>"}]},
+      "infraDiagram": {"items": [{"id": "i1", "kind": "web" | "service" | "function" | "queue" | "database" | "cache" | "storage" | "external", "label": "<at most \(infraLabelMax) characters>", "detail": "<the full sentence>", "change": "added" | "changed" | "removed", "fake": true | false}], "links": [{"from": "i1", "to": "i2", "label": "<optional, such as HTTPS>"}], "support": [{"label": "<a DNS record, certificate, IAM role or rule>", "change": "added" | "changed" | "removed"}]}
     }
     Refs are D1, D2…; `dependsOn` holds refs of planned cards and ids of existing cards; `lookAlikes` holds up to 5 ids.
     `userFlow` is optional: \(userFlowNodeRange.lowerBound) to \(userFlowNodeRange.upperBound) nodes and \(userFlowEdgeRange.lowerBound) to \(userFlowEdgeRange.upperBound) edges, unique ids, exactly one start, at least one end, every node reachable from the start, every edge between existing nodes, labels at most \(userFlowLabelMax) characters and details at most \(userFlowDetailMax). A flow that breaks these is dropped and the plan shows no diagram.
+    \(infraDiagramRule)
     """,
     "verdict": """
     {
@@ -698,6 +740,9 @@ public func plannerPrompt(project: String = "", deliverable: DeliverableDraft, r
     The user flow
     - Send `userFlow` with the plan: \(userFlowNodeRange.lowerBound) to \(userFlowNodeRange.upperBound) steps showing the path the user takes through the deliverable's scenarios, what they do and see, not the cards or their dependencies. Keep labels short, at most \(userFlowLabelMax) characters, in the output language, with the full sentence in `detail`.
 
+    The infra diagram
+    - Send `infraDiagram` with the plan whenever the delivery adds, changes or removes infrastructure, and leave it out when it touches none. Show only what the delivery adds, changes or removes, read from the same changes the cards make, not the whole system. Mark each item `change` "added", "changed" or "removed", and set `fake` to true for a stand-in such as a stub, an emulator or a test double. A delivery that only removes infrastructure is included too: mark every item "removed". Put DNS records, certificates, IAM roles and rules in `support`, not in `items`. Keep labels short, at most \(infraLabelMax) characters, in the output language, with the full sentence in `detail`.
+
     Card contract (the `desc` of every card)
     Topic: \(feature)
     Type: build | fix | infra | ci | audit
@@ -740,9 +785,9 @@ private let verificationCorrectionOpening = "A separate check of your plan found
 public func plannerRevision(findings: [RefuterVerdict.Finding], plan: FeaturePlan? = nil, projectRules: String? = nil) -> String {
     let list = findings.map { "- \($0.card.map { "\($0): " } ?? "")\($0.problem)" }.joined(separator: "\n")
     return """
-    \(verificationCorrectionOpening) Weigh each one: fix those that are right, and where you think one is wrong, keep the plan as it is on that point and say why. Then send the whole plan again, every card included, with `checkChanges` listing each change and its reason in one line. Sergio reads those lines as what the check changed. Keep the `userFlow` too, changed only where a fix changes the user's path.
+    \(verificationCorrectionOpening) Weigh each one: fix those that are right, and where you think one is wrong, keep the plan as it is on that point and say why. Then send the whole plan again, every card included, with `checkChanges` listing each change and its reason in one line. Sergio reads those lines as what the check changed. Keep the `userFlow` too, changed only where a fix changes the user's path. Keep the `infraDiagram` too, changed only where a fix changes what the delivery adds, changes or removes in the infrastructure.
 
-    \(plan.map { fenced("The plan now", planText($0)) + "\n\n" } ?? "")\(flowNow(plan))\(fenced("What the check found", list))
+    \(plan.map { fenced("The plan now", planText($0)) + "\n\n" } ?? "")\(flowNow(plan))\(infraNow(plan))\(fenced("What the check found", list))
 
     \(projectRulesTurn(projectRules, plannerRulesNote).map { $0 + "\n\n" } ?? "")\(turnNote)
     \(replyReminder("a `plan`"))
@@ -763,10 +808,10 @@ public func unfinishedVerificationRound(_ talk: HelperTalk) -> Int? {
 /// Sends Sergio's request, in his words, to the planner.
 public func plannerRevision(request: String, plan: FeaturePlan? = nil, newFiles: [FeatureFile] = [], projectRules: String? = nil) -> String {
     let current = plan.map {
-        "The plan as it stands now is below. Sergio may have edited the text of some cards. Start from this text, his edits included, and keep it as it is unless his request asks to change it.\n\n" + fenced("The plan now", planText($0)) + "\n\n" + flowNow($0)
+        "The plan as it stands now is below. Sergio may have edited the text of some cards. Start from this text, his edits included, and keep it as it is unless his request asks to change it.\n\n" + fenced("The plan now", planText($0)) + "\n\n" + flowNow($0) + infraNow($0)
     } ?? ""
     return """
-    Sergio read the plan and asks for the changes below. Make them while keeping the rules from the start; where a change would break one, keep the rule and say so. Then send the whole plan again, every card included, with `checkChanges` listing each change in one line. Keep the `userFlow` too, changed only where his request changes the user's path.
+    Sergio read the plan and asks for the changes below. Make them while keeping the rules from the start; where a change would break one, keep the rule and say so. Then send the whole plan again, every card included, with `checkChanges` listing each change in one line. Keep the `userFlow` too, changed only where his request changes the user's path. Keep the `infraDiagram` too, changed only where his request changes what the delivery adds, changes or removes in the infrastructure.
 
     \(current)\(newFilesSection(newFiles).map { $0 + "\n\n" } ?? "")\(fenced("His request", request))
 
@@ -783,6 +828,20 @@ private func flowNow(_ plan: FeaturePlan?) -> String {
     guard let data = try? encoder.encode(flow), let json = String(data: data, encoding: .utf8) else { return "" }
     return fenced("The user flow now", json) + "\n\n"
 }
+
+/// The saved infra diagram, as JSON, for a revision to send back unchanged unless the infrastructure changes. Empty with none.
+private func infraNow(_ plan: FeaturePlan?) -> String {
+    guard let diagram = plan?.infraDiagram else { return "" }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    guard let data = try? encoder.encode(diagram), let json = String(data: data, encoding: .utf8) else { return "" }
+    return fenced("The infra diagram now", json) + "\n\n"
+}
+
+/// The rules for `infraDiagram`, in the reply format.
+private let infraDiagramRule = """
+`infraDiagram` is sent whenever the delivery adds, changes or removes infrastructure, removal-only deliveries included (every item "removed"), and left out otherwise: \(infraItemRange.lowerBound) to \(infraItemRange.upperBound) items, \(infraLinkRange.lowerBound) to \(infraLinkRange.upperBound) links and \(infraSupportRange.lowerBound) to \(infraSupportRange.upperBound) support items, unique ids, every link between existing items, a known `kind` and `change`, `fake` true only for a stand-in, labels at most \(infraLabelMax) characters and details at most \(infraDetailMax). A diagram that breaks these is dropped and the plan shows none.
+"""
 
 // MARK: - Refuter
 

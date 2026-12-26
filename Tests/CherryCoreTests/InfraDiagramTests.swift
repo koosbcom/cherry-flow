@@ -78,7 +78,8 @@ private func validJSON(replacing old: String, with new: String) -> String {
     }
 
     @Test("duplicate id") func duplicateID() {
-        #expect(problems { $0.items[1].id = "web" } == ["duplicate item id: web"])
+        #expect(problems { $0.items[2].id = "web" }.contains("duplicate item id: web"))
+        #expect(problems { $0.items[2].id = "web"; $0.links.removeAll { $0.to == "db" } } == ["duplicate item id: web"])
         #expect(problems { $0.items[1].id = " " }.contains("empty item id"))
     }
 
@@ -97,7 +98,7 @@ private func validJSON(replacing old: String, with new: String) -> String {
         #expect(problems { $0.support[0].label = String(repeating: "c", count: 401) } == ["support label too long: 401 > 400"])
     }
 
-    @Test("16 items refused") func sixteenItems() {
+    @Test("16 items refused") func sixteenItems() throws {
         let many = InfraDiagram(items: (1...16).map { Item(id: "i\($0)", kind: .service, label: "Service \($0)", detail: "", change: .added) },
                                 links: [], support: [])
         #expect(many.validate() == ["too many items: 16 > 15"])
@@ -210,9 +211,12 @@ private func validJSON(replacing old: String, with new: String) -> String {
         d.deliverable = DeliverableDraft(feature: "Orders", name: "Orders", promise: "Orders work.",
                                          scenarios: [AcceptanceScenario(id: "S1", text: "I order, I see it")])
         d.lock(now: noon)
-        #expect(d.apply(.plan(FeaturePlan(cards: [CardDraft(ref: "D1", title: "x", repo: "acme/shop", desc: "Topic: x")], infraDiagram: sample())),
-                        revision: d.revision, now: ago(10)))
-        #expect(d.apply(.plan(try parsedPlan(diagram: nil)), revision: d.revision, now: ago(5)))
+        let first = d.apply(.plan(FeaturePlan(cards: [CardDraft(ref: "D1", title: "x", repo: "acme/shop", desc: "Topic: x")], infraDiagram: sample())),
+                            revision: d.revision, now: ago(10))
+        #expect(first)
+        let next = try parsedPlan(diagram: nil)
+        let second = d.apply(.plan(next), revision: d.revision, now: ago(5))
+        #expect(second)
         #expect(d.plan?.infraDiagram == sample())
     }
 

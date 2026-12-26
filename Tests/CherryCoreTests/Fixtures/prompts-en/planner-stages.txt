@@ -24,6 +24,9 @@ Every card
 The user flow
 - Send `userFlow` with the plan: 2 to 12 steps showing the path the user takes through the deliverable's scenarios, what they do and see, not the cards or their dependencies. Keep labels short, at most 32 characters, in the output language, with the full sentence in `detail`.
 
+The infra diagram
+- Send `infraDiagram` with the plan whenever the delivery adds, changes or removes infrastructure, and leave it out when it touches none. Show only what the delivery adds, changes or removes, read from the same changes the cards make, not the whole system. Mark each item `change` "added", "changed" or "removed", and set `fake` to true for a stand-in such as a stub, an emulator or a test double. A delivery that only removes infrastructure is included too: mark every item "removed". Put DNS records, certificates, IAM roles and rules in `support`, not in `items`. Keep labels short, at most 32 characters, in the output language, with the full sentence in `detail`.
+
 Card contract (the `desc` of every card)
 Topic: Saved carts
 Type: build | fix | infra | ci | audit
@@ -92,7 +95,9 @@ End every reply with exactly one JSON object between a line `=== REPLY ===` and 
   }],
   "research": [{"text": "<a research note you relied on>", "source": "<url> (YYYY-MM-DD)" or null}],
   "checkChanges": ["<one line per change made after a check or a request, and why>"],
-  "userFlow": {"nodes": [{"id": "n1", "kind": "start" | "task" | "gateway" | "end", "label": "<at most 32 characters>", "detail": "<the full sentence>"}], "edges": [{"from": "n1", "to": "n2", "label": "<optional, for a gateway branch>"}]}
+  "userFlow": {"nodes": [{"id": "n1", "kind": "start" | "task" | "gateway" | "end", "label": "<at most 32 characters>", "detail": "<the full sentence>"}], "edges": [{"from": "n1", "to": "n2", "label": "<optional, for a gateway branch>"}]},
+  "infraDiagram": {"items": [{"id": "i1", "kind": "web" | "service" | "function" | "queue" | "database" | "cache" | "storage" | "external", "label": "<at most 32 characters>", "detail": "<the full sentence>", "change": "added" | "changed" | "removed", "fake": true | false}], "links": [{"from": "i1", "to": "i2", "label": "<optional, such as HTTPS>"}], "support": [{"label": "<a DNS record, certificate, IAM role or rule>", "change": "added" | "changed" | "removed"}]}
 }
 Refs are D1, D2…; `dependsOn` holds refs of planned cards and ids of existing cards; `lookAlikes` holds up to 5 ids.
 `userFlow` is optional: 2 to 12 nodes and 1 to 20 edges, unique ids, exactly one start, at least one end, every node reachable from the start, every edge between existing nodes, labels at most 32 characters and details at most 400. A flow that breaks these is dropped and the plan shows no diagram.
+`infraDiagram` is sent whenever the delivery adds, changes or removes infrastructure, removal-only deliveries included (every item "removed"), and left out otherwise: 1 to 15 items, 0 to 25 links and 0 to 15 support items, unique ids, every link between existing items, a known `kind` and `change`, `fake` true only for a stand-in, labels at most 32 characters and details at most 400. A diagram that breaks these is dropped and the plan shows none.

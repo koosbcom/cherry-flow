@@ -97,6 +97,8 @@ extension FeatureDraft {
             if next.research.isEmpty { next.research = plan?.research ?? [] }
             // A revision without a flow, or with an invalid one, keeps the earlier flow; a new valid flow replaces it.
             if next.userFlow == nil { next.userFlow = plan?.userFlow }
+            // The same for the infra diagram.
+            if next.infraDiagram == nil { next.infraDiagram = plan?.infraDiagram }
             plan = next
             phase = .check
         case let .verdict(v):
@@ -346,12 +348,13 @@ private func folded(_ s: String) -> String { collapsed(s).folding(options: [.cas
 
 extension FeatureDraft {
     /// The deliverable saved once its cards are created, with the language the feature started in. With stages, the rollout is
-    /// the last stage card that is on; without, it is `rollout`. Either way it keeps the plan's user flow.
+    /// the last stage card that is on; without, it is `rollout`. Either way it keeps the plan's user flow and infra diagram.
     public func createdDeliverable(rollout: String?, stageCards: [StageKind: String], settings: ProjectSettings?, at: Date) -> Deliverable {
         var made = deliverable.stages == nil
             ? Deliverable(draft: deliverable, project: project, rollout: rollout, estimate: estimate, at: at, language: language)
             : Deliverable(draft: deliverable, project: project, rollout: nil, estimate: estimate, at: at, stageCards: stageCards, settings: settings, language: language)
         made.userFlow = plan?.userFlow
+        made.infraDiagram = plan?.infraDiagram
         return made
     }
 }
