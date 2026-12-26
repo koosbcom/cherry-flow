@@ -301,7 +301,7 @@ public actor AgentSessions {
         try storage.prune(settledBy: now() - Self.retention)
     }
 
-    /// Restores quota timers as well as the streams that were running when the process exited.
+    /// Restores quota timers and sets the sessions that were running when the process exited to work again.
     public func recover() async throws {
         for row in try storage.paused() {
             guard let reset = row.resetsAt else { continue }
@@ -322,7 +322,8 @@ public actor AgentSessions {
             try beginCommand(id)
             defer { busy.remove(id) }
             if row.providerID != nil {
-                _ = try await connect(row)
+                // The turn died with the old process. Reopening the conversation alone would leave it "running" with nobody at work.
+                try await continueWork(row)
             } else {
                 try fail(id, message: "agent restarted")
             }
@@ -479,13 +480,13 @@ public actor AgentSessions {
             }
             try beginCommand(id)
             defer { busy.remove(id) }
-            try await resumeAfterQuota(row)
+            try await continueWork(row)
         } catch {
             log("agent quota resume failed")
         }
     }
 
-    private func resumeAfterQuota(_ paused: SessionRow) async throws {
+    private func continueWork(_ paused: SessionRow) async throws {
         var row = paused
         let id = row.config.id
         let prompt = try row.providerID == nil ? "\(Self.continuationPrompt)\n\n\(handoff(id))" : nil

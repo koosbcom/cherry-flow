@@ -82,6 +82,25 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: other.path))
     }
 
+    @Test("a read-only clone that cannot be removed leaves the card's own clone for the next try")
+    func failedReadKeepsTaskClone() throws {
+        let fixture = try CloneCLIFixture()
+        defer { fixture.cleanUp() }
+        let work = try fixture.makeClone("cf-task-CARD-42-example-work")
+        let read = try fixture.makeClone("cf-read-CARD-42-example-docs")
+        let blocker = read.appendingPathComponent("broken")
+        try Data().write(to: blocker)
+        let failed = fixture.run(["remove", "--card", "CARD-42"])
+        #expect(failed.code == 1)
+        let statuses = try (decode(failed.output)["results"] as? [[String: Any]])?.map { $0["status"] as? String }
+        #expect(statuses == ["failed"])
+        #expect(FileManager.default.fileExists(atPath: work.path))
+
+        try FileManager.default.removeItem(at: blocker)
+        #expect(fixture.run(["remove", "--card", "CARD-42"]).code == 0)
+        #expect(!FileManager.default.fileExists(atPath: work.path) && !FileManager.default.fileExists(atPath: read.path))
+    }
+
     @Test func sweepKeepsActiveCardsAndSessionClones() throws {
         let fixture = try CloneCLIFixture()
         defer { fixture.cleanUp() }
@@ -163,6 +182,7 @@ private func fakeClone(_ command: CloneCommand, _: TimeInterval) -> CommandResul
 
 private struct FakeCloneRemovalRunner: CommandRunner {
     func run(_ args: [String], in dir: URL) -> CommandResult {
+        if FileManager.default.fileExists(atPath: dir.appendingPathComponent("broken").path) { return CommandResult(status: 1, out: "", err: "") }
         let dirty = FileManager.default.fileExists(atPath: dir.appendingPathComponent("draft.txt").path)
         return cloneCommandResult(dirty && args.contains("status") ? "?? draft.txt\0" : "")
     }

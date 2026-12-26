@@ -75,7 +75,9 @@ private struct CardView: View {
                 Text(task.title).font(.system(size: 14)).lineLimit(4).multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     if task.running { LiveDot(animated: false) }
-                    Text(task.stuck ?? task.status).lineLimit(2).multilineTextAlignment(.leading)
+                    // A failed preparation wraps freely so the retry time is never cut off.
+                    Text(task.boardLine).lineLimit(task.groomFailure == nil ? 2 : nil).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: task.groomFailure != nil)
                     Spacer(minLength: 4)
                     BoardCardAge(since: task.since).monospacedDigit()
                 }
@@ -369,13 +371,20 @@ struct TaskDetail: View {
                         .buttonStyle(.glass).keyboardShortcut(.cancelAction).boardPerfID("perf-close")
                 }
                 VStack(alignment: .leading, spacing: 6) {
+                    // CF-596: the card's id as stored, on its own line so the header keeps its space; selectable to paste into a chat or a comment.
+                    Text(verbatim: task.id).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(Color.soft).textSelection(.enabled)
                     Text(task.title).font(.system(size: 22, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     let headerRepos = model.displayedCardRepos(for: task)
                     if !headerRepos.isEmpty {
                         Text(verbatim: headerRepos.joined(separator: ", ")).foregroundStyle(Color.soft).textSelection(.enabled)
                     }
                 }
+                if let warning = task.dependencyWarning { Text(warning).foregroundStyle(Color.amber).fontWeight(.medium) }
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
+                if let failure = task.groomFailure, task.status != failure { Text(task.status).foregroundStyle(Color.soft) }
+                if let reason = task.groomFailureReason {
+                    Text(verbatim: reason).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
                 if let cause = task.cloneFailureCause {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(task.status).foregroundStyle(Color.amber).fontWeight(.medium)

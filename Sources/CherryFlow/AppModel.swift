@@ -426,9 +426,10 @@ final class AppModel {
         if stamp == filesStamp, files.problem == nil { files.lastGood = now; return }
         files = refreshed(files, at: now) {
             var data = try readDispatcherState(folder)
-            guard let e = try? Data(contentsOf: events) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
-            data.events = loadEvents(e)
-            faults = loadFaults(e, since: now.addingTimeInterval(-3600))
+            // A missing events.jsonl only means no history yet; state.json alone is enough for the Board.
+            let e = try? Data(contentsOf: events)
+            data.readEvents(e)
+            faults = loadFaults(e ?? Data(), since: now.addingTimeInterval(-3600))
             return data
         }
         if files.problem == nil { filesFolder = folder }

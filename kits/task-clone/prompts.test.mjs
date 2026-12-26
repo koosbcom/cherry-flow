@@ -39,6 +39,9 @@ const prompt = (name) => readFileSync(new URL("prompts/" + name, import.meta.url
 const installer = fileURLToPath(new URL("install-prompts.mjs", import.meta.url));
 const install = (mode, folder) => spawnSync(process.execPath, [installer, mode, folder], { encoding: "utf8" });
 const backup = (name) => name + ".before-task-clone";
+// The review prompts as the kit installed them before environment failures stopped counting as findings.
+const earlierReview = Object.fromEntries(["builder.md", "verifier.md", "verifierRecheck.md"].map((name) =>
+  [name, readFileSync(new URL("fixtures/prompts-revision-1/" + name, import.meta.url), "utf8")]));
 // stage.md as the kit installed it before CF-566.
 const earlierStage = readFileSync(new URL("fixtures/stage-kit-revision-3.md", import.meta.url), "utf8");
 
@@ -127,6 +130,48 @@ test("apply upgrades the stage prompt an earlier kit installed and keeps the ori
   const after = snapshot(folder);
   assert.equal(after["stage.md"].text, prompt("stage.md"));
   assert.equal(after[backup("stage.md")].text, originals["stage.md"]);
+});
+
+test("apply upgrades the review prompts an earlier kit installed and keeps the original backups", (t) => {
+  const folder = fixture(t);
+  assert.equal(install("apply", folder).status, 0);
+  for (const [name, source] of Object.entries(earlierReview)) writeFileSync(join(folder, name), source);
+
+  const applied = install("apply", folder);
+  assert.equal(applied.status, 0, applied.stderr);
+  const after = snapshot(folder);
+  for (const name of Object.keys(earlierReview)) {
+    assert.equal(after[name].text, prompt(name));
+    assert.equal(after[backup(name)].text, originals[name]);
+  }
+});
+
+for (const name of ["verifier.md", "verifierRecheck.md"]) {
+  test(name + " needs a cause and the builder's proof before a failing test stops being a finding", () => {
+    const rendered = fill(prompt(name), samples);
+    const rule = rendered.slice(rendered.indexOf("3. Run every Verify"), rendered.indexOf("\n4. Check:"));
+    assert.match(rule, /this PR neither adds nor changes/);
+    assert.match(rule, /Cause: .*Operation not permitted.*fails the same way on the base/);
+    assert.match(rule, /git merge-base HEAD/);
+    assert.ok(rule.includes("report that command on `" + samples.head + "`"));
+    assert.match(rule, /covers code this PR changes, the proof must also name that test as passing/);
+    assert.match(rule, /no proof, the only finding is the missing result/);
+    assert.match(rule, /Without the cause, it is a finding/);
+  });
+}
+
+test("a re-review judges earlier findings on the current head", () => {
+  const rendered = fill(prompt("verifierRecheck.md"), samples);
+  const rule = rendered.indexOf("Check each earlier finding against the code at `" + samples.head + "`");
+  assert.ok(rule > 0 && rule < rendered.indexOf("F<n>: FIXED"));
+});
+
+test("the builder reports results by commit, reviews its own diff and reproduces findings first", () => {
+  const rendered = fill(prompt("builder.md"), samples);
+  assert.match(rendered, /its result and the commit it ran on/);
+  assert.match(rendered, /run that test on the base too/);
+  assert.match(rendered, /read your own diff the way the verifier will/);
+  assert.match(rendered, /write a test that reproduces each one and see it fail/);
 });
 
 test("an earlier kit prompt without its backup is refused before writing any file", (t) => {
