@@ -18,10 +18,10 @@ status=0
 # still end with a FAIL for each scenario it did not reach.
 "$APP/Cherry Flow.app/Contents/MacOS/CherryFlow" --sample --visual-plan-probe "$SHOTS" -AppleLanguages '(en)' > >(tee "$LOG") &
 PROBE=$!
-( sleep 300; kill "$PROBE" 2>/dev/null ) &
+( sleep 300; kill "$PROBE" 2>/dev/null ) 2>/dev/null &
 WATCH=$!
 wait "$PROBE" || status=$?
-kill "$WATCH" 2>/dev/null || true
+kill "$WATCH" 2>/dev/null || true; wait "$WATCH" 2>/dev/null || true
 sleep 1 # tee has written the last lines
 for id in S1 S2 S3 S4 S5; do
   grep -q "^\(PASS\|FAIL\) $id " "$LOG" || { echo "FAIL $id the app stopped before reporting it (exit $status)"; status=1; }
