@@ -127,6 +127,10 @@ final class OnboardingSession {
         running[target] = Task {
             for task in earlier { await task.value }
             Self.unfinished.removeAll { earlier.contains($0) }
+            guard !Task.isCancelled else {
+                busy.remove(target)
+                return
+            }
             let final = await step(onboarding, consent) { state in
                 await self.update(state, for: target)
             }

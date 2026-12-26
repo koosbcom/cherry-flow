@@ -213,9 +213,21 @@ public struct Onboarding: Sendable {
         guard !found.isEmpty else { return nil }
         if Task.isCancelled { return .loginCancelled }
         let fix = fix
+        // Set when the onboarding closes while this fix waits for another one; checked again once the lock is ours.
+        let cancelled = Mutex(false)
         do {
-            try await Task.detached { try onboardingFixLock.withLock { _ in try fix(found) } }.value
-            return nil
+            let ran = try await withTaskCancellationHandler {
+                try await Task.detached { () throws -> Bool in
+                    try onboardingFixLock.withLock { _ in
+                        if cancelled.withLock({ $0 }) { return false }
+                        try fix(found)
+                        return true
+                    }
+                }.value
+            } onCancel: {
+                cancelled.withLock { $0 = true }
+            }
+            return ran ? nil : .loginCancelled
         } catch {
             return .configNotSaved
         }

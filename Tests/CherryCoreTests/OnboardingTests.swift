@@ -61,7 +61,11 @@ private final class World: Sendable {
 
     /// `fakeFix` replaces the real copy-and-fix with one that signs a key login out and records what it was given.
     /// `realStatus` reads the sign-in through the runner, as the app does, instead of the fake answer.
-    func onboarding(online: Bool = true, runner: FakeRunner = FakeRunner(), fakeFix: Bool = false, realStatus: Bool = false) -> Onboarding {
+    /// `fixGate`: the fake fix signals `entered`, then waits for `release` before it records anything.
+    func onboarding(
+        online: Bool = true, runner: FakeRunner = FakeRunner(), fakeFix: Bool = false, realStatus: Bool = false,
+        fixGate: (entered: DispatchSemaphore, release: DispatchSemaphore)? = nil
+    ) -> Onboarding {
         Onboarding(
             runner: { _ in runner },
             locate: { [self] provider in state.withLock { $0.installed } ? "/test/\(provider.binary)" : nil },
@@ -82,6 +86,10 @@ private final class World: Sendable {
                 state.withLock { $0.keyLogin ? .apiKeyLogin : $0.signedIn ? .connected : .signedOut }
             },
             fix: fakeFix ? { @Sendable [self] issues in
+                if let fixGate {
+                    fixGate.entered.signal()
+                    fixGate.release.wait()
+                }
                 state.withLock {
                     $0.fixes.append(issues)
                     if issues.contains(.loginUsesKey(.codex)) { $0.keyLogin = false }
@@ -301,6 +309,36 @@ private func label(_ state: OnboardingState) -> String {
         world.state.withLock { $0.signedIn = false }
         let helper = ConfigIssue.jsonKey(.claudeAgent, file: world.claudeSettings, path: ["apiKeyHelper"])
         #expect(await onboarding.connect(target, onChange: world.record) == .needsFix([helper]))
+    }
+
+    @Test("A fix waiting behind another one never runs once its onboarding is closed", .timeLimit(.minutes(1)))
+    func cancelledWhileWaitingForAnotherFix() async throws {
+        let first = try World(), second = try World()
+        defer { first.remove(); second.remove() }
+        let target = OnboardingTarget.agent(.codex)
+        let gate = (entered: DispatchSemaphore(value: 0), release: DispatchSemaphore(value: 0))
+        first.state.withLock { $0.keyLogin = true }
+        second.state.withLock { $0.keyLogin = true }
+        let holding = first.onboarding(fakeFix: true, fixGate: gate)
+        let waiting = second.onboarding(fakeFix: true)
+        #expect(await holding.connect(target, onChange: first.record) == .needsFix([.loginUsesKey(.codex)]))
+        #expect(await waiting.connect(target, onChange: second.record) == .needsFix([.loginUsesKey(.codex)]))
+
+        // The first fix takes the lock and stays inside it.
+        let firstTask = Task { await holding.applyFix(target, onChange: first.record) }
+        await withCheckedContinuation { done in DispatchQueue.global().async { gate.entered.wait(); done.resume() } }
+
+        // The second gets past every check before the lock and waits for it.
+        let secondTask = Task { await waiting.applyFix(target, onChange: second.record) }
+        while !second.labels.contains("fixing") { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(300))
+        secondTask.cancel()
+        gate.release.signal()
+
+        #expect(await firstTask.value == .connected)
+        #expect(await secondTask.value == .problem(.loginCancelled))
+        #expect(second.state.withLock { $0.fixes }.isEmpty)
+        #expect(second.state.withLock { $0.logins } == 0)
     }
 
     @Test("A closed onboarding starts no fix and no sign-in", .timeLimit(.minutes(1)))
