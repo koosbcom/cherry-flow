@@ -232,17 +232,20 @@ private func userFlow(_ raw: Any?) -> UserFlow? {
     func trimmed(_ v: Any?) -> String? { (v as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
     var nodes: [UserFlow.Node] = []
     for raw in rawNodes {
+        // Every field must be text; `validate()` then judges the values, a blank one included.
         guard let n = raw as? [String: Any], let id = trimmed(n["id"]), let kind = trimmed(n["kind"]).flatMap(UserFlow.Node.Kind.init(rawValue:)),
-              let label = trimmed(n["label"]) else { return nil }
-        // A node without its full text keeps the label there, before it is cut.
-        let detail = trimmed(n["detail"]).flatMap { $0.isEmpty ? nil : $0 } ?? label
+              let label = trimmed(n["label"]), let detail = trimmed(n["detail"]) else { return nil }
         nodes.append(UserFlow.Node(id: id, kind: kind, label: shortLabel(label), detail: detail))
     }
     var edges: [UserFlow.Edge] = []
     for raw in rawEdges {
         guard let e = raw as? [String: Any], let from = trimmed(e["from"]), let to = trimmed(e["to"]) else { return nil }
-        if e["label"] != nil, !(e["label"] is NSNull), trimmed(e["label"]) == nil { return nil }
-        let label = trimmed(e["label"]).flatMap { $0.isEmpty ? nil : shortLabel($0) }
+        // An arrow label is optional, but when present it must be text; a blank one is left for `validate()` to refuse.
+        var label: String?
+        if let raw = e["label"], !(raw is NSNull) {
+            guard let text = raw as? String else { return nil }
+            label = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : shortLabel(text)
+        }
         edges.append(UserFlow.Edge(from: from, to: to, label: label))
     }
     let flow = UserFlow(nodes: nodes, edges: edges)
@@ -739,7 +742,7 @@ public func plannerRevision(findings: [RefuterVerdict.Finding], plan: FeaturePla
     return """
     \(verificationCorrectionOpening) Weigh each one: fix those that are right, and where you think one is wrong, keep the plan as it is on that point and say why. Then send the whole plan again, every card included, with `checkChanges` listing each change and its reason in one line. Sergio reads those lines as what the check changed. Keep the `userFlow` too, changed only where a fix changes the user's path.
 
-    \(plan.map { fenced("The plan now", planText($0)) + "\n\n" } ?? "")\(fenced("What the check found", list))
+    \(plan.map { fenced("The plan now", planText($0)) + "\n\n" } ?? "")\(flowNow(plan))\(fenced("What the check found", list))
 
     \(projectRulesTurn(projectRules, plannerRulesNote).map { $0 + "\n\n" } ?? "")\(turnNote)
     \(replyReminder("a `plan`"))
@@ -760,7 +763,7 @@ public func unfinishedVerificationRound(_ talk: HelperTalk) -> Int? {
 /// Sends Sergio's request, in his words, to the planner.
 public func plannerRevision(request: String, plan: FeaturePlan? = nil, newFiles: [FeatureFile] = [], projectRules: String? = nil) -> String {
     let current = plan.map {
-        "The plan as it stands now is below. Sergio may have edited the text of some cards. Start from this text, his edits included, and keep it as it is unless his request asks to change it.\n\n" + fenced("The plan now", planText($0)) + "\n\n"
+        "The plan as it stands now is below. Sergio may have edited the text of some cards. Start from this text, his edits included, and keep it as it is unless his request asks to change it.\n\n" + fenced("The plan now", planText($0)) + "\n\n" + flowNow($0)
     } ?? ""
     return """
     Sergio read the plan and asks for the changes below. Make them while keeping the rules from the start; where a change would break one, keep the rule and say so. Then send the whole plan again, every card included, with `checkChanges` listing each change in one line. Keep the `userFlow` too, changed only where his request changes the user's path.
@@ -770,6 +773,15 @@ public func plannerRevision(request: String, plan: FeaturePlan? = nil, newFiles:
     \(projectRulesTurn(projectRules, plannerRulesNote).map { $0 + "\n\n" } ?? "")\(readOnly) The other rules still hold too.
     \(replyReminder("a `plan`"))
     """
+}
+
+/// The saved user flow, as JSON, for a revision to send back unchanged unless the user's path changes. Empty with none.
+private func flowNow(_ plan: FeaturePlan?) -> String {
+    guard let flow = plan?.userFlow else { return "" }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    guard let data = try? encoder.encode(flow), let json = String(data: data, encoding: .utf8) else { return "" }
+    return fenced("The user flow now", json) + "\n\n"
 }
 
 // MARK: - Refuter
