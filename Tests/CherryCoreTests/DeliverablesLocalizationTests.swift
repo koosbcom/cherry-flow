@@ -5,7 +5,7 @@ import Testing
 // The helpers come from LocalizationCatalogTests.swift; they read the sources as text, so this runs on Linux too.
 
 @Suite struct DeliverablesLocalizationTests {
-    static let files = ["Sources/CherryFlow/DeliverablesView.swift", "Sources/CherryFlow/ExplainViews.swift"]
+    static let files = ["Sources/CherryFlow/DeliverablesView.swift", "Sources/CherryFlow/ExplainViews.swift", "Sources/CherryCore/StageTimeline.swift"]
 
     /// Keys whose English was built by hand per count (`n == 1 ? "1 hour" : …`), in the views and in Deliverables.swift.
     static let pluralKeys = ["%lld cards have this feature.", "%lld new cards since you accepted it", "%lld new cards since it was ready", "%lld minutes", "%lld hours", "%lld days", "Unblocks %lld tasks"]
@@ -70,6 +70,17 @@ import Testing
         let blanked = Set(keys.map(blank))
         let missing = used.filter { !blanked.contains(blank($0)) && !Self.commonKeys.contains($0) }
         #expect(missing == [], "keys used but not in Deliverables.xcstrings")
+    }
+
+    @Test("CF-589 every coreText key of the stage timeline is in Deliverables.xcstrings, in pt-BR") func timelineKeys() throws {
+        let strings = try Self.catalog()
+        let keys = sourceLiterals(try sourceLines("Sources/CherryCore/StageTimeline.swift"))
+            .filter { $0.call == "coreText" && $0.argument == 0 && $0.label == nil }.map(\.text)
+        #expect(keys.count >= 10)
+        for key in keys {
+            let pt = (((strings[key] as? [String: Any])?["localizations"] as? [String: Any])?["pt-BR"] as? [String: Any])?["stringUnit"] as? [String: Any]
+            #expect(pt?["value"] as? String != nil, "\(key) is not in Deliverables.xcstrings in pt-BR")
+        }
     }
 
     /// Shared words looked up in Common.xcstrings, not Deliverables.
