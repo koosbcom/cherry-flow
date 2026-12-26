@@ -72,9 +72,8 @@ final class OnboardingSession {
         allowsAntigravity = model.registeredOnboardingProviders.contains(.antigravity)
     }
 
-    var connected: [AgentProvider] {
-        AgentProvider.allCases.filter { states[.agent($0)] == .connected }
-    }
+    /// Agents only: GitHub connected never unlocks Finish.
+    var connected: [AgentProvider] { connectedAgents(states) }
 
     func refresh() {
         for target in OnboardingTarget.all where !busy.contains(target) {
@@ -152,7 +151,7 @@ final class OnboardingSession {
         states[target] = state
         // Until the in-app sign-in window lands, the page opens in the default browser.
         // Codex and Antigravity open the browser themselves, so their page is not opened a second time.
-        let opensItself = toolSource(target.provider.managedTool).login?.opensSystemBrowser ?? false
+        let opensItself = toolSource(target.provider?.managedTool ?? LoginTarget.github.tool).login?.opensSystemBrowser ?? false
         if case let .waitingForLogin(session) = state, !opensItself {
             Task {
                 for await event in session.events {

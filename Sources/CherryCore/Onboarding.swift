@@ -1,17 +1,26 @@
 import Foundation
 import Synchronization
 
-/// What one onboarding button connects. GitHub joins in a later step.
+/// What one onboarding button connects: an agent provider, or GitHub (git and gh), which is optional.
 public enum OnboardingTarget: Hashable, Sendable {
     case agent(AgentProvider)
+    case github
 
-    public static let all: [OnboardingTarget] = AgentProvider.allCases.map { .agent($0) }
+    /// The three agents, then GitHub.
+    public static let all: [OnboardingTarget] = AgentProvider.allCases.map { .agent($0) } + [.github]
 
-    public var provider: AgentProvider {
+    /// The agent this target connects; nil for GitHub.
+    public var provider: AgentProvider? {
         switch self {
         case .agent(let provider): provider
+        case .github: nil
         }
     }
+}
+
+/// The agents shown as Connected. GitHub never counts: Finish needs at least one agent.
+public func connectedAgents(_ states: [OnboardingTarget: OnboardingState]) -> [AgentProvider] {
+    AgentProvider.allCases.filter { states[.agent($0)] == .connected }
 }
 
 /// A sign-in in progress: the events to show (the page, then the end) and a way to stop it.
@@ -33,6 +42,8 @@ extension LoginSession: Equatable {
 public enum OnboardingState: Equatable, Sendable {
     case needsConsent
     case notFound
+    /// Apple's window to install git (the Command Line Tools) is open; the app waits for the person to finish it.
+    case waitingForAppleTools
     case installing
     case updating
     /// Settings that would bill a paid key; the person confirms once, then `applyFix` runs.
@@ -68,6 +79,7 @@ public struct Onboarding: Sendable {
     private let issues: @Sendable (AgentProvider, AgentLoginState) -> [ConfigIssue]
     private let fix: @Sendable ([ConfigIssue]) throws -> Void
     private let login: @Sendable (AgentProvider, String) -> LoginSession
+    private let github: GitHubOnboarding
     private let home: URL
     private let memory = Memory()
 
@@ -90,6 +102,7 @@ public struct Onboarding: Sendable {
         issues: (@Sendable (AgentProvider, AgentLoginState) -> [ConfigIssue])? = nil,
         fix: (@Sendable ([ConfigIssue]) throws -> Void)? = nil,
         login: @escaping @Sendable (AgentProvider, String) -> LoginSession,
+        github: GitHubOnboarding? = nil,
         home: URL = defaultHome
     ) {
         self.runner = runner
@@ -104,12 +117,13 @@ public struct Onboarding: Sendable {
             try backupAndFix(issues, home: home, runner: runner(provider))
         }
         self.login = login
+        self.github = github ?? GitHubOnboarding(setup: GitHubSetup(home: home.path))
         self.home = home
     }
 
     /// Reads where each target stands without installing, fixing or signing in anything.
     public func inspect(_ target: OnboardingTarget, allowsAntigravity: Bool = false) -> OnboardingState {
-        let provider = target.provider
+        guard let provider = target.provider else { return github.inspect() }
         guard provider != .antigravity || allowsAntigravity else { return .needsConsent }
         // Missing or below the minimum version: one click installs a copy that works.
         guard let cli = locate(provider), versionWorks(provider, cli: cli) else { return .notFound }
@@ -126,10 +140,11 @@ public struct Onboarding: Sendable {
         allowsAntigravity: Bool = false,
         onChange: @escaping @Sendable (OnboardingState) async -> Void
     ) async -> OnboardingState {
-        guard target.provider != .antigravity || allowsAntigravity else { return .needsConsent }
-        switch await prepare(target, onChange: onChange) {
+        guard let provider = target.provider else { return await connectGitHub(onChange: onChange) }
+        guard provider != .antigravity || allowsAntigravity else { return .needsConsent }
+        switch await prepare(target, provider: provider, onChange: onChange) {
         case .failure(let problem): return .problem(problem)
-        case .success(let cli): return await checkSettingsThenSignIn(target, cli: cli, onChange: onChange)
+        case .success(let cli): return await checkSettingsThenSignIn(target, provider: provider, cli: cli, onChange: onChange)
         }
     }
 
@@ -140,7 +155,8 @@ public struct Onboarding: Sendable {
         allowsAntigravity: Bool = false,
         onChange: @escaping @Sendable (OnboardingState) async -> Void
     ) async -> OnboardingState {
-        let provider = target.provider
+        // GitHub has no settings to fix.
+        guard let provider = target.provider else { return await connectGitHub(onChange: onChange) }
         guard provider != .antigravity || allowsAntigravity else { return .needsConsent }
         let shown = memory.shown.withLock { $0[target] ?? [] }
         // Nothing was shown, so nothing was confirmed: the normal flow asks when there is something to fix.
@@ -150,7 +166,7 @@ public struct Onboarding: Sendable {
         if let ready = memory.ready.withLock({ $0[target] }) {
             cli = ready
         } else {
-            switch await prepare(target, onChange: onChange) {
+            switch await prepare(target, provider: provider, onChange: onChange) {
             case .failure(let problem): return .problem(problem)
             case .success(let ready): cli = ready
             }
@@ -164,7 +180,7 @@ public struct Onboarding: Sendable {
         // Only what was fixed counts as confirmed: a shown issue that had already gone was never fixed.
         memory.confirmedFixes.withLock { $0[target, default: []].formUnion(approved) }
         memory.shown.withLock { $0[target] = nil }
-        return await checkSettingsThenSignIn(target, cli: cli, onChange: onChange)
+        return await checkSettingsThenSignIn(target, provider: provider, cli: cli, onChange: onChange)
     }
 
     /// Try again: starts over from the internet check.
@@ -179,10 +195,11 @@ public struct Onboarding: Sendable {
     /// Steps 1 and 2: internet, then install or update.
     private func prepare(
         _ target: OnboardingTarget,
+        provider: AgentProvider,
         onChange: @escaping @Sendable (OnboardingState) async -> Void
     ) async -> Result<String, OnboardingProblem> {
         guard await connectivity.isOnline() else { return .failure(.offline) }
-        let result = await setup(target.provider) { step in await onChange(step == .installing ? .installing : .updating) }
+        let result = await setup(provider) { step in await onChange(step == .installing ? .installing : .updating) }
         if case let .success(cli) = result { memory.ready.withLock { $0[target] = cli } }
         return result
     }
@@ -191,20 +208,20 @@ public struct Onboarding: Sendable {
     /// fixed again without asking, before the sign-in, which would otherwise stop at the key sign-in.
     private func checkSettingsThenSignIn(
         _ target: OnboardingTarget,
+        provider: AgentProvider,
         cli: String,
         onChange: @escaping @Sendable (OnboardingState) async -> Void
     ) async -> OnboardingState {
-        let provider = target.provider
         let (status, issues) = (status, issues)
         if Task.isCancelled { return .problem(.loginCancelled) }
         let before = await Task.detached { status(provider, cli) }.value
         let found = await Task.detached { issues(provider, before) }.value
         if !unconfirmed(found, for: target).isEmpty { return askToFix(found, for: target) }
-        guard !found.isEmpty else { return await signIn(target, cli: cli, current: before, onChange: onChange) }
+        guard !found.isEmpty else { return await signIn(provider, cli: cli, current: before, onChange: onChange) }
         await onChange(.fixing)
         if let problem = await runFix(found) { return .problem(problem) }
         let after = await Task.detached { status(provider, cli) }.value
-        return await signIn(target, cli: cli, current: after, onChange: onChange)
+        return await signIn(provider, cli: cli, current: after, onChange: onChange)
     }
 
     /// Copies and fixes `found`; nil when it worked or there was nothing to fix. Nothing starts once the onboarding was
@@ -253,15 +270,20 @@ public struct Onboarding: Sendable {
 
     /// Step 4. The capture's events are passed on to the session the screen reads; the last one settles the state.
     private func signIn(
-        _ target: OnboardingTarget,
+        _ provider: AgentProvider,
         cli: String,
         current: AgentLoginState,
         onChange: @Sendable (OnboardingState) async -> Void
     ) async -> OnboardingState {
         if current == .connected { return .connected }
+        return await follow(login(provider, cli), onChange: onChange)
+    }
+
+    /// Passes the capture's events on to the session the screen reads; the last one settles the state.
+    private func follow(_ capture: @autoclosure () -> LoginSession, onChange: @Sendable (OnboardingState) async -> Void) async -> OnboardingState {
         // The onboarding was closed: no new sign-in starts.
         if Task.isCancelled { return .problem(.loginCancelled) }
-        let capture = login(target.provider, cli)
+        let capture = capture()
         let (events, forward) = AsyncStream<LoginEvent>.makeStream()
         await onChange(.waitingForLogin(LoginSession(events: events, cancel: capture.cancel)))
         return await withTaskCancellationHandler {
@@ -281,6 +303,99 @@ public struct Onboarding: Sendable {
     }
 }
 
+// MARK: GitHub
+
+extension Onboarding {
+    /// GitHub, from nothing to Connected: internet check, git (Apple's window when needed), gh, the official sign-in, then
+    /// git pointed at that login. There is no settings step. Connected comes from gh's own check.
+    private func connectGitHub(onChange: @escaping @Sendable (OnboardingState) async -> Void) async -> OnboardingState {
+        guard await connectivity.isOnline() else { return .problem(.offline) }
+        if Task.isCancelled { return .problem(.loginCancelled) }
+        let github = github
+        // The setup reports progress synchronously; the screen hears it in order, before the sign-in starts.
+        let (steps, report) = AsyncStream<GitHubSetupProgress>.makeStream()
+        let forward = Task {
+            for await step in steps {
+                await onChange(step == .waitingForAppleTools ? .waitingForAppleTools : .installing)
+            }
+        }
+        let progress: @Sendable (GitHubSetupProgress) -> Void = { report.yield($0) }
+        let ready: Result<String, OnboardingProblem>
+        switch await github.setup.ensureGit(progress: progress) {
+        case .failure(let problem): ready = .failure(problem)
+        case .success: ready = await github.setup.ensureGH(progress: progress)
+        }
+        report.finish()
+        await forward.value
+        // Closed while Apple's window was open: the wait stopped because of the close, not because the tools failed.
+        if Task.isCancelled { return .problem(.loginCancelled) }
+        let gh: String
+        switch ready {
+        case .failure(let problem): return .problem(problem)
+        case .success(let found): gh = found
+        }
+        let signedIn = await Task.detached { github.loggedIn() }.value
+        if !signedIn {
+            let ending = await follow(github.login(gh), onChange: onChange)
+            guard ending == .connected else { return ending }
+        }
+        if Task.isCancelled { return .problem(.loginCancelled) }
+        switch await Task.detached(operation: { github.setup.finishGitHubLogin() }).value {
+        case .success: return .connected
+        case .failure(let problem): return .problem(problem)
+        }
+    }
+}
+
+/// What GitHub's onboarding uses: the git and gh setup, gh's own sign-in check and the official sign-in with a given gh.
+public struct GitHubOnboarding: Sendable {
+    let setup: GitHubSetup
+    let loggedIn: @Sendable () -> Bool
+    let login: @Sendable (_ gh: String) -> LoginSession
+
+    /// `loggedIn` defaults to `gh auth status` through the setup's runner, logging only the result; `login` defaults to
+    /// `LoginCapture` with `LoginTarget.github`.
+    public init(
+        setup: GitHubSetup,
+        loggedIn: (@Sendable () -> Bool)? = nil,
+        login: (@Sendable (_ gh: String) -> LoginSession)? = nil
+    ) {
+        self.setup = setup
+        let check = loggedIn ?? { Self.readLoggedIn(setup) }
+        self.loggedIn = check
+        self.login = login ?? { gh in
+            #if os(macOS) || os(Linux)
+            Onboarding.captureLogin(.github, cli: gh, process: LiveLoginProcess(), environment: setup.tools.childEnvironment()) { _ in
+                check() ? .connected : .signedOut
+            }
+            #else
+            let (events, done) = AsyncStream<LoginEvent>.makeStream()
+            done.yield(.problem(.loginFailed))
+            done.finish()
+            return LoginSession(events: events) {}
+            #endif
+        }
+    }
+
+    /// gh's own check, read through `ghAuthLine`; only that fixed line is logged, never gh's output.
+    static func readLoggedIn(_ setup: GitHubSetup) -> Bool {
+        let line = ghAuthLine(setup.tools, runner: setup.runner, in: setup.workDir)
+        setup.log(line)
+        return line == "gh auth status: logged in"
+    }
+
+    /// Where GitHub stands without installing or signing in: git and a recent gh present, then gh's check.
+    func inspect() -> OnboardingState {
+        guard GitHubSetup.readyGit(tools: setup.tools, runner: setup.runner, in: setup.workDir) != nil,
+              let gh = setup.tools.gh else { return .notFound }
+        let version = setup.runner.run([gh, "--version"], in: setup.workDir)
+        guard version.status == 0, let found = GitHubSetup.ghVersion(version.out), GitHubSetup.atLeastMinimum(found) else {
+            return .notFound
+        }
+        return loggedIn() ? .connected : .needsLogin
+    }
+}
+
 /// Settings fixes from every onboarding instance run one at a time.
 private let onboardingFixLock = Mutex(())
 
@@ -296,6 +411,7 @@ func readLoginState(_ provider: AgentProvider, cli: String, runner: any CommandR
 extension Onboarding {
     public static func live() -> Self {
         let setup = AgentSetup()
+        let github = GitHubOnboarding(setup: GitHubSetup(log: logLoginLine))
         let runner: @Sendable (AgentProvider) -> any CommandRunner = { OnboardingCommandRunner(provider: $0) }
         return Self(
             runner: runner,
@@ -306,7 +422,8 @@ extension Onboarding {
                 captureLogin(provider, cli: cli, process: LiveLoginProcess()) { _ in
                     readLoginState(provider, cli: cli, runner: runner(provider), home: defaultHome)
                 }
-            }
+            },
+            github: github
         )
     }
 
@@ -319,9 +436,21 @@ extension Onboarding {
         pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         status: @escaping @Sendable (LoginTarget) -> AgentLoginState
     ) -> LoginSession {
+        captureLogin(.agent(provider), cli: cli, process: process, environment: environment, pause: pause, status: status)
+    }
+
+    /// The same for any sign-in target: an agent or GitHub's gh.
+    static func captureLogin(
+        _ target: LoginTarget,
+        cli: String,
+        process: any LoginProcess,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        status: @escaping @Sendable (LoginTarget) -> AgentLoginState
+    ) -> LoginSession {
         let capture = LoginCapture()
         let events = capture.start(
-            .agent(provider),
+            target,
             tools: LoginTools(path: { _ in cli }, environment: environment),
             process: process,
             status: { target in await Task.detached { status(target) }.value },

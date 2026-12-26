@@ -9,7 +9,7 @@ import Testing
         let fixture = try OnboardingCLIFixture(mode: "signed-out")
         defer { fixture.remove() }
         let onboarding = fixture.onboarding
-        let initial = OnboardingTarget.all.map { onboarding.inspect($0, allowsAntigravity: true) }
+        let initial = AgentProvider.allCases.map { onboarding.inspect(.agent($0), allowsAntigravity: true) }
         #expect(initial == [.notFound, .notFound, .notFound])
         #expect(onboardingNeeded(connected: []))
 
