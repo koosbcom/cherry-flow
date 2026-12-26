@@ -169,53 +169,76 @@ import Testing
         #expect(previewEntryScreen(in: v1) == nil)
     }
 
-    // MARK: Pending change
+    // MARK: Edits
 
-    @Test("CF-602 S2 a change left unfinished is read back only while its draft is current")
-    func pendingChangeRoundTrip() throws {
-        let support = temporaryRoot()
+    @Test("CF-602 S2 a finished edit becomes the new current version; until then history.json is untouched")
+    func editAppliedOnlyWhenFinished() async throws {
+        let (support, root, history) = try keptPreview()
         defer { try? FileManager.default.removeItem(at: support) }
-        let root = PreviewHistory.folder(support: support)
-        var history = PreviewHistory(root: root)
-        try writeScreens(["Início", "Cavalos perto", "Corrida"], ready: [1, 2, 3], in: try history.change())
-        try history.change()
-        let pending = PreviewPendingChange(version: "v2", from: "v1", request: "Botão maior")
-        try pending.save(root: root)
+        let draft = try previewBeginEdit(history: history)
+        #expect(try PreviewHistory.load(root: root) == history, "starting an edit writes nothing to history.json")
+        let driver = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos por perto", "Corrida"], ends: true, write: [2])])
+        let (outcome, updated) = try await runEdit(driver: driver, draft: draft, history: history, clock: FakePreviewClock())
+        #expect(outcome == .applied(version: "v2"))
         let reread = try PreviewHistory.load(root: root)
-        #expect(PreviewPendingChange.load(root: root, history: reread) == pending)
-        try history.undo()
-        #expect(PreviewPendingChange.load(root: root, history: try PreviewHistory.load(root: root)) == nil)
-        PreviewPendingChange.clear(root: root)
-        #expect(!FileManager.default.fileExists(atPath: PreviewPendingChange.file(root: root).path))
+        #expect(reread.current == "v2" && updated.current == "v2")
+        #expect(reread.saved == "v1")
+        #expect(previewScreens(in: reread.folder(of: "v2")).map(\.title) == ["Início", "Cavalos por perto", "Corrida"])
+        #expect(!FileManager.default.fileExists(atPath: draft.path))
     }
 
-    @Test("CF-602 S2 a change's request is on disk before its draft is current, and nothing stays pending if it fails")
-    func pendingBeforeDraft() throws {
-        let support = temporaryRoot()
+    @MainActor @Test("CF-602 S2 a failed edit leaves current and the kept version as they were, and leaves no draft to retry")
+    func editFailureChangesNothing() async throws {
+        let (support, root, history) = try keptPreview()
         defer { try? FileManager.default.removeItem(at: support) }
-        let root = PreviewHistory.folder(support: support)
-        var history = PreviewHistory(root: root)
-        try writeScreens(["Início", "Cavalos perto", "Corrida"], ready: [1, 2, 3], in: try history.change())
-        #expect(history.nextVersion == "v2")
-        // Reopening between the two writes: the request is saved, history.json still has v1 current, so nothing is pending
-        // and the shown version is v1.
-        try PreviewPendingChange(version: history.nextVersion, from: "v1", request: "Botão maior").save(root: root)
-        let between = try PreviewHistory.load(root: root)
-        #expect(between.current == "v1")
-        #expect(PreviewPendingChange.load(root: root, history: between) == nil)
+        let draft = try previewBeginEdit(history: history)
+        let clock = FakePreviewClock()
+        let driver = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos por perto", "Corrida"], ends: false, write: [2])])
+        let (outcome, updated) = try await runEdit(driver: driver, draft: draft, history: history, clock: clock) {
+            try await until { edited(draft) }
+            clock.advance(by: 10 * 60 + 1)
+        }
+        #expect(outcome == .discarded(.timedOut))
+        try expectUnchanged(root: root, history: history, updated: updated, draft: draft)
+    }
 
-        let started = try PreviewPendingChange.begin(request: "Botão maior", history: &history)
-        #expect(started.pending == PreviewPendingChange(version: "v2", from: "v1", request: "Botão maior"))
-        #expect(started.folder.lastPathComponent == "v2")
+    @MainActor @Test("CF-602 S2 a cancelled edit leaves current and the kept version as they were, and leaves no draft to retry")
+    func editCancelChangesNothing() async throws {
+        let (support, root, history) = try keptPreview()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let draft = try previewBeginEdit(history: history)
+        let driver = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos por perto", "Corrida"], ends: false, write: [2])])
+        let (outcome, updated) = try await runEdit(driver: driver, draft: draft, history: history, clock: FakePreviewClock()) { run in
+            try await until { edited(draft) }
+            run.cancel()
+        }
+        #expect(outcome == .discarded(nil))
+        try expectUnchanged(root: root, history: history, updated: updated, draft: draft)
+    }
+
+    @Test("CF-602 a finished edit whose screens fail the check is dropped, and current stays")
+    func editWithBrokenScreenIsDropped() throws {
+        let (support, root, history) = try keptPreview()
+        defer { try? FileManager.default.removeItem(at: support) }
+        let draft = try previewBeginEdit(history: history)
+        try Data(#"<html><body><img src="https://exemplo.com/a.png"></body></html>"#.utf8).write(to: draft.appendingPathComponent("tela-01.html"))
+        var updated = history
+        #expect(previewEndEdit(.finished, draft: draft, history: &updated) == .discarded(.invalidResponse))
+        try expectUnchanged(root: root, history: history, updated: updated, draft: draft)
+    }
+
+    @Test("CF-602 S2 drafts left behind are deleted on reopening, and the preview opens at current")
+    func leftoverDraftsAreDeleted() throws {
+        let (support, root, history) = try keptPreview()
+        defer { try? FileManager.default.removeItem(at: support) }
+        _ = try previewBeginEdit(history: history)
+        _ = try previewBeginEdit(history: history)
+        previewDiscardDrafts(root: root)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("draft") } == [])
         let reread = try PreviewHistory.load(root: root)
-        #expect(reread.current == "v2")
-        #expect(PreviewPendingChange.load(root: root, history: reread) == started.pending)
-
-        // When the draft cannot be made, the request is cleared again.
-        var broken = PreviewHistory(root: root.appendingPathComponent("tela-nao-pasta.html"))
-        try Data("x".utf8).write(to: broken.root)
-        #expect(throws: (any Error).self) { try PreviewPendingChange.begin(request: "Outra", history: &broken) }
-        #expect(!FileManager.default.fileExists(atPath: PreviewPendingChange.file(root: broken.root).path))
+        #expect(reread.versions == ["v1"])
+        let state = FirstRunState(step: .preview, idea: "Como Uber, mas para cavalos", startedAt: noon, updatedAt: noon)
+        #expect(previewResume(state: state, history: reread) == .showPreview(version: "v1"))
     }
 
     // MARK: PreviewRun
@@ -230,8 +253,7 @@ import Testing
                                           gate: gate)
         let nextDriver = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: true, write: [2, 3])])
         var oldEvents: [PreviewEvent] = []
-        let old = PreviewRun(generation: PreviewGeneration(driver: driver, folder: folder, prompt: "faça", model: "", effort: .medium,
-                                                           clock: FakePreviewClock()), after: nil) { oldEvents.append($0) }
+        let old = PreviewRun(after: nil, make: generations([driver], folder: folder)) { oldEvents.append($0) }
         old.start()
         try await until { oldEvents.contains(.screenReady(index: 1, title: "Início")) }
         old.cancel() // the interrupt now waits on the gate
@@ -241,8 +263,7 @@ import Testing
             stopped = true
         }
         var events: [PreviewEvent] = []
-        let next = PreviewRun(generation: PreviewGeneration(driver: nextDriver, folder: folder, prompt: "faça", model: "", effort: .medium,
-                                                            clock: FakePreviewClock()), after: stopping) { events.append($0) }
+        let next = PreviewRun(after: stopping, make: generations([nextDriver], folder: folder)) { events.append($0) }
         next.retry()
         try await Task.sleep(nanoseconds: 100_000_000)
         #expect(!stopped)
@@ -253,52 +274,52 @@ import Testing
         #expect(nextDriver.cwds == [folder])
     }
 
-    @MainActor @Test("CF-602 Try again after a failure runs through to the end on the same listener")
+    @MainActor @Test("CF-602 Try again after a failure runs to the end on a fresh stream, and the screen gets progress and the end")
     func runRetriesAfterFailure() async throws {
         let support = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: support) }
         let folder = PreviewHistory.folder(support: support).appendingPathComponent("v1", isDirectory: true)
         let clock = FakePreviewClock()
-        let driver = FakePreviewDriver(runs: [
-            .init(titles: ["Início", "Cavalos perto", "Corrida"], ends: false, write: [1]),
-            .init(titles: ["Início", "Cavalos perto", "Corrida"], ends: true, write: [2, 3]),
-        ])
-        let generation = PreviewGeneration(driver: driver, folder: folder, prompt: "faça", model: "", effort: .medium, clock: clock)
+        let drivers = [FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: false, write: [1])]),
+                       FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: true, write: [2, 3])])]
         var events: [PreviewEvent] = []
-        let run = PreviewRun(generation: generation, after: nil) { events.append($0) }
+        let run = PreviewRun(after: nil, make: generations(drivers, folder: folder, clock: clock)) { events.append($0) }
         run.start()
+        let first = try #require(run.generation)
         try await until { events.contains(.screenReady(index: 1, title: "Início")) }
         clock.advance(by: 10 * 60 + 1)
         try await until { events.contains(.failed(.timedOut)) }
         #expect(!run.running)
         run.retry()
         #expect(run.running)
+        #expect(run.generation !== first, "each attempt has its own generation and stream")
         try await until { events.contains(.finished) }
         #expect(!run.running)
-        #expect(events.contains(.screenReady(index: 3, title: "Corrida")))
+        let after = events.drop { $0 != .failed(.timedOut) }.dropFirst()
+        #expect(Array(after) == [.screenReady(index: 2, title: "Cavalos perto"), .screenReady(index: 3, title: "Corrida"), .finished])
+        #expect(drivers[1].prompts.first?.contains("tela-01.html") == true)
     }
 
-    @MainActor @Test("CF-602 Try again after Cancel runs through to the end on the same listener")
+    @MainActor @Test("CF-602 Try again after Cancel runs to the end on a fresh stream, and the screen gets progress and the end")
     func runRetriesAfterCancel() async throws {
         let support = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: support) }
         let folder = PreviewHistory.folder(support: support).appendingPathComponent("v1", isDirectory: true)
-        let driver = FakePreviewDriver(runs: [
-            .init(titles: ["Início", "Cavalos perto", "Corrida"], ends: false, write: [1]),
-            .init(titles: ["Início", "Cavalos perto", "Corrida"], ends: true, write: [2, 3]),
-        ])
-        let generation = PreviewGeneration(driver: driver, folder: folder, prompt: "faça", model: "", effort: .medium, clock: FakePreviewClock())
+        let drivers = [FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: false, write: [1])]),
+                       FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: true, write: [2, 3])])]
         var events: [PreviewEvent] = []
-        let run = PreviewRun(generation: generation, after: nil) { events.append($0) }
+        let run = PreviewRun(after: nil, make: generations(drivers, folder: folder)) { events.append($0) }
         run.start()
+        let first = try #require(run.generation)
         try await until { events.contains(.screenReady(index: 1, title: "Início")) }
         run.cancel()
         try await until { events.contains(.cancelled) }
         #expect(!run.running)
         run.retry()
+        #expect(run.generation !== first, "each attempt has its own generation and stream")
         try await until { events.contains(.finished) }
-        #expect(events.filter { $0 == .cancelled }.count == 1)
-        #expect(events.contains(.screenReady(index: 3, title: "Corrida")))
+        let after = events.drop { $0 != .cancelled }.dropFirst()
+        #expect(Array(after) == [.screenReady(index: 2, title: "Cavalos perto"), .screenReady(index: 3, title: "Corrida"), .finished])
     }
 
     @MainActor @Test("CF-602 Cancel while the attempt waits for the previous one to stop keeps it from ever beginning")
@@ -307,11 +328,10 @@ import Testing
         defer { try? FileManager.default.removeItem(at: support) }
         let folder = PreviewHistory.folder(support: support).appendingPathComponent("v1", isDirectory: true)
         let driver = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: true)])
-        let generation = PreviewGeneration(driver: driver, folder: folder, prompt: "faça", model: "", effort: .medium, clock: FakePreviewClock())
         let gate = Gate()
         let previous = Task { await gate.wait() }
         var events: [PreviewEvent] = []
-        let run = PreviewRun(generation: generation, after: previous) { events.append($0) }
+        let run = PreviewRun(after: previous, make: generations([driver], folder: folder)) { events.append($0) }
         run.start()
         #expect(run.running)
         run.cancel()
@@ -322,30 +342,61 @@ import Testing
         #expect(driver.prompts.isEmpty)
         #expect(events == [.cancelled])
     }
+}
 
-    @MainActor @Test("CF-602 a new run waits for the one it replaces to stop")
-    func newRunWaitsForTheOldOne() async throws {
-        let support = temporaryRoot()
-        defer { try? FileManager.default.removeItem(at: support) }
-        let folder = PreviewHistory.folder(support: support).appendingPathComponent("v1", isDirectory: true)
-        // Each generation has its own driver, as agentDriver(for:) gives the app.
-        let driver = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: false, write: [1])])
-        let nextDriver = FakePreviewDriver(runs: [.init(titles: ["Início", "Cavalos perto", "Corrida"], ends: true, write: [2, 3])])
-        let old = PreviewRun(generation: PreviewGeneration(driver: driver, folder: folder, prompt: "faça", model: "", effort: .medium,
-                                                           clock: FakePreviewClock()), after: nil) { _ in }
-        old.start()
-        try await until { FileManager.default.fileExists(atPath: folder.appendingPathComponent("tela-01.html").path) }
-        let stopping = Task { await old.stop() }
-        var events: [PreviewEvent] = []
-        let next = PreviewRun(generation: PreviewGeneration(driver: nextDriver, folder: folder, prompt: "faça", model: "", effort: .medium,
-                                                            clock: FakePreviewClock()), after: stopping) { events.append($0) }
-        next.retry()
-        try await until { events.contains(.finished) }
-        #expect(stopping.isCancelled == false)
-        #expect(driver.interrupts == 1)
-        #expect(nextDriver.cwds == [folder])
-        #expect(nextDriver.prompts.first?.contains("tela-01.html") == true)
+/// A `make` for PreviewRun: each attempt gets the next driver in a fresh generation, as the app gets a new driver each time.
+@MainActor private func generations(_ drivers: [any AgentDriver], folder: URL, clock: FakePreviewClock = FakePreviewClock())
+    -> @MainActor () -> PreviewGeneration {
+    var left = drivers
+    return {
+        PreviewGeneration(driver: left.removeFirst(), folder: folder, prompt: "faça", model: "", effort: .medium, clock: clock)
     }
+}
+
+/// `<support>/first-run/preview` with v1 holding three valid screens, kept.
+private func keptPreview() throws -> (support: URL, root: URL, history: PreviewHistory) {
+    let support = temporaryRoot()
+    let root = PreviewHistory.folder(support: support)
+    var history = PreviewHistory(root: root)
+    try writeScreens(["Início", "Cavalos perto", "Corrida"], ready: [1, 2, 3], in: try history.change())
+    try history.save()
+    return (support, root, history)
+}
+
+/// Runs an edit on `draft` as the app does, with `during` acting on it while it runs, and ends it on its last event.
+@MainActor private func runEdit(driver: FakePreviewDriver, draft: URL, history: PreviewHistory, clock: FakePreviewClock,
+                                during: (PreviewRun) async throws -> Void = { _ in }) async throws -> (PreviewEditOutcome?, PreviewHistory) {
+    var updated = history
+    var outcome: PreviewEditOutcome?
+    let run = PreviewRun(after: nil, make: {
+        PreviewGeneration(driver: driver, folder: draft, prompt: previewChangePrompt(request: "Mais cavalos"), model: "", effort: .medium, clock: clock)
+    }, onEvent: { event in
+        if let ended = previewEndEdit(event, draft: draft, history: &updated) { outcome = ended }
+    })
+    run.start()
+    try await during(run)
+    try await until { outcome != nil }
+    return (outcome, updated)
+}
+
+@MainActor private func runEdit(driver: FakePreviewDriver, draft: URL, history: PreviewHistory, clock: FakePreviewClock,
+                                during: () async throws -> Void) async throws -> (PreviewEditOutcome?, PreviewHistory) {
+    try await runEdit(driver: driver, draft: draft, history: history, clock: clock) { (_: PreviewRun) in try await during() }
+}
+
+/// The AI has written its edited second screen into the draft (the copy already had one).
+private func edited(_ draft: URL) -> Bool {
+    (try? String(contentsOf: draft.appendingPathComponent("tela-02.html"), encoding: .utf8))?.contains("Cavalos por perto") == true
+}
+
+/// After an edit that did not go through: history.json, current and the kept version are as before, and no draft is left.
+private func expectUnchanged(root: URL, history: PreviewHistory, updated: PreviewHistory, draft: URL) throws {
+    #expect(updated == history)
+    let reread = try PreviewHistory.load(root: root)
+    #expect(reread == history)
+    #expect(reread.current == "v1" && reread.saved == "v1" && reread.versions == ["v1"])
+    #expect(!FileManager.default.fileExists(atPath: draft.path))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("draft") } == [])
 }
 
 /// Waits up to 5 seconds for `condition`.

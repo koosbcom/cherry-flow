@@ -26,6 +26,14 @@ struct FirstRunPreviewActions: View {
     var body: some View { EmptyView() }
 }
 
+/// The plain sentence for a change that did not go through, or nil. The preview is as it was; pressing Change tries again.
+private func firstRunChangeMessage(failure: PreviewFailure?, problem: FirstRunPreviewProblem?) -> String? {
+    if failure == .timedOut {
+        return String(localized: "The change took too long, so it stopped. Your screens are as they were.", table: "FirstRunPreview", bundle: .cherry)
+    }
+    return firstRunPreviewMessage(failure: failure, problem: problem)
+}
+
 /// The plain sentence for a failure, or nil when there is none.
 private func firstRunPreviewMessage(failure: PreviewFailure?, problem: FirstRunPreviewProblem?) -> String? {
     switch problem {
@@ -118,15 +126,15 @@ private struct FirstRunThumbnail: View {
 /// The clickable preview, "What do you want to change?" with Change, and Undo, Keep and Start over.
 private struct FirstRunPreviewScreen: View {
     @Environment(AppModel.self) private var model
-    @State private var request = ""
     @State private var confirmRestart = false
 
     var body: some View {
         let ui = model.firstRunPreview18
-        let message = firstRunPreviewMessage(failure: ui.failure, problem: ui.problem)
+        let message = firstRunChangeMessage(failure: ui.failure, problem: ui.problem)
+        let request = Binding(get: { model.firstRunPreview18.request }, set: { model.firstRunPreview18.request = $0 })
         VStack(spacing: 16) {
             FirstRunPreviewArea()
-            if ui.pending != nil && ui.running {
+            if ui.editing && ui.running {
                 HStack(spacing: 12) {
                     ProgressView().controlSize(.small)
                     Text("Changing your screens…", tableName: "FirstRunPreview", bundle: .cherry)
@@ -134,25 +142,21 @@ private struct FirstRunPreviewScreen: View {
                         .buttonStyle(.glass)
                 }
             } else if let message {
-                HStack(spacing: 12) {
-                    Text(verbatim: message).foregroundStyle(.yellow)
-                    if ui.failure != nil { retry }
-                }
-            } else if ui.stopped || ui.pending != nil {
-                HStack(spacing: 12) {
-                    Text("Your change did not finish. Try again, or undo it.", tableName: "FirstRunPreview", bundle: .cherry).foregroundStyle(.secondary)
-                    retry
-                }
+                // The preview is as it was and the request is still in the field: Change tries it again.
+                Text(verbatim: message).foregroundStyle(.yellow).multilineTextAlignment(.center)
+            } else if ui.stopped {
+                Text("The change was stopped. Your screens are as they were.", tableName: "FirstRunPreview", bundle: .cherry)
+                    .foregroundStyle(.secondary)
             }
             HStack(spacing: 10) {
-                TextField(String(localized: "What do you want to change?", table: "FirstRunPreview", bundle: .cherry), text: $request)
+                TextField(String(localized: "What do you want to change?", table: "FirstRunPreview", bundle: .cherry), text: request)
                     .textFieldStyle(.plain)
                     .padding(10)
                     .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                     .onSubmit(change)
                 Button(action: change) { Text("Change", tableName: "FirstRunPreview", bundle: .cherry).padding(.horizontal, 8) }
                     .buttonStyle(.glassProminent)
-                    .disabled(ui.running || request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(ui.running || ui.request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             HStack(spacing: 10) {
                 Button { model.undoFirstRunPreview() } label: { Label(String(localized: "Undo", table: "FirstRunPreview", bundle: .cherry), systemImage: "arrow.uturn.backward") }
@@ -182,15 +186,8 @@ private struct FirstRunPreviewScreen: View {
         }
     }
 
-    private var retry: some View {
-        Button { model.retryFirstRunGeneration() } label: { Text("Try again", tableName: "FirstRunPreview", bundle: .cherry) }
-            .buttonStyle(.glass)
-    }
-
     private func change() {
-        guard !model.firstRunPreview18.running else { return }
-        model.changeFirstRunPreview(request)
-        request = ""
+        model.changeFirstRunPreview()
     }
 }
 

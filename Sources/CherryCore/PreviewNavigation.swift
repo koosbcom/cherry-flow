@@ -78,14 +78,17 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
 
 // MARK: Attempts
 
-/// Runs one `PreviewGeneration` for the preview screen. One listener reads its events for its whole life, so every retry
-/// reports on the same stream. An attempt waits for `after` (the previous run stopping) before it begins, and a cancel stops
-/// it whether it is still waiting, beginning or under way.
+/// Runs the AI for the preview screen. Every attempt (the first, and each Try again) gets a fresh `PreviewGeneration` from
+/// `make`, so its own event stream and its own listener; a stream whose listener was cancelled is never read again. An
+/// attempt waits for `after` (the run it replaces stopping) and for the previous attempt's cancel before it begins, and a
+/// cancel stops it whether it is still waiting, beginning or under way.
 @MainActor public final class PreviewRun {
-    public let generation: PreviewGeneration
+    /// The current attempt's generation.
+    public private(set) var generation: PreviewGeneration?
     /// An attempt was asked for and has not ended (finished, failed or cancelled).
     public private(set) var running = false
 
+    private let make: @MainActor () -> PreviewGeneration
     private let after: Task<Void, Never>?
     private let onEvent: @MainActor (PreviewEvent) -> Void
     private var listener: Task<Void, Never>?
@@ -93,35 +96,32 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
     /// The cancel in flight, if any. `stop()` and the next attempt wait for it, so nothing new starts while the driver is
     /// still interrupting.
     private var cancelling: Task<Void, Never>?
-    /// The attempt reached the generation: from here only the generation itself reports `.cancelled`.
+    /// Bumped by every attempt; a listener only reports for its own.
+    private var attemptID = 0
+    /// The attempt reached its generation: from here only the generation itself reports `.cancelled`.
     private var begun = false
     private var cancelRequested = false
     private var stopped = false
 
-    public init(generation: PreviewGeneration, after: Task<Void, Never>?, onEvent: @escaping @MainActor (PreviewEvent) -> Void) {
-        self.generation = generation
+    public init(after: Task<Void, Never>?, make: @escaping @MainActor () -> PreviewGeneration,
+                onEvent: @escaping @MainActor (PreviewEvent) -> Void) {
         self.after = after
+        self.make = make
         self.onEvent = onEvent
-        listener = Task { [weak self] in
-            for await event in generation.events {
-                guard let self, !self.stopped else { return }
-                self.receive(event)
-            }
-        }
     }
 
     /// The first attempt.
     public func start() { begin { await $0.start() } }
 
-    /// Goes on in the same folder after a failure or a cancel, keeping the screens made.
+    /// Goes on in the same folder after a failure or a cancel, keeping the screens made, with a fresh generation.
     public func retry() { begin { await $0.retry() } }
 
     /// Stops the attempt. One still waiting to begin never begins and reports `.cancelled` here.
     public func cancel() {
         guard running, !cancelRequested, !stopped else { return }
         cancelRequested = true
-        if begun {
-            let (generation, previous) = (self.generation, cancelling)
+        if begun, let generation {
+            let previous = cancelling
             cancelling = Task {
                 await previous?.value
                 await generation.cancel()
@@ -133,14 +133,14 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
         }
     }
 
-    /// Stops for good, without reporting anything more; returns once the generation is no longer active.
+    /// Stops for good, without reporting anything more; returns once no attempt is active.
     public func stop() async {
         stopped = true
         cancelRequested = true
         attempt?.cancel()
         await attempt?.value
         await cancelling?.value
-        await generation.cancel()
+        await generation?.cancel()
         listener?.cancel()
         running = false
     }
@@ -150,11 +150,24 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
         running = true
         begun = false
         cancelRequested = false
-        let (generation, after, cancelling) = (self.generation, self.after, self.cancelling)
+        attemptID += 1
+        let id = attemptID
+        let (previous, after, cancelling) = (generation, self.after, self.cancelling)
+        let generation = make()
+        self.generation = generation
+        // The previous attempt's stream is done with; its listener goes, and this attempt reads only its own stream.
+        listener?.cancel()
+        listener = Task { [weak self] in
+            for await event in generation.events {
+                guard let self, !self.stopped, self.attemptID == id else { return }
+                self.receive(event)
+            }
+        }
         attempt = Task { [weak self] in
             await after?.value
             await cancelling?.value
-            guard let self, !self.cancelRequested, !Task.isCancelled else { return }
+            await previous?.cancel() // already ended in practice; makes sure it is not active
+            guard let self, !self.cancelRequested, !Task.isCancelled, self.attemptID == id else { return }
             self.begun = true
             await call(generation)
             // A cancel that came while the attempt was still setting up found nothing active to stop.
@@ -175,53 +188,66 @@ public func previewEntryScreen(in folder: URL) -> PreviewScreen? {
     }
 }
 
-// MARK: Pending change
+// MARK: Edits
 
-/// A change asked for on the preview that has not finished: `version` is the draft the AI edits, copied from `from`.
-/// Kept in `<preview>/pending-change.json`, so the preview keeps showing `from` and the change can be retried or undone
-/// after the app opens again (S2).
-public struct PreviewPendingChange: Codable, Equatable, Sendable {
-    public var version: String
-    public var from: String?
-    public var request: String
+private let draftPrefix = "draft-"
 
-    public init(version: String, from: String?, request: String) {
-        self.version = version
-        self.from = from
-        self.request = request
+/// Deletes every draft left by an edit that failed, was cancelled or was cut short by quitting. Nothing there is fine.
+public func previewDiscardDrafts(root: URL) {
+    let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+    for name in names where name.hasPrefix(draftPrefix) {
+        try? FileManager.default.removeItem(at: root.appendingPathComponent(name, isDirectory: true))
     }
+}
 
-    public static func file(root: URL) -> URL { root.appendingPathComponent("pending-change.json") }
+/// Starts an edit: a new draft folder beside the versions, holding a copy of the current version. It is never listed in
+/// `history.json`, which is not touched.
+public func previewBeginEdit(history: PreviewHistory) throws -> URL {
+    guard let current = history.currentFolder else { throw CocoaError(.fileNoSuchFile) }
+    let draft = history.root.appendingPathComponent(draftPrefix + UUID().uuidString, isDirectory: true)
+    try FileManager.default.copyItem(at: current, to: draft)
+    return draft
+}
 
-    /// Starts a change on `history`: this pending change is written first, then the draft is made current in history.json,
-    /// so a draft is never current on disk without its request. On failure nothing is left pending.
-    public static func begin(request: String, history: inout PreviewHistory) throws -> (pending: PreviewPendingChange, folder: URL) {
-        let pending = PreviewPendingChange(version: history.nextVersion, from: history.current, request: request)
-        try pending.save(root: history.root)
-        do {
-            let folder = try history.change()
-            guard folder.lastPathComponent == pending.version else { throw CocoaError(.fileWriteUnknown) }
-            return (pending, folder)
-        } catch {
-            clear(root: history.root)
-            throw error
+/// How an edit ended.
+public enum PreviewEditOutcome: Equatable, Sendable {
+    /// The draft passed the check and is now `version`, current in `history.json`.
+    case applied(version: String)
+    /// The draft was deleted; `current` is as it was. Nil when the edit was cancelled.
+    case discarded(PreviewFailure?)
+}
+
+/// Ends an edit on its last event. Only a finished `draft` whose screens pass the check becomes a version, recorded in
+/// `history.json` as the new current one; on a failure, a cancel or a draft with too few valid screens, the draft is deleted
+/// and the history is left as it was. Nil for `.screenReady`, which ends nothing.
+public func previewEndEdit(_ event: PreviewEvent, draft: URL, history: inout PreviewHistory) -> PreviewEditOutcome? {
+    let discard = { try? FileManager.default.removeItem(at: draft) }
+    switch event {
+    case .screenReady:
+        return nil
+    case .failed(let failure):
+        discard()
+        return .discarded(failure)
+    case .cancelled:
+        discard()
+        return .discarded(nil)
+    case .finished:
+        guard previewScreens(in: draft).count >= previewMinScreens, previewEntryScreen(in: draft) != nil else {
+            discard()
+            return .discarded(.invalidResponse)
         }
-    }
-
-    /// The pending change still about `history`'s current version, or nil.
-    public static func load(root: URL, history: PreviewHistory) -> PreviewPendingChange? {
-        guard let data = try? Data(contentsOf: file(root: root)),
-              let pending = try? JSONDecoder().decode(PreviewPendingChange.self, from: data) else { return nil }
-        return pending.version == history.current ? pending : nil
-    }
-
-    public func save(root: URL) throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try JSONEncoder().encode(self).write(to: Self.file(root: root), options: .atomic)
-    }
-
-    public static func clear(root: URL) {
-        try? FileManager.default.removeItem(at: file(root: root))
+        var updated = history
+        do {
+            // The new version is the draft itself, moved in place of the copy `change` would make.
+            try updated.change(copying: { _, target in try FileManager.default.moveItem(at: draft, to: target) },
+                               removing: { try FileManager.default.removeItem(at: $0) })
+        } catch {
+            discard()
+            return .discarded(.invalidResponse)
+        }
+        guard let version = updated.current else { return .discarded(.invalidResponse) }
+        history = updated
+        return .applied(version: version)
     }
 }
 

@@ -151,6 +151,26 @@
         }
       }
     },
+    "The change took too long, so it stopped. Your screens are as they were." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A mudança demorou demais e parou. Suas telas continuam como estavam."
+          }
+        }
+      }
+    },
+    "The change was stopped. Your screens are as they were." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A mudança parou. Suas telas continuam como estavam."
+          }
+        }
+      }
+    },
     "The screens did not come out right. Try again." : {
       "localizations" : {
         "pt-BR" : {
@@ -217,16 +237,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "O que você quer mudar?"
-          }
-        }
-      }
-    },
-    "Your change did not finish. Try again, or undo it." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sua mudança não terminou. Tente de novo ou desfaça."
           }
         }
       }
