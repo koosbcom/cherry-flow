@@ -8,6 +8,7 @@ struct OverviewView: View {
         GeometryReader { space in
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
+                    if model.firstRun18.offerContinue && !model.firstRunOpen { FirstRunContinueLine() } // CF-600, S3
                     if model.updateLineShows, let offer = model.updateOffer { UpdateLine(offer: offer) }
                     if let warning = model.kitInstallWarning {
                         Label {
