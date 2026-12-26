@@ -16,6 +16,7 @@ private struct FakeDownloader: ToolDownloader {
     var withChecksums = true
     var sumsLine = "\(goodSum)  \(asset)\n"
     var failure: Error?
+    var modes: ModeLog?
 
     func data(_ url: URL) async throws -> Data {
         if let failure { throw failure }
@@ -27,9 +28,21 @@ private struct FakeDownloader: ToolDownloader {
 
     func file(_ url: URL, to: URL) async throws {
         if let failure { throw failure }
+        modes?.add(to.deletingLastPathComponent())
         let body = url.lastPathComponent == sumsName ? sumsLine : "archive bytes"
         try Data(body.utf8).write(to: to)
     }
+}
+
+/// The permissions of each folder a download was written into.
+private final class ModeLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [Int] = []
+    func add(_ folder: URL) {
+        let mode = ((try? FileManager.default.attributesOfItem(atPath: folder.path))?[.posixPermissions] as? NSNumber)?.intValue ?? -1
+        lock.withLock { seen.append(mode) }
+    }
+    var modes: [Int] { lock.withLock { seen } }
 }
 
 /// Answers the checking commands and the extraction; chmod, ln, cp, mv and rm run for real inside the temporary home.
@@ -65,6 +78,9 @@ private final class FakeRunner: CommandRunner, Sendable {
                 let file = into.appendingPathComponent(entry)
                 try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? Data((entry == "bin/codex" ? "new codex" : entry).utf8).write(to: file)
+                if entry.hasPrefix("bin/") || entry.hasPrefix("codex-path/") {
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+                }
             }
             return ok
         case "/usr/bin/codesign": return ok
@@ -109,6 +125,12 @@ private func stagingIsEmpty(_ home: URL) -> Bool {
 
 private func inode(_ path: String) -> Int? {
     ((try? FileManager.default.attributesOfItem(atPath: path))?[.systemFileNumber] as? NSNumber)?.intValue
+}
+
+/// `--version` fails only through the public entry: the candidate runs, then the entry does not.
+private func entryFails(_ home: URL) -> @Sendable ([String]) -> CommandResult? {
+    let entry = codexPath(home)
+    return { $0.first == entry && $0.last == "--version" ? CommandResult(status: 1, out: "", err: "") : nil }
 }
 
 private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownloader = FakeDownloader()) async -> Result<String, OnboardingProblem> {
@@ -224,7 +246,7 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         try FileManager.default.createDirectory(at: appToolsDirectory(home: home.path), withIntermediateDirectories: true)
         try Data("old codex".utf8).write(to: URL(fileURLWithPath: codexPath(home)))
         let lines = Mutex<[String]>([])
-        let result = await installRelease(.codex, arch: "arm64", home: home, downloader: FakeDownloader(), runner: FakeRunner(versionWorks: false)) { line in
+        let result = await installRelease(.codex, arch: "arm64", home: home, downloader: FakeDownloader(), runner: FakeRunner(override: entryFails(home))) { line in
             lines.withLock { $0.append(line) }
         }
         #expect(result == .failure(.installFailed))
@@ -240,7 +262,7 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         #expect(await install(home, FakeRunner()) == .success(codexPath(home)))
         let before = try FileManager.default.destinationOfSymbolicLink(atPath: codexPath(home))
         let packages = packagesOf(home)
-        #expect(await install(home, FakeRunner(versionWorks: false)) == .failure(.installFailed))
+        #expect(await install(home, FakeRunner(override: entryFails(home))) == .failure(.installFailed))
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: codexPath(home)) == before)
         #expect(packagesOf(home) == packages && FileManager.default.fileExists(atPath: before))
         #expect(binNames(home) == ["codex"])
@@ -251,8 +273,10 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         defer { try? FileManager.default.removeItem(at: home) }
         try FileManager.default.createDirectory(at: appToolsDirectory(home: home.path), withIntermediateDirectories: true)
         try Data("old codex".utf8).write(to: URL(fileURLWithPath: codexPath(home)))
-        let runner = FakeRunner(versionWorks: false) { args in
-            args.first == "/bin/mv" && args.dropFirst().contains { $0.contains(".previous-") } ? CommandResult(status: 1, out: "", err: "denied") : nil
+        let entryFailure = entryFails(home)
+        let runner = FakeRunner { args in
+            if args.first == "/bin/mv" && args.dropFirst().contains(where: { $0.contains(".previous-") }) { return CommandResult(status: 1, out: "", err: "denied") }
+            return entryFailure(args)
         }
         let lines = Mutex<[String]>([])
         let result = await installRelease(.codex, arch: "arm64", home: home, downloader: FakeDownloader(), runner: runner) { line in
@@ -275,6 +299,76 @@ private func install(_ home: URL, _ runner: FakeRunner, _ downloader: FakeDownlo
         #expect(packagesOf(home).count == 1)
         #expect(binNames(home) == ["codex"])
         #expect(try String(contentsOfFile: codexPath(home), encoding: .utf8) == "new codex")
+    }
+
+    @Test("F5 a new binary that does not run never reaches the entry") func candidateProbedFirst() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: appToolsDirectory(home: home.path), withIntermediateDirectories: true)
+        try Data("old codex".utf8).write(to: URL(fileURLWithPath: codexPath(home)))
+        let number = inode(codexPath(home))
+        let runner = FakeRunner(versionWorks: false)
+        let lines = Mutex<[String]>([])
+        let result = await installRelease(.codex, arch: "arm64", home: home, downloader: FakeDownloader(), runner: runner) { line in
+            lines.withLock { $0.append(line) }
+        }
+        #expect(result == .failure(.installFailed))
+        #expect(inode(codexPath(home)) == number && binNames(home) == ["codex"])
+        #expect(runner.index("/bin/ln") == nil && runner.index("/bin/cp") == nil)
+        #expect(!runner.commands.contains { $0.first == codexPath(home) })
+        #expect(lines.withLock { $0 }.contains("tool download: codex version failed, nothing changed"))
+        #expect(stagingIsEmpty(home) && packagesOf(home).isEmpty)
+    }
+
+    @Test("F4 a lock file that is a link is not followed") func lockLinkRefused() async throws {
+        let home = try temporaryHome(), elsewhere = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home); try? FileManager.default.removeItem(at: elsewhere) }
+        let locks = appToolsRoot(home: home.path).appendingPathComponent(".locks")
+        try FileManager.default.createDirectory(at: locks, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: locks.appendingPathComponent("codex.lock"), withDestinationURL: elsewhere.appendingPathComponent("planted"))
+        let runner = FakeRunner()
+        #expect(await install(home, runner) == .failure(.installFailed))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).isEmpty)
+        #expect(runner.commands.isEmpty && stagingIsEmpty(home))
+    }
+
+    @Test("F6 the download file is created new, never through a link, and keeps its errno") func downloadFileKeepsErrno() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let existing = home.appendingPathComponent("taken")
+        try Data("x".utf8).write(to: existing)
+        await #expect(throws: POSIXError(.EEXIST)) {
+            try await URLSessionToolDownloader().file(URL(string: "https://example.invalid/a")!, to: existing)
+        }
+        #expect(toolDownloadProblem(POSIXError(.ENOSPC)) == .noSpace && toolDownloadProblem(POSIXError(.EDQUOT)) == .noSpace)
+    }
+
+    @Test("F8 without checksums every executable in the package must pass codesign") func checksumFreeChecksWholePackage() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let runner = FakeRunner()
+        #expect(await install(home, runner, FakeDownloader(withChecksums: false)) == .success(codexPath(home)))
+        let signed = runner.commands.filter { $0.first == "/usr/bin/codesign" }.map { URL(fileURLWithPath: $0.last!).pathComponents.suffix(2).joined(separator: "/") }
+        #expect(Set(signed) == ["bin/codex", "bin/codex-code-mode-host", "bin/codex-exec-server", "codex-path/rg"])
+
+        let rgRefused = FakeRunner { $0.first == "/usr/bin/codesign" && $0.last!.hasSuffix("/codex-path/rg") ? CommandResult(status: 3, out: "", err: "") : nil }
+        #expect(await install(home, rgRefused, FakeDownloader(withChecksums: false)) == .failure(.downloadDamaged))
+        #expect(rgRefused.index("/usr/bin/xattr") == nil && rgRefused.index("/bin/ln") == nil)
+        #expect(packagesOf(home).count == 1 && stagingIsEmpty(home))
+
+        // With a checksum the whole archive is vouched for; only the entry point's signature is checked.
+        let withSums = FakeRunner()
+        _ = await install(home, withSums)
+        #expect(withSums.commands.filter { $0.first == "/usr/bin/codesign" }.count == 1)
+    }
+
+    @Test("F9 the staging folder is private from the moment it exists") func stagingIsPrivate() async throws {
+        let home = try temporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let modes = ModeLog()
+        #expect(await install(home, FakeRunner(), FakeDownloader(modes: modes)) == .success(codexPath(home)))
+        #expect(!modes.modes.isEmpty && modes.modes.allSatisfy { $0 == 0o700 })
+        #expect(stagingIsEmpty(home))
     }
 
     @Test("sem rede vira offline") func offlineAndBusy() async throws {

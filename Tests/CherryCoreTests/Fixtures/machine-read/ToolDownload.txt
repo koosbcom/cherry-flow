@@ -13,6 +13,7 @@ tool download: %@ quarantine removed # log line: quarantine flag removed after t
 tool download: %@ installed # log line: tools/bin entry points at the new package and ran --version
 tool download: %@ version failed, previous restored # log line: --version failed, previous binary put back
 tool download: %@ version failed, previous not restored # log line: --version failed and putting the previous entry back did not succeed
+tool download: %@ version failed, nothing changed # log line: the new binary did not run --version before the swap; the entry is untouched
 tool download: %@ tools folder refused # log line: a folder inside tools is a link or not a folder, nothing written
 tool download: %@ failed # log line: a step failed; the OnboardingProblem names the outcome
 # Messages from tar, ditto, cp and mv matched word for word to tell a full disk; never shown.

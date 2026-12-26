@@ -50,10 +50,10 @@ public struct URLSessionToolDownloader: ToolDownloader {
     }
 
     public func file(_ url: URL, to: URL) async throws {
-        guard FileManager.default.createFile(atPath: to.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        let handle = try FileHandle(forWritingTo: to)
+        // A new file only, never through a link; the errno (a full disk among them) is thrown as is.
+        let fd = open(to.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         let writer = StagingWriter(handle: handle)
         let session = URLSession(configuration: Self.configuration(), delegate: writer, delegateQueue: nil)
@@ -125,6 +125,7 @@ public enum ToolDownloadStep: String, CaseIterable, Sendable {
     case installed = "installed"
     case versionFailed = "version failed, previous restored"
     case restoreFailed = "version failed, previous not restored"
+    case candidateFailed = "version failed, nothing changed"
     case foldersRefused = "tools folder refused"
     case failed = "failed"
 
@@ -220,12 +221,43 @@ func ensureRealFolders(_ folder: URL, home: URL, mode: Int? = nil) throws -> Boo
         url.appendPathComponent(part)
         // Another install may create the same folder at the same moment; what counts is what is there afterwards.
         if itemType(url) == nil {
-            do { try fm.createDirectory(at: url, withIntermediateDirectories: false) } catch { if itemType(url) == nil { throw error } }
+            let attributes: [FileAttributeKey: Any]? = url == folder.standardizedFileURL ? mode.map { [.posixPermissions: $0] } : nil
+            do { try fm.createDirectory(at: url, withIntermediateDirectories: false, attributes: attributes) } catch { if itemType(url) == nil { throw error } }
         }
         guard itemType(url) == .typeDirectory else { return false }
     }
     if let mode { try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path) }
     return true
+}
+
+/// Every executable in a package (an execute bit or a Mach-O header), found without following links. Nil when a link
+/// in the package resolves outside it.
+func packageExecutables(_ package: URL) -> [URL]? {
+    let fm = FileManager.default
+    let inside = package.resolvingSymlinksInPath().path + "/"
+    guard let walker = fm.enumerator(at: package, includingPropertiesForKeys: nil, options: []) else { return nil }
+    var found: [URL] = []
+    for case let url as URL in walker {
+        switch itemType(url) {
+        case .typeSymbolicLink?:
+            guard url.resolvingSymlinksInPath().path.hasPrefix(inside) else { return nil }
+            walker.skipDescendants()
+        case .typeRegular?:
+            let mode = ((try? fm.attributesOfItem(atPath: url.path))?[.posixPermissions] as? NSNumber)?.intValue ?? 0
+            if mode & 0o111 != 0 || isMachO(url) { found.append(url) }
+        default:
+            continue
+        }
+    }
+    return found.sorted { $0.path < $1.path }
+}
+
+private func isMachO(_ url: URL) -> Bool {
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+    defer { try? handle.close() }
+    guard let head = try? handle.read(upToCount: 4), head.count == 4 else { return false }
+    let magic = head.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+    return [0xFEEDFACE, 0xFEEDFACF, 0xCEFAEDFE, 0xCFFAEDFE, 0xCAFEBABE, 0xBEBAFECA].contains(magic)
 }
 
 /// An exclusive lock per tool, shared by every process, so two installs of one tool never swap at the same time.
@@ -237,17 +269,23 @@ private final class ToolLock {
         close(fd)
     }
 
-    static func acquire(_ path: String, timeout: Duration = .seconds(900)) async -> ToolLock? {
-        let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { return nil }
+    /// Opens the lock without following a link and only when it is a regular file; a full disk comes back as `.noSpace`.
+    static func acquire(_ path: String, timeout: Duration = .seconds(900)) async -> Result<ToolLock, OnboardingProblem> {
+        let fd = open(path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return .failure(OnboardingProblem.problem(posixErrno: errno) == .noSpace ? .noSpace : .installFailed) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            close(fd)
+            return .failure(.installFailed)
+        }
         let clock = ContinuousClock(), start = clock.now
         while flock(fd, LOCK_EX | LOCK_NB) != 0 {
             guard clock.now - start < timeout, (try? await Task.sleep(for: .milliseconds(200))) != nil else {
                 close(fd)
-                return nil
+                return .failure(.installFailed)
             }
         }
-        return ToolLock(fd: fd)
+        return .success(ToolLock(fd: fd))
     }
 }
 
@@ -285,13 +323,18 @@ public func installRelease(
             && ensureRealFolders(packages, home: home)
             && ensureRealFolders(locks, home: home, mode: 0o700)
             && ensureRealFolders(stagingParent, home: home, mode: 0o700)
-            && ensureRealFolders(staging, home: home, mode: 0o700)
         guard real else { return fail(.installFailed, .foldersRefused) }
     } catch {
         return fail(toolDownloadProblem(error))
     }
+    // Created private in one call (no later chmod that could fail), and removed from the moment it exists.
+    guard mkdir(staging.path, 0o700) == 0 else { return fail(toolDownloadProblem(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO))) }
     defer { try? fm.removeItem(at: staging) }
-    guard let lock = await ToolLock.acquire(locks.appendingPathComponent("\(tool.binary).lock").path) else { return fail(.installFailed) }
+    let lock: ToolLock
+    switch await ToolLock.acquire(locks.appendingPathComponent("\(tool.binary).lock").path) {
+    case .success(let acquired): lock = acquired
+    case .failure(let problem): return fail(problem)
+    }
     defer { withExtendedLifetime(lock) {} }
 
     // 1. The latest release, read without credentials.
@@ -370,11 +413,20 @@ public func installRelease(
         return fail(.downloadDamaged, .archiveRefused)
     }
 
-    // 5. The vendor's signature and Apple's notarization, when the source says the binary is notarized.
+    // 5. The vendor's signature and Apple's notarization, when the source says the binary is notarized. Without a
+    // checksum nothing else vouches for the rest of the package, so every executable in it must pass the same check,
+    // and no link in it may lead outside it.
     if let teamID = signedBy {
         let requirement = "-R=notarized and anchor apple generic and certificate leaf[subject.OU] = \"\(teamID)\""
-        guard runner.run(["/usr/bin/codesign", "--verify", "--strict", requirement, binary.path], in: staging).status == 0 else {
-            return fail(.downloadDamaged, .signatureFailed)
+        var checked = [binary]
+        if expected == nil {
+            guard let found = packageExecutables(package) else { return fail(.downloadDamaged, .archiveRefused) }
+            checked += found.filter { $0.path != binary.path }
+        }
+        for file in checked {
+            guard runner.run(["/usr/bin/codesign", "--verify", "--strict", requirement, file.path], in: staging).status == 0 else {
+                return fail(.downloadDamaged, .signatureFailed)
+            }
         }
         log(ToolDownloadStep.signatureOK.line(tool))
     }
@@ -391,6 +443,8 @@ public func installRelease(
     let chmod = runner.run(["/bin/chmod", "755", binary.path], in: root)
     guard chmod.status == 0 else { return fail(commandProblem(chmod, otherwise: .installFailed)) }
     guard isPlainFile(binaryRelative, under: package), itemNumber(binary) == verifiedNumber else { return fail(.downloadDamaged, .archiveRefused) }
+    // The new binary must run before anything public changes: a failure here leaves the entry untouched.
+    guard runner.run([binary.path, "--version"], in: root).status == 0 else { return fail(.installFailed, .candidateFailed) }
     let entry = bin.appendingPathComponent(tool.binary)
     let token = UUID().uuidString
     let fresh = bin.appendingPathComponent(".\(tool.binary).\(token).new")
