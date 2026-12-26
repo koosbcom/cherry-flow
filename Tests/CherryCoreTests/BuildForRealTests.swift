@@ -21,6 +21,9 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
 }
 private func ok(_ out: String = "") -> CommandResult { CommandResult(status: 0, out: out, err: "") }
 private func fail(_ err: String) -> CommandResult { CommandResult(status: 1, out: "", err: err) }
+private let notFound = fail("GraphQL: Could not resolve to a Repository with the name 'ana/x'. (repository)")
+/// GitHub's configured default branch for a new repository.
+private let branch: ([String], [CommandResult]) = (["gh", "api"], [ok("main\n")])
 
 private func tempFolder() throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("build-for-real-\(UUID().uuidString)")
@@ -41,6 +44,7 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
     commands.allSatisfy { c in
         let joined = c.joined(separator: " ").lowercased()
         let github = c.starts(with: ["gh", "repo"]) || c.starts(with: ["gh", "api", "user"])
+            || (c.starts(with: ["gh", "api"]) && c.count > 2 && c[2].hasPrefix("repos/"))
         return github && !["card", "task", "trello", "t3", "cherry-flow", "dispatch", "issue", "pr "].contains { joined.contains($0) }
     }
 }
@@ -98,12 +102,13 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         let folder = try tempFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = try storeAtPreview(folder)
-        let runner = FakeRunner([(["gh", "repo", "view"], [fail("Could not resolve to a Repository"), ok("PRIVATE\n")])])
+        let runner = FakeRunner([(["gh", "repo", "view"], [notFound, ok("PRIVATE\n")]), branch])
         let plan = buildForRealPlan(idea: "Como Uber, mas para cavalos", owner: "ana", taken: [])
         let repo = try runBuildForReal(plan: plan, store: store, runner: runner)
         #expect(repo.fullName == "ana/como-uber-mas-para-cavalos")
         #expect(repo.owner == "ana" && repo.name == "como-uber-mas-para-cavalos" && repo.isPrivate)
-        #expect(runner.commands.map { Array($0.prefix(3)) } == [["gh", "repo", "view"], ["gh", "repo", "create"], ["gh", "repo", "view"]])
+        #expect(runner.commands.prefix(3).map { Array($0.prefix(3)) } == [["gh", "repo", "view"], ["gh", "repo", "create"], ["gh", "repo", "view"]])
+        #expect(runner.commands.dropFirst(3).allSatisfy { !$0.starts(with: ["gh", "repo", "create"]) })
         #expect(runner.commands[1] == ["gh", "repo", "create", "ana/como-uber-mas-para-cavalos", "--private"])
         let saved = try #require(FirstRunStore(folder: folder).load())
         #expect(saved.repo == "ana/como-uber-mas-para-cavalos")
@@ -122,9 +127,10 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
             var views = 0
             init(_ store: FirstRunStore) { self.store = store }
             func run(_ args: [String], in dir: URL) -> CommandResult {
+                if args.starts(with: ["gh", "api"]) { return ok("main") }
                 guard args.starts(with: ["gh", "repo", "view"]) else { return ok() }
                 views += 1
-                if views == 1 { return fail("not found") }
+                if views == 1 { return notFound }
                 repoWhenAskedAgain = .some(store.load()?.repo)
                 return ok("PRIVATE")
             }
@@ -139,14 +145,14 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = try storeAtPreview(folder)
         // Create works, then GitHub can't say whether the repository is private: the run fails after the create.
-        let first = FakeRunner([(["gh", "repo", "view"], [fail("not found"), fail("timeout")])])
+        let first = FakeRunner([(["gh", "repo", "view"], [notFound, fail("timeout")]), branch])
         let plan = buildForRealPlan(idea: "Como Uber, mas para cavalos", owner: "ana", taken: [])
         #expect(throws: BuildForRealFailure.repository) { try runBuildForReal(plan: plan, store: store, runner: first) }
         #expect(first.ran(["gh", "repo", "create"]))
 
         // The app is closed and opened again: a new store on the same folder, and a plan with another name.
         let reopened = FirstRunStore(folder: folder)
-        let again = FakeRunner([(["gh", "repo", "view"], [ok("PRIVATE")])])
+        let again = FakeRunner([(["gh", "repo", "view"], [ok("PRIVATE")]), branch])
         let other = buildForRealPlan(idea: "Como Uber, mas para cavalos", owner: "ana", taken: ["como-uber-mas-para-cavalos"])
         let repo = try runBuildForReal(plan: other, store: reopened, runner: again)
         #expect(!again.ran(["gh", "repo", "create"]))
@@ -159,7 +165,7 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         let folder = try tempFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = try storeAtPreview(folder)
-        let runner = FakeRunner([(["gh", "repo", "view"], [fail("not found")]),
+        let runner = FakeRunner([(["gh", "repo", "view"], [notFound]),
                                  (["gh", "repo", "create"], [fail("HTTP 422: name already exists on this account")])])
         let plan = buildForRealPlan(idea: "Como Uber, mas para cavalos", owner: "ana", taken: [])
         #expect(throws: BuildForRealFailure.repository) { try runBuildForReal(plan: plan, store: store, runner: runner) }
@@ -173,7 +179,7 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         let store = FirstRunStore(folder: folder)
         try store.save(FirstRunState(step: .preview, idea: "x", repo: "ana/x", repoCreatedByUs: false, startedAt: noon, updatedAt: noon))
         let runner = FakeRunner([(["gh", "repo", "view", "ana/x", "--json", "visibility"], [ok("PRIVATE")]),
-                                 (["gh", "repo", "view", "ana/x", "--json", "isEmpty,owner"], [ok(#"{"isEmpty":true,"owner":{"login":"ana"}}"#)])])
+                                 (["gh", "repo", "view", "ana/x", "--json", "isEmpty,owner"], [ok(#"{"isEmpty":true,"owner":{"login":"ana"}}"#)]), branch])
         _ = try runBuildForReal(plan: buildForRealPlan(idea: "x", owner: "ana", taken: []), store: store, runner: runner)
         // createdByUs false: createPrivateRepo checks it is empty and has the right owner.
         #expect(runner.ran(["gh", "repo", "view", "ana/x", "--json", "isEmpty,owner"]))
@@ -199,6 +205,133 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         #expect(throws: BuildForRealFailure.account) { try buildForRealTaken(owner: "ana", runner: broken) }
     }
 
+    @Test("F2 a saved repository GitHub can't see right now is never created again") func savedRepoLookupFails() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = FirstRunStore(folder: folder)
+        try store.save(FirstRunState(step: .preview, idea: "x", repo: "ana/x", repoCreatedByUs: true, startedAt: noon, updatedAt: noon))
+        let runner = FakeRunner([(["gh", "repo", "view"], [fail("error connecting to api.github.com")]), branch])
+        #expect(throws: BuildForRealFailure.repository) { try runBuildForReal(plan: buildForRealPlan(idea: "x", owner: "ana", taken: []), store: store, runner: runner) }
+        #expect(!runner.ran(["gh", "repo", "create"]))
+    }
+
+    @Test("F2 a fresh name GitHub can't answer for is not created") func freshLookupFails() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try storeAtPreview(folder)
+        let runner = FakeRunner([(["gh", "repo", "view"], [fail("error connecting to api.github.com")]), branch])
+        let plan = buildForRealPlan(idea: "Como Uber, mas para cavalos", owner: "ana", taken: [])
+        #expect(throws: BuildForRealFailure.repository) { try runBuildForReal(plan: plan, store: store, runner: runner) }
+        #expect(!runner.ran(["gh", "repo", "create"]))
+    }
+
+    @Test("F2 created but state.json not written: the retry finds the same repository, with no second create") func createdButNotSaved() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try storeAtPreview(folder)
+        // state.json can't be written: a folder stands where the file goes.
+        try FileManager.default.removeItem(at: store.file)
+        try FileManager.default.createDirectory(at: store.file, withIntermediateDirectories: true)
+        let first = FakeRunner([(["gh", "repo", "view"], [notFound, ok("PRIVATE")]), branch])
+        let plan = buildForRealPlan(idea: "Como Uber, mas para cavalos", owner: "ana", taken: [])
+        #expect(throws: BuildForRealFailure.notSaved) { try runBuildForReal(plan: plan, store: store, runner: first) }
+        #expect(first.commands.filter { $0.starts(with: ["gh", "repo", "create"]) }.count == 1)
+
+        // The disk is fine again. The account now lists the repository, so a new plan would pick "-2".
+        try FileManager.default.removeItem(at: store.file)
+        try store.save(FirstRunState(step: .preview, idea: "Como Uber, mas para cavalos", startedAt: noon, updatedAt: noon))
+        let reopened = FirstRunStore(folder: folder)
+        let again = FakeRunner([(["gh", "repo", "view", "ana/como-uber-mas-para-cavalos", "--json", "visibility"], [ok("PRIVATE")]),
+                                (["gh", "repo", "view", "ana/como-uber-mas-para-cavalos", "--json", "isEmpty,owner"], [ok(#"{"isEmpty":true,"owner":{"login":"ana"}}"#)]),
+                                (["gh", "repo", "view"], [notFound]), branch])
+        let next = buildForRealPlan(idea: "Como Uber, mas para cavalos", owner: "ana", taken: ["como-uber-mas-para-cavalos"])
+        let repo = try runBuildForReal(plan: next, store: reopened, runner: again)
+        #expect(repo.fullName == "ana/como-uber-mas-para-cavalos")
+        #expect(!again.ran(["gh", "repo", "create"]))
+        #expect(reopened.load()?.repo == "ana/como-uber-mas-para-cavalos")
+        #expect(reopened.load()?.repoCreatedByUs == true)
+    }
+
+    @Test("F3 a fresh name taken meanwhile moves to the next suffix, never adopting it") func takenMeanwhile() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try storeAtPreview(folder)
+        let runner = FakeRunner([(["gh", "repo", "view", "ana/como-uber-mas-para-cavalos", "--json", "visibility"], [ok("PRIVATE")]),
+                                 (["gh", "repo", "view", "ana/como-uber-mas-para-cavalos", "--json", "isEmpty,owner"], [ok(#"{"isEmpty":true,"owner":{"login":"ana"}}"#)]),
+                                 (["gh", "repo", "view", "ana/como-uber-mas-para-cavalos-2"], [notFound, ok("PRIVATE")]), branch])
+        let repo = try runBuildForReal(plan: buildForRealPlan(idea: "Como Uber, mas para cavalos", owner: "ana", taken: []), store: store, runner: runner)
+        #expect(repo.fullName == "ana/como-uber-mas-para-cavalos-2")
+        #expect(repo.name == "como-uber-mas-para-cavalos-2")
+        #expect(runner.ran(["gh", "repo", "create", "ana/como-uber-mas-para-cavalos-2", "--private"]))
+        #expect(!runner.ran(["gh", "repo", "create", "ana/como-uber-mas-para-cavalos", "--private"]))
+        #expect(store.load()?.repo == "ana/como-uber-mas-para-cavalos-2")
+    }
+
+    @Test("F4 a name no project may have, or whose vault is taken, is skipped before anything is made") func projectNameRules() throws {
+        #expect(buildForRealPlan(idea: "Other", owner: "ana", taken: []).name == "other-2")
+        let runner = FakeRunner([(["gh", "repo", "list"], [ok("lojinha-vault\nhorses\n")])])
+        let taken = try buildForRealTaken(owner: "ana", runner: runner)
+        #expect(taken.contains("lojinha"))
+        #expect(buildForRealPlan(idea: "Lojinha", owner: "ana", taken: taken).name == "lojinha-2")
+    }
+
+    @Test("F6 the repository carries GitHub's default branch") func defaultBranch() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try storeAtPreview(folder)
+        let runner = FakeRunner([(["gh", "repo", "view"], [notFound, ok("PRIVATE")]), (["gh", "api", "repos/ana/x"], [ok("trunk\n")])])
+        let repo = try runBuildForReal(plan: buildForRealPlan(idea: "x", owner: "ana", taken: []), store: store, runner: runner)
+        #expect(repo.defaultBranch == "trunk")
+        #expect(runner.ran(["gh", "api", "repos/ana/x", "--jq", ".default_branch"]))
+    }
+
+    @Test("F1 the checklist is planned with onboarding cards already skipped") func planSkipsCards() throws {
+        let sheet = try addProjectSheet(from: [GitHubRepo(fullName: "ana/x", owner: "ana", name: "x", isPrivate: true, isArchived: false,
+                                                          isFork: false, defaultBranch: "main")], project: "x").sheet
+        let steps = buildForRealSetupPlan(sheet)
+        let cards = try #require(steps.first { $0.kind == .onboardingCards })
+        guard case .skipped = cards.state else { Issue.record("onboarding cards not skipped: \(cards.state)"); return }
+        #expect(steps.map(\.kind) == setupPlan(sheet).map(\.kind))
+    }
+
+    @Test("F1 only a locked draft for this repository, with no cards made, is resumed") func draftMatches() throws {
+        let repo = GitHubRepo(fullName: "ana/x", owner: "ana", name: "x", isPrivate: true, isArchived: false, isFork: false, defaultBranch: "main")
+        let sheet = try addProjectSheet(from: [repo], project: "x").sheet
+        var draft = ProjectDraft(id: "d", folders: [], created: noon)
+        draft.sheet = sheet
+        draft.locked = true
+        draft.steps = buildForRealSetupPlan(sheet)
+        #expect(buildForRealDraftMatches(draft, project: "x", repo: repo))
+        #expect(!buildForRealDraftMatches(draft, project: "y", repo: repo))
+        var unlocked = draft; unlocked.locked = false
+        #expect(!buildForRealDraftMatches(unlocked, project: "x", repo: repo))
+        var other = draft; other.sheet?.repos = try addProjectSheet(from: [repo, GitHubRepo(fullName: "ana/z", owner: "ana", name: "z", isPrivate: true, isArchived: false, isFork: false, defaultBranch: "main")], project: "x").sheet.repos
+        #expect(!buildForRealDraftMatches(other, project: "x", repo: repo))
+        // A same-name draft from Add project… plans onboarding cards: not this run's, so never resumed.
+        var cards = draft; cards.steps = setupPlan(sheet)
+        #expect(!buildForRealDraftMatches(cards, project: "x", repo: repo))
+    }
+
+    @Test("F5 the progress file keeps the repository being made and the feature started") func progressFile() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = FirstRunStore(folder: folder)
+        #expect(loadBuildForRealProgress(store) == BuildForRealProgress())
+        try saveBuildForRealProgress(BuildForRealProgress(repo: "ana/x", feature: "f1"), store: store)
+        #expect(loadBuildForRealProgress(FirstRunStore(folder: folder)) == BuildForRealProgress(repo: "ana/x", feature: "f1"))
+    }
+
+    @Test("F5 the screens are taken when confirmed, and only the run's own feature is reopened") func screensBoundToRun() throws {
+        let model = try sourceLines("Sources/CherryFlow/AppModel+BuildForReal18.swift").joined(separator: "\n")
+        let start = try #require(model.range(of: "func buildForReal()"))
+        let body = String(model[start.lowerBound...])
+        let take = try #require(body.range(of: "buildForRealScreens("))
+        let task = try #require(body.range(of: "Task {"))
+        #expect(take.lowerBound < task.lowerBound)
+        #expect(model.contains("progress.feature"))
+        #expect(!model.contains("$0.description == description"))
+    }
+
     @Test("S5 sem dispatcher, sem botão") func noDispatcherNoButton() {
         #expect(buildForRealButtonShown(dispatcherInstalled: false, onCherry: true) == false)
         #expect(buildForRealButtonShown(dispatcherInstalled: false, onCherry: false) == false)
@@ -220,7 +353,7 @@ private func onlyGitHub(_ commands: [[String]]) -> Bool {
         let model = try sourceLines("Sources/CherryFlow/AppModel+BuildForReal18.swift").joined(separator: "\n")
         #expect(model.contains("startFeature(id:"))
         #expect(model.contains("openFeatureFlow("))
-        #expect(model.contains("skipOnboardingCardsStep("))
+        #expect(model.contains("onboardingCards: false"))
         for call in ["createTask(", "createFeature(", "createOnboardingCards(", "startTask(", "moveTask(", "lockFeature("] {
             #expect(!model.contains(call), "\(call)")
         }
