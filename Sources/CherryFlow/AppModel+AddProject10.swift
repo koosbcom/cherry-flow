@@ -334,7 +334,8 @@ extension AppModel {
 
     /// Problems that block locking. Empty: locked, and the checklist is planned. Warnings about loosened rules go to `projectWarnings`.
     /// `onboardingCards` false (CF-603, "Build for real") plans the checklist with that step already skipped, saved in one write.
-    func lockProjectSheet(_ sheet: ProjectSheet, onboardingCards: Bool = true) -> [String] {
+    /// `draftID` names a new draft, so a caller can record it before the lock.
+    func lockProjectSheet(_ sheet: ProjectSheet, onboardingCards: Bool = true, draftID: String? = nil) -> [String] {
         guard projectBusy == nil else { return [String(localized: "Cherry Flow is still busy (\(projectBusy ?? "")). Lock when it is done.", table: "AddProject", bundle: .cherry)] }
         guard projectDraft?.locked != true else { return [String(localized: "This sheet is already locked.", table: "AddProject", bundle: .cherry)] }
         let data = configData
@@ -356,7 +357,7 @@ extension AppModel {
         projectWarnings = sheet.repos.flatMap { ruleWarnings($0.repoRules + "\n" + $0.verifierRules) }
         guard problems.isEmpty else { return problems }
         projectWork?.cancel(); projectWork = nil
-        if projectDraft == nil { projectDraft = ProjectDraft(id: UUID().uuidString, folders: sheet.repos.map(\.folder), created: Date()) }
+        if projectDraft == nil { projectDraft = ProjectDraft(id: draftID ?? UUID().uuidString, folders: sheet.repos.map(\.folder), created: Date()) }
         changeProjectDraft { d in d.sheet = sheet; d.locked = true; d.steps = onboardingCards ? setupPlan(sheet) : buildForRealSetupPlan(sheet) }
         if let t = projectDraft?.thread, !sample { settleHelper(t) }
         return []
