@@ -47,7 +47,16 @@ public struct TestLink: Codable, Equatable, Sendable {
     public var emailCount: Int
     /// `owner/repo@sha` deployed.
     public var pins: [String]
+    /// When this link (id and URL) was first deployed. A redeploy under the same id keeps it, and with it the 7-day cap.
     public var createdAt: Date
+    /// Which deploy of this link the record follows, from 1. A status from another deploy is ignored.
+    public var deploy: Int
+    /// When the current deploy started; time to ready counts from here.
+    public var deployedAt: Date
+    /// The sandbox list has shown the current deploy, so its absence from a complete list later means it is gone.
+    public var listed: Bool
+    /// Deleted only because it was missing from a complete list: an explicit deletion result still overrides it.
+    public var deletionInferred: Bool
     public var expiresAt: Date
     public var maxExpiresAt: Date
     public var state: TestLinkState
@@ -57,14 +66,22 @@ public struct TestLink: Codable, Equatable, Sendable {
 
     public init(id: String, url: String, mode: TestLinkMode, emailCount: Int = 0, pins: [String], createdAt: Date, expiry: TestLinkExpiry = .default) {
         self.id = id; self.url = url; self.mode = mode; self.emailCount = emailCount; self.pins = pins
-        self.createdAt = createdAt
+        self.createdAt = createdAt; deploy = 1; deployedAt = createdAt; listed = false; deletionInferred = false
         maxExpiresAt = createdAt.addingTimeInterval(Self.maxLifetime)
         expiresAt = min(createdAt.addingTimeInterval(expiry.seconds), maxExpiresAt)
         state = .building; cost = .pending
     }
 
-    /// From the start of the deploy until it was ready. Nil until then.
-    public var timeToReady: TimeInterval? { readyAt.map { $0.timeIntervalSince(createdAt) } }
+    /// From the start of the current deploy until it was ready. Nil until then.
+    public var timeToReady: TimeInterval? { readyAt.map { $0.timeIntervalSince(deployedAt) } }
+
+    /// The same link deployed again with other commits: id, URL, creation and cap stay; the deploy's own facts start over.
+    mutating func redeploy(url: String, mode: TestLinkMode, emailCount: Int, pins: [String], now: Date, expiry: TestLinkExpiry) {
+        self.url = url; self.mode = mode; self.emailCount = emailCount; self.pins = pins
+        deploy += 1; deployedAt = now; listed = false; deletionInferred = false
+        expiresAt = min(now.addingTimeInterval(expiry.seconds), maxExpiresAt)
+        state = .building; readyAt = nil; failure = nil; cost = .pending
+    }
 
     /// Pushes the expiry `by` past the later of the current expiry and now, never past `maxExpiresAt` and never earlier.
     /// False, changing nothing, once deleting has started or when the expiry would not move.
@@ -101,39 +118,69 @@ public func emailHashes(_ emails: [String]) -> [String] {
     return clean.map(judgeSHA256Hex).sorted()
 }
 
+/// A plain address, already lowercased: dot-separated atoms before the @, and a host name of letter-digit-hyphen labels
+/// (no leading or trailing hyphen) ending in a letters-only top-level label. Quoted local parts and IP literals are refused.
 private func isEmail(_ s: String) -> Bool {
-    s.wholeMatch(of: /[^@\s]+@[^@\s.]+(\.[^@\s.]+)+/) != nil
+    s.wholeMatch(of: #/[a-z0-9!#$%&'*+=?^_`{|}~-]+(\.[a-z0-9!#$%&'*+=?^_`{|}~-]+)*@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}/#) != nil
 }
 
-/// What the sandbox list says about one link.
+/// What the sandbox list says about one deploy of a link.
 public struct SandboxStatus: Codable, Equatable, Sendable {
     public var id: String
+    /// The deploy that produced this status (`TestLink.deploy`).
+    public var deploy: Int
     public var state: TestLinkState
     public var readyAt: Date?
     public var failure: String?
     public var cost: TestLinkCost?
-    public init(id: String, state: TestLinkState, readyAt: Date? = nil, failure: String? = nil, cost: TestLinkCost? = nil) {
-        self.id = id; self.state = state; self.readyAt = readyAt; self.failure = failure; self.cost = cost
+    public init(id: String, deploy: Int = 1, state: TestLinkState, readyAt: Date? = nil, failure: String? = nil, cost: TestLinkCost? = nil) {
+        self.id = id; self.deploy = deploy; self.state = state; self.readyAt = readyAt; self.failure = failure; self.cost = cost
     }
 }
 
+/// One read of the sandbox list. `complete` only when every page was read: only then does a missing link prove anything.
+public struct SandboxList: Codable, Equatable, Sendable {
+    public var statuses: [SandboxStatus]
+    public var complete: Bool
+    public init(statuses: [SandboxStatus], complete: Bool) { self.statuses = statuses; self.complete = complete }
+}
+
 extension TestLink {
-    /// Takes in the sandbox list. True when anything changed. A link gone from the list is deleted once deleting started
-    /// or once it expired (the sandbox removes itself, even with the Mac off); otherwise the list may just be behind.
-    mutating func update(from list: [SandboxStatus], now: Date) -> Bool {
+    /// Takes in the sandbox list. True when anything changed.
+    mutating func update(from list: SandboxList, now: Date) -> Bool {
         let before = self
-        guard state != .deleted else { return false }
-        guard let s = list.first(where: { $0.id == id }) else {
-            if state == .deleting || now >= expiresAt { state = .deleted }
-            return self != before
+        let mine = list.statuses.filter { $0.id == id }
+        if let s = mine.first(where: { $0.deploy == deploy }) {
+            apply(s, now: now)
+        } else if mine.isEmpty, list.complete, state != .deleted {
+            // Missing from a complete list: gone if it was deleting and had been listed, or if it expired (the sandbox
+            // removes itself, even with the Mac off). A deploy never listed may simply not have shown up yet.
+            if (state == .deleting && listed) || now >= expiresAt { state = .deleted; deletionInferred = true }
         }
-        // Once deleting started, only the end of the delete counts: a status from before it would bring the link back.
-        if !state.isGoing || s.state.isGoing { state = s.state }
-        if state == .ready, readyAt == nil { readyAt = s.readyAt ?? now }
-        if state == .failed || state == .deleteFailed, let f = s.failure { failure = f }
+        return self != before
+    }
+
+    private mutating func apply(_ s: SandboxStatus, now: Date) {
+        listed = true
+        // Once deleting started only a deletion result counts, so an older status never brings the link back.
+        // An explicit deletion is final; one only inferred from a missing entry gives way to the real result.
+        let accepted: Bool
+        switch state {
+        case .deleted: accepted = deletionInferred && s.state.isGoing
+        case .deleting, .deleteFailed: accepted = s.state.isGoing
+        default: accepted = true
+        }
+        if accepted {
+            state = s.state
+            deletionInferred = false
+            if s.state == .failed || s.state == .deleteFailed, let f = s.failure { failure = f }
+        }
+        // Readiness and cost belong to the deploy whatever its state now; a ready time before the deploy started is not believed.
+        if readyAt == nil {
+            if let r = s.readyAt, r >= deployedAt { readyAt = r } else if s.state == .ready && accepted { readyAt = now }
+        }
         // An estimate may be revised; a final cost is not.
         if let c = s.cost, c.rank > cost.rank || (c.rank == 1 && cost.rank == 1) { cost = c }
-        return self != before
     }
 }
 
@@ -169,23 +216,33 @@ extension Deliverable {
     private var devIndex: Int? { stages.firstIndex { $0.kind == .dev && $0.decided != .skipped } }
 
     /// Puts a building link on the dev stage. Refused with no dev stage, once it is decided, while its link builds or is
-    /// being deleted, or when a live link under another id would be left running. The same id redeploys it.
+    /// being deleted, or when a live link under another id would be left running. The same id redeploys it, keeping its
+    /// creation and 7-day cap; past that cap it is refused, and a new id makes a new link.
     @discardableResult public mutating func startTestLink(id: String, url: String, mode: TestLinkMode, emailCount: Int, pins: [String],
                                                           now: Date, expiry: TestLinkExpiry = .default) -> Bool {
         guard let i = devIndex, stages[i].decided == nil else { return false }
         if let old = stages[i].testLink {
             if old.state == .building || old.state == .deleting { return false }
             if old.state.isLive || old.state == .deleteFailed, old.id != id { return false }
+            if old.id == id {
+                guard now < old.maxExpiresAt else { return false }
+                stages[i].testLink?.redeploy(url: url, mode: mode, emailCount: emailCount, pins: pins, now: now, expiry: expiry)
+                return true
+            }
         }
         stages[i].testLink = TestLink(id: id, url: url, mode: mode, emailCount: emailCount, pins: pins, createdAt: now, expiry: expiry)
         return true
     }
 
     /// Takes in the sandbox list for the dev stage's link. True when it changed.
-    @discardableResult public mutating func updateTestLink(from list: [SandboxStatus], now: Date) -> Bool {
+    @discardableResult public mutating func updateTestLink(from list: SandboxList, now: Date) -> Bool {
         guard let i = devIndex, var l = stages[i].testLink, l.update(from: list, now: now) else { return false }
         stages[i].testLink = l
         return true
+    }
+    /// Statuses from a read that may be partial: they update the link, and a missing link proves nothing.
+    @discardableResult public mutating func updateTestLink(from statuses: [SandboxStatus], now: Date) -> Bool {
+        updateTestLink(from: SandboxList(statuses: statuses, complete: false), now: now)
     }
 
     /// Starts deleting the dev stage's link: a live one, or one whose delete failed before. True when it changed.
