@@ -13,6 +13,9 @@ const originalHashes = {
 
 // Prompts an earlier kit installed. Such a file is upgraded in place; its backup keeps the original.
 const previousKitHashes = {
+  "builder.md": ["fd75a9f4f9651313f294a2dc956caab9d55062c6a33ae3d89c0f4a4df325693c"],
+  "verifier.md": ["567124a7ea2a2caa9a06d8b407ff7e8efb48675a15fe808948448467cf7f7681"],
+  "verifierRecheck.md": ["7ce77fbaa934a1ef826f15242f2b25e5b58a40675a35b725750a20a2425ee343"],
   "stage.md": ["8e3303704ae1aaac375c34925f5dc8893a5c736d33fd4f0f40f6f65b3613439d"],
 };
 
