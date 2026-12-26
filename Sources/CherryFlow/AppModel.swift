@@ -2131,6 +2131,12 @@ final class AppModel {
         openFeatureFlow(d.id)
     }
 
+    /// `--visual-plan-probe` (CF-591): puts the probe's invented feature among the sample board's drafts, ready to lock.
+    func addVisualPlanProbeDraft(_ d: FeatureDraft) {
+        guard sample, VisualPlanProbe.on else { return }
+        editFeatureDrafts { $0.save(d) }
+    }
+
     /// Esc. The draft stays as it is, with its threads; a created feature whose deliverable is saved is put away.
     func closeFeatureFlow() {
         featureOpen = false

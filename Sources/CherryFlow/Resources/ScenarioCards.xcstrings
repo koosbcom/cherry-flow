@@ -1,0 +1,159 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Couldn't try": {
+      "comment": "State of a scenario card that could not be tried.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't try"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não deu para testar"
+          }
+        }
+      }
+    },
+    "Doesn't work": {
+      "comment": "State of a scenario card that does not work.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doesn't work"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não funciona"
+          }
+        }
+      }
+    },
+    "Go to the test": {
+      "comment": "Button in a scenario card's popover that scrolls to the scenario's result row.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to the test"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ir para o teste"
+          }
+        }
+      }
+    },
+    "Look for: %@": {
+      "comment": "In a scenario card's full text: what to look for when trying it.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look for: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que olhar: %@"
+          }
+        }
+      }
+    },
+    "Not tested": {
+      "comment": "State of a scenario card with no result yet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not tested"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não testado"
+          }
+        }
+      }
+    },
+    "Scenarios": {
+      "comment": "Accessible title of the grid of scenario cards.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scenarios"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cenários"
+          }
+        }
+      }
+    },
+    "The agent saw: %@": {
+      "comment": "In a scenario card's full text: what the agent reported when it tried the scenario.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agent saw: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O que o agente viu: %@"
+          }
+        }
+      }
+    },
+    "Works": {
+      "comment": "State of a scenario card that works.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Works"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Funciona"
+          }
+        }
+      }
+    },
+    "probe": {
+      "comment": "Language probe printed by --l10n-probe.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

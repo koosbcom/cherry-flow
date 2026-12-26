@@ -138,6 +138,8 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
     public var isSinglePR: Bool { singlePR == true }
     /// The single PR of each repo, `owner/name` to its URL. Empty until one is opened.
     public var singlePRs: [String: URL] = [:]
+    /// The user's path through the feature. Nil for deliverables saved before it existed or planned without one.
+    public var userFlow: UserFlow?
     /// Step 12: his results for the stage (or rollout) he is testing now.
     public var testRun: TestRun?
     /// Step 12: Haiku's wording for the plan, used while its key matches.
@@ -197,6 +199,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         case language
         case singlePR, singlePRs
         case testRun, wording
+        case userFlow
     }
     /// Files written before step 4 have none of its fields.
     public init(from decoder: any Decoder) throws {
@@ -221,6 +224,7 @@ public struct Deliverable: Codable, Equatable, Identifiable, Sendable {
         singlePRs = try c.decodeIfPresent([String: URL].self, forKey: .singlePRs) ?? [:]
         testRun = try c.decodeIfPresent(TestRun.self, forKey: .testRun)
         wording = try c.decodeIfPresent(TestWording.self, forKey: .wording)
+        userFlow = try c.decodeIfPresent(UserFlow.self, forKey: .userFlow)
     }
 
     /// From the first start of one of its cards until the last is done, or now. Split as `cycleTime` splits it:

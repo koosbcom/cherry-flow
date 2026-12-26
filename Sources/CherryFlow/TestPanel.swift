@@ -63,7 +63,8 @@ struct TestPanel: View {
     let deliverable: Deliverable
     /// The plan, when the caller built it already. Built here otherwise.
     var plan: TestPlan? = nil
-    /// Brings a scenario's row into view, in the scroll view around the panel.
+    /// Brings a scenario's row into view, in the scroll view around the panel. Takes the raw scenario id ("S1");
+    /// the caller applies `rowID` once, the same id the row carries.
     var scrollTo: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @State private var open = true
@@ -100,7 +101,9 @@ struct TestPanel: View {
             case .testing:
                 testing(plan, run)
             case .preview(let place):
-                if !place.isEmpty && !plan.items.isEmpty { TestPreview(place: testPlace(plan), items: plan.items) }
+                // An accepted deliverable has no place left to test it, but its scenarios still show, read only.
+                // Once accepted, the last saved results show as they were: no stage is current any more to match them against.
+                if !plan.items.isEmpty { TestPreview(place: place.isEmpty ? nil : testPlace(plan), plan: plan, run: scenarioCardsRun(deliverable, plan: plan)) }
             }
         }
     }
@@ -203,6 +206,7 @@ private struct TestingPanel: View {
             if plan.items.contains(where: { $0.lookFor != nil }) {
                 Text("The “Look for” lines are worded by a helper.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
             }
+            if !plan.items.isEmpty { ScenarioCardGrid(cards: scenarioCards(plan: plan, run: run), scrollTo: scrollTo) }
             ForEach(plan.items) { item in
                 ScenarioRow(deliverable: deliverable, item: item, check: run?.checks.first(where: { $0.scenario == item.id }),
                             sentence: item.suggested ? sentence(item) : nil)
@@ -839,25 +843,63 @@ private struct DecisionBar: View {
 
 // MARK: Preview
 
-/// Before a stage waits for him: the scenarios, greyed, and where he will try them.
+/// Before a stage waits for him: the scenarios as cards, and where he will try them. Without a place (accepted), only the cards.
 private struct TestPreview: View {
-    let place: String
-    let items: [TestPlan.Item]
+    let place: String?
+    let plan: TestPlan
+    let run: TestRun?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("What you'll test", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
-            Text("When it's ready, you'll try these \(place).", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
-            ForEach(items) { item in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    IDChip(id: item.id)
-                    Text(item.text).font(.system(size: 14)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
-                }
+            if let place {
+                Text("What you'll test", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold))
+                Text("When it's ready, you'll try these \(place).", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
+            } else {
+                Text("Scenarios", tableName: "ScenarioCards", bundle: .cherry).font(.system(size: 14, weight: .semibold))
             }
+            ScenarioCardGrid(cards: scenarioCards(plan: plan, run: run))
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.white.opacity(0.04), in: .rect(cornerRadius: 16))
+    }
+}
+
+// MARK: Scenario cards (CF-590)
+
+/// Each scenario as a read-only card: id, short label, and its result's color and symbol, the same as the rows' buttons.
+/// A click opens the full text. While testing, the popover's "Go to the test" brings the scenario's row into view.
+struct ScenarioCardGrid: View {
+    let cards: [ScenarioCard]
+    /// Set only while a test runs; the rows are still where results are marked. Takes the raw scenario id ("S1"), never `rowID`.
+    var scrollTo: ((String) -> Void)?
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 200))], alignment: .leading, spacing: 8) {
+            ForEach(cards) { card in
+                let look = scenarioLook(card.result)
+                FullTextTile(label: card.short.isEmpty ? card.id : "\(card.id) · \(card.short)", full: card.full.hasPrefix(card.id) ? card.full : "\(card.id) · \(card.full)",
+                             max: scenarioCardLabelMax + card.id.count + 3, accent: look.color, symbol: look.symbol, spoken: look.word,
+                             action: scrollTo.map { scrollTo in
+                                 TileAction(title: String(localized: "Go to the test", table: "ScenarioCards", bundle: .cherry)) {
+                                     // The caller turns the scenario's id into its row's id.
+                                     scrollTo(card.id)
+                                 }
+                             }, alwaysOpens: true)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("Scenarios", tableName: "ScenarioCards", bundle: .cherry))
+    }
+}
+
+/// A result's color and symbol, as the chosen `ResultStyle` button in `ScenarioRow` shows them, and its name.
+private func scenarioLook(_ result: ScenarioResult) -> (color: Color?, symbol: String, word: String) {
+    switch result {
+    case .notTested: (nil, "circle.dashed", String(localized: "Not tested", table: "ScenarioCards", bundle: .cherry))
+    case .works: (Color.live, "checkmark.circle.fill", String(localized: "Works", table: "ScenarioCards", bundle: .cherry))
+    case .doesntWork: (Color.amber, "xmark.circle.fill", String(localized: "Doesn't work", table: "ScenarioCards", bundle: .cherry))
+    case .couldntTry: (Color.soft, "questionmark.circle.fill", String(localized: "Couldn't try", table: "ScenarioCards", bundle: .cherry))
     }
 }
 
