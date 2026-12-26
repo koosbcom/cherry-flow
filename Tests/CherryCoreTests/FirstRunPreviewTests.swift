@@ -251,6 +251,27 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: history.file.path))
     }
 
+    @Test("CF-599 a restart that cannot list the folder keeps everything")
+    func restartListingFailureKeepsHistory() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var history = try PreviewHistory.load(root: root)
+        try history.change()
+        // An orphan the history no longer lists, as a failed change can leave.
+        let orphan = root.appendingPathComponent("v9", isDirectory: true)
+        try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
+        let before = try Data(contentsOf: history.file)
+        #expect(throws: CocoaError.self) {
+            try history.restart(listing: { _ in throw CocoaError(.fileReadNoPermission) }, removing: { try FileManager.default.removeItem(at: $0) })
+        }
+        #expect(history.versions == ["v1"])
+        #expect(try Data(contentsOf: history.file) == before)
+        #expect(FileManager.default.fileExists(atPath: orphan.path))
+        try history.restart()
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+        #expect(!FileManager.default.fileExists(atPath: history.file.path))
+    }
+
     @Test("CF-599 restart also deletes a version a change could not delete")
     func restartSweepsOrphans() throws {
         let root = temporaryRoot()
@@ -483,6 +504,24 @@ import Testing
         try await Task.sleep(nanoseconds: 30_000_000)
         #expect(driver.turns == 0)
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("telas.json").path))
+    }
+
+    @Test("CF-599 cancel before the first turn never lets it start, over many runs")
+    func cancelBeforeFirstTurnRepeated() async throws {
+        for _ in 1...20 {
+            let (base, folder) = versionFolder()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let driver = FakePreviewDriver(runs: [.init(titles: ["Início", "Lista", "Detalhe"], ends: true, pendingFirstTurn: true)])
+            let generation = PreviewGeneration(driver: driver, folder: folder, prompt: "faça", model: "sonnet", effort: .low, clock: FakePreviewClock())
+            var events = generation.events.makeAsyncIterator()
+            await generation.start()
+            while driver.cwds.isEmpty { await Task.yield() }
+            await generation.cancel()
+            #expect(await events.next() == .cancelled)
+            driver.releaseFirstTurn()
+            #expect(driver.turns == 0)
+            #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("telas.json").path))
+        }
     }
 
     @Test("CF-599 a timeout before the first turn starts keeps it from ever starting")

@@ -288,10 +288,15 @@ public struct PreviewHistory: Codable, Equatable, Sendable {
         try restart(removing: removeItem)
     }
 
-    /// `restart`, with the call that deletes folders passed in so tests can make it fail.
-    mutating func restart(removing remove: (URL) throws -> Void) throws {
+    /// `restart`, with the calls that list the root and delete folders passed in so tests can make them fail.
+    mutating func restart(
+        listing list: (URL) throws -> [String] = { try FileManager.default.contentsOfDirectory(atPath: $0.path) },
+        removing remove: (URL) throws -> Void
+    ) throws {
         let files = FileManager.default
-        let orphans = ((try? files.contentsOfDirectory(atPath: root.path)) ?? [])
+        // A missing root holds nothing; any other listing failure stops the restart, so no orphan is left unseen.
+        let entries = files.fileExists(atPath: root.path) ? try list(root) : []
+        let orphans = entries
             .filter { isPreviewVersion($0) && !versions.contains($0) && isFolder(folder(of: $0)) }
             .sorted { Int($0.dropFirst()) ?? 0 < Int($1.dropFirst()) ?? 0 }
         var left: [String] = []
@@ -551,7 +556,7 @@ public actor PreviewGeneration {
             let first = try await group.next() ?? .stopped
             group.cancelAll()
             while let late = try? await group.next() {
-                if case .done(let value) = late, case .stopped = first { endLate(value) }
+                if case .done(let value) = late, case .stopped = first { await endLate(value) }
             }
             if case .done(let value) = first { return value }
             return nil
@@ -568,12 +573,12 @@ public actor PreviewGeneration {
         await finishAfterClosing(.failed(previewFailure(for: String(describing: error))), id: id)
     }
 
-    private func opened(_ stream: AsyncStream<AgentEvent>, id: Int) {
+    private func opened(_ stream: AsyncStream<AgentEvent>, id: Int) async {
         opening = nil
         openedBefore = true
         guard id == run, active else {
             // Cancelled or timed out while the session opened: end the stream so its turn never runs.
-            endLate(stream)
+            await endLate(stream)
             return
         }
         session += 1
@@ -596,7 +601,12 @@ public actor PreviewGeneration {
         if let sending { await sending.value }
         opening = nil
         sending = nil
-        consumer?.cancel()
+        // End the event stream and wait until it has ended: the driver's termination handler has then run, which is the
+        // driver's signal to close the session and drop a turn still waiting to start.
+        if let consumer {
+            consumer.cancel()
+            await consumer.value
+        }
         consumer = nil
     }
 
@@ -757,9 +767,12 @@ private enum PreviewRaceOutcome<T: Sendable>: Sendable {
 }
 
 /// Ends a session stream the attempt no longer wants, so the driver closes it and drops a turn still waiting to start.
-private func endLate<T>(_ value: T) {
+/// Returns once the stream has ended and the driver's termination handler has run.
+private func endLate<T>(_ value: T) async {
     guard let stream = value as? AsyncStream<AgentEvent> else { return }
-    Task { for await _ in stream {} }.cancel()
+    let ending = Task { for await _ in stream {} }
+    ending.cancel()
+    await ending.value
 }
 
 private struct FileStamp: Equatable, Sendable {
