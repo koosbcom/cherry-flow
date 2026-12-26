@@ -76,7 +76,7 @@ import Testing
     @Test("S5 old deliverable cards") func oldDeliverable() throws {
         let json = """
         {"id":"d-1","project":"Exemplo","feature":"Loja","name":"Planos","promise":"He picks a plan","steps":"Open the shop",
-         "link":"https://example.com","cards":{},"finishTried":false,"announced":false,
+         "link":"https://example.com","suggested":[],"cards":{},"finishTried":false,"announced":false,
          "scenarios":[{"id":"S1","text":"Opens the shop"},{"id":"S2","text":"Picks a plan"}]}
         """
         let d = try JSONDecoder().decode(Deliverable.self, from: Data(json.utf8))

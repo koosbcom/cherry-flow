@@ -250,8 +250,21 @@ struct FullTextPopover: View {
     /// Shown above the text when it says something the text does not.
     var title: String?
     let full: String
+    var action: TileAction?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            text
+            if let action {
+                Button(action.title, action: action.run)
+                    .buttonStyle(.borderedProminent)
+                    .padding([.horizontal, .bottom], 16)
+            }
+        }
+        .frame(width: 320)
+    }
+
+    private var text: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 if let title, title != full {
@@ -265,7 +278,6 @@ struct FullTextPopover: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
-        .frame(width: 320)
         .frame(maxHeight: 400)
     }
 }
