@@ -1,0 +1,4 @@
+[
+  {"full_name": "invented-owner/garden-notes", "name": "garden-notes", "owner": {"login": "invented-owner"}, "private": true, "archived": false, "fork": false, "default_branch": "main"},
+  {"full_name": "invented-team/seed-catalog", "name": "seed-catalog", "owner": {"login": "invented-team"}, "private": false, "archived": false, "fork": false, "default_branch": "trunk"}
+]
