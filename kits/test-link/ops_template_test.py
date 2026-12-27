@@ -416,6 +416,39 @@ class OpsTemplateTests(unittest.TestCase):
         for text in strings_outside_sub(TEMPLATE["Outputs"]):
             self.assertNotIn("${AWS::", text)
 
+    def test_schedule_role_trusts_only_the_scheduler_in_this_account(self):
+        _, schedule = only("AWS::Scheduler::Schedule")
+        role_arn = schedule["Properties"]["Target"]["RoleArn"]
+        self.assertEqual(list(role_arn), ["Fn::GetAtt"])
+        role_name, attribute = role_arn["Fn::GetAtt"]
+        self.assertEqual(attribute, "Arn")
+        self.assertEqual(RESOURCES[role_name]["Type"], "AWS::IAM::Role")
+        statements_ = RESOURCES[role_name]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
+        self.assertEqual(len(statements_), 1)
+        statement = statements_[0]
+        self.assertEqual(statement["Effect"], "Allow")
+        self.assertEqual(statement["Principal"], {"Service": "scheduler.amazonaws.com"})
+        self.assertEqual(as_list(statement["Action"]), ["sts:AssumeRole"])
+        self.assertEqual(statement["Condition"], {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}})
+
+    def test_every_substitution_sits_directly_inside_fn_sub(self):
+        # A ${...} anywhere else reaches AWS as literal text: walk the whole template, not just Resources.
+        def walk(node, where):
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key == "Fn::Sub" and isinstance(value, str):
+                        continue
+                    if key == "Fn::Sub" and isinstance(value, list) and value and isinstance(value[0], str):
+                        yield from walk(value[1:], f"{where}.Fn::Sub[1:]")
+                        continue
+                    yield from walk(value, f"{where}.{key}")
+            elif isinstance(node, list):
+                for index, value in enumerate(node):
+                    yield from walk(value, f"{where}[{index}]")
+            elif isinstance(node, str) and "${" in node:
+                yield f"{where}: {node}"
+        self.assertEqual(list(walk(TEMPLATE, "")), [])
+
     def test_bucket_policy_is_part_of_the_policy_scan(self):
         self.assertTrue(any(where.startswith("ArtifactsBucketPolicy") for where, _ in statements()))
 
