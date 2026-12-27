@@ -30,6 +30,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import uuid
 import urllib.request
 import zipfile
 from datetime import datetime, timezone
@@ -170,11 +171,22 @@ def _inside(root, relative, what):
     return path
 
 
-def http_get(url, timeout):
-    """(status, body) of a GET; an HTTP error status is an answer, not an exception."""
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is the endpoint's own answer: a login page elsewhere answering 200 is not health."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def health_opener(*handlers):
+    return urllib.request.build_opener(_NoRedirect, *handlers)
+
+
+def http_get(url, timeout, opener=None):
+    """(status, body) of a GET to url itself; a redirect or an HTTP error status is an answer, not an exception."""
     request = urllib.request.Request(url, method="GET", headers={"User-Agent": "cherry-preview-builder"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as reply:
+        with (opener or health_opener()).open(request, timeout=timeout) as reply:
             return reply.status, reply.read(65536)
     except urllib.error.HTTPError as error:
         return error.code, error.read(65536)
@@ -209,11 +221,12 @@ class Builder:
         self.workdir = workdir
         self.health_timeout = health_timeout
         self.env_id = None
+        self.build_run = None
+        self.seen_delete_run = None
 
     def log(self, event, **fields):
-        """One JSON line; reasons pass through scrub(), the id is a checked id."""
-        if "reason" in fields:
-            fields["reason"] = scrub(fields["reason"])
+        """One JSON line; every text field passes through scrub(). Manifest names are never logged."""
+        fields = {k: scrub(v) if isinstance(v, str) else v for k, v in fields.items()}
         self._log(json.dumps({"event": event, **fields}))
 
     # The run
@@ -247,6 +260,7 @@ class Builder:
         self.log("start", id=env_id)
         item = self.sandbox_item()
         self.stop_if_going(item, "start")
+        self.claim(item)
         pins = parse_pins(self.env.get("PINS", ""))
         mode, expires = self.access_of(item)
         domain = self.preview_domain(item)
@@ -259,18 +273,26 @@ class Builder:
         for function in manifest["functions"]:
             params[function["param"]] = prefix
         params.update({"EnvId": env_id, "PreviewDomain": domain, "RulePriority": str(self.rule_priority(item))})
+        # Always given: `aws cloudformation deploy` reads the template (JSON or YAML) and passes only the
+        # overrides it declares, so a template without ArtifactsBucket is not affected.
+        params["ArtifactsBucket"] = self.env["ARTIFACTS_BUCKET"]
         template = _inside(root, manifest["template"], "template")
-        if "ArtifactsBucket" in self.template_parameters(template):
-            params["ArtifactsBucket"] = self.env["ARTIFACTS_BUCKET"]
         self.deploy(template, params, expires)
         self.load_seed(root, manifest.get("seed"))
         self.wait_healthy(f"https://{env_id}.{domain}{manifest['health']['path']}", manifest["health"])
-        # Reread: the reaper may have started, or the link been extended, while it built.
+        # Reread: the reaper may have started, a newer build taken over, or the link been extended, while it built.
         item = self.sandbox_item()
-        self.stop_if_going(item, "access")
+        self.stop_if_not_mine(item, "access")
         mode, expires = self.access_of(item)
         self.write_access(mode, expires)
-        self.mark_ready()
+        try:
+            self.mark_ready()
+        except Superseded:
+            # The reaper claimed the link while the entry was written: it may already have removed access, so
+            # take back what this build wrote. A newer build's entry carries the same values and stays.
+            if self.reaper_started(self.sandbox_item()):
+                self.remove_access()
+            raise
 
     # The sandbox item
 
@@ -283,6 +305,21 @@ class Builder:
     def stop_if_going(item, step):
         if item.get("status") in GOING:
             raise Superseded(step)
+
+    def reaper_started(self, item):
+        """Deleting began, or the reaper put a claim on the item since this build read it."""
+        return item.get("status") in GOING or item.get("deleteRun") != self.seen_delete_run
+
+    def stop_if_not_mine(self, item, step):
+        if self.reaper_started(item) or item.get("buildRun") != self.build_run:
+            raise Superseded(step)
+
+    def claim(self, item):
+        """Puts this build's token on the item: a newer build replaces it, and from then on this build writes no
+        status. The reaper's claim (deleteRun) seen here is the one every later write expects."""
+        self.seen_delete_run = item.get("deleteRun")
+        self.build_run = uuid.uuid4().hex[:12]
+        self.update_sandbox("SET buildRun = :run", {":run": {"S": self.build_run}}, own=False)
 
     def access_of(self, item):
         mode = item.get("mode") or self.env.get("MODE")
@@ -316,13 +353,23 @@ class Builder:
         self.update_sandbox("SET #p = :p", {":p": {"N": str(priority)}}, {"#p": "rulePriority"})
         return priority
 
-    def update_sandbox(self, expression, values, names=None):
-        """Only while the reaper has not started on the item: its deleting is never replaced."""
-        names = {"#status": "status", **(names or {})}
+    def update_sandbox(self, expression, values, names=None, own=True):
+        """Only while the reaper has neither claimed the item since this build read it nor started deleting, and
+        (own) while this build's token is still on it: a newer deploy's status is never replaced."""
+        names = {"#status": "status", "#del": "deleteRun", **(names or {})}
         values = dict(values)
         for n, status in enumerate(GOING):
             values[f":going{n}"] = {"S": status}
-        condition = "attribute_not_exists(#status) OR NOT (#status IN (:going0, :going1, :going2))"
+        condition = "(attribute_not_exists(#status) OR NOT (#status IN (:going0, :going1, :going2)))"
+        if self.seen_delete_run is None:
+            condition += " AND attribute_not_exists(#del)"
+        else:
+            values[":del"] = {"S": self.seen_delete_run}
+            condition += " AND #del = :del"
+        if own and self.build_run is not None:
+            names["#build"] = "buildRun"
+            values[":build"] = {"S": self.build_run}
+            condition += " AND #build = :build"
         try:
             self.dynamodb.update_item(TableName=self.env["SANDBOXES_TABLE"], Key={"id": {"S": self.env_id}},
                                       UpdateExpression=expression, ExpressionAttributeNames=names,
@@ -415,7 +462,7 @@ class Builder:
                                            imageIds=[{"imageTag": tag}])["imageDetails"]
         if not details:
             raise BuildError(f"image {name} is not in ECR after the push")
-        self.log("image", id=self.env_id, name=name)
+        self.log("image", id=self.env_id)
         # The digest, not the tag, so a redeploy with new code rolls the service.
         return f"{repository}@{details[0]['imageDigest']}"
 
@@ -449,13 +496,6 @@ class Builder:
 
     # The stack
 
-    @staticmethod
-    def template_parameters(template):
-        try:
-            return json.loads(template.read_text(encoding="utf-8")).get("Parameters") or {}
-        except (OSError, ValueError):
-            return {}  # a YAML template: CloudFormation itself reports a parameter it lacks
-
     def deploy(self, template, params, expires):
         stack = STACK_PREFIX + self.env_id
         argv = ["aws", "cloudformation", "deploy", "--stack-name", stack, "--template-file", str(template),
@@ -465,20 +505,34 @@ class Builder:
             argv += ["--s3-bucket", self.env["ARTIFACTS_BUCKET"], "--s3-prefix", f"{self.env_id}/template"]
         argv += ["--parameter-overrides"] + [f"{k}={v}" for k, v in sorted(params.items())]
         argv += ["--tags", f"{ID_TAG}={self.env_id}", f"{EXPIRES_TAG}={iso(expires)}"]
+        marker = self.latest_event(stack)
         self.log("deploy", id=self.env_id)
         code, output = self.run_command(argv)
         if code != 0:
-            raise BuildError(f"deploy of {stack} failed: {self.stack_failure(stack) or _last_line(output)}")
+            reason = self.stack_failure(stack, marker) or _last_line(output)
+            raise BuildError(f"deploy of {stack} failed: {reason}")
         self.log("deployed", id=self.env_id)
 
-    def stack_failure(self, stack):
-        """The first resource failure of the latest operation, from the stack events (newest first)."""
+    def latest_event(self, stack):
+        """The newest stack event before this deploy, so its failure is never read from an older operation.
+        None when the stack has no event yet (or does not exist)."""
+        try:
+            events = self.cfn.describe_stack_events(StackName=stack).get("StackEvents", [])
+        except Exception:
+            return None
+        return events[0].get("EventId") if events else None
+
+    def stack_failure(self, stack, marker):
+        """The first resource failure among the events this deploy made (newest first, down to marker); "" when it
+        made none, so the CLI's own message is kept."""
         try:
             events = self.cfn.describe_stack_events(StackName=stack).get("StackEvents", [])
         except Exception:
             return ""
         latest = []
         for event in events:
+            if marker is not None and event.get("EventId") == marker:
+                break
             if event.get("ResourceType") == "AWS::CloudFormation::Stack" and event.get("ResourceStatus") in (
                     "CREATE_IN_PROGRESS", "UPDATE_IN_PROGRESS", "IMPORT_IN_PROGRESS"):
                 break
@@ -524,8 +578,7 @@ class Builder:
 
     def put_items(self, table, items):
         for start in range(0, len(items), 25):
-            requests = {table: [{"PutRequest": {"Item": {k: _typed(v) for k, v in item.items()
-                                                         if not k.startswith("_")}}}
+            requests = {table: [{"PutRequest": {"Item": {k: _typed(v) for k, v in item.items()}}}
                                 for item in items[start:start + 25]]}
             for _attempt in range(8):
                 requests = self.dynamodb.batch_write_item(RequestItems=requests).get("UnprocessedItems") or {}
@@ -540,22 +593,28 @@ class Builder:
     def wait_healthy(self, url, spec):
         """Checks url every HEALTH_POLL_SECONDS on the injected clock from now until health_timeout has passed."""
         started = self.clock()
+        limit = self.health_timeout
         last = "no answer"
         while True:
+            left = limit - (self.clock() - started)
+            if left <= 0:
+                within = f"{int(limit // 60)} min" if limit % 60 == 0 else f"{int(limit)} s"
+                raise BuildError(f"health check {spec['path']} did not answer within {within} (last: {last})")
             try:
-                status, body = self.http_get(url, HEALTH_REQUEST_SECONDS)
+                # No probe outlives the limit, and an answer that arrives after it does not count.
+                status, body = self.http_get(url, min(HEALTH_REQUEST_SECONDS, left))
+                if self.clock() - started > limit:
+                    last = "an answer after the limit"
+                    continue
                 if healthy(status, body, spec):
                     self.log("healthy", id=self.env_id, seconds=int(self.clock() - started))
                     return
                 last = f"HTTP {status}"
             except Exception as exc:
                 last = type(exc).__name__
-            elapsed = self.clock() - started
-            if elapsed >= self.health_timeout:
-                limit = self.health_timeout
-                within = f"{int(limit // 60)} min" if limit % 60 == 0 else f"{int(limit)} s"
-                raise BuildError(f"health check {spec['path']} did not answer within {within} (last: {last})")
-            self.sleep(min(HEALTH_POLL_SECONDS, self.health_timeout - elapsed))
+            left = limit - (self.clock() - started)
+            if left > 0:
+                self.sleep(min(HEALTH_POLL_SECONDS, left))
 
     # Access and status
 
@@ -577,6 +636,27 @@ class Builder:
                     continue
                 raise
         self.log("access", id=self.env_id, mode=mode)
+
+    def remove_access(self):
+        """Takes back the access entry: the KVS key, then the table item, as the reaper does."""
+        arn = self.env["ACCESS_KVS_ARN"]
+        try:
+            for attempt in range(5):
+                etag = self.kvs.describe_key_value_store(KvsARN=arn)["ETag"]
+                try:
+                    self.kvs.delete_key(KvsARN=arn, Key=self.env_id, IfMatch=etag)
+                    break
+                except Exception as exc:
+                    code = error_code(exc)
+                    if code == "ResourceNotFoundException":
+                        break
+                    if code in ("ConflictException", "PreconditionFailed") and attempt < 4:
+                        continue
+                    raise
+            self.dynamodb.delete_item(TableName=self.env["ACCESS_TABLE"], Key={"id": {"S": self.env_id}})
+            self.log("access-removed", id=self.env_id)
+        except Exception as exc:  # the reaper removes it too; this only closes the gap sooner
+            self.log("access-remove-failed", id=self.env_id, reason=f"{type(exc).__name__}: {exc}")
 
     def mark_ready(self):
         now = self.clock()
