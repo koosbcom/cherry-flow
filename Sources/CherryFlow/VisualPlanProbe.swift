@@ -570,7 +570,8 @@ import SwiftUI
 // MARK: - CF-623: the infra diagram beside the user flow
 
 extension VisualPlanProbe {
-    /// Invented: one item of each of the 8 kinds, each change at least once, one fake and 2 support items.
+    /// Invented: one item of each of the 8 kinds, each change at least once, one fake, a link from an item to itself and
+    /// one that skips a row in its column, and 2 support items.
     static let infraSample = InfraDiagram(
         items: [
             .init(id: "web", kind: .web, label: "Storefront", detail: "The shop's web app, with the saved cart page", change: .changed),
@@ -583,7 +584,7 @@ extension VisualPlanProbe {
             .init(id: "pay", kind: .external, label: "Payments", detail: "A stub of the payment provider", change: .added, fake: true),
         ],
         links: [.init(from: "web", to: "api", label: "HTTPS"), .init(from: "api", to: "carts"), .init(from: "api", to: "events"),
-                .init(from: "events", to: "merge"), .init(from: "api", to: "pay")],
+                .init(from: "events", to: "merge"), .init(from: "api", to: "pay"), .init(from: "events", to: "events", label: "retry")],
         support: [.init(label: "DNS record for the cart API", change: .added), .init(label: "IAM role of the session cache", change: .removed)])
 
     static func runInfra(model: AppModel) async throws {
@@ -639,6 +640,19 @@ extension VisualPlanProbe {
         }
         guard ready else { return (false, "screen without \"User flow\" or infra-diagram") }
         try? await Task.sleep(for: .milliseconds(800)) // the screen has slid in and measured its width
+        // Side by side needs 900 pt for the two diagrams. On a narrow display the sidebars leave less, and the app rightly
+        // stacks them: widen the window by what is missing, past the screen's edge if need be, then measure again.
+        let need = CGFloat(InfraDiagramLayout.sideBySideMinWidth)
+        var room = elements(window).first { $0.identifier == "flow-and-infra" }?.frame?.width ?? 0
+        for _ in 0..<3 where room < need {
+            guard let w = window else { break }
+            var frame = w.frame
+            frame.size.width += need - room + 16
+            w.setFrame(frame, display: true)
+            try? await Task.sleep(for: .milliseconds(800))
+            room = elements(window).first { $0.identifier == "flow-and-infra" }?.frame?.width ?? 0
+        }
+        guard room >= need else { return (false, "the diagrams got \(Int(room)) pt, under the \(Int(need)) pt side by side needs, after widening the window") }
         let tree = elements(window)
         let flow = tree.first { $0.label == userFlowWord }?.frame
         let infra = tree.first { $0.identifier == "infra-diagram" }?.frame
@@ -656,6 +670,6 @@ extension VisualPlanProbe {
         func describe(_ r: NSRect?) -> String { r.map { "x \(Int($0.minX))-\(Int($0.maxX)) y \(Int($0.minY))-\(Int($0.maxY))" } ?? "missing" }
         return (right && under && items == infraSample.items.count && shotOK,
                 "infra-diagram right of the user flow: \(right), infra-support under it: \(under), \(items) of \(infraSample.items.count) items shown, "
-                + "flow \(describe(flow)), infra \(describe(infra)), support \(describe(support)), screenshot \(shotOK)")
+                + "diagram space \(Int(room)) pt, flow \(describe(flow)), infra \(describe(infra)), support \(describe(support)), screenshot \(shotOK)")
     }
 }

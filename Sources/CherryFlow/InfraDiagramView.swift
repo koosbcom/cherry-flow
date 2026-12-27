@@ -30,6 +30,9 @@ struct FlowAndInfra: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        // The room both diagrams share, which the infra diagram probe measures before it checks where they sit.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("flow-and-infra")
     }
 }
 
@@ -41,6 +44,9 @@ struct InfraDiagramView: View {
     static let box = CGSize(width: 132, height: 64)
     static let columnGap: CGFloat = 44
     static let rowGap: CGFloat = 22
+    /// How far a loop or a row-skipping route goes into the gap beside a box: a third of it, so it never shares a line
+    /// with the column-skipping arrows that turn at the gap's middle.
+    static let side: CGFloat = columnGap / 3
 
     var body: some View {
         let layout = InfraDiagramLayout(diagram)
@@ -82,25 +88,40 @@ private struct InfraGrid {
         boxes = Dictionary(layout.boxes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         columnIndex = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($1, $0) })
         let columns = CGFloat(max(shown.count, 1)), rows = CGFloat(max(layout.rows, 1))
-        size = CGSize(width: columns * InfraDiagramView.box.width + (columns - 1) * InfraDiagramView.columnGap + 8,
+        // A side lane left of the first column for row-skipping routes and one right of the last for loops.
+        size = CGSize(width: columns * InfraDiagramView.box.width + (columns - 1) * InfraDiagramView.columnGap + 2 * InfraDiagramView.side + 8,
                       height: rows * InfraDiagramView.box.height + rows * InfraDiagramView.rowGap + 8) // the last gap holds the lane under the bottom row
     }
 
     func center(_ box: InfraDiagramLayout.Box) -> CGPoint {
         let c = CGFloat(columnIndex[box.column] ?? 0)
-        return CGPoint(x: 4 + c * (InfraDiagramView.box.width + InfraDiagramView.columnGap) + InfraDiagramView.box.width / 2,
+        return CGPoint(x: 4 + InfraDiagramView.side + c * (InfraDiagramView.box.width + InfraDiagramView.columnGap) + InfraDiagramView.box.width / 2,
                        y: 4 + CGFloat(box.row) * (InfraDiagramView.box.height + InfraDiagramView.rowGap) + InfraDiagramView.box.height / 2)
     }
 
-    /// An arrow from the edge of one box to the edge of the other: straight between neighbouring columns or within one;
-    /// one that skips a column turns in the gaps and passes in the space under its source's row, so it crosses no box.
+    /// An arrow from the edge of one box to the edge of the other: straight between neighbouring columns or rows; one that
+    /// skips a column turns in the gaps and passes in the space under its source's row, and one that skips a row in its
+    /// column goes round by the gap on its left, so none crosses a box. A link from an item to itself is a loop on its right.
     func draw(_ arrow: InfraDiagramLayout.Arrow, in context: inout GraphicsContext) {
-        guard let from = boxes[arrow.from], let to = boxes[arrow.to], arrow.from != arrow.to else { return }
+        guard let from = boxes[arrow.from], let to = boxes[arrow.to] else { return }
         let a = center(from), b = center(to)
         let half = CGSize(width: InfraDiagramView.box.width / 2, height: InfraDiagramView.box.height / 2)
         let span = (columnIndex[to.column] ?? 0) - (columnIndex[from.column] ?? 0)
+        let side = InfraDiagramView.side
+        let loop = arrow.from == arrow.to
         var points: [CGPoint]
-        if span == 0 {
+        if loop {
+            // Under the middle of the right edge, where an arrow from the right comes in, and clear of the mark above.
+            let edge = a.x + half.width
+            points = [CGPoint(x: edge, y: a.y + 4), CGPoint(x: edge + side, y: a.y + 4), CGPoint(x: edge + side, y: a.y + 24),
+                      CGPoint(x: edge, y: a.y + 24)]
+        } else if span == 0, abs(to.row - from.row) > 1 {
+            // Away from the straight arrows between neighbouring rows, which run down the middle of the column, and off the
+            // middle of the left edges, where arrows from the column before come in.
+            let edge = a.x - half.width, down: CGFloat = b.y > a.y ? 1 : -1
+            points = [CGPoint(x: edge, y: a.y + down * 12), CGPoint(x: edge - side, y: a.y + down * 12),
+                      CGPoint(x: edge - side, y: b.y - down * 12), CGPoint(x: edge, y: b.y - down * 12)]
+        } else if span == 0 {
             let down: CGFloat = b.y > a.y ? 1 : -1
             points = [CGPoint(x: a.x, y: a.y + down * half.height), CGPoint(x: b.x, y: b.y - down * half.height)]
         } else {
@@ -131,8 +152,10 @@ private struct InfraGrid {
         context.fill(head, with: .color(.secondary))
         if let label = arrow.label {
             let text = context.resolve(Text(verbatim: label).font(.caption2).foregroundStyle(.secondary))
-            let at = CGPoint(x: (start.x + points[1].x) / 2, y: (start.y + points[1].y) / 2 - 9)
             let measured = text.measure(in: CGSize(width: 120, height: 30))
+            // A loop's label sits over it in the gap; any other over its first stretch.
+            let at = loop ? CGPoint(x: start.x + side / 2 + measured.width / 2 - 4, y: start.y - 8)
+                : CGPoint(x: (start.x + points[1].x) / 2, y: (start.y + points[1].y) / 2 - 9)
             let plate = CGRect(x: at.x - measured.width / 2 - 3, y: at.y - measured.height / 2 - 1, width: measured.width + 6, height: measured.height + 2)
             context.fill(Path(roundedRect: plate, cornerRadius: 3), with: .color(.panel))
             context.draw(text, at: at, anchor: .center)
