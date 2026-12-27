@@ -17,6 +17,20 @@ public func cardStore(config: Data) -> CardStore {
     return .cherry(socket: socket)
 }
 
+/// What a board read needs from the dispatcher's `config.json`.
+public struct BoardConfig: Equatable, Sendable {
+    public var boardID: String
+    /// Only Trello needs it. Nil once `retire-trello` has removed the `keychain` entry.
+    public var keychainService: String?
+}
+
+/// Nil when the file is not JSON or names no board.
+public func boardConfig(_ config: Data) -> BoardConfig? {
+    struct C: Decodable { struct K: Decodable { var service: String }; var boardId: String; var keychain: K? }
+    guard let c = try? JSONDecoder().decode(C.self, from: config) else { return nil }
+    return BoardConfig(boardID: c.boardId, keychainService: c.keychain?.service)
+}
+
 public struct AgentRequest: Equatable, Sendable {
     public var method: String, target: String, headers: [String: String], body: Data
 }

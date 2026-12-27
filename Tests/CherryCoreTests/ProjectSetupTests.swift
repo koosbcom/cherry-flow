@@ -437,6 +437,13 @@ private func repo(_ folder: String, _ github: String, create: Bool = false) -> S
                             configRepos: ["sergio/shop"], configTaken: ["p-shop", "/Users/s/Code/shop"]) { _ in nil }.added
     }
 
+    @Test("the cards at once set in Settings reaches the dispatcher as it is, also above 5 for an added business")
+    func wipSettingIsSentAsSet() {
+        var garden = proj("garden", ["sergio/garden-app": repoEntry("garden")]); garden.wip = 7
+        let o = dispatcherOverrides(settings: AppSettings(), projects: ["Garden": garden], vaultFolders: [:]) { _ in nil }
+        #expect(o.wip == ["garden": 7] && o.added?.businesses == ["garden": 2])
+    }
+
     @Test func wipOutsideOneToFiveDropsTheBusinessAndItsRepos() {
         #expect(section(["Garden": proj("garden", wip: 7, ["sergio/garden-app": repoEntry("garden")])]) == nil)
     }

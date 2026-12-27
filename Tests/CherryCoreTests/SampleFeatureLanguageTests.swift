@@ -203,15 +203,23 @@ import Testing
         draft.deliverable = expectedProposal
         #expect(SampleFeature.reply(.researcher, draft: draft, expecting: ["research"], reopened: nil, repo: repo) == .research(expectedResearch))
 
+        // CF-586: the sample plan also carries an invented user flow; the cards stay as before.
+        func planned(_ d: FeatureDraft) -> FeaturePlan? {
+            guard case var .plan(p) = SampleFeature.reply(.planner, draft: d, expecting: ["plan"], reopened: nil, repo: repo) else { return nil }
+            let flow = p.userFlow
+            #expect(flow?.validate() == [] && flow?.nodes.count == 5 && flow?.nodes.filter { $0.kind == .gateway }.count == 1)
+            p.userFlow = nil
+            return p
+        }
         let initial = expectedPlan(fixed: false)
-        #expect(SampleFeature.reply(.planner, draft: draft, expecting: ["plan"], reopened: nil, repo: repo) == .plan(initial))
+        #expect(planned(draft) == initial)
 
         draft.plan = initial
         #expect(SampleFeature.reply(.refuter, draft: draft, expecting: ["verdict"], reopened: nil, repo: repo)
                 == .verdict(RefuterVerdict(passed: false, findings: [.init(card: "D4", problem: "S3 is not turned into an end-to-end test")])))
 
         let fixed = expectedPlan(fixed: true)
-        #expect(SampleFeature.reply(.planner, draft: draft, expecting: ["plan"], reopened: nil, repo: repo) == .plan(fixed))
+        #expect(planned(draft) == fixed)
 
         draft.plan = fixed
         #expect(SampleFeature.reply(.refuter, draft: draft, expecting: ["verdict"], reopened: nil, repo: repo)
@@ -220,7 +228,7 @@ import Testing
         var withFile = answeredDraft(language: .en)
         withFile.deliverable = expectedProposal
         withFile.files = [FeatureFile(name: "brief.pdf", path: "/tmp/brief.pdf", bytes: 10, addedAt: noon)]
-        #expect(SampleFeature.reply(.planner, draft: withFile, expecting: ["plan"], reopened: nil, repo: repo) == .plan(expectedPlan(fixed: false, withFile: true)))
+        #expect(planned(withFile) == expectedPlan(fixed: false, withFile: true))
     }
 
     @Test("S4 sample plan cards speak PT-BR with English contract labels and identical structure")
@@ -325,5 +333,21 @@ import Testing
         let ptReply = SampleFeature.reply(.interviewer, draft: makeDraft(language: .ptBR), expecting: startKinds, reopened: nil, repo: repo)
         let enReply = SampleFeature.reply(.interviewer, draft: makeDraft(language: .en), expecting: startKinds, reopened: nil, repo: repo)
         #expect(ptReply != enReply)
+    }
+
+    @Test("CF-591 with stages on the sample plan has no rollout card, so Create is not blocked") func stagedSamplePlanHasNoRollout() {
+        var d = FeatureDraft(id: "f", project: "Storefront", description: "Saved carts", at: noon, language: .en)
+        d.deliverable.scenarios = [AcceptanceScenario(id: "S1", text: "I see my cart on another device")]
+        guard case .plan(let plain) = SampleFeature.reply(.planner, draft: d, expecting: ["plan"], reopened: nil, repo: "acme/storefront") else {
+            Issue.record("no plan"); return
+        }
+        #expect(plain.cards.contains { $0.isRollout })
+        d.deliverable.stages = [StageChoice(kind: .local, on: true), StageChoice(kind: .dev, on: false, reason: "none"), StageChoice(kind: .prod, on: true)]
+        guard case .plan(let staged) = SampleFeature.reply(.planner, draft: d, expecting: ["plan"], reopened: nil, repo: "acme/storefront") else {
+            Issue.record("no plan"); return
+        }
+        #expect(!staged.cards.contains { $0.isRollout })
+        #expect(staged.cards.contains { $0.isEndToEnd })
+        #expect(staged.userFlow != nil)
     }
 }

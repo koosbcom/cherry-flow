@@ -33,6 +33,18 @@ clone when one runs out. The engine stops a removal after 5 minutes. Both
 cases are tried again on the next tick. Set `cloneRemoveTimeoutMs` in
 `config.json` to change the engine's limit.
 
+Once an hour the engine calls `clone sweep` for the task clones no round will
+remove: a card moved to Done or Discarded by hand, a PR merged or closed during
+its review, or a clone kept earlier for work that has been sent since. It passes
+`--keep` for every card still in progress, and for a day for a card that ended
+with its clone in place, because an agent may still be at work there. The CLI
+starts no new removal after 2 minutes, and the engine stops a sweep after 5. A
+failed sweep is written to `events.jsonl` and stops no card.
+
+A clone with unsent work always stays. Commits found in a pull request on GitHub
+count as sent, also after its branch is deleted. A kept clone loses only the
+build folders Git ignores, such as `.build` and `node_modules`.
+
 A builder sometimes ends with `RESULT: BLOCKED dependency: <PR> merged` about
 the pull request it just opened. Nothing merges that PR before a review, so the
 engine takes it as finished and starts the review. It does this only when the
@@ -63,6 +75,15 @@ The builder, verifier and stage use the engine's `clone_path` for repository
 work. They treat `read_paths` as read-only and leave clone cleanup to the engine.
 The builder establishes the working directory before the existing-PR
 instructions because D6 renders that nested prompt without clone variables.
+
+## Failures that are not the PR's
+
+The verifier can run in a session that blocks local sockets, the Keychain and
+app windows. A full test run then fails on tests the PR never touched. Both
+verifier prompts say when such a failure is not a finding: the output shows the
+blocked access or the test fails the same way on the base, and the PR reports
+that command's result on the reviewed commit. A missing report is still a
+finding. The builder prompt asks for that report.
 
 ## Check and apply by hand
 

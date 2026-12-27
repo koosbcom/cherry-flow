@@ -87,6 +87,8 @@ final class AppModel {
     }
     var pickedDecision: String?
     var pickedDeliverable: String?
+    /// CF-607: the deliverable whose Approve single PR panel the Deliverables screen scrolls to, once.
+    var singlePRFocus: String?
     var testPanel = TestPanelState() // step 12: link checks, wording in progress, problems; see AppModel+TestPanel.swift
     private(set) var book = DeliverableBook()
     /// Step 8: per project, default stages and environments (projects.json).
@@ -426,9 +428,10 @@ final class AppModel {
         if stamp == filesStamp, files.problem == nil { files.lastGood = now; return }
         files = refreshed(files, at: now) {
             var data = try readDispatcherState(folder)
-            guard let e = try? Data(contentsOf: events) else { throw Problem(description: String(localized: "The dispatcher folder could not be read", table: "AppMessages", bundle: .cherry)) }
-            data.events = loadEvents(e)
-            faults = loadFaults(e, since: now.addingTimeInterval(-3600))
+            // A missing events.jsonl only means no history yet; state.json alone is enough for the Board.
+            let e = try? Data(contentsOf: events)
+            data.readEvents(e)
+            faults = loadFaults(e ?? Data(), since: now.addingTimeInterval(-3600))
             return data
         }
         if files.problem == nil { filesFolder = folder }
@@ -483,16 +486,15 @@ final class AppModel {
 
     func trelloAccess() async throws -> (reader: TrelloReader, writer: TrelloWriter) {
         if let access { return access }
-        struct Config: Decodable { struct K: Decodable { var service: String }; var boardId: String; var keychain: K }
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")), let c = try? JSONDecoder().decode(Config.self, from: data) else {
-            throw Problem(description: String(localized: "config.json could not be read", table: "AppMessages", bundle: .cherry))
-        }
+        let unreadable = Problem(description: String(localized: "config.json could not be read", table: "AppMessages", bundle: .cherry))
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")), let c = boardConfig(data) else { throw unreadable }
         // On Cherry Flow the requests go to CherryAgent's socket without the Trello key, which is not needed or read.
-        if case .cherry = store { return (TrelloReader(boardID: c.boardId, key: "", token: ""), TrelloWriter(key: "", token: "")) }
+        if case .cherry = store { return (TrelloReader(boardID: c.boardID, key: "", token: ""), TrelloWriter(key: "", token: "")) }
         guard !BoardPerf.active else { throw CancellationError() }
-        let key = try await Keychain.read(service: c.keychain.service, account: "trello-key")
-        let token = try await Keychain.read(service: c.keychain.service, account: "trello-token")
-        return (TrelloReader(boardID: c.boardId, key: key, token: token), TrelloWriter(key: key, token: token))
+        guard let service = c.keychainService else { throw unreadable }
+        let key = try await Keychain.read(service: service, account: "trello-key")
+        let token = try await Keychain.read(service: service, account: "trello-token")
+        return (TrelloReader(boardID: c.boardID, key: key, token: token), TrelloWriter(key: key, token: token))
     }
 
     typealias BoardRequest = (URLRequest, CardStore) async -> (status: Int?, data: Data)
@@ -800,7 +802,7 @@ final class AppModel {
     /// What still needs an answer, in every project.
     var allDecisions: [Decision] {
         // CF-308: a credential wait stays while the name is missing, whatever answer to an older question is still on its way.
-        menuDecisions + credentialWaits16.filter { w in !snapshot.decisions.contains { $0.card?.id == w.card?.id } }
+        menuDecisions + credentialWaits16.filter { w in !snapshot.decisions.contains { $0.card?.id == w.card?.id } }.map(onScreen)
     }
     /// The dispatcher's open questions, which the menu bar shows: credential waits show on the Decisions screen only (CF-308).
     var menuDecisions: [Decision] {
@@ -812,7 +814,7 @@ final class AppModel {
                                              help: sendBack15.ledger.conflictHelp, baseHeads: sendBack15.ledger.baseHeads, now: now, board: "\(store)"),
                     cards: files.value?.cards ?? [:], ledger: sendBack15.ledger, now: now, board: "\(store)"))
             : shown // CF-494: unverified/stale approvals show as being checked, unresolved conflicts as help requests
-        return ready.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }
+        return ready.filter { d in !(d.card.map { answered($0.id) && !settling.contains($0.id) } ?? false) }.map(onScreen)
     }
     var decisions: [Decision] { allDecisions.filter { project == nil || $0.card?.project == project } }
     var decisionGroups: [DecisionGroup] { groups(decisions) }
@@ -847,7 +849,7 @@ final class AppModel {
     }
     func trelloCard(_ id: String) -> TrelloCard? { cardsByID[id] }
 
-    func canAsk(_ decision: Decision) -> Bool { decision.ask != nil && (sample || repo(of: decision).map { helper?.repos[$0] != nil } == true) }
+    func canAsk(_ decision: Decision) -> Bool { decision.singlePR == nil && decision.ask != nil && (sample || repo(of: decision).map { helper?.repos[$0] != nil } == true) }
 
     /// What the app knows about a decision from its own data, shown beside the brief.
     func facts(for decision: Decision) -> DecisionFacts { decisionFacts(decision, deliverables: book.deliverables, repo: repo(of: decision)) }
@@ -2128,6 +2130,12 @@ final class AppModel {
         if let ref = FlyProbe.editor { featureFocus[d.id] = ref }
         editFeatureDrafts { $0.save(d) }
         openFeatureFlow(d.id)
+    }
+
+    /// `--visual-plan-probe` (CF-591): puts the probe's invented feature among the sample board's drafts, ready to lock.
+    func addVisualPlanProbeDraft(_ d: FeatureDraft) {
+        guard sample, VisualPlanProbe.on else { return }
+        editFeatureDrafts { $0.save(d) }
     }
 
     /// Esc. The draft stays as it is, with its threads; a created feature whose deliverable is saved is put away.

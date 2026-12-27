@@ -111,6 +111,46 @@
         }
       }
     },
+    "%lld cards" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld card"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld card"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld cards"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld cards drafted" : {
       "localizations" : {
         "pt-BR" : {
@@ -398,6 +438,46 @@
                 "stringUnit" : {
                   "state" : "translated",
                   "value" : "%lld problems"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld waves" : {
+      "localizations" : {
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld onda"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld ondas"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld wave"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld waves"
                 }
               }
             }
@@ -755,6 +835,16 @@
         }
       }
     },
+    "collapsed" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "recolhida"
+          }
+        }
+      }
+    },
     "default" : {
       "localizations" : {
         "pt-BR" : {
@@ -1001,6 +1091,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Corrija o limite de perguntas primeiro"
+          }
+        }
+      }
+    },
+    "expanded" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "aberta"
           }
         }
       }

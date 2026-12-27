@@ -16,6 +16,14 @@ import Testing
         #expect(cardStore(config: Data("not json".utf8)) == .trello)
     }
 
+    @Test("the board's settings are read with or without the keychain entry that retire-trello removes") func boardSettings() {
+        let store = #""store":{"kind":"cherry","socket":"/x/agent.sock"}"#
+        #expect(boardConfig(Data("{\"boardId\":\"b\",\(store)}".utf8)) == BoardConfig(boardID: "b", keychainService: nil))
+        #expect(boardConfig(Data("{\"boardId\":\"b\",\"keychain\":{\"service\":\"s\"},\(store)}".utf8)) == BoardConfig(boardID: "b", keychainService: "s"))
+        #expect(boardConfig(Data("{\(store)}".utf8)) == nil)
+        #expect(boardConfig(Data("not json".utf8)) == nil)
+    }
+
     @Test("E2 a Trello request becomes the same request to CherryAgent, without the key, and writes say they are the user's") func route() throws {
         let reader = TrelloReader(boardID: "b1", key: "SECRETKEY", token: "SECRETTOKEN"), writer = TrelloWriter(key: "SECRETKEY", token: "SECRETTOKEN")
         let board = try #require(agentRoute(reader.board()))

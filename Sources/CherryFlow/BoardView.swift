@@ -75,7 +75,9 @@ private struct CardView: View {
                 Text(task.title).font(.system(size: 14)).lineLimit(4).multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     if task.running { LiveDot(animated: false) }
-                    Text(task.stuck ?? task.status).lineLimit(2).multilineTextAlignment(.leading)
+                    // A failed preparation wraps freely so the retry time is never cut off.
+                    Text(task.boardLine).lineLimit(task.groomFailure == nil ? 2 : nil).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: task.groomFailure != nil)
                     Spacer(minLength: 4)
                     BoardCardAge(since: task.since).monospacedDigit()
                 }
@@ -369,13 +371,20 @@ struct TaskDetail: View {
                         .buttonStyle(.glass).keyboardShortcut(.cancelAction).boardPerfID("perf-close")
                 }
                 VStack(alignment: .leading, spacing: 6) {
+                    // CF-596: the card's id as stored, on its own line so the header keeps its space; selectable to paste into a chat or a comment.
+                    Text(verbatim: task.id).font(.system(size: 13, weight: .semibold).monospacedDigit()).foregroundStyle(Color.soft).textSelection(.enabled)
                     Text(task.title).font(.system(size: 22, weight: .semibold)).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     let headerRepos = model.displayedCardRepos(for: task)
                     if !headerRepos.isEmpty {
                         Text(verbatim: headerRepos.joined(separator: ", ")).foregroundStyle(Color.soft).textSelection(.enabled)
                     }
                 }
+                if let warning = task.dependencyWarning { Text(warning).foregroundStyle(Color.amber).fontWeight(.medium) }
                 if let stuck = task.stuck { Text(stuck).foregroundStyle(Color.amber).fontWeight(.medium) }
+                if let failure = task.groomFailure, task.status != failure { Text(task.status).foregroundStyle(Color.soft) }
+                if let reason = task.groomFailureReason {
+                    Text(verbatim: reason).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
                 if let cause = task.cloneFailureCause {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(task.status).foregroundStyle(Color.amber).fontWeight(.medium)
@@ -394,6 +403,8 @@ struct TaskDetail: View {
                 if let last = task.lastActivity { Text("Last agent activity \(age(last, model.now)) ago", tableName: "Shell", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft) }
                 if model.answered(task.id) {
                     Text("Your answer is on its way to the agents.", tableName: "Shell", bundle: .cherry).foregroundStyle(Color.soft)
+                } else if task.list == .needsYou, let approval = model.singlePRApproval(task.id) {
+                    SinglePRHandoff(approval: approval)
                 } else if task.list == .needsYou {
                     Button { model.pickedGroup = nil; model.pickedDecision = task.id; model.openTask = nil; model.screen = .decisions } label: { Text("See this decision", tableName: "Shell", bundle: .cherry).fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 4) }
                         .buttonStyle(.glassProminent).buttonBorderShape(.capsule).controlSize(.large).tint(Color.cherry)
@@ -406,7 +417,7 @@ struct TaskDetail: View {
                 progress
                 if model.onCherry { CardExtras(task: task) }
                 VStack(spacing: 8) {
-                    if !model.onCherry { Button { model.open(task.url) } label: { Text("Open the card", tableName: "Shell", bundle: .cherry).frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
+                    if !model.onCherry, !(task.list == .needsYou && model.singlePRApproval(task.id) != nil) { Button { model.open(task.url) } label: { Text("Open the card", tableName: "Shell", bundle: .cherry).frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
                     if let pr = task.pr { Button { model.open(pr) } label: { Text("Open the pull request", tableName: "Shell", bundle: .cherry).frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
                 }
                 .controlSize(.large)
@@ -477,7 +488,9 @@ private struct CardExtras: View {
                     }
                 }
             }
-            if let stage = model.book.waitingStage(card: task.id) { StageHandoff(deliverable: stage) } else {
+            if task.list == .needsYou, model.singlePRApproval(task.id) != nil {
+                // CF-607: approved on the deliverable (the handoff above), so no free reply here.
+            } else if let stage = model.book.waitingStage(card: task.id) { StageHandoff(deliverable: stage) } else {
                 TextField(String(localized: "Comment, e.g. override: keep the old API", table: "Shell", bundle: .cherry), text: Binding(get: { model.commentDrafts[task.id] ?? "" }, set: { model.commentDrafts[task.id] = $0 }), axis: .vertical)
                     .lineLimit(2...6).textFieldStyle(.roundedBorder)
                 Button(String(localized: "Add comment", table: "Shell", bundle: .cherry)) { model.comment(on: task.id) }
