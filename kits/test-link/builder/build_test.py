@@ -349,6 +349,16 @@ class FakeCfn:
     def __init__(self):
         self.events = []
         self.events_after_deploy = None
+        self.stack = None  # before the deploy: None when the stack does not exist, else its describe_stacks entry
+        self.describe_errors = 0
+
+    def describe_stacks(self, StackName):
+        if self.describe_errors:
+            self.describe_errors -= 1
+            raise FakeClientError("Throttling", "Rate exceeded")
+        if self.stack is None:
+            raise FakeClientError("ValidationError", f"Stack with id {StackName} does not exist")
+        return {"Stacks": [dict(self.stack, StackName=StackName)]}
 
     def deployed(self):
         """The deploy adds its own events in front, newest first, as CloudFormation lists them."""
@@ -969,7 +979,9 @@ class DeployReasonTests(unittest.TestCase):
         cfn.events = None  # the stack does not exist before this deploy
         cfn.events_after_deploy = [
             {"LogicalResourceId": "Cache", "ResourceType": "AWS::ElastiCache::ServerlessCache",
-             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Quota reached"}]
+             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Quota reached"},
+            {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
+             "ResourceStatus": "CREATE_IN_PROGRESS", "ResourceStatusReason": "User Initiated"}]
         original = cfn.deployed
 
         def deployed():
@@ -1245,6 +1257,7 @@ class StackEventsOnlyOnStackFailureTests(unittest.TestCase):
     def test_a_stack_failure_whose_operation_started_before_this_deploy_keeps_the_cli_message(self):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
         old = datetime.fromtimestamp(NOW - 3600, tz=timezone.utc)
+        cfn.stack = {"StackStatus": "UPDATE_ROLLBACK_COMPLETE", "LastUpdatedTime": old}
         cfn.events = [
             {"LogicalResourceId": "DataTable", "ResourceType": "AWS::DynamoDB::Table", "Timestamp": old,
              "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Table limit exceeded"},
@@ -1324,6 +1337,78 @@ class FailEvidenceTests(unittest.TestCase):
         self.assertEqual(dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["status"], "building")
         self.assertEqual(lam.invokes, [])
         self.assertEqual(kvs.entries, {})
+
+
+class OperationOwnershipTests(unittest.TestCase):
+    """F7 round 5: an event counts only when its operation began after the stack's last update before this deploy."""
+
+    def stack_events(self, when, reason):
+        stamp = datetime.fromtimestamp(when, tz=timezone.utc)
+        return [
+            {"LogicalResourceId": "DataTable", "ResourceType": "AWS::DynamoDB::Table", "Timestamp": stamp,
+             "ResourceStatus": "UPDATE_FAILED", "ResourceStatusReason": reason},
+            {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
+             "Timestamp": stamp, "ResourceStatus": "UPDATE_IN_PROGRESS", "ResourceStatusReason": "User Initiated"},
+        ]
+
+    def run_failing(self, cfn_setup):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn_setup(cfn)
+        runner.deploy_result = (255, "Failed to create/update the stack. Run describe-stack-events for details")
+        self.assertFalse(builder.run())
+        return dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
+
+    def test_a_failure_from_seconds_before_the_deploy_keeps_the_cli_message(self):
+        def setup(cfn):
+            cfn.stack = {"StackStatus": "UPDATE_ROLLBACK_COMPLETE",
+                         "LastUpdatedTime": datetime.fromtimestamp(NOW - 10, tz=timezone.utc)}
+            cfn.events = self.stack_events(NOW - 10, "Old table error")
+        failure = self.run_failing(setup)
+        self.assertNotIn("Old table error", failure)
+        self.assertIn("describe-stack-events", failure)
+
+    def test_an_operation_newer_than_the_last_update_names_the_resource(self):
+        def setup(cfn):
+            cfn.stack = {"StackStatus": "UPDATE_COMPLETE",
+                         "LastUpdatedTime": datetime.fromtimestamp(NOW - 10, tz=timezone.utc)}
+            cfn.events = self.stack_events(NOW - 10, "Old table error")
+            cfn.events_after_deploy = self.stack_events(NOW + 5, "New table error")
+        self.assertIn("DataTable: New table error", self.run_failing(setup))
+
+    def test_events_without_their_operation_start_keep_the_cli_message(self):
+        def setup(cfn):
+            cfn.events_after_deploy = self.stack_events(NOW + 5, "New table error")[:1]
+        self.assertNotIn("New table error", self.run_failing(setup))
+
+    def test_an_unreadable_stack_before_the_deploy_keeps_the_cli_message(self):
+        def setup(cfn):
+            cfn.describe_errors = 1
+            cfn.events_after_deploy = self.stack_events(NOW + 5, "New table error")
+        self.assertNotIn("New table error", self.run_failing(setup))
+
+    def test_the_stack_before_the_deploy_is_read_but_no_event(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
+        self.assertFalse(builder.run())
+        self.assertEqual(cfn.event_lookups, 0)
+
+
+class ObservedClaimTests(unittest.TestCase):
+    """F6 round 5: a reaper claim the build saw is the evidence; a later unreadable item does not erase it."""
+
+    def test_a_seen_reaper_claim_takes_the_probe_back_even_when_reads_then_fail(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+
+        def reaper_finishes_then_reads_fail():
+            item = dynamo.tables[ENV["SANDBOXES_TABLE"]][ENV_ID]
+            item.update({"deleteRun": {"S": "reaper-run"}, "status": {"S": "deleted"}})
+            dynamo.failing_reads = [1, 1000]  # the read after the put sees the claim; every later read fails
+
+        kvs.before_probe_put = reaper_finishes_then_reads_fail
+        self.assertFalse(builder.run())
+        self.assertNotIn(ENV_ID, kvs.entries)
+        self.assertIsNone(runner.deploy())
+        self.assertEqual(lam.invokes, [])
 
 
 class LogTests(unittest.TestCase):
