@@ -233,8 +233,13 @@ class FakeDynamo:
             self.update_item(**update)
         return {}
 
+    delete_errors = 0
+
     def delete_item(self, TableName, Key, **kwargs):
         self.calls.append(("DeleteItem", TableName))
+        if self.delete_errors:
+            self.delete_errors -= 1
+            raise FakeClientError("ProvisionedThroughputExceededException", "slow down")
         self.tables[TableName].pop(Key["id"]["S"], None)
         self.world.note(("delete", TableName))
 
@@ -256,19 +261,35 @@ class FakeKvs:
         self.world = world
         self.entries = {}
         self.etag = 1
+        self.puts = []
 
     after_describe = None
 
+    def get_key(self, KvsARN, Key):
+        if Key not in self.entries:
+            raise FakeClientError("ResourceNotFoundException", "no such key")
+        return {"Key": Key, "Value": self.entries[Key], "ItemCount": len(self.entries)}
+
+    def probing(self):
+        raw = self.entries.get(ENV_ID)
+        return bool(raw) and "probe" in json.loads(raw)
+
     def describe_key_value_store(self, KvsARN):
         answer = {"ETag": f"etag-{self.etag}"}
-        if self.after_describe:
+        # Fires around the publication only, once the probe entry is in place.
+        if self.after_describe and self.probing():
             hook, self.after_describe = self.after_describe, None
             hook()
         return answer
 
     before_put = None
+    before_probe_put = None
+    delete_errors = 0
 
     def delete_key(self, KvsARN, Key, IfMatch):
+        if self.delete_errors:
+            self.delete_errors -= 1
+            raise FakeClientError("ThrottlingException", "Rate exceeded")
         if IfMatch != f"etag-{self.etag}":
             raise FakeClientError("ConflictException", "stale etag")
         if Key not in self.entries:
@@ -279,7 +300,12 @@ class FakeKvs:
         return {"ETag": f"etag-{self.etag}"}
 
     def put_key(self, KvsARN, Key, Value, IfMatch):
-        if self.before_put:
+        self.puts.append(json.loads(Value))
+        probe = "probe" in json.loads(Value)
+        if probe and self.before_probe_put:
+            hook, self.before_probe_put = self.before_probe_put, None
+            hook()
+        if not probe and self.before_put:
             hook, self.before_put = self.before_put, None
             hook()
         if IfMatch != f"etag-{self.etag}":
@@ -384,10 +410,28 @@ class FakeHttp:
         self.statuses = list(statuses)
         self.urls = []
         self.timeouts = []
+        self.headers = []
+        self.entries = []
+        self.kvs = None
 
-    def __call__(self, url, timeout):
+    def viewer_passes(self, headers):
+        """viewer.js: the entry's probe in x-cherry-probe passes; otherwise only a published link mode does."""
+        raw = self.kvs.entries.get(ENV_ID) if self.kvs is not None else json.dumps({"mode": "link", "exp": EXPIRES})
+        entry = json.loads(raw) if raw else None
+        self.entries.append(entry)
+        if not entry:
+            return False
+        if entry.get("probe") and (headers or {}).get("x-cherry-probe") == entry["probe"]:
+            return True
+        return entry.get("mode") == "link"
+
+    def __call__(self, url, timeout, headers=None):
         self.urls.append(url)
         self.timeouts.append(timeout)
+        self.headers.append(dict(headers or {}))
+        if not self.viewer_passes(headers):
+            self.world.note(("health", 404))
+            return 404, b"Not Found"
         status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
         self.world.note(("health", status))
         if isinstance(status, Exception):
@@ -446,6 +490,7 @@ def make(statuses=(200,), env=None, access=None, sandbox=None, health_timeout=No
         dynamo.tables[ENV["ACCESS_TABLE"]][ENV_ID] = access
     runner, http = FakeRunner(world), FakeHttp(world, statuses)
     runner.cfn = cfn
+    http.kvs = kvs
     clients = {"dynamodb": dynamo, "kvs": kvs, "s3": s3, "cloudformation": cfn, "ecr": FakeEcr(), "lambda": lam}
     kwargs = {}
     if health_timeout is not None:
@@ -698,7 +743,7 @@ class FailureTests(unittest.TestCase):
     def test_deleting_started_during_the_build_stops_before_access(self):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
 
-        def answer(url, timeout):
+        def answer(url, timeout, headers=None):
             dynamo.tables[ENV["SANDBOXES_TABLE"]][ENV_ID]["status"] = {"S": "deleting"}
             return 200, b"{}"
 
@@ -781,7 +826,7 @@ class HealthDeadlineTests(unittest.TestCase):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(health_timeout=60)
         calls = []
 
-        def slow(url, timeout):
+        def slow(url, timeout, headers=None):
             calls.append(world.now)
             if len(calls) == 1:
                 world.now += 30
@@ -810,7 +855,8 @@ class RaceTests(unittest.TestCase):
             item = self.sandbox(dynamo)
             item["deleteRun"] = {"S": "reaper-run"}
             dynamo.tables[ENV["ACCESS_TABLE"]].pop(ENV_ID, None)
-            kvs.entries.pop(ENV_ID, None)
+            if kvs.entries.pop(ENV_ID, None) is not None:
+                kvs.etag += 1
             if deleting:
                 item["status"] = {"S": "deleting"}
         return claim
@@ -838,7 +884,7 @@ class RaceTests(unittest.TestCase):
     def test_an_older_build_does_not_mark_a_newer_deploy_ready(self):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
 
-        def newer_build_starts(url, timeout):
+        def newer_build_starts(url, timeout, headers=None):
             self.sandbox(dynamo)["buildRun"] = {"S": "newer-build"}
             self.sandbox(dynamo)["deploy"] = {"N": "2"}
             return 200, b"{}"
@@ -870,7 +916,7 @@ class RaceTests(unittest.TestCase):
     def test_an_older_build_that_fails_leaves_the_newer_deploy_alone(self):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(statuses=(503,), health_timeout=20)
 
-        def newer_build_finishes(url, timeout):
+        def newer_build_finishes(url, timeout, headers=None):
             self.sandbox(dynamo)["buildRun"] = {"S": "newer-build"}
             self.sandbox(dynamo)["status"] = {"S": "ready"}
             return 503, b""
@@ -1015,6 +1061,111 @@ class EventOwnershipTests(unittest.TestCase):
         cfn.events = [{"LogicalResourceId": "Cache", "ResourceType": "AWS::ElastiCache::ServerlessCache",
                        "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Quota reached"}]
         cfn.lookup_errors = 1  # the lookup before the deploy is throttled
+        runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
+        self.assertFalse(builder.run())
+        failure = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
+        self.assertIn("Parameter RulePriority is invalid", failure)
+        self.assertNotIn("Quota", failure)
+
+
+class ProbeTests(unittest.TestCase):
+    """F1: health reaches the unpublished app through the viewer with a random probe on this id's KVS entry."""
+
+    def test_health_goes_through_the_probe_before_the_link_is_published(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(statuses=(503, 200))
+        self.assertTrue(builder.run())
+        first = kvs.puts[0]
+        self.assertEqual(first["mode"], "building")
+        self.assertEqual(first["exp"], EXPIRES)
+        self.assertGreaterEqual(len(first["probe"]), 20)
+        for entry, headers in zip(http.entries, http.headers):
+            self.assertEqual(entry, first)  # nothing was published while health ran
+            self.assertEqual(headers, {"x-cherry-probe": first["probe"]})
+        self.assertEqual(json.loads(kvs.entries[ENV_ID]), {"mode": "emails", "exp": EXPIRES})
+        self.assertEqual(dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["status"], "ready")
+
+    def test_the_probe_entry_is_written_after_the_claim_and_before_the_deploy(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        self.assertTrue(builder.run())
+        order = [e for e, _ in world.events]
+        claim = next(i for i, e in enumerate(order) if e[0] == "update" and "buildRun" in e[2])
+        probe = order.index(("kvs", ENV_ID))
+        self.assertLess(claim, probe)
+        self.assertLess(probe, order.index(("deploy",)))
+
+    def test_an_existing_entry_keeps_its_mode_and_exp_while_building(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        kvs.entries[ENV_ID] = json.dumps({"mode": "link", "exp": EXPIRES - 100})
+        self.assertTrue(builder.run())
+        self.assertEqual({k: v for k, v in kvs.puts[0].items() if k != "probe"}, {"mode": "link", "exp": EXPIRES - 100})
+        self.assertEqual(json.loads(kvs.entries[ENV_ID]), {"mode": "emails", "exp": EXPIRES})
+
+    def test_each_build_has_its_own_probe_and_never_logs_it(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        self.assertTrue(builder.run())
+        again = build.Builder(builder.clients, builder.env, run=runner, http_get=http, clock=world.clock,
+                              sleep=world.sleep, log=world.logs.append)
+        self.assertTrue(again.run())
+        probes = [p["probe"] for p in kvs.puts if "probe" in p]
+        self.assertEqual(len(probes), 2)
+        self.assertNotEqual(probes[0], probes[1])
+        text = "\n".join(world.logs + [json.dumps(dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID))])
+        for value in probes:
+            self.assertNotIn(value, text)
+
+    def test_a_failed_build_leaves_the_link_unpublished(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(statuses=(503,), health_timeout=20)
+        self.assertFalse(builder.run())
+        self.assertEqual(json.loads(kvs.entries[ENV_ID])["mode"], "building")  # 404 to all but the probe
+        self.assertEqual(lam.invokes, [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID})])
+
+
+class FenceTests(unittest.TestCase):
+    """F6 round 3: a reaper that finishes between the ownership read and a put never leaves the link reachable."""
+
+    def reaper_finishes(self, dynamo, kvs):
+        def finish():
+            item = dynamo.tables[ENV["SANDBOXES_TABLE"]][ENV_ID]
+            item.update({"deleteRun": {"S": "reaper-run"}, "status": {"S": "deleted"}})
+            dynamo.tables[ENV["ACCESS_TABLE"]].pop(ENV_ID, None)
+            if kvs.entries.pop(ENV_ID, None) is not None:
+                kvs.etag += 1
+        return finish
+
+    def assert_gone(self, builder, dynamo, kvs, lam):
+        self.assertFalse(builder.run())
+        self.assertNotIn(ENV_ID, kvs.entries)
+        self.assertNotIn(ENV_ID, dynamo.tables[ENV["ACCESS_TABLE"]])
+        self.assertEqual(dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["status"], "deleted")
+        self.assertEqual(lam.invokes, [])
+
+    def test_a_reaper_finishing_before_the_probe_put_of_an_absent_key(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        kvs.before_probe_put = self.reaper_finishes(dynamo, kvs)
+        self.assert_gone(builder, dynamo, kvs, lam)
+        self.assertIsNone(runner.deploy())
+
+    def test_a_reaper_finishing_before_the_publication_put(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        kvs.before_put = self.reaper_finishes(dynamo, kvs)
+        self.assert_gone(builder, dynamo, kvs, lam)
+
+    def test_taking_the_entry_back_retries_transient_errors(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        kvs.before_probe_put = self.reaper_finishes(dynamo, kvs)
+        kvs.delete_errors = 2
+        dynamo.delete_errors = 2
+        self.assert_gone(builder, dynamo, kvs, lam)
+
+
+class CliReasonTests(unittest.TestCase):
+    """F7 round 3: stack events are read only when the CLI says the stack operation itself failed."""
+
+    def test_a_cli_rejection_keeps_its_message_even_when_new_events_exist(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn.events_after_deploy = [
+            {"LogicalResourceId": "Cache", "ResourceType": "AWS::ElastiCache::ServerlessCache",
+             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Quota reached"}]
         runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
         self.assertFalse(builder.run())
         failure = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
