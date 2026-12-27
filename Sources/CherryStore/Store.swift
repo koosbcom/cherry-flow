@@ -44,8 +44,8 @@ public enum StoreError: Error, Equatable, Sendable {
 
 public struct StoredCard: Equatable, Sendable {
     public var cf: String
-    public var trelloID: String?
-    /// The dispatcher's short id: the Trello one for an imported card, else the CF id.
+    public var importedID: String?
+    /// The dispatcher's short id: the old one for an imported card, else the CF id.
     public var short: String
     fileprivate var seq: Int64
 }
@@ -58,7 +58,7 @@ public struct Change: Equatable, Sendable {
     public var detail: String
 }
 
-/// The cards, in SQLite. One process owns it (CherryAgent). Reads answer with the JSON the dispatcher already reads from Trello.
+/// The cards, in SQLite. One process owns it (CherryAgent). Reads answer with the JSON the dispatcher reads.
 public final class Store {
     let db: DB
     private let now: () -> Date
@@ -128,7 +128,7 @@ public final class Store {
         if let n = cfNumber(key) { rows = try db.query("SELECT seq, trello_id, short FROM cards WHERE seq = ?", [.int(n)]) }
         else { rows = try db.query("SELECT seq, trello_id, short FROM cards WHERE trello_id = ? OR short = ?", [.text(key), .text(key)]) }
         guard let r = rows.first, let seq = r[0].int else { return nil }
-        return StoredCard(cf: "CF-\(seq)", trelloID: r[1].text, short: r[2].text ?? "CF-\(seq)", seq: seq)
+        return StoredCard(cf: "CF-\(seq)", importedID: r[1].text, short: r[2].text ?? "CF-\(seq)", seq: seq)
     }
 
     private func cfNumber(_ s: String) -> Int64? { s.hasPrefix("CF-") ? Int64(s.dropFirst(3)) : nil }
@@ -138,7 +138,7 @@ public final class Store {
         return name
     }
 
-    // MARK: Reads, shaped like Trello's
+    // MARK: Reads, in the shape the dispatcher expects
 
     /// `shown`: for the app, with renamed businesses under their new names (see `renameProject`). Everyone else gets the titles as kept.
     public func lists(shown: Bool = false) throws -> Data {
@@ -196,7 +196,7 @@ public final class Store {
         if let busy = row?.first?.int, busy != 0 { throw StoreError.sqlite("wal checkpoint busy") }
     }
 
-    /// The newest ones (50 unless asked), newest first, as Trello's comment actions.
+    /// The newest ones (50 unless asked), newest first, as comment actions.
     public func comments(_ idOrAlias: String, limit: Int = 50) throws -> Data {
         let c = try need(idOrAlias)
         let rows = try db.query("SELECT id, at, author, text FROM comments WHERE card = ? ORDER BY at DESC, id DESC LIMIT ?", [.int(c.seq), .int(Int64(max(1, min(limit, 1_000))))])
@@ -207,8 +207,8 @@ public final class Store {
         return try JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
     }
 
-    private func allComments(_ c: StoredCard) throws -> [TrelloComment] {
-        try db.query("SELECT at, text FROM comments WHERE card = ? ORDER BY at, id", [.int(c.seq)]).map { TrelloComment(at: Date(timeIntervalSince1970: $0[0].real ?? 0), text: $0[1].text ?? "") }
+    private func allComments(_ c: StoredCard) throws -> [CardComment] {
+        try db.query("SELECT at, text FROM comments WHERE card = ? ORDER BY at, id", [.int(c.seq)]).map { CardComment(at: Date(timeIntervalSince1970: $0[0].real ?? 0), text: $0[1].text ?? "") }
     }
 
     private func labelsByCard() throws -> [Int64: [(id: String, name: String)]] {
@@ -319,7 +319,7 @@ public final class Store {
               rules.lint, ruleActive(since: rules.lintSince, at: created),
               let entry = LintBook.load(url: lintBook)[repo: repo] else { return nil }
         var comments = try allComments(c)
-        if let adding { comments.append(TrelloComment(at: Date(timeIntervalSince1970: stamp()), text: adding)) }
+        if let adding { comments.append(CardComment(at: Date(timeIntervalSince1970: stamp()), text: adding)) }
         return lintDoneProblem(repo: repo, lint: entry.lint, comments: comments)
     }
 
@@ -397,7 +397,7 @@ public final class Store {
         try log(c.cf, "comment", by, text)
     }
 
-    /// At the top of the list, like the dispatcher asks Trello for.
+    /// At the top of the list, as the dispatcher asks.
     @discardableResult public func createCard(list: String, name: String, desc: String, by: Author) throws -> Data {
         _ = try needList(list)
         var made = "", stored = desc
@@ -672,7 +672,7 @@ public func rewriteState(_ json: Data, store: Store) throws -> (Data, unknown: [
         guard let old = root[section] as? [String: Any] else { continue }
         var new: [String: Any] = [:]
         for (key, value) in old {
-            if let c = try store.resolve(key), c.trelloID == key || c.cf == key { new[c.cf] = value }
+            if let c = try store.resolve(key), c.importedID == key || c.cf == key { new[c.cf] = value }
             else { new[key] = value; if !unknown.contains(key) { unknown.append(key) } }
         }
         root[section] = new
@@ -760,9 +760,9 @@ public func rewriteIDs(_ json: Data, store: Store, toTrello: Bool = false) throw
     func cf(_ s: String) throws -> String? {
         if toTrello {
             guard s.hasPrefix("CF-"), let c = try store.resolve(s), c.cf == s else { return nil }
-            return c.trelloID
+            return c.importedID
         }
-        guard s.count == 24, s.allSatisfy(\.isHexDigit), let c = try store.resolve(s), c.trelloID == s else { return nil }
+        guard s.count == 24, s.allSatisfy(\.isHexDigit), let c = try store.resolve(s), c.importedID == s else { return nil }
         return c.cf
     }
     func walk(_ v: Any) throws -> Any {

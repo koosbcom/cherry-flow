@@ -49,7 +49,7 @@ private extension URLRequest {
     }
 }
 
-private func ask(_ s: Store) throws -> TrelloComment { try #require(latestAsk(try decodeComments(s.comments("CF-1", limit: 10)))) }
+private func ask(_ s: Store) throws -> CardComment { try #require(latestAsk(try decodeComments(s.comments("CF-1", limit: 10)))) }
 
 @Suite struct MarkDeliveredStoreTests {
     /// The app's steps against this router, as AppModel+Delivered16 makes them.

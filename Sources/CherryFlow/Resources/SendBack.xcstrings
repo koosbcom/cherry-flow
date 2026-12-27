@@ -177,7 +177,7 @@
       }
     },
     "Only a card with a pull request on Cherry Flow can go back to the builder.": {
-      "comment": "Send-back refused: no PR, or the cards are on Trello.",
+      "comment": "Send-back refused: no PR, or the card store is not available.",
       "localizations": {
         "pt-BR": {
           "stringUnit": {

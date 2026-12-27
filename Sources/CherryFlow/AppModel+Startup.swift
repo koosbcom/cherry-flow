@@ -24,10 +24,10 @@ struct StartupSupport: Sendable {
 }
 
 struct SampleStartup: Sendable {
-    let lists: [TrelloList]
+    let lists: [CardList]
     let dispatcher: DispatcherData
     let t3: T3Activity
-    let comments: [String: [TrelloComment]]
+    let comments: [String: [CardComment]]
     let book: DeliverableBook
     let cards: [FeatureCard]
     let refresh: BoardRefresh

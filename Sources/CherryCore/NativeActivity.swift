@@ -28,7 +28,7 @@ public func mergedActivity(t3: T3Activity?, native: T3Activity) -> T3Activity {
 }
 
 /// The board lists exclude cards that may still have an old dispatcher state after a move.
-public func t3Needed(dispatcher: DispatcherData, lists: [TrelloList]? = nil) -> Bool {
+public func t3Needed(dispatcher: DispatcherData, lists: [CardList]? = nil) -> Bool {
     if let lists {
         return lists.contains { list in
             guard let kind = ListKind(listName: list.name), ![.done, .discarded, .backlog].contains(kind) else { return false }

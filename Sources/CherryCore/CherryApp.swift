@@ -3,7 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// The app on Cherry Flow's own store (step 3e). Card requests keep Trello's paths, because CherryAgent serves them, and go only to its socket.
+// The app on Cherry Flow's own store (step 3e). Card requests go only to CherryAgent's socket. Their `/1/…` paths are the ones it serves the dispatcher.
 
 /// In every request to CherryAgent, so `cutover.sh check` can tell that a built app has this code.
 public let cherryFlowStoreMarker = "cherry-flow-store-v1"
@@ -236,10 +236,10 @@ public func parseTaskDraft(_ reply: String) -> (title: String, desc: String)? {
 
 /// The comment state shown alongside the description from the board.
 public struct CardDetails: Equatable, Sendable {
-    public var comments: [TrelloComment]
+    public var comments: [CardComment]
     public var hasReadComments: Bool
     public var problem: String?
-    public init(comments: [TrelloComment], hasReadComments: Bool = true, problem: String? = nil) {
+    public init(comments: [CardComment], hasReadComments: Bool = true, problem: String? = nil) {
         self.comments = comments
         self.hasReadComments = hasReadComments
         self.problem = problem

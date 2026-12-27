@@ -58,7 +58,7 @@ public func isValidCardDependencyID(_ id: String) -> Bool {
 }
 
 /// Canonical lookup key matching CherryAgent (`Store.resolve`): `CF-N` is normalized to uppercase `CF-`,
-/// while 8-character short links and Trello IDs remain strictly case-sensitive.
+/// while 8-character short links and imported ids remain strictly case-sensitive.
 public func cardDependencyKey(_ raw: String) -> String {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if let match = trimmed.wholeMatch(of: /(?i:cf)-(\d+)/) {
@@ -93,7 +93,7 @@ public struct ResolvedCardInfo: Equatable, Sendable, Decodable {
 public struct CardRelationsOrigin: Hashable, Sendable {
     public var folder: String
     public var store: CardStore
-    public var trelloStore: CardStore?
+    public var boardStore: CardStore?
     public var boardID: String?
     public var canonicalBoardID: String?
     public var sample: Bool
@@ -101,14 +101,14 @@ public struct CardRelationsOrigin: Hashable, Sendable {
     public init(
         folder: String,
         store: CardStore,
-        trelloStore: CardStore?,
+        boardStore: CardStore?,
         boardID: String?,
         canonicalBoardID: String?,
         sample: Bool
     ) {
         self.folder = folder
         self.store = store
-        self.trelloStore = trelloStore
+        self.boardStore = boardStore
         self.boardID = boardID
         self.canonicalBoardID = canonicalBoardID
         self.sample = sample
@@ -142,7 +142,7 @@ public struct SavedCardDescription: Equatable, Sendable {
 }
 
 /// Replaces `desc` on a single card within `lists`, leaving every other card untouched.
-public func applyingCardDescription(_ desc: String, to lists: [TrelloList], cardID: String) -> [TrelloList] {
+public func applyingCardDescription(_ desc: String, to lists: [CardList], cardID: String) -> [CardList] {
     lists.map { list in
         var copy = list
         copy.cards = list.cards.map { card in
@@ -157,11 +157,11 @@ public func applyingCardDescription(_ desc: String, to lists: [TrelloList], card
 /// Overlays any card descriptions saved after a board read began (`entry.seq > readSeq`) and retires older entries
 /// whose saves are already reflected by the newer board read (`entry.seq <= readSeq`).
 public func reconcileBoardRead(
-    lists: [TrelloList],
+    lists: [CardList],
     readSeq: UInt64,
     origin: CardRelationsOrigin,
     saved: inout [CardRelationsDraftKey: SavedCardDescription]
-) -> (lists: [TrelloList], hadPendingNewerWrites: Bool) {
+) -> (lists: [CardList], hadPendingNewerWrites: Bool) {
     var result = lists
     var pending = false
     var retired: [CardRelationsDraftKey] = []
@@ -184,7 +184,7 @@ public struct CardDependencyContext: Equatable, Sendable {
     public var cardID: String
     public var cardShortLink: String
     public var knownCards: Set<String>
-    /// Maps canonical lookup keys (`CF-N` uppercase; short links and Trello IDs exact case) to canonical references.
+    /// Maps canonical lookup keys (`CF-N` uppercase; short links and imported ids exact case) to canonical references.
     public var canonicalIDs: [String: String]
     /// Canonical dependency reference -> canonical dependency references that card depends on.
     public var dependenciesByCard: [String: [String]]
@@ -206,7 +206,7 @@ public struct CardDependencyContext: Equatable, Sendable {
     public init(
         cardID: String,
         cardShortLink: String = "",
-        lists: [TrelloList],
+        lists: [CardList],
         dispatcher: DispatcherData? = nil,
         resolvedCards: [ResolvedCardInfo] = []
     ) {
@@ -405,7 +405,7 @@ public func cardDependencyTraversalSeeds(
 /// non-open cards without a cached `desc` are fetched via `fetch`, with `maxFetches` bounding only network fetches.
 public func resolveTransitiveCardDependencies(
     seeds: [String],
-    lists: [TrelloList],
+    lists: [CardList],
     cached: [String: ResolvedCardInfo] = [:],
     maxFetches: Int = 64,
     fetch: (String) async -> ResolvedCardInfo?
@@ -1392,7 +1392,7 @@ public func cardRelationRepoSuggestions(
 public func cardRelationDependencySuggestions(
     project: String,
     tasks: [TaskItem],
-    lists: [TrelloList] = [],
+    lists: [CardList] = [],
     excluding current: [String],
     context: CardDependencyContext
 ) -> (project: [CardDependencyOption], other: [CardDependencyOption]) {
@@ -1451,7 +1451,7 @@ public struct CardRelationsBoardIndex: Equatable, Sendable {
     public let cardReposByProject: [String: Set<String>]
 
     public init(
-        lists: [TrelloList],
+        lists: [CardList],
         tasks: [TaskItem] = [],
         dispatcher: DispatcherData? = nil,
         resolvedCards: [ResolvedCardInfo] = []

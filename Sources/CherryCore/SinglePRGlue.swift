@@ -36,7 +36,7 @@ public func singlePRStep(for d: Deliverable, doneCards: Set<String>, seen: Set<S
 
 /// The last verifier result the dispatcher wrote on the card: "Verifier PASS …", "Verifier: FAIL (send-back …)", or the
 /// scoped review's "Scoped verifier PASS …". Nil when no comment says.
-public func recordedVerdict(_ comments: [TrelloComment]) -> String? {
+public func recordedVerdict(_ comments: [CardComment]) -> String? {
     var found: String?
     for c in comments.sorted(by: { $0.at < $1.at }) {
         let line = c.text.prefix { $0 != "\n" }
@@ -59,9 +59,9 @@ func singlePRVerdict(_ state: CardState, recorded: String?) -> String? {
 
 /// The finished tasks of `d` in `repo`, in the order they finished, each with its own PR's commits and its review. Stage
 /// cards, other repos' tasks and unfinished ones are left out. `titles` (card id to title) wins over the deliverable's.
-/// `comments` (card id to its Trello comments) give each task's recorded verdict.
+/// `comments` (card id to its comments) give each task's recorded verdict.
 public func singlePRTasks(for d: Deliverable, repo: String, dispatcher: DispatcherData, titles: [String: String],
-                          comments: [String: [TrelloComment]] = [:], runner: any CommandRunner) async throws -> [SinglePRTask] {
+                          comments: [String: [CardComment]] = [:], runner: any CommandRunner) async throws -> [SinglePRTask] {
     let done = singlePRTaskStates(for: d, repo: repo, dispatcher: dispatcher)
     return try done.map { id, s in
         let number = s.pr.flatMap { Int($0.lastPathComponent) }
@@ -108,7 +108,7 @@ public struct SinglePRJobs: Sendable {
 }
 
 /// The task cards' comments could not be read, so no verdict is known and no body is written. `card` is nil when
-/// Trello could not be reached at all.
+/// the board could not be reached at all.
 public struct SinglePRCommentsError: Error, CustomStringConvertible {
     public var card: String?
     public init(card: String?) { self.card = card }
@@ -181,7 +181,7 @@ public func singlePRPlannedBranch(_ descs: [String]) -> String? {
 /// The whole update of one repo: the PR saved for the repo, or else the one found or opened on `branch`; then its body
 /// from the finished tasks. Returns the PR's URL; a failed body update throws `SinglePRSyncError.bodyNotUpdated`.
 public func singlePRSyncRepo(_ d: Deliverable, repo: String, branch: String, dispatcher: DispatcherData, titles: [String: String],
-                             comments: [String: [TrelloComment]] = [:], runner: any CommandRunner) async throws -> URL {
+                             comments: [String: [CardComment]] = [:], runner: any CommandRunner) async throws -> URL {
     let tasks = try await singlePRTasks(for: d, repo: repo, dispatcher: dispatcher, titles: titles, comments: comments, runner: runner)
     let body = singlePRBody(feature: d.feature, branch: branch, tasks: tasks)
     let saved = d.singlePRs[repo].flatMap { url in singlePRNumber(url).map { (url, $0) } }

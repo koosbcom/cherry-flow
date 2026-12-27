@@ -13,7 +13,7 @@ private func tid(_ minutesAgo: Double, _ tail: String) -> String { String(format
 private final class Clock: @unchecked Sendable { var t = noon; func tick() -> Date { t += 1; return t } }
 
 @Suite struct AppOnAgentTests {
-    @Test("E7 the app's reads and writes work on CherryAgent as they did on Trello") func appRequests() throws {
+    @Test("E7 the app's reads and writes work on CherryAgent") func appRequests() throws {
         let s = try Store(path: ":memory:", now: Clock().tick)
         let a = tid(90, "aaaaaaaaaaaaaaaa")
         _ = try s.importBoard(Data("""
@@ -30,7 +30,7 @@ private final class Clock: @unchecked Sendable { var t = noon; func tick() -> Da
                                                 headers: Dictionary(uniqueKeysWithValues: x.headers.map { ($0.key.lowercased(), $0.value) }), body: x.body))
             return (res.status, res.body)
         }
-        let reader = TrelloReader(boardID: "b1"), writer = TrelloWriter()
+        let reader = BoardReader(boardID: "b1"), writer = CommentWriter()
         let (status, board) = try send(reader.board())
         #expect(status == 200)
         let lists = try decodeLists(board)

@@ -5,9 +5,9 @@ import Testing
 /// Found by the independent review of step 1.
 @Suite struct ReviewFindingsTests {
     @Test("an unread question never shows the old one") func unread() {
-        let comments = ["id-AAAA1111": [TrelloComment(at: ago(90), text: "Dispatcher | Sergio ask: Verifier run failed: error.")]]
-        let lists = [TrelloList(name: "Needs Sergio", cards: [card("AAAA1111")])]
-        func first(_ unread: Set<String>) -> Decision? { buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, comments: comments, unread: unread, now: noon).decisions().first }
+        let comments = ["id-AAAA1111": [CardComment(at: ago(90), text: "Dispatcher | Sergio ask: Verifier run failed: error.")]]
+        let lists = [CardList(name: "Needs Sergio", cards: [card("AAAA1111")])]
+        func first(_ unread: Set<String>) -> Decision? { buildSnapshot(boardLists: lists, dispatcher: DispatcherData(), t3: nil, comments: comments, unread: unread, now: noon).decisions().first }
         #expect(first([])?.kind == .retryAgent)
         #expect(first(["id-AAAA1111"])?.kind == .other && first(["id-AAAA1111"])?.recommended == nil && first(["id-AAAA1111"])?.lowRisk == false)
         #expect(first(["id-AAAA1111"])?.question == "The latest question could not be read. Open the card.")
@@ -51,14 +51,14 @@ import Testing
 
     @Test("finished cards that were archived still count for their project") func archived() {
         let d = DispatcherData(cards: ["gone": CardState(shortLink: "GONE0001", phase: .done, business: "storefront"), "odd": CardState(shortLink: "ODD00001", phase: .done, business: "elsewhere")])
-        let s = buildSnapshot(trello: [TrelloList(name: "To Do", cards: [card("AAAA1111")])], dispatcher: d, t3: nil, now: noon)
+        let s = buildSnapshot(boardLists: [CardList(name: "To Do", cards: [card("AAAA1111")])], dispatcher: d, t3: nil, now: noon)
         #expect(s.links(project: "Storefront") == ["AAAA1111", "GONE0001"] && s.projects == ["Storefront"])
     }
 
     @Test("cards that are done, dropped or parked are never stuck") func notStuck() {
         let state = CardState(shortLink: "AAAA1111", phase: .building, blocked: 3)
         for list in ["Done", "Discarded", "Backlog"] {
-            #expect(buildSnapshot(trello: [TrelloList(name: list, cards: [card("AAAA1111")])], dispatcher: DispatcherData(cards: ["id-AAAA1111": state]), t3: nil, now: noon).stuck().isEmpty)
+            #expect(buildSnapshot(boardLists: [CardList(name: list, cards: [card("AAAA1111")])], dispatcher: DispatcherData(cards: ["id-AAAA1111": state]), t3: nil, now: noon).stuck().isEmpty)
         }
     }
 }

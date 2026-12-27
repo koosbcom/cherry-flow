@@ -98,7 +98,7 @@ let nonNativeSessionMessage = "session is not from the native agent engine"
 
 private struct BadRequest: Error { var message: String }
 
-/// Turns requests into store calls. Writes through Trello's paths need an author; agents have their own routes.
+/// Turns requests into store calls. Writes through the `/1/…` paths need an author; agents have their own routes.
 public final class Router: @unchecked Sendable {
     let store: Store
     let dispatcher: () -> DispatcherData?

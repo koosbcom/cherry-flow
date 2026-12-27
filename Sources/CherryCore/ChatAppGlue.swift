@@ -68,7 +68,7 @@ public func chatMaterial(
     unassignedRepos: Set<String> = [],
     tasks: [TaskItem],
     descs: [String: String],
-    comments: [String: [TrelloComment]],
+    comments: [String: [CardComment]],
     repoFolders: [String: URL],
     history: [String: String],
     vault: URL?,

@@ -47,7 +47,7 @@ private func planned(_ b: CardStage = .done) -> Deliverable {
     @Test("R74.a an upgrade never announces a ready deliverable twice") func noSecondAnnouncement() throws {
         let old = try JSONDecoder().decode(DeliverableBook.self, from: json(announcedBeforeStep4))
         var book = try JSONDecoder().decode(DeliverableBook.self, from: JSONEncoder().encode(old))
-        let lists = [TrelloList(name: "Done", cards: [card("ROLL0001", "[Storefront] Roll out", desc: "Repo: acme/storefront", labels: ["PI-33"])])]
+        let lists = [CardList(name: "Done", cards: [card("ROLL0001", "[Storefront] Roll out", desc: "Repo: acme/storefront", labels: ["PI-33"])])]
         let board = featureCards(lists, dispatcher: DispatcherData())
         #expect(book.look(board, dispatcher: DispatcherData()).isEmpty)
         #expect(book.deliverables.first?.status == .ready && book.deliverables.first?.finishTried == true)

@@ -269,34 +269,34 @@ import Testing
     @Test("F1 pergunta ativa do dispatcher descarta rodadas anteriores e single PR changed") func activeAskAndRoundIsolation() throws {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         // Note alone without a `Dispatcher | Sergio ask:` is not actionable yet.
-        #expect(pendingRollout(comments: [TrelloComment(at: t0, text: greenNote)]) == nil)
+        #expect(pendingRollout(comments: [CardComment(at: t0, text: greenNote)]) == nil)
 
         // New ask `single PR changed` clears the approval panel even when an earlier round asked `approve single PR`.
         let changedAsk = [
-            TrelloComment(at: t0, text: greenNote),
-            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
-            TrelloComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@abc1234"),
-            TrelloComment(at: t0.addingTimeInterval(30), text: "Dispatcher | Sergio ask: Builder is blocked (decision): single PR changed"),
+            CardComment(at: t0, text: greenNote),
+            CardComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            CardComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@abc1234"),
+            CardComment(at: t0.addingTimeInterval(30), text: "Dispatcher | Sergio ask: Builder is blocked (decision): single PR changed"),
         ]
         #expect(pendingRollout(comments: changedAsk) == nil)
 
         // Round 2 asking `approve single PR` without a fresh note discards Round 1's stale note.
         let staleRound2 = [
-            TrelloComment(at: t0, text: greenNote),
-            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
-            TrelloComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@abc1234"),
-            TrelloComment(at: t0.addingTimeInterval(30), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            CardComment(at: t0, text: greenNote),
+            CardComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            CardComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@abc1234"),
+            CardComment(at: t0.addingTimeInterval(30), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
         ]
         #expect(pendingRollout(comments: staleRound2) == nil)
 
         // Round 2 with a fresh SHA is bound to Round 2's ask; Round 1's approval does not count as sent for Round 2.
         let note2 = greenNote.replacingOccurrences(of: "abc1234", with: "def5678")
         let round2 = [
-            TrelloComment(at: t0, text: greenNote),
-            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
-            TrelloComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@def5678"),
-            TrelloComment(at: t0.addingTimeInterval(30), text: note2),
-            TrelloComment(at: t0.addingTimeInterval(40), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            CardComment(at: t0, text: greenNote),
+            CardComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            CardComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@def5678"),
+            CardComment(at: t0.addingTimeInterval(30), text: note2),
+            CardComment(at: t0.addingTimeInterval(40), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
         ]
         let pending = try #require(pendingRollout(comments: round2))
         #expect(pending.ask.at == t0.addingTimeInterval(40))
@@ -312,8 +312,8 @@ import Testing
     @Test("F2 e F3 envio valida SHA exibido, janela ativa e rejeita barra de assinatura") func senderValidatesSHAWindowAndSignatureBar() async throws {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let askAt = t0.addingTimeInterval(10)
-        let askComment = TrelloComment(at: askAt, text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
-        let initialComments = [TrelloComment(at: t0, text: greenNote), askComment]
+        let askComment = CardComment(at: askAt, text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
+        let initialComments = [CardComment(at: t0, text: greenNote), askComment]
         let rendered = try #require(pendingRollout(comments: initialComments))
         #expect(rendered.choice.approveAnswer == "approve owner/repo@abc1234")
 
@@ -321,7 +321,7 @@ import Testing
         let barProblem = singlePRChangesProblem("Ajustar A | B", window: AnswerWindow(askAt: askAt))
         #expect(barProblem != nil)
 
-        func encodeComments(_ list: [TrelloComment]) throws -> Data {
+        func encodeComments(_ list: [CardComment]) throws -> Data {
             struct Action: Encodable {
                 struct D: Encodable { var text: String }
                 var date: String
@@ -332,13 +332,13 @@ import Testing
             return try JSONEncoder().encode(actions)
         }
         let openCardJSON = Data(#"{"closed":false,"list":{"name":"Needs you"}}"#.utf8)
-        let reader = TrelloReader(boardID: "b1")
-        let writer = TrelloWriter()
+        let reader = BoardReader(boardID: "b1")
+        let writer = CommentWriter()
         let activeDispatcher = DispatcherData(cards: [
             "CF-50": CardState(shortLink: "p1", repo: "owner/repo", phase: .asking, askAt: askAt, resumeTo: "building"),
         ])
 
-        // F3: sendChanges with `Ajustar A | B` never posts to Trello.
+        // F3: sendChanges with `Ajustar A | B` never posts.
         let postedForBar = LockedBox(false)
         let barSender = SinglePRRolloutSender(
             reader: reader,
@@ -356,7 +356,7 @@ import Testing
 
         // F2: if comments changed to a new SHA before clicking Approve PR, do NOT post stale or new SHA — return .changed.
         let updatedComments = [
-            TrelloComment(at: t0, text: greenNote.replacingOccurrences(of: "abc1234", with: "9999999")),
+            CardComment(at: t0, text: greenNote.replacingOccurrences(of: "abc1234", with: "9999999")),
             askComment,
         ]
         let updatedData = try encodeComments(updatedComments)
@@ -427,9 +427,9 @@ import Testing
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         // Review in a separate comment of the active round is read and blocks approval for listed PR #12.
         let separateReview = [
-            TrelloComment(at: t0, text: greenNote),
-            TrelloComment(at: t0.addingTimeInterval(5), text: "Builder | Review: owner/repo#12 CHANGES_REQUESTED"),
-            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            CardComment(at: t0, text: greenNote),
+            CardComment(at: t0.addingTimeInterval(5), text: "Builder | Review: owner/repo#12 CHANGES_REQUESTED"),
+            CardComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
         ]
         let blocked = try #require(pendingRollout(comments: separateReview))
         #expect(!blocked.choice.canApprove)
@@ -445,23 +445,23 @@ import Testing
 
         // Stale CHANGES_REQUESTED from Round 1 is discarded in Round 2.
         let round2Clean = [
-            TrelloComment(at: t0, text: greenNote),
-            TrelloComment(at: t0.addingTimeInterval(5), text: "Builder | Review: owner/repo#12 CHANGES_REQUESTED"),
-            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
-            TrelloComment(at: t0.addingTimeInterval(20), text: "retry"),
-            TrelloComment(at: t0.addingTimeInterval(30), text: greenNote),
-            TrelloComment(at: t0.addingTimeInterval(40), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            CardComment(at: t0, text: greenNote),
+            CardComment(at: t0.addingTimeInterval(5), text: "Builder | Review: owner/repo#12 CHANGES_REQUESTED"),
+            CardComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            CardComment(at: t0.addingTimeInterval(20), text: "retry"),
+            CardComment(at: t0.addingTimeInterval(30), text: greenNote),
+            CardComment(at: t0.addingTimeInterval(40), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
         ]
         let clean = try #require(pendingRollout(comments: round2Clean))
         #expect(clean.choice.canApprove)
         #expect(clean.choice.reviews.isEmpty)
 
         // F11: a bare `retry` ends the round. Right after the new ask, with no new note, nothing can be approved.
-        let newAsk = TrelloComment(at: t0.addingTimeInterval(40), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
+        let newAsk = CardComment(at: t0.addingTimeInterval(40), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
         let noNewNote = Array(round2Clean.prefix(4)) + [newAsk]
         #expect(pendingRollout(comments: noNewNote)?.choice.approveAnswer == nil)
         // Once a new green note arrives, the approve answer uses its SHA and the old CHANGES_REQUESTED no longer blocks.
-        let newNote = TrelloComment(at: t0.addingTimeInterval(30), text: greenNote.replacingOccurrences(of: "abc1234", with: "fed9876"))
+        let newNote = CardComment(at: t0.addingTimeInterval(30), text: greenNote.replacingOccurrences(of: "abc1234", with: "fed9876"))
         let fresh = try #require(pendingRollout(comments: Array(round2Clean.prefix(4)) + [newNote, newAsk]))
         #expect(fresh.choice.approveAnswer == "approve owner/repo@fed9876")
         #expect(fresh.choice.reviews.isEmpty)
@@ -540,7 +540,7 @@ import Testing
 
     // Round 2 of the verifier.
 
-    private func encodeRolloutComments(_ list: [TrelloComment]) throws -> Data {
+    private func encodeRolloutComments(_ list: [CardComment]) throws -> Data {
         struct Action: Encodable {
             struct D: Encodable { var text: String }
             var date: String
@@ -553,24 +553,24 @@ import Testing
     @Test("F2 rodada 2: troca de PR com o mesmo SHA e nota alterada entre as leituras não enviam") func approvalChecksWholeSummaryOnLastRead() async throws {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let askAt = t0.addingTimeInterval(10)
-        let ask = TrelloComment(at: askAt, text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
-        let shown = [TrelloComment(at: t0, text: greenNote), ask]
+        let ask = CardComment(at: askAt, text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
+        let shown = [CardComment(at: t0, text: greenNote), ask]
         let rendered = try #require(pendingRollout(comments: shown))
-        let swapped = [TrelloComment(at: t0, text: greenNote.replacingOccurrences(of: "#12", with: "#13").replacingOccurrences(of: "/pull/12", with: "/pull/13")), ask]
+        let swapped = [CardComment(at: t0, text: greenNote.replacingOccurrences(of: "#12", with: "#13").replacingOccurrences(of: "/pull/12", with: "/pull/13")), ask]
         // Same SHA, same answer text, but a different PR: the shown summary no longer matches.
         #expect(pendingRollout(comments: swapped)?.choice.approveAnswer == rendered.choice.approveAnswer)
         #expect(rolloutStillShown(swapped, expected: rendered, requireSameChoice: true) != nil)
         #expect(rolloutStillShown(shown, expected: rendered, requireSameChoice: true) == nil)
 
-        let reader = TrelloReader(boardID: "b1")
-        let writer = TrelloWriter()
+        let reader = BoardReader(boardID: "b1")
+        let writer = CommentWriter()
         let dispatcher = DispatcherData(cards: [
             "CF-50": CardState(shortLink: "p1", repo: "owner/repo", phase: .asking, askAt: askAt, resumeTo: "building"),
         ])
         let openCard = Data(#"{"closed":false,"list":{"name":"Needs you"}}"#.utf8)
         let first = try encodeRolloutComments(shown)
         let swappedData = try encodeRolloutComments(swapped)
-        let shaChanged = try encodeRolloutComments([TrelloComment(at: t0, text: greenNote.replacingOccurrences(of: "abc1234", with: "9999999")), ask])
+        let shaChanged = try encodeRolloutComments([CardComment(at: t0, text: greenNote.replacingOccurrences(of: "abc1234", with: "9999999")), ask])
 
         func sender(reads: [Data], posted: LockedBox<Bool>) -> SinglePRRolloutSender {
             let count = LockedBox(0)
@@ -602,11 +602,11 @@ import Testing
 
     @Test("F5 rodada 2: review CHANGES_REQUESTED publicada depois da pergunta bloqueia a aprovação") func reviewAfterAskBlocks() throws {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
-        let ask = TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
+        let ask = CardComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR")
         let comments = [
-            TrelloComment(at: t0, text: greenNote),
+            CardComment(at: t0, text: greenNote),
             ask,
-            TrelloComment(at: t0.addingTimeInterval(20), text: "Builder | Review: owner/repo#12 CHANGES_REQUESTED"),
+            CardComment(at: t0.addingTimeInterval(20), text: "Builder | Review: owner/repo#12 CHANGES_REQUESTED"),
         ]
         let pending = try #require(pendingRollout(comments: comments))
         #expect(pending.ask.at == ask.at)
@@ -615,7 +615,7 @@ import Testing
         #expect(pending.choice.reviews == [SinglePRRolloutLine(label: "Review", value: "owner/repo#12 CHANGES_REQUESTED", isProblem: true)])
 
         // A later review of an unlisted PR stays informative.
-        let other = comments.dropLast() + [TrelloComment(at: t0.addingTimeInterval(20), text: "Builder | Review: owner/repo#99 CHANGES_REQUESTED")]
+        let other = comments.dropLast() + [CardComment(at: t0.addingTimeInterval(20), text: "Builder | Review: owner/repo#99 CHANGES_REQUESTED")]
         #expect(pendingRollout(comments: Array(other))?.choice.canApprove == true)
     }
 
@@ -677,12 +677,12 @@ import Testing
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let ask = "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"
         let comments = [
-            TrelloComment(at: t0, text: greenNote),
-            TrelloComment(at: t0.addingTimeInterval(10), text: ask),
-            TrelloComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@abc1234"),
-            TrelloComment(at: t0.addingTimeInterval(30), text: "Review: owner/repo#12 CHANGES_REQUESTED"),
-            TrelloComment(at: t0.addingTimeInterval(40), text: greenNote),
-            TrelloComment(at: t0.addingTimeInterval(50), text: ask),
+            CardComment(at: t0, text: greenNote),
+            CardComment(at: t0.addingTimeInterval(10), text: ask),
+            CardComment(at: t0.addingTimeInterval(20), text: "approve owner/repo@abc1234"),
+            CardComment(at: t0.addingTimeInterval(30), text: "Review: owner/repo#12 CHANGES_REQUESTED"),
+            CardComment(at: t0.addingTimeInterval(40), text: greenNote),
+            CardComment(at: t0.addingTimeInterval(50), text: ask),
         ]
         let pending = try #require(pendingRollout(comments: comments))
         #expect(pending.choice.reviews == [SinglePRRolloutLine(label: "Review", value: "owner/repo#12 CHANGES_REQUESTED", isProblem: true)])
@@ -691,7 +691,7 @@ import Testing
 
         // The same review on a PR number not listed for approval does not block.
         var other = comments
-        other[3] = TrelloComment(at: t0.addingTimeInterval(30), text: "Review: owner/repo#99 CHANGES_REQUESTED")
+        other[3] = CardComment(at: t0.addingTimeInterval(30), text: "Review: owner/repo#99 CHANGES_REQUESTED")
         let unblocked = try #require(pendingRollout(comments: other))
         #expect(unblocked.choice.reviews.count == 1)
         #expect(unblocked.choice.approveAnswer == "approve owner/repo@abc1234")
@@ -700,9 +700,9 @@ import Testing
     @Test("F2 rodada 3: Checks vermelho depois da pergunta ativa tira a resposta de aprovação") func redChecksAfterAskWin() throws {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         let comments = [
-            TrelloComment(at: t0, text: greenNote),
-            TrelloComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
-            TrelloComment(at: t0.addingTimeInterval(20), text: "Builder | Checks: owner/repo: red"),
+            CardComment(at: t0, text: greenNote),
+            CardComment(at: t0.addingTimeInterval(10), text: "Dispatcher | Sergio ask: Builder is blocked (decision): approve single PR"),
+            CardComment(at: t0.addingTimeInterval(20), text: "Builder | Checks: owner/repo: red"),
         ]
         let pending = try #require(pendingRollout(comments: comments))
         #expect(pending.choice.approveAnswer == nil)
@@ -710,7 +710,7 @@ import Testing
         #expect(pending.choice.checks == [SinglePRRolloutLine(label: "Checks", value: "owner/repo: red", isProblem: true)])
 
         // A conflict posted after the question also wins over the older clean note.
-        let conflict = Array(comments.dropLast()) + [TrelloComment(at: t0.addingTimeInterval(20), text: "Builder | Conflict: owner/repo: Footer.swift")]
+        let conflict = Array(comments.dropLast()) + [CardComment(at: t0.addingTimeInterval(20), text: "Builder | Conflict: owner/repo: Footer.swift")]
         #expect(pendingRollout(comments: conflict)?.choice.approveAnswer == nil)
     }
 

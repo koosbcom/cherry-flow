@@ -3,40 +3,48 @@ import Foundation
 import FoundationNetworking
 #endif
 
-public struct TrelloCard: Equatable, Sendable {
+/// The app opens the card's panel for this link. `key` is the card's id or short id.
+public func cardLink(_ key: String) -> URL {
+    var c = URLComponents()
+    c.scheme = "cherryflow"; c.host = "card"; c.path = "/" + key
+    return c.url!
+}
+
+public struct BoardCard: Equatable, Sendable {
     public var id: String
     public var shortLink: String
     public var name: String
     public var desc: String
     public var labels: [String]
     public var lastActivity: Date
-    /// CF-474: when the card was made: Cherry Flow's `dateCreated`, else the time in a Trello id. Nil when neither says.
+    /// CF-474: when the card was made: Cherry Flow's `dateCreated`, else the time in an imported id. Nil when neither says.
     public var created: Date?
     public init(id: String, shortLink: String, name: String, desc: String = "", labels: [String] = [], lastActivity: Date, created: Date? = nil) {
         self.id = id; self.shortLink = shortLink; self.name = name; self.desc = desc; self.labels = labels; self.lastActivity = lastActivity
-        self.created = created ?? trelloIdDate(id)
+        self.created = created ?? importedIdDate(id)
     }
-    public var url: URL { URL(string: "https://trello.com/c/\(shortLink)")! }
+    /// Opens the card's panel in the app; a card has no web page.
+    public var url: URL { cardLink(shortLink) }
 }
 
-public struct TrelloList: Equatable, Sendable {
+public struct CardList: Equatable, Sendable {
     public var name: String
-    public var cards: [TrelloCard]
-    public init(name: String, cards: [TrelloCard]) { self.name = name; self.cards = cards }
+    public var cards: [BoardCard]
+    public init(name: String, cards: [BoardCard]) { self.name = name; self.cards = cards }
 }
 
-public struct TrelloComment: Codable, Equatable, Sendable {
+public struct CardComment: Codable, Equatable, Sendable {
     public var at: Date
     public var text: String
     /// The comment's id where the reader gave one (CherryAgent's "c12"). CF-287 conditions a send-back's moves on it.
     /// Not part of equality: the same comment read with or without its id is the same comment.
     public var id: String?
     public init(at: Date, text: String, id: String? = nil) { self.at = at; self.text = text; self.id = id }
-    public static func == (a: TrelloComment, b: TrelloComment) -> Bool { a.at == b.at && a.text == b.text }
+    public static func == (a: CardComment, b: CardComment) -> Bool { a.at == b.at && a.text == b.text }
 }
 
 /// Builds read requests for CherryAgent. It has no way to write.
-public struct TrelloReader: Sendable {
+public struct BoardReader: Sendable {
     public let boardID: String
     public init(boardID: String) { self.boardID = boardID }
 
@@ -61,8 +69,8 @@ public struct TrelloReader: Sendable {
     }
 }
 
-/// The creation time a Trello id carries in its first 8 hex digits (seconds since 1970), or nil for any other id.
-public func trelloIdDate(_ id: String) -> Date? {
+/// The creation time an imported id (24 hex digits) carries in its first 8 hex digits (seconds since 1970), or nil for any other id.
+public func importedIdDate(_ id: String) -> Date? {
     guard id.count == 24, id.allSatisfy(\.isHexDigit), let seconds = UInt32(id.prefix(8), radix: 16) else { return nil }
     return Date(timeIntervalSince1970: TimeInterval(seconds))
 }
@@ -72,18 +80,18 @@ public struct BadDate: Error { public var text: String }
 private func commentDate(_ s: String) throws -> Date { if let d = isoDate(s) { d } else { throw BadDate(text: s) } }
 
 public struct BoardListRead: Sendable {
-    public let lists: [TrelloList]
+    public let lists: [CardList]
     public let boardID: String?
     public let listIDs: [ListKind: String]
 
-    public init(lists: [TrelloList], boardID: String?, listIDs: [ListKind: String]) {
+    public init(lists: [CardList], boardID: String?, listIDs: [ListKind: String]) {
         self.lists = lists
         self.boardID = boardID
         self.listIDs = listIDs
     }
 }
 
-private struct BoardList: Decodable {
+private struct ListPayload: Decodable {
     struct Card: Decodable {
         struct Tag: Decodable { var name: String? }
         var id, shortLink, name: String
@@ -92,8 +100,8 @@ private struct BoardList: Decodable {
         var dateLastActivity: String
         var dateCreated: String?
 
-        func value() throws -> TrelloCard {
-            TrelloCard(id: id, shortLink: shortLink, name: name, desc: desc ?? "", labels: (labels ?? []).compactMap(\.name).filter { !$0.isEmpty },
+        func value() throws -> BoardCard {
+            BoardCard(id: id, shortLink: shortLink, name: name, desc: desc ?? "", labels: (labels ?? []).compactMap(\.name).filter { !$0.isEmpty },
                        lastActivity: try commentDate(dateLastActivity), created: dateCreated.flatMap(isoDate))
         }
     }
@@ -113,18 +121,18 @@ private struct BoardList: Decodable {
         idBoard = try? container.decode(String.self, forKey: .idBoard)
     }
 
-    func value() throws -> TrelloList {
-        TrelloList(name: name, cards: try (cards ?? []).map { try $0.value() })
+    func value() throws -> CardList {
+        CardList(name: name, cards: try (cards ?? []).map { try $0.value() })
     }
 }
 
-public func decodeLists(_ data: Data) throws -> [TrelloList] {
-    try JSONDecoder().decode([BoardList].self, from: data).map { try $0.value() }
+public func decodeLists(_ data: Data) throws -> [CardList] {
+    try JSONDecoder().decode([ListPayload].self, from: data).map { try $0.value() }
 }
 
 /// The first poll needs both card data and board identity from the same reply.
 public func decodeBoardLists(_ data: Data) throws -> BoardListRead {
-    let raw = try JSONDecoder().decode([BoardList].self, from: data)
+    let raw = try JSONDecoder().decode([ListPayload].self, from: data)
     let board = raw.first?.idBoard.flatMap { id in
         !id.isEmpty && raw.allSatisfy { $0.idBoard == id } ? id : nil
     }
@@ -154,23 +162,23 @@ private struct CommentAction: Decodable {
     var date: String
     var data: Content
 
-    func comment() throws -> TrelloComment? {
-        try data.text.map { TrelloComment(at: try commentDate(date), text: $0, id: id) }
+    func comment() throws -> CardComment? {
+        try data.text.map { CardComment(at: try commentDate(date), text: $0, id: id) }
     }
 }
 
-public func decodeComments(_ data: Data) throws -> [TrelloComment] {
+public func decodeComments(_ data: Data) throws -> [CardComment] {
     try JSONDecoder().decode([CommentAction].self, from: data).compactMap { try $0.comment() }
 }
 
-public func decodeComment(_ data: Data) throws -> TrelloComment? {
+public func decodeComment(_ data: Data) throws -> CardComment? {
     try JSONDecoder().decode(CommentAction.self, from: data).comment()
 }
 
-/// Once a minute while someone is looking, every five when nobody is, and slower each time Trello says it is too much.
+/// Once a minute while someone is looking, every five when nobody is, and slower each time CherryAgent says it is too much.
 public struct PollSchedule: Sendable {
     private var slowdown: TimeInterval = 1
-    /// Trello asked us to slow down, and nothing has worked since.
+    /// CherryAgent asked us to slow down, and nothing has worked since.
     public var backingOff: Bool { slowdown > 1 }
     public init() {}
     public mutating func next(visible: Bool, lastStatus: Int) -> TimeInterval {
@@ -180,7 +188,7 @@ public struct PollSchedule: Sendable {
     }
 }
 
-public func needsComments(card: TrelloCard, fetched: [String: Date]) -> Bool {
+public func needsComments(card: BoardCard, fetched: [String: Date]) -> Bool {
     guard let seen = fetched[card.id] else { return true }
     return card.lastActivity > seen
 }

@@ -4,7 +4,7 @@ import Foundation
 extension AppModel {
     var needsLegacyT3: Bool {
         guard let dispatcher = files.value else { return false }
-        return t3Needed(dispatcher: dispatcher, lists: trello.value)
+        return t3Needed(dispatcher: dispatcher, lists: boardLists.value)
     }
 
     func readNativeActivity() async -> T3Activity {

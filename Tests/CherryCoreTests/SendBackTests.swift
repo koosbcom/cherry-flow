@@ -55,7 +55,7 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
     var d = classify(ask: text, pr: pr)
     d.card = TaskItem(id: id, shortLink: id, url: URL(string: "cherryflow://card/\(id)")!, project: "Garden", title: "Water schedule", topic: nil,
                       list: .needsYou, phase: .approval, status: "", running: false, stuck: nil, since: nil, lastActivity: nil, repo: "acme/garden", pr: pr)
-    d.ask = TrelloComment(at: at, text: text)
+    d.ask = CardComment(at: at, text: text)
     return d
 }
 
@@ -125,12 +125,12 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
 
         // The held send-back follows the dispatcher: it waits through the review and any question, and goes when the
         // dispatcher asks for approval again.
-        let clicked = TrelloComment(at: ago(10), text: ask)
+        let clicked = CardComment(at: ago(10), text: ask)
         let h = HeldSendBack(note: "keep the old API", ask: clicked)
         #expect(followHeld(h, state: waiting(phase: .ci, head: pushed), latestAsk: clicked) == .wait)
-        #expect(followHeld(h, state: waiting(phase: .asking, head: pushed), latestAsk: TrelloComment(at: ago(2), text: "Verifier failed it 3 times")) == .wait)
+        #expect(followHeld(h, state: waiting(phase: .asking, head: pushed), latestAsk: CardComment(at: ago(2), text: "Verifier failed it 3 times")) == .wait)
         #expect(followHeld(h, state: waiting(phase: .approval, head: asked), latestAsk: clicked) == .wait) // not looked yet
-        let again = TrelloComment(at: ago(1), text: askText("0a1b2c3"))
+        let again = CardComment(at: ago(1), text: askText("0a1b2c3"))
         #expect(followHeld(h, state: waiting(phase: .approval, head: pushed), latestAsk: again) == .sendNow(ask: again))
         // Only a card that finished or stopped drops it: there is no approval left.
         #expect(followHeld(h, state: waiting(phase: .done, head: pushed), latestAsk: clicked) == .drop)
@@ -218,7 +218,7 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
     @Test("CF-287 F4 F5 pending send-backs are saved and read back; a finished one keeps its unposted comment") func ledger() async throws {
         let w = World(waiting())
         let first = try await performSendBack(ask: ask, note: "the note", steps: steps(w, pr: clean, commentFails: true)).get()
-        let clicked = TrelloComment(at: ago(10), text: ask)
+        let clicked = CardComment(at: ago(10), text: ask)
         var l = SendBackLedger()
         l.followed["CF-9"] = SentBack(plan: first.plan, progress: first.progress, at: ago(5))
         l.held["CF-2"] = HeldSendBack(note: "line one\nline two", ask: clicked)
@@ -273,15 +273,15 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
     }
 
     @Test("CF-287 a send-back from approval is not a review send-back") func notCountedAsReview() throws {
-        let fail = TrelloComment(at: ago(60), text: "Dispatcher | Verifier: FAIL (send-back 1/2). Findings sent to builder:\n1. `src/a.swift:3` **AC1.** Wrong order.")
+        let fail = CardComment(at: ago(60), text: "Dispatcher | Verifier: FAIL (send-back 1/2). Findings sent to builder:\n1. `src/a.swift:3` **AC1.** Wrong order.")
         let before = reviewLoop(id: "id-CF-9", shortLink: "CF-9", state: waiting(), events: [], comments: [fail])
         for note in ["", "Verifier: FAIL (send-back 2/2)"] {
             let p = try sendBackPlan(state: waiting(), ask: ask, current: dirty, note: note).get()
             #expect(!p.cardComment.hasPrefix("Dispatcher |") && !p.cardComment.hasPrefix("override:"))
             #expect(p.cardComment.contains("This is not a review send-back."))
-            let after = reviewLoop(id: "id-CF-9", shortLink: "CF-9", state: waiting(), events: [], comments: [fail, TrelloComment(at: ago(1), text: p.cardComment)])
+            let after = reviewLoop(id: "id-CF-9", shortLink: "CF-9", state: waiting(), events: [], comments: [fail, CardComment(at: ago(1), text: p.cardComment)])
             #expect(after == before)
-            #expect(latestAsk([TrelloComment(at: ago(1), text: p.cardComment)]) == nil)
+            #expect(latestAsk([CardComment(at: ago(1), text: p.cardComment)]) == nil)
         }
     }
 
@@ -311,7 +311,7 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
             #expect(!glue.contains(gone), "\(gone)")
         }
         let model = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
-        #expect(model.contains("board: trello.value == nil ? nil : snapshot,") && model.contains("answered: Set(sent.keys).union(outbox.items.map(\\.id))))"))
+        #expect(model.contains("board: boardLists.value == nil ? nil : snapshot,") && model.contains("answered: Set(sent.keys).union(outbox.items.map(\\.id))))"))
         #expect(model.contains("withoutSentBack(snapshot.decisions, ledger: sendBack15.ledger)") && !model.contains("gatedApprovals"))
         let remote = try sourceLines("Sources/CherryStore/RemoteRoutes.swift").joined(separator: "\n")
         #expect(!remote.contains("approvalChecksFile") && !remote.contains("gatedDecisions"))
@@ -414,7 +414,7 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
         #expect(CherryWriter().move(card: "CF-9", toList: "l-build", ifIn: "l-need").url?.absoluteString.contains("ifNoNewerThan") == false)
         // Comments read from CherryAgent keep their id; the id does not change which comment it is.
         let read = try decodeComments(Data(#"[{"id":"c12","date":"2026-12-15T12:00:00.000Z","data":{"text":"approve to ship."}}]"#.utf8))
-        #expect(read.first?.id == "c12" && read.first == TrelloComment(at: read[0].at, text: "approve to ship."))
+        #expect(read.first?.id == "c12" && read.first == CardComment(at: read[0].at, text: "approve to ship."))
         // A 409 at the move: the builder had its turn, the step ends (never retried over the dispatcher's column), no warning.
         let w = World(waiting())
         let s = SendBackSteps(readPR: { .success(clean) }, readState: { await w.state },

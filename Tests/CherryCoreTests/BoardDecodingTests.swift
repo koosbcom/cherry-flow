@@ -2,11 +2,11 @@ import Foundation
 import Testing
 @testable import CherryCore
 
-@Suite struct TrelloDecodingTests {
+@Suite struct BoardDecodingTests {
     @Test func decodesListsAndComments() throws {
         let lists = try decodeLists(json(#"[{"id":"l1","name":"To Do","cards":[{"id":"c1","shortLink":"AAAA1111","name":"[Storefront] A","desc":"Topic: X","labels":[{"name":"aging","color":"red"},{"name":""}],"dateLastActivity":"2026-12-08T11:30:00.000Z"}]},{"id":"l2","name":"Empty"}]"#))
-        #expect(lists == [TrelloList(name: "To Do", cards: [TrelloCard(id: "c1", shortLink: "AAAA1111", name: "[Storefront] A", desc: "Topic: X", labels: ["aging"], lastActivity: ago(30))]), TrelloList(name: "Empty", cards: [])])
-        #expect(try decodeComments(json(#"[{"date":"2026-12-08T11:00:00.000Z","data":{"text":"hello","card":{}}}]"#)) == [TrelloComment(at: ago(60), text: "hello")])
+        #expect(lists == [CardList(name: "To Do", cards: [BoardCard(id: "c1", shortLink: "AAAA1111", name: "[Storefront] A", desc: "Topic: X", labels: ["aging"], lastActivity: ago(30))]), CardList(name: "Empty", cards: [])])
+        #expect(try decodeComments(json(#"[{"date":"2026-12-08T11:00:00.000Z","data":{"text":"hello","card":{}}}]"#)) == [CardComment(at: ago(60), text: "hello")])
     }
 
     @Test func readsDates() {

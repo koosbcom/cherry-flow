@@ -3,56 +3,56 @@ import Testing
 @testable import CherryCore
 
 @Suite struct CardRelationsTests {
-    private func relationsCard(_ id: String, shortLink: String, name: String, desc: String = "Repo: sample/web\nDepends on: none") -> TrelloCard {
-        TrelloCard(id: id, shortLink: shortLink, name: name, desc: desc, lastActivity: noon)
+    private func relationsCard(_ id: String, shortLink: String, name: String, desc: String = "Repo: sample/web\nDepends on: none") -> BoardCard {
+        BoardCard(id: id, shortLink: shortLink, name: name, desc: desc, lastActivity: noon)
     }
 
-    private func sampleLists() -> [TrelloList] {
+    private func sampleLists() -> [CardList] {
         [
-            TrelloList(name: "Backlog", cards: [
-                TrelloCard(
+            CardList(name: "Backlog", cards: [
+                BoardCard(
                     id: "CF-10", shortLink: "CF-10",
                     name: "[Storefront] Checkout polish",
                     desc: "Topic: Checkout\nRepo: acme/web\nDepends on: none\n\n## Goal\nPolish checkout.",
                     lastActivity: noon
                 ),
-                TrelloCard(
+                BoardCard(
                     id: "CF-11", shortLink: "CF-11",
                     name: "[Storefront] Payment retries",
                     desc: "Repo: acme/api\nDepends on: D1 CF-10\n\n## Goal\nRetry payments.",
                     lastActivity: noon
                 ),
-                TrelloCard(
+                BoardCard(
                     id: "CF-12", shortLink: "CF-12",
                     name: "[Storefront] Receipt email",
                     desc: "Repo: acme/mailer\nDepends on: D1 CF-11\n\n## Goal\nSend receipts.",
                     lastActivity: noon
                 ),
-                TrelloCard(
+                BoardCard(
                     id: "CF-13", shortLink: "CF-13",
                     name: "[Storefront] Standalone task",
                     desc: "Repo: acme/web\nDepends on: none\n\n## Goal\nStandalone.",
                     lastActivity: noon
                 ),
             ]),
-            TrelloList(name: "To Do", cards: [
-                TrelloCard(
+            CardList(name: "To Do", cards: [
+                BoardCard(
                     id: "CF-20", shortLink: "CF-20",
                     name: "[Storefront] Active card",
                     desc: "Type: build\nRepo: acme/web · Path: Sources/Web · Spec: none\nDepends on: D1 CF-13\n\n## Acceptance criteria\n- tests pass",
                     lastActivity: noon
                 ),
             ]),
-            TrelloList(name: "Done", cards: [
-                TrelloCard(
+            CardList(name: "Done", cards: [
+                BoardCard(
                     id: "CF-5", shortLink: "CF-5",
                     name: "[Billing] Tax engine",
                     desc: "Repo: acme/billing\nDepends on: none\n\n## Acceptance criteria\n- done",
                     lastActivity: ago(2)
                 ),
             ]),
-            TrelloList(name: "Discarded", cards: [
-                TrelloCard(
+            CardList(name: "Discarded", cards: [
+                BoardCard(
                     id: "CF-99", shortLink: "CF-99",
                     name: "[Storefront] Dropped idea",
                     desc: "Repo: acme/web\nDepends on: none",
@@ -378,7 +378,7 @@ import Testing
     @Test("Suggestions put project items first and exclude self, already-selected, discarded, and cyclic cards")
     func suggestionsFiltering() {
         let lists = sampleLists()
-        let snap = buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let snap = buildSnapshot(boardLists: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
         let context = CardDependencyContext(cardID: "CF-10", cardShortLink: "CF-10", lists: lists)
 
         let repos = cardRelationRepoSuggestions(
@@ -403,14 +403,14 @@ import Testing
     @Test("BoardSnapshot exposes TaskItem.cardRepos and updates dependencies and stuck state after edits")
     func snapshotReflectsUpdatedRelations() {
         let broken = [
-            TrelloList(name: "To Do", cards: [
-                TrelloCard(
+            CardList(name: "To Do", cards: [
+                BoardCard(
                     id: "CF-1", shortLink: "CF-1",
                     name: "[Storefront] First",
                     desc: "Repo: acme/web\nDepends on: none",
                     lastActivity: noon
                 ),
-                TrelloCard(
+                BoardCard(
                     id: "CF-2", shortLink: "CF-2",
                     name: "[Storefront] Second",
                     desc: "Repo: acme/web\nDepends on: D1 CF-999",
@@ -418,7 +418,7 @@ import Testing
                 ),
             ]),
         ]
-        let before = buildSnapshot(trello: broken, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let before = buildSnapshot(boardLists: broken, dispatcher: DispatcherData(), t3: nil, now: noon)
         #expect(before.tasks.first { $0.id == "CF-2" }?.stuck != nil)
 
         let updatedDesc = updatingCardRelations(
@@ -427,7 +427,7 @@ import Testing
             dependencies: ["CF-1"]
         )
         let fixed = editingCards(broken) { c in if c.id == "CF-2" { c.desc = updatedDesc } }
-        let after = buildSnapshot(trello: fixed, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let after = buildSnapshot(boardLists: fixed, dispatcher: DispatcherData(), t3: nil, now: noon)
         let task = after.tasks.first { $0.id == "CF-2" }
         #expect(task?.cardRepo == "acme/web")
         #expect(task?.cardRepos == ["acme/web", "acme/api"])
@@ -457,7 +457,7 @@ import Testing
             "</project-rules>",
         ].joined(separator: "\r\n")
 
-        let lists = [TrelloList(name: "To Do", cards: [
+        let lists = [CardList(name: "To Do", cards: [
             relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Dep"),
             relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] CRLF card", desc: desc),
         ])]
@@ -523,7 +523,7 @@ import Testing
         ## Goal
         Real body
         """
-        let lists = [TrelloList(name: "To Do", cards: [
+        let lists = [CardList(name: "To Do", cards: [
             relationsCard("CF-10", shortLink: "aaaa1111", name: "[Demo] Base"),
             relationsCard("CF-21", shortLink: "bbbb2222", name: "[Demo] Fenced", desc: fencedBeforeHeader),
         ])]
@@ -544,11 +544,11 @@ import Testing
         #expect(cardDependencies(updatedB) == ["CF-10"])
         #expect(dependencies(updatedB) == ["CF-10"])
         #expect(CardRelationsDraft(desc: updatedB).dependencies == ["CF-10"])
-        let reopenedLists = [TrelloList(name: "To Do", cards: [
+        let reopenedLists = [CardList(name: "To Do", cards: [
             relationsCard("CF-10", shortLink: "aaaa1111", name: "[Demo] Base"),
             relationsCard("CF-21", shortLink: "bbbb2222", name: "[Demo] Fenced", desc: updatedB),
         ])]
-        let snap = buildSnapshot(trello: reopenedLists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let snap = buildSnapshot(boardLists: reopenedLists, dispatcher: DispatcherData(), t3: nil, now: noon)
         let task = snap.tasks.first { $0.id == "CF-21" }
         #expect(task?.cardRepos == ["sample/web"])
         #expect(task?.dependsOn == ["CF-10"])
@@ -598,7 +598,7 @@ import Testing
     @Test("F4 3-way reconciliation merges independent concurrent edits and keeps draft on conflicts")
     func reconcilesConcurrentEditsAndDetectsConflicts() {
         let initialDesc = "Repo: sample/web\nDepends on: none\n\n## Goal\nBody"
-        let lists = [TrelloList(name: "To Do", cards: [
+        let lists = [CardList(name: "To Do", cards: [
             relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Dep 1"),
             relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Dep 2"),
             relationsCard("CF-3", shortLink: "cccc3333", name: "[Demo] Target", desc: initialDesc),
@@ -650,7 +650,7 @@ import Testing
         let originA = CardRelationsOrigin(
             folder: "/tmp/board-a",
             store: .cherry(socket: "/tmp/a.sock"),
-            trelloStore: .cherry(socket: "/tmp/a.sock"),
+            boardStore: .cherry(socket: "/tmp/a.sock"),
             boardID: "board-a",
             canonicalBoardID: "canon-a",
             sample: false
@@ -658,7 +658,7 @@ import Testing
         let originB = CardRelationsOrigin(
             folder: "/tmp/board-b",
             store: .cherry(socket: "/tmp/b.sock"),
-            trelloStore: .cherry(socket: "/tmp/b.sock"),
+            boardStore: .cherry(socket: "/tmp/b.sock"),
             boardID: "board-b",
             canonicalBoardID: "canon-b",
             sample: false
@@ -682,12 +682,12 @@ import Testing
         let origin = CardRelationsOrigin(
             folder: "/tmp/board",
             store: .cherry(socket: "/tmp/agent.sock"),
-            trelloStore: .cherry(socket: "/tmp/agent.sock"),
+            boardStore: .cherry(socket: "/tmp/agent.sock"),
             boardID: "b1",
             canonicalBoardID: "b1",
             sample: false
         )
-        let currentBoard = [TrelloList(name: "To Do", cards: [
+        let currentBoard = [CardList(name: "To Do", cards: [
             relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Card 1", desc: "Repo: sample/web\nDepends on: none"),
             relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Card 2", desc: "Repo: sample/other-newer\nDepends on: none"),
         ])]
@@ -701,7 +701,7 @@ import Testing
         var saved: [CardRelationsDraftKey: SavedCardDescription] = [
             key: SavedCardDescription(origin: origin, cardID: "CF-1", desc: "Repo: sample/web\nRepos: sample/web, sample/api\nDepends on: none", seq: 1)
         ]
-        let stalePoll = [TrelloList(name: "To Do", cards: [
+        let stalePoll = [CardList(name: "To Do", cards: [
             relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Card 1", desc: "Repo: sample/web\nDepends on: none"),
             relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Card 2", desc: "Repo: sample/other-newer\nDepends on: none"),
         ])]
@@ -711,7 +711,7 @@ import Testing
         #expect(saved[key] != nil)
 
         // A fresh poll started after the save (readSeq 1 >= saved seq 1) supersedes and clears the overlay.
-        let freshPoll = [TrelloList(name: "To Do", cards: [
+        let freshPoll = [CardList(name: "To Do", cards: [
             relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Card 1", desc: "Repo: sample/web\nRepos: sample/web, sample/api\nDepends on: none"),
         ])]
         let afterFresh = reconcileBoardRead(lists: freshPoll, readSeq: 1, origin: origin, saved: &saved)
@@ -722,7 +722,7 @@ import Testing
     @Test("F7 archived dependencies do not block repo-only edits and resolve cleanly when provided by CherryAgent")
     func archivedDependenciesPreservedAndResolved() {
         let desc = "Repo: sample/web\nDepends on: T1 CF-9\n\n## Goal\nCard depending on archived CF-9"
-        let openLists = [TrelloList(name: "To Do", cards: [
+        let openLists = [CardList(name: "To Do", cards: [
             relationsCard("CF-10", shortLink: "aaaa1111", name: "[Demo] Open peer"),
             relationsCard("CF-20", shortLink: "bbbb2222", name: "[Demo] Current", desc: desc),
         ])]
@@ -772,7 +772,7 @@ import Testing
 
     @Test("F8 short links resolve with exact case sensitivity matching CherryAgent")
     func shortLinksAreCaseSensitive() {
-        let lists = [TrelloList(name: "To Do", cards: [
+        let lists = [CardList(name: "To Do", cards: [
             relationsCard("CF-10", shortLink: "aBcD1234", name: "[Demo] Target"),
             relationsCard("CF-20", shortLink: "xYzW5678", name: "[Demo] Editor", desc: "Repo: sample/web\nDepends on: none"),
         ])]
@@ -852,7 +852,7 @@ import Testing
     @Test("F1 mixed LF and CRLF card preserves the exact original line separator of every line outside edited fields")
     func mixedLineEndingsPreservePerLineSeparators() {
         let desc = "Repo: sample/web\r\nDepends on: none\n\n## Goal\r\nFirst body line with LF\nSecond body line with CRLF\r\nThird body line without trailing newline"
-        let lists = [TrelloList(name: "To Do", cards: [
+        let lists = [CardList(name: "To Do", cards: [
             relationsCard("CF-1", shortLink: "aaaa1111", name: "[Demo] Dep"),
             relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Mixed", desc: desc),
         ])]
@@ -889,19 +889,19 @@ import Testing
         #expect(CardRelationsDraft(desc: desc).dependencies == ["CF-10", "CF-11"])
 
         // Board snapshot stuckReason must see CF-11 from the second Depends on: line too.
-        let listsMissingSecond = [TrelloList(name: "To Do", cards: [
+        let listsMissingSecond = [CardList(name: "To Do", cards: [
             relationsCard("CF-10", shortLink: "aaaa1111", name: "[Demo] First"),
             relationsCard("CF-20", shortLink: "bbbb2222", name: "[Demo] Target", desc: desc),
         ])]
-        let snapMissing = buildSnapshot(trello: listsMissingSecond, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let snapMissing = buildSnapshot(boardLists: listsMissingSecond, dispatcher: DispatcherData(), t3: nil, now: noon)
         #expect(snapMissing.tasks.first { $0.id == "CF-20" }?.stuck != nil)
 
-        let listsWithBoth = [TrelloList(name: "To Do", cards: [
+        let listsWithBoth = [CardList(name: "To Do", cards: [
             relationsCard("CF-10", shortLink: "aaaa1111", name: "[Demo] First"),
             relationsCard("CF-11", shortLink: "cccc3333", name: "[Demo] Second"),
             relationsCard("CF-20", shortLink: "bbbb2222", name: "[Demo] Target", desc: desc),
         ])]
-        let snapBoth = buildSnapshot(trello: listsWithBoth, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let snapBoth = buildSnapshot(boardLists: listsWithBoth, dispatcher: DispatcherData(), t3: nil, now: noon)
         #expect(snapBoth.tasks.first { $0.id == "CF-20" }?.stuck == nil)
         #expect(snapBoth.tasks.first { $0.id == "CF-20" }?.dependsOn == ["CF-10", "CF-11"])
     }
@@ -992,7 +992,7 @@ import Testing
 
     @Test("F11 archived card dependencies participate in direct and transitive cycle detection")
     func archivedCardDependenciesDetectCycles() {
-        let openLists = [TrelloList(name: "To Do", cards: [
+        let openLists = [CardList(name: "To Do", cards: [
             relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Open card", desc: "Repo: sample/web\nDepends on: none"),
         ])]
         // Direct cycle: archived CF-1 depends on CF-2.
@@ -1021,15 +1021,15 @@ import Testing
 
     @Test("F12 buildSnapshot treats CherryAgent-resolved archived cards as known and clears not-found stuck warning")
     func boardSnapshotClearsNotFoundWarningForResolvedArchivedDependency() {
-        let openLists = [TrelloList(name: "To Do", cards: [
+        let openLists = [CardList(name: "To Do", cards: [
             relationsCard("CF-2", shortLink: "bbbb2222", name: "[Demo] Open card", desc: "Repo: sample/web\nDepends on: D1 CF-1"),
         ])]
         // Without CherryAgent resolution, archived CF-1 is unknown and triggers the stuck warning.
-        let unresolvedSnap = buildSnapshot(trello: openLists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let unresolvedSnap = buildSnapshot(boardLists: openLists, dispatcher: DispatcherData(), t3: nil, now: noon)
         #expect(unresolvedSnap.tasks.first { $0.id == "CF-2" }?.stuck != nil)
 
         // With CherryAgent-resolved archived CF-1 passed via resolvedCards, the warning clears.
-        let resolvedSnap = buildSnapshot(trello: openLists, dispatcher: DispatcherData(), t3: nil, resolvedCards: ["CF-1", "aaaa1111"], now: noon)
+        let resolvedSnap = buildSnapshot(boardLists: openLists, dispatcher: DispatcherData(), t3: nil, resolvedCards: ["CF-1", "aaaa1111"], now: noon)
         #expect(resolvedSnap.tasks.first { $0.id == "CF-2" }?.stuck == nil)
     }
 
@@ -1137,7 +1137,7 @@ import Testing
     @Test("F11 transitive dependency walk traverses open cards without network fetches and caps only fetches")
     func transitiveGraphWalkTraversesOpenChainWithoutConsumingFetchCap() async {
         // Chain of 6 open cards (by alternating id and shortLink) leading to 1 archived card CF-99 -> CF-10.
-        let openCards: [TrelloCard] = [
+        let openCards: [BoardCard] = [
             relationsCard("CF-10", shortLink: "Open0010", name: "[Demo] Start", desc: "Repo: sample/web\nDepends on: none"),
             relationsCard("CF-11", shortLink: "Open0011", name: "[Demo] Hop 1", desc: "Repo: sample/web\nDepends on: D1 Open0012"),
             relationsCard("CF-12", shortLink: "Open0012", name: "[Demo] Hop 2", desc: "Repo: sample/web\nDepends on: D1 CF-13"),
@@ -1145,7 +1145,7 @@ import Testing
             relationsCard("CF-14", shortLink: "Open0014", name: "[Demo] Hop 4", desc: "Repo: sample/web\nDepends on: D1 CF-15"),
             relationsCard("CF-15", shortLink: "Open0015", name: "[Demo] Hop 5", desc: "Repo: sample/web\nDepends on: D1 CF-99"),
         ]
-        let lists = [TrelloList(name: "To Do", cards: openCards)]
+        let lists = [CardList(name: "To Do", cards: openCards)]
         // Even when archived CF-99 is present in dispatcher.cards, seeds still include CF-11 (known open card).
         var dispatcher = DispatcherData()
         dispatcher.cards["CF-99"] = CardState(shortLink: "Arch0099", phase: .done)
@@ -1193,12 +1193,12 @@ import Testing
     @Test("CF-506 board index matches direct context, cycle checks, titles, task IDs, and dependency suggestions")
     func boardIndexParityWithDirectContext() {
         let lists = sampleLists() + [
-            TrelloList(name: "Backlog", cards: [
+            CardList(name: "Backlog", cards: [
                 relationsCard("507f1f77bcf86cd799439011", shortLink: "AbCd1234", name: "[Storefront] Short-link card", desc: "Repo: acme/mobile\nDepends on: D1 CF-12"),
                 relationsCard("507f1f77bcf86cd799439012", shortLink: "abcd1234", name: "[Storefront] Lowercase short-link", desc: "Repo: acme/mobile\nDepends on: none"),
             ]),
         ]
-        let snapshot = buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let snapshot = buildSnapshot(boardLists: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
         let archived = [
             ResolvedCardInfo(id: "CF-300", shortLink: "Arch0300", name: "[Billing] Archived dep", desc: "Depends on: D1 CF-10", closed: true, idBoard: "b1")
         ]
@@ -1267,7 +1267,7 @@ import Testing
     @Test("CF-506 switching repositories repeatedly on a large board stays fast and keeps selected repository data")
     func largeBoardRepoSwitchPerformanceAndData() {
         let longBody = String(repeating: "Detailed card specification line with acceptance notes and context.\n", count: 60)
-        var cards: [TrelloCard] = []
+        var cards: [BoardCard] = []
         cards.reserveCapacity(400)
         for i in 1...400 {
             let repo = "acme/repo-\(i % 12)"
@@ -1276,8 +1276,8 @@ import Testing
             let desc = "Repo: \(repo)\nDepends on: \(dep)\n\n## Goal\n\(longBody)"
             cards.append(relationsCard("CF-\(i)", shortLink: "CF-\(i)", name: "[\(project)] Task \(i)", desc: desc))
         }
-        let lists = [TrelloList(name: "Backlog", cards: cards)]
-        let snapshot = buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let lists = [CardList(name: "Backlog", cards: cards)]
+        let snapshot = buildSnapshot(boardLists: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
         let servedRepos = Set((0..<12).map { "acme/repo-\($0)" })
 
         let start = threadCPUTime()

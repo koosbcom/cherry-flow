@@ -129,7 +129,7 @@ extension AppModel {
                 if p.unknownOutcome { delivered16.unsure[key] = Date() }
                 say(p.message)
             }
-            hurryTrello()
+            hurryBoard()
         }
     }
 

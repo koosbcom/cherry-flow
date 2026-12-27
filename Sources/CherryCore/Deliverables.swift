@@ -29,7 +29,7 @@ public struct FeatureCard: Equatable, Identifiable, Sendable {
 }
 
 /// Every card on the board with its feature. Works on the raw lists, because the snapshot leaves out older finished cards.
-public func featureCards(_ lists: [TrelloList], dispatcher: DispatcherData, repos: Set<String>? = nil, features: [String: String] = [:]) -> [FeatureCard] {
+public func featureCards(_ lists: [CardList], dispatcher: DispatcherData, repos: Set<String>? = nil, features: [String: String] = [:]) -> [FeatureCard] {
     // A list Cherry Flow does not know still holds cards. They count as unfinished.
     let all = lists.map { (ListKind(listName: $0.name), $0.cards) }
     // On Cherry Flow a card is also named by its CF id, which is the dispatcher's key.
@@ -56,8 +56,8 @@ public func featureCards(_ lists: [TrelloList], dispatcher: DispatcherData, repo
     }
 }
 
-/// What was set by hand wins over Trello, also when that is nothing.
-func feature(of card: TrelloCard, title: String, _ byHand: [String: String]) -> String? {
+/// What was set by hand wins over the card, also when that is nothing.
+func feature(of card: BoardCard, title: String, _ byHand: [String: String]) -> String? {
     if let set = byHand[card.id] { return set.isEmpty ? nil : set }
     return topic(desc: card.desc, labels: card.labels, title: title)
 }
@@ -553,7 +553,7 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
         hiddenProjects = hiddenProjects.filter { h in !openProjects.contains { same($0, h) } }
     }
 
-    /// Nil goes back to what Trello says.
+    /// Nil goes back to what the card says.
     public mutating func setFeature(_ feature: String?, card: String) { features[card] = feature?.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Adds or replaces it. False if the feature already has another one.

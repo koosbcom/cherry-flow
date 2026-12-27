@@ -123,9 +123,9 @@ private func fc(_ id: String, _ project: String, _ feature: String?, _ stage: Ca
 
     @Test("R87 the app's board agrees with CherryAgent right after a change, before the next read") func localBoard() {
         let t = Date(timeIntervalSince1970: 0)
-        let lists = [TrelloList(name: "Ready", cards: [TrelloCard(id: "CF-1", shortLink: "CF-1", name: "[Shop] A", desc: "Topic: Gift", lastActivity: t)]),
-                     TrelloList(name: "Done", cards: [TrelloCard(id: "CF-2", shortLink: "CF-2", name: "[Shop] B", lastActivity: t)]),
-                     TrelloList(name: "Discarded", cards: [])]
+        let lists = [CardList(name: "Ready", cards: [BoardCard(id: "CF-1", shortLink: "CF-1", name: "[Shop] A", desc: "Topic: Gift", lastActivity: t)]),
+                     CardList(name: "Done", cards: [BoardCard(id: "CF-2", shortLink: "CF-2", name: "[Shop] B", lastActivity: t)]),
+                     CardList(name: "Discarded", cards: [])]
         let renamed = editingCards(lists) { c in if let n = renamedTitle(c.name, from: "Shop", to: "Store") { c.name = n } }
         #expect(renamed.flatMap(\.cards).map(\.name) == ["[Store] A", "[Store] B"])
         let dropped = discarding(lists, cards: ["CF-1", "CF-2"])

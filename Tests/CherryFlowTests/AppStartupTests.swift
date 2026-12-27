@@ -88,7 +88,7 @@ import Testing
             #expect(model.snapshot.decisions.first?.card?.id == "question")
             #expect(model.snapshot.decisions.first?.ask == nil)
             #expect(model.snapshot.decisions.first?.question == coreText("The latest question could not be read. Open the card.", table: "Shell"))
-            #expect(model.trello.problem == nil)
+            #expect(model.boardLists.problem == nil)
             model.selectProject("Orchard")
             model.selectProject("Harbor")
             #expect(model.boardSelection.columns.allSatisfy { $0.tasks.isEmpty })
@@ -111,22 +111,22 @@ import Testing
         model.readFiles()
         await model.readBoardAndActivity(initial: true, includeT3: false) { _, _ in (503, Data()) }
         #expect(!model.loaded)
-        #expect(model.trello.problem != nil)
+        #expect(model.boardLists.problem != nil)
 
-        model.hurryTrello()
+        model.hurryBoard()
         await model.readBoardAndActivity(initial: true, includeT3: false) { request, _ in
             request.url?.path.hasSuffix("/actions") == true ? (503, Data()) : board("Orchard")
         }
         #expect(model.loaded)
         #expect(model.snapshot.decisions.first?.ask == nil)
-        #expect(model.trello.problem != nil)
+        #expect(model.boardLists.problem != nil)
 
-        model.hurryTrello()
+        model.hurryBoard()
         await model.readBoardAndActivity(initial: false, includeT3: false) { request, _ in
             request.url?.path.hasSuffix("/actions") == true ? question("Recovered question") : board("Orchard")
         }
         #expect(model.snapshot.decisions.first?.ask?.text == "Recovered question")
-        #expect(model.trello.problem == nil)
+        #expect(model.boardLists.problem == nil)
     }
 
     @Test(arguments: [false, true]) func discardsPreviousOrigin(waitForComments: Bool) async throws {
@@ -148,7 +148,7 @@ import Testing
                 throw error
             }
             model.readFiles()
-            model.hurryTrello()
+            model.hurryBoard()
             #expect(await model.readBoardAndActivity(initial: true, includeT3: false) { request, _ in
                 request.url?.path.hasSuffix("/actions") == true ? question("New question") : board("Harbor", ready: "new")
             })
@@ -159,7 +159,7 @@ import Testing
         #expect(Set(model.snapshot.tasks.map(\.id)) == ["new", "question"])
         #expect(model.snapshotStore == .cherry(socket: "harbor"))
         #expect(model.snapshot.decisions.first?.ask?.text == "New question")
-        #expect(model.trello.problem == nil)
+        #expect(model.boardLists.problem == nil)
     }
 
     @Test func configWithoutAStoreShowsAnErrorAndSendsNothing() async throws {
@@ -174,7 +174,7 @@ import Testing
         }
         #expect(model.store == .unavailable)
         #expect(!model.loaded)
-        #expect(model.trello.problem != nil)
+        #expect(model.boardLists.problem != nil)
     }
 
     @Test func startIsIdempotentBeforeAndAfterPublication() async throws {

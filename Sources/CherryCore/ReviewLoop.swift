@@ -78,7 +78,7 @@ private func place(_ f: Finding) -> String? {
 }
 
 /// `events` and `comments` may hold other cards' entries; only this card's count.
-public func reviewLoop(id: String, shortLink: String, state: CardState?, events: [PhaseEvent], comments: [TrelloComment]) -> ReviewLoop? {
+public func reviewLoop(id: String, shortLink: String, state: CardState?, events: [PhaseEvent], comments: [CardComment]) -> ReviewLoop? {
     let sorted = comments.sorted { $0.at < $1.at }
     let heads = sorted.compactMap { $0.text.firstMatch(of: reviewStart).map { String($0.1.prefix(7)) } }
     let entered = events.filter { ($0.card == id || $0.card == shortLink) && $0.to == .verifying }.count

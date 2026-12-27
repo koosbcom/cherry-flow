@@ -4,15 +4,15 @@ import Testing
 
 // A To Do card says which card holds it, and the chat agent's card file names the one to fix. Every sample is invented.
 @Suite struct WaitingOnTests {
-    private func cf(_ n: Int, dependsOn: Int? = nil) -> TrelloCard {
-        TrelloCard(id: "CF-\(n)", shortLink: "short\(n)", name: "[Storefront] Task \(n)",
+    private func cf(_ n: Int, dependsOn: Int? = nil) -> BoardCard {
+        BoardCard(id: "CF-\(n)", shortLink: "short\(n)", name: "[Storefront] Task \(n)",
                    desc: "Repo: acme/shop\nDepends on: \(dependsOn.map { "D1 CF-\($0)" } ?? "none")", labels: [], lastActivity: noon)
     }
 
-    private func board(_ lists: [ListKind: [TrelloCard]], _ states: [String: CardState] = [:]) -> [String: TaskItem] {
+    private func board(_ lists: [ListKind: [BoardCard]], _ states: [String: CardState] = [:]) -> [String: TaskItem] {
         var data = DispatcherData()
         data.cards = states
-        let s = buildSnapshot(trello: lists.map { TrelloList(name: $0.key.rawValue, cards: $0.value) }, dispatcher: data, t3: nil, now: noon)
+        let s = buildSnapshot(boardLists: lists.map { CardList(name: $0.key.rawValue, cards: $0.value) }, dispatcher: data, t3: nil, now: noon)
         return Dictionary(uniqueKeysWithValues: s.tasks.map { ($0.id, $0) })
     }
 

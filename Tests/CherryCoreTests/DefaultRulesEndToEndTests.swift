@@ -497,10 +497,10 @@ private func tree(_ paths: String...) -> CommandResult {
 
         let pr = ["gh", "pr", "view", "21", "--repo", b]
         gh.rules.insert((pr, lintView("1111111", "FAILURE")), at: 0)
-        var comments: [TrelloComment] = []
+        var comments: [CardComment] = []
         let red = try #require(lintReadLine(job: read[0], comments: comments, runner: gh))
         #expect(red == "Lint: \(b): red @1111111: check lint is FAILURE")
-        comments.append(TrelloComment(at: ago(4), text: red))
+        comments.append(CardComment(at: ago(4), text: red))
         #expect(lintDoneProblem(repo: b, lint: book[repo: b]!.lint, comments: comments)?.contains("is red @1111111") == true)
         // The same head and verdict again: no second line.
         #expect(lintReadLine(job: read[0], comments: comments, runner: gh) == nil)
@@ -509,7 +509,7 @@ private func tree(_ paths: String...) -> CommandResult {
         gh.rules[0] = (pr, lintView("2222222", "SUCCESS"))
         let green = try #require(lintReadLine(job: read[0], comments: comments, runner: gh))
         #expect(green == "Lint: \(b): green @2222222")
-        comments.append(TrelloComment(at: ago(2), text: green))
+        comments.append(CardComment(at: ago(2), text: green))
         #expect(lintDoneProblem(repo: b, lint: book[repo: b]!.lint, comments: comments) == nil)
 
         // C's lint has no CI check: the app reads nothing, and only the builder's local green line lets the card go.
@@ -519,7 +519,7 @@ private func tree(_ paths: String...) -> CommandResult {
         #expect(lintDoneProblem(repo: c, lint: book[repo: c]!.lint, comments: [])?.contains("(local: swiftlint)") == true)
         let local = lintLine(repo: c, head: "3333333", verdict: .green, local: "swiftlint")
         #expect(local == "Lint: \(c): green @3333333 (local: swiftlint)")
-        #expect(lintDoneProblem(repo: c, lint: book[repo: c]!.lint, comments: [TrelloComment(at: ago(1), text: local)]) == nil)
+        #expect(lintDoneProblem(repo: c, lint: book[repo: c]!.lint, comments: [CardComment(at: ago(1), text: local)]) == nil)
         // A repo without lint never blocks Done.
         #expect(lintDoneProblem(repo: a, lint: .missing, comments: []) == nil)
     }

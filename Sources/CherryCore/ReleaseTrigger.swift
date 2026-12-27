@@ -45,7 +45,7 @@ public func pullRequestRepo(_ url: URL) -> String? {
 /// The cards in Done with a PR, standalone, of a project with release on, and without a `Released:` or `Not released:` line
 /// for their repo yet. The card must name its repo (dispatcher state or `Repo:` line) and the PR must be in it. Whether the PR
 /// is merged, and whether that was after `releaseSince`, is read from GitHub by `orderReleaseJobs` and `runReleaseJob`.
-public func dueStandaloneReleases(tasks: [TaskItem], rules: ProjectRulesBook, comments: [String: [TrelloComment]]) -> [ReleaseJob] {
+public func dueStandaloneReleases(tasks: [TaskItem], rules: ProjectRulesBook, comments: [String: [CardComment]]) -> [ReleaseJob] {
     tasks.compactMap { task in
         guard task.list == .done, task.standalone, let pr = task.pr, let prRepo = pullRequestRepo(pr) else { return nil }
         let named = [task.repo, task.cardRepo].compactMap { $0 }
@@ -57,7 +57,7 @@ public func dueStandaloneReleases(tasks: [TaskItem], rules: ProjectRulesBook, co
 }
 
 /// True when a comment holds a `Released:` or `Not released:` line for `repo`.
-public func hasReleaseLine(_ comments: [TrelloComment], repo: String) -> Bool {
+public func hasReleaseLine(_ comments: [CardComment], repo: String) -> Bool {
     comments.flatMap { parseReleaseLines($0.text) }.contains { line in
         switch line {
         case let .released(r, _, _), let .notReleased(r, _): return r.lowercased() == repo.lowercased()
@@ -67,7 +67,7 @@ public func hasReleaseLine(_ comments: [TrelloComment], repo: String) -> Bool {
 
 /// The jobs a refresh starts: every due job that is not already running. A job that returned nil is due again at once.
 /// `running` holds job keys (`releaseJobKey`) or whole cards.
-public func releaseJobsToRun(tasks: [TaskItem], rules: ProjectRulesBook, comments: [String: [TrelloComment]], running: Set<String>) -> [ReleaseJob] {
+public func releaseJobsToRun(tasks: [TaskItem], rules: ProjectRulesBook, comments: [String: [CardComment]], running: Set<String>) -> [ReleaseJob] {
     dueStandaloneReleases(tasks: tasks, rules: rules, comments: comments).filter { !running.contains($0.key) && !running.contains($0.card) }
 }
 
@@ -84,7 +84,7 @@ public func deliveryProdStage(_ d: Deliverable) -> Stage? {
 /// aimed at that merge sha; without one, from the promote cards of this round in Done with a PR in their repo: those that
 /// wait for the round's local stage card, the latest done first when a repo has two. A `Merged:` line
 /// or a merged promote with the prod card anywhere but Done makes nothing. `runReleaseJob` still checks each PR is `MERGED`.
-public func dueDeliveryReleases(deliverable d: Deliverable, tasks: [TaskItem], comments: [String: [TrelloComment]], rules: ProjectRulesBook) -> [ReleaseJob] {
+public func dueDeliveryReleases(deliverable d: Deliverable, tasks: [TaskItem], comments: [String: [CardComment]], rules: ProjectRulesBook) -> [ReleaseJob] {
     guard let rule = rules[d.project], rule.release, let since = rule.releaseSince, let stage = deliveryProdStage(d),
           let prod = tasks.first(where: { $0.id == stage.card }), prod.list == .done, prod.stage == .prod else { return [] }
     let said = comments[prod.id] ?? []

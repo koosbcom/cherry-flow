@@ -65,14 +65,14 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         func state(_ phase: Phase, scoped: Bool = false, askAt: Date? = asked) -> CardState {
             CardState(shortLink: "AAAA1111", phase: phase, phaseAt: asked, askAt: askAt, scopedReview: scoped)
         }
-        let cases: [(DispatcherData, [TrelloComment])] = [
+        let cases: [(DispatcherData, [CardComment])] = [
             (DispatcherData(cards: ["x": state(.done)]), []),
             (DispatcherData(cards: ["x": state(.stopped)]), []),
             (DispatcherData(cards: ["x": state(.asking, scoped: true)]), []),
             (DispatcherData(cards: ["x": state(.approval)]), []),
             (DispatcherData(cards: ["x": state(.building)]), []),
             (DispatcherData(cards: [:]), []),
-            (DispatcherData(cards: ["x": state(.asking)]), [TrelloComment(at: ago(5), text: "per line")]),
+            (DispatcherData(cards: ["x": state(.asking)]), [CardComment(at: ago(5), text: "per line")]),
         ]
         let reasons = withCoreText(Self.pt) {
             cases.compactMap { d, c -> String? in if case .no(let why) = answerable(card: "x", dispatcher: d, comments: c) { why } else { nil } }
@@ -100,7 +100,7 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
 
     @Test("CF-221 overrideProblem, afterQuitting and what a followed answer says") func followUps() {
         let window = AnswerWindow(askAt: asked, phaseAt: asked)
-        let item = PendingAnswer(id: "x", title: "A task", text: "per line", typed: true, ask: TrelloComment(at: asked, text: "q"), sendAt: noon)
+        let item = PendingAnswer(id: "x", title: "A task", text: "per line", typed: true, ask: CardComment(at: asked, text: "q"), sendAt: noon)
         var sending = item; sending.sending = true
         let texts: [String?] = withCoreText(Self.pt) {
             var waiting = FollowedAnswer(card: "x", window: window, title: "A task", at: ago(4))
@@ -118,8 +118,8 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
 
     // MARK: AnswerSender.swift
 
-    /// A Trello that answers every request from fixed values.
-    struct Trello: Sendable {
+    /// A store that answers every request from fixed values.
+    struct FakeStore: Sendable {
         var card: Int? = 200, comments: Int? = 200, post: Int? = 200
         var list = "Needs Sergio", closed = false, askOnCard = true
         func answer(_ r: URLRequest) -> (status: Int?, data: Data) {
@@ -133,11 +133,11 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         }
     }
 
-    func send(_ t: Trello, text: String = "per line", state: CardState? = CardState(shortLink: "x", phase: .asking, phaseAt: asked, askAt: asked, resumeTo: "building")) async -> String? {
+    func send(_ t: FakeStore, text: String = "per line", state: CardState? = CardState(shortLink: "x", phase: .asking, phaseAt: asked, askAt: asked, resumeTo: "building")) async -> String? {
         let data = state.map { DispatcherData(cards: ["x": $0]) }
-        let sender = AnswerSender(reader: TrelloReader(boardID: "b"), writer: TrelloWriter(),
+        let sender = AnswerSender(reader: BoardReader(boardID: "b"), writer: CommentWriter(),
                                   dispatcher: { data }, web: { t.answer($0) }, pause: { _ in })
-        let answer = PendingAnswer(id: "x", title: "A task", text: text, typed: true, ask: TrelloComment(at: asked, text: "Builder asks: which one?"), sendAt: noon)
+        let answer = PendingAnswer(id: "x", title: "A task", text: text, typed: true, ask: CardComment(at: asked, text: "Builder asks: which one?"), sendAt: noon)
         switch await withCoreText(Self.pt, { await sender.send(answer) }) {
         case .sent: return nil
         case .notSent(let why), .unsure(let why): return why
@@ -145,32 +145,32 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
     }
 
     @Test("CF-221 AnswerSender: every reason an answer was not sent") func notSent() async {
-        var unreadable = Trello(post: 500); unreadable.comments = 200
+        var unreadable = FakeStore(post: 500); unreadable.comments = 200
         var reasons: [String?] = [
-            await send(Trello(card: 500)),
-            await send(Trello(card: 429)),
-            await send(Trello(closed: true)),
-            await send(Trello(list: "Done")),
-            await send(Trello(comments: 500)),
-            await send(Trello(), state: nil),
-            await send(Trello(), state: CardState(shortLink: "x", phase: .done)),
-            await send(Trello(askOnCard: false)),
-            await send(Trello(), text: "Bot | hello"),
-            await send(Trello(post: 403)),
-            await send(Trello(post: 500)),
+            await send(FakeStore(card: 500)),
+            await send(FakeStore(card: 429)),
+            await send(FakeStore(closed: true)),
+            await send(FakeStore(list: "Done")),
+            await send(FakeStore(comments: 500)),
+            await send(FakeStore(), state: nil),
+            await send(FakeStore(), state: CardState(shortLink: "x", phase: .done)),
+            await send(FakeStore(askOnCard: false)),
+            await send(FakeStore(), text: "Bot | hello"),
+            await send(FakeStore(post: 403)),
+            await send(FakeStore(post: 500)),
         ]
         // No clear reply and the comments can't be read afterwards: unsure.
-        reasons.append(await send(Trello(comments: 200, post: nil)))
+        reasons.append(await send(FakeStore(comments: 200, post: nil)))
         #expect(reasons.allSatisfy { $0 != nil })
         translated(reasons.compactMap { $0 }, "AnswerSender")
         #expect(reasons[0] == "PT:Cherry Flow did not show the card PT:(error 500).")
-        #expect(withCoreText(Self.pt) { trelloBusy }.hasPrefix("PT:"))
+        #expect(withCoreText(Self.pt) { storeBusy }.hasPrefix("PT:"))
     }
 
     // MARK: FailedReview.swift
 
     @Test("CF-221 failedReview: every problem, what came up before, the length warnings") func failedReviews() throws {
-        func ask(_ text: String) -> TrelloComment { TrelloComment(at: ago(5), text: text) }
+        func ask(_ text: String) -> CardComment { CardComment(at: ago(5), text: text) }
         let problems: [String?] = withCoreText(Self.pt) {
             [failedReview(ask: ask("Round 2: Verifier failed it 2 times.\nnothing numbered"), comments: [], full: nil)?.problem,
              failedReview(ask: ask("Verifier failed it 3 times. Latest findings:"), comments: [], full: nil)?.problem,
@@ -180,7 +180,7 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         #expect(problems.allSatisfy { $0 != nil })
         translated(problems.compactMap { $0 }, "problems")
 
-        func earlier(_ minutes: Double) -> TrelloComment { TrelloComment(at: ago(minutes), text: "Dispatcher | Verifier: FAIL (send-back 1)\n1. **AC3.** broken") }
+        func earlier(_ minutes: Double) -> CardComment { CardComment(at: ago(minutes), text: "Dispatcher | Verifier: FAIL (send-back 1)\n1. **AC3.** broken") }
         let latest = ask("Verifier failed it 3 times. Latest findings:\n1. **AC3.** still broken")
         let once = try #require(withCoreText(Self.pt) { failedReview(ask: latest, comments: [earlier(40)], full: nil) })
         let twice = try #require(withCoreText(Self.pt) { failedReview(ask: latest, comments: [earlier(40), earlier(20)], full: nil) })
@@ -345,6 +345,6 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         #expect(answerTarget(.builder) == "the builder")
         #expect(answerNotes(String(repeating: "a ", count: 400), AnswerWindow(askAt: asked), kind: .question) == ["Agents that start later only see the first 700 characters. This has 799."])
         #expect(ReviewLoop(reviews: 1, sameCommit: 0, asks: 1, repeated: nil, ledger: []).summary == "1 review, 1 ask to you.")
-        #expect(trelloBusy == "Cherry Flow is busy. Try again in a few minutes.")
+        #expect(storeBusy == "Cherry Flow is busy. Try again in a few minutes.")
     }
 }

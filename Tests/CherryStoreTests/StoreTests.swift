@@ -52,7 +52,7 @@ private func imported() throws -> Store {
         #expect(try s.resolve("CF-5")?.short == "CF-5")
     }
 
-    @Test("S2 reads look like Trello's") func reads() throws {
+    @Test("S2 reads have the shape the dispatcher expects") func reads() throws {
         let s = try imported()
         let lists = try #require(try obj(s.lists()) as? [[String: Any]])
         #expect(lists.map { $0["name"] as? String } == ["Backlog", "To Do", "Needs Sergio", "Done"]) // closed list left out, by position

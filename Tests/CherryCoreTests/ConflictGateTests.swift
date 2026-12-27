@@ -11,8 +11,8 @@ private actor ConflictWorld {
     var state: CardState?
     var stateReads = 0
     var stateAfterAskRead: CardState?
-    var latestAsk: Result<TrelloComment?, SendBackProblem>
-    init(_ state: CardState?, latestAsk: Result<TrelloComment?, SendBackProblem>) {
+    var latestAsk: Result<CardComment?, SendBackProblem>
+    init(_ state: CardState?, latestAsk: Result<CardComment?, SendBackProblem>) {
         self.state = state
         self.latestAsk = latestAsk
     }
@@ -22,7 +22,7 @@ private actor ConflictWorld {
         if stateReads >= 2, let switched = stateAfterAskRead { return switched }
         return state
     }
-    func readAsk() -> Result<TrelloComment?, SendBackProblem> { latestAsk }
+    func readAsk() -> Result<CardComment?, SendBackProblem> { latestAsk }
 }
 
 private final class ShellRunner: CommandRunner, @unchecked Sendable {
@@ -59,9 +59,9 @@ private let otherPR = URL(string: "https://github.com/acme/garden/pull/92")!
 private let conflictHead = "aa11bb22cc33dd44ee55ff6677889900aabbccdd"
 private let nextHead = "bb22cc33dd44ee55ff6677889900aabbccddeeff"
 private let approvalAskText = "approve to ship. Verifier PASS on aa11bb2; all checks: pass. Level B.\nTo ship: merge \(conflictPR.absoluteString) yourself on GitHub. I close the card when it merges."
-private let approvalAskComment = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_000), text: approvalAskText, id: "ask-91")
+private let approvalAskComment = CardComment(at: Date(timeIntervalSince1970: 1_700_000_000), text: approvalAskText, id: "ask-91")
 
-private func approvalDecision(id: String = "CF-91", pr: URL = conflictPR, ask: TrelloComment = approvalAskComment) -> Decision {
+private func approvalDecision(id: String = "CF-91", pr: URL = conflictPR, ask: CardComment = approvalAskComment) -> Decision {
     var d = classify(ask: ask.text, pr: pr)
     d.card = TaskItem(
         id: id, shortLink: id, url: URL(string: "cherryflow://card/\(id)")!, project: "Garden", title: "Merge gate",
@@ -77,7 +77,7 @@ private func questionDecision(id: String = "CF-99") -> Decision {
         id: id, shortLink: id, url: URL(string: "cherryflow://card/\(id)")!, project: "Garden", title: "Pricing question",
         topic: nil, list: .needsYou, phase: .asking, status: "", running: false, stuck: nil, since: nil,
         lastActivity: nil, repo: "acme/garden", pr: nil)
-    d.ask = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_100), text: "Which pricing tier should be default?", id: "ask-99")
+    d.ask = CardComment(at: Date(timeIntervalSince1970: 1_700_000_100), text: "Which pricing tier should be default?", id: "ask-99")
     return d
 }
 
@@ -233,7 +233,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         #expect(conflictCheckedDecisions([switchedPR], cards: ["CF-91": approvalState(pr: otherPR)], verified: verified, help: [:], board: "cherry").isEmpty)
         let movedHead = ["CF-91": approvalState(head: nextHead)]
         #expect(conflictCheckedDecisions([approval], cards: movedHead, verified: verified, help: [:], board: "cherry").isEmpty)
-        let newerAsk = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_500), text: approvalAskText, id: "ask-92")
+        let newerAsk = CardComment(at: Date(timeIntervalSince1970: 1_700_000_500), text: approvalAskText, id: "ask-92")
         #expect(conflictCheckedDecisions([approvalDecision(ask: newerAsk)], cards: cards, verified: verified, help: [:], board: "cherry").isEmpty)
 
         // AppModel.swift wires menuDecisions through conflictCheckedDecisions.
@@ -247,7 +247,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         defer { try? FileManager.default.removeItem(at: dir) }
         let runner = ShellRunner()
         let pr = conflictPR
-        let ask = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_000),
+        let ask = CardComment(at: Date(timeIntervalSince1970: 1_700_000_000),
                                 text: "approve to ship. Verifier PASS on \(headSHA.prefix(7)); all checks: pass. Level B.", id: "ask-np")
         let decision = approvalDecision(pr: pr, ask: ask)
         let cards = ["CF-91": approvalState(head: headSHA, pr: pr)]
@@ -407,7 +407,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
         #expect(conflictCheckJobs(decisions: [approvalDecision(pr: conflictPR)], cards: ["CF-91": switchedState], ledger: SendBackLedger()).isEmpty)
 
         // 2. Same PR and SHA, but a newer approval ask arrived before telling the builder: builder must NOT be triggered.
-        let newerAsk = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_999), text: approvalAskText, id: "ask-92")
+        let newerAsk = CardComment(at: Date(timeIntervalSince1970: 1_700_000_999), text: approvalAskText, id: "ask-92")
         let wNewAsk = ConflictWorld(approvalState(), latestAsk: .success(newerAsk))
         let rNewAsk = try await performConflictSendBack(
             expectedPR: conflictPR, ask: approvalAskComment, steps: conflictSteps(wNewAsk, pr: .success(dirty)),
@@ -754,7 +754,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
     func remoteDecisionQuestionIncludesConflictExplanationWhenEscalated() async throws {
         let approval1 = approvalDecision(id: "CF-91", pr: conflictPR, ask: approvalAskComment)
         let ask2Text = "approve to ship. Verifier PASS on bb22cc3; all checks: pass. Level B.\nTo ship: merge \(otherPR.absoluteString) yourself on GitHub. I close the card when it merges."
-        let ask2 = TrelloComment(at: Date(timeIntervalSince1970: 1_700_000_200), text: ask2Text, id: "ask-92")
+        let ask2 = CardComment(at: Date(timeIntervalSince1970: 1_700_000_200), text: ask2Text, id: "ask-92")
         let approval2 = approvalDecision(id: "CF-92", pr: otherPR, ask: ask2)
         let cards = [
             "CF-91": approvalState(head: conflictHead, pr: conflictPR),

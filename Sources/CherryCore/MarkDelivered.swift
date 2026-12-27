@@ -46,7 +46,7 @@ public enum DeliveryCheck: Equatable, Sendable {
 
 /// Checks the card's comments, read fresh, against the decision on screen. `readsReplies` is false only where the
 /// dispatcher ignores replies: an approval, which only a merge ends, and a stopped card, which it skips.
-public func deliveryCheck(comments: [TrelloComment], shown: TrelloComment?, readsReplies: Bool = true) -> DeliveryCheck {
+public func deliveryCheck(comments: [CardComment], shown: CardComment?, readsReplies: Bool = true) -> DeliveryCheck {
     let latest = latestAsk(comments)
     let same: Bool
     if let a = latest?.id, let b = shown?.id { same = a == b } else { same = latest?.at == shown?.at }
@@ -71,7 +71,7 @@ public func deliveryCheck(comments: [TrelloComment], shown: TrelloComment?, read
 /// What the app can do, as closures so tests run it without CherryAgent.
 public struct DeliveredSteps: Sendable {
     /// The card's comments, read again right before the write. Nil when they could not be read.
-    public var readComments: @Sendable () async -> [TrelloComment]?
+    public var readComments: @Sendable () async -> [CardComment]?
     /// One write: the card moves from Needs you to Done and gets the comment, both or neither, and only while it is still in
     /// Needs you and the dispatcher has not commented after `since` (CherryAgent's `ifList` and `ifNoNewerThan`). The
     /// HTTP status, nil when nothing answered, and the error.
@@ -80,7 +80,7 @@ public struct DeliveredSteps: Sendable {
     /// otherwise why not, and nothing is written.
     public var stopBuilder: @Sendable () async -> SendBackProblem?
 
-    public init(readComments: @escaping @Sendable () async -> [TrelloComment]?, stopBuilder: @escaping @Sendable () async -> SendBackProblem? = { nil },
+    public init(readComments: @escaping @Sendable () async -> [CardComment]?, stopBuilder: @escaping @Sendable () async -> SendBackProblem? = { nil },
                 deliver: @escaping @Sendable (String?, String) async -> (status: Int?, error: String)) {
         self.readComments = readComments; self.stopBuilder = stopBuilder; self.deliver = deliver
     }

@@ -14,9 +14,9 @@ import Testing
     @Test("S5 removal pauses the repo and warns each open card once")
     func actions() throws {
         let repo = "orchard/web"
-        let board = buildSnapshot(trello: [
-            TrelloList(name: "Ready", cards: [card("one", desc: "Repo: ORCHARD/Web"), card("two", desc: "Repo: orchard/web")]),
-            TrelloList(name: "Done", cards: [card("three", desc: "Repo: orchard/web")])
+        let board = buildSnapshot(boardLists: [
+            CardList(name: "Ready", cards: [card("one", desc: "Repo: ORCHARD/Web"), card("two", desc: "Repo: orchard/web")]),
+            CardList(name: "Done", cards: [card("three", desc: "Repo: orchard/web")])
         ], dispatcher: DispatcherData(), t3: nil, now: noon)
         let ids = openCards(of: repo, cards: board.tasks)
         let note = repoRemovedNote(repo: repo, project: "Garden")

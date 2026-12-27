@@ -26,7 +26,7 @@ import Testing
                 return false
             })
             #expect(transcript.lines.contains { $0.content == .question(question, options: request.questions[0].options) })
-            let card = TrelloCard(id: "garden", shortLink: "garden", name: "Plant thyme", lastActivity: fixture.clock.now)
+            let card = BoardCard(id: "garden", shortLink: "garden", name: "Plant thyme", lastActivity: fixture.clock.now)
             let state = CardState(shortLink: card.shortLink, phase: .building, builder: id)
             fixture.clock.advance(to: fixture.clock.now.addingTimeInterval(31 * 60))
             let activity: [NativeSessionActivity] = try fixture.get("/agent/sessions")
@@ -104,13 +104,13 @@ import Testing
     func mixedEngines() async throws {
         try await withNativeFixture(mode: "logged-in") { fixture in
             let id = try fixture.start(.claudeAgent)
-            let legacy = TrelloCard(id: "old", shortLink: "old", name: "Old card", lastActivity: fixture.clock.now)
-            let modern = TrelloCard(id: "new", shortLink: "new", name: "New card", lastActivity: fixture.clock.now)
+            let legacy = BoardCard(id: "old", shortLink: "old", name: "Old card", lastActivity: fixture.clock.now)
+            let modern = BoardCard(id: "new", shortLink: "new", name: "New card", lastActivity: fixture.clock.now)
             let dispatcher = DispatcherData(cards: [
                 legacy.id: CardState(shortLink: legacy.shortLink, phase: .building, builder: "t3-existing"),
                 modern.id: CardState(shortLink: modern.shortLink, phase: .building, builder: id),
             ])
-            #expect(t3Needed(dispatcher: dispatcher, lists: [TrelloList(name: "Building", cards: [legacy, modern])]))
+            #expect(t3Needed(dispatcher: dispatcher, lists: [CardList(name: "Building", cards: [legacy, modern])]))
             try await fixture.until("first turn ended") { try fixture.status(id).state == "idle" }
             let node = RejectUnexpectedNode()
             let client = SocketNativeThreadClient(store: .cherry(socket: fixture.socket))
@@ -123,7 +123,7 @@ import Testing
             }
             #expect(node.calls.withLock { $0 } == 0)
             #expect(!t3Needed(dispatcher: dispatcher, lists: [
-                TrelloList(name: "Done", cards: [legacy]), TrelloList(name: "Building", cards: [modern]),
+                CardList(name: "Done", cards: [legacy]), CardList(name: "Building", cards: [modern]),
             ]))
         }
     }

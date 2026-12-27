@@ -40,7 +40,7 @@ extension AppModel {
                 $0.questionConflictSent[id] = conflictSentMarker(pr: job.pr, head: head)
             }
             say(String(localized: "\(job.title) has merge conflicts and went back to the builder.", table: "SendBack", bundle: .cherry))
-            hurryTrello()
+            hurryBoard()
         case .retry(let wait):
             sendBack15.questionCheckAt[id] = Date().addingTimeInterval(wait)
         }

@@ -144,9 +144,9 @@ import Testing
     struct Request {
         let card: String
         let board: String?
-        let reply: CheckedContinuation<[TrelloComment]?, Never>
+        let reply: CheckedContinuation<[CardComment]?, Never>
 
-        @MainActor func finish(_ comments: [TrelloComment]?, on model: AppModel) async -> Bool {
+        @MainActor func finish(_ comments: [CardComment]?, on model: AppModel) async -> Bool {
             await withCheckedContinuation { result in
                 let duplicate = model.loadDetails(card) { result.resume(returning: $0) }
                 #expect(duplicate == nil)
@@ -183,17 +183,17 @@ import Testing
     }
 
     func installBoard(_ board: String, description: String) {
-        let origin = CardRelationsOrigin(folder: model.folder, store: model.store, trelloStore: model.store, boardID: board,
+        let origin = CardRelationsOrigin(folder: model.folder, store: model.store, boardStore: model.store, boardID: board,
                                          canonicalBoardID: board, sample: false)
         let cards = [
-            TrelloCard(id: "a", shortLink: "first", name: "[Maple] First", desc: description, labels: [], lastActivity: Self.date),
-            TrelloCard(id: "b", shortLink: "second", name: "[Maple] Second", desc: "Description B", labels: [], lastActivity: Self.date)
+            BoardCard(id: "a", shortLink: "first", name: "[Maple] First", desc: description, labels: [], lastActivity: Self.date),
+            BoardCard(id: "b", shortLink: "second", name: "[Maple] Second", desc: "Description B", labels: [], lastActivity: Self.date)
         ]
-        model.receiveBoard([TrelloList(name: "Ready", cards: cards)], origin: origin, begun: Self.date)
+        model.receiveBoard([CardList(name: "Ready", cards: cards)], origin: origin, begun: Self.date)
         model.rebuild()
     }
 
-    func comment(_ text: String) -> TrelloComment {
-        TrelloComment(at: Self.date, text: text)
+    func comment(_ text: String) -> CardComment {
+        CardComment(at: Self.date, text: text)
     }
 }

@@ -90,9 +90,9 @@ private func dispatcher() -> DispatcherData {
         "CF-910": CardState(shortLink: "CF-910", repo: web, phase: .building),
     ])
 }
-private let verdicts = ["CF-901": [TrelloComment(at: ago(11), text: "Dispatcher | Verifier PASS after round 2")],
-                        "CF-902": [TrelloComment(at: ago(31), text: "Dispatcher | Verifier PASS")],
-                        "CF-903": [TrelloComment(at: ago(21), text: "Dispatcher | Verifier PASS")]]
+private let verdicts = ["CF-901": [CardComment(at: ago(11), text: "Dispatcher | Verifier PASS after round 2")],
+                        "CF-902": [CardComment(at: ago(31), text: "Dispatcher | Verifier PASS")],
+                        "CF-903": [CardComment(at: ago(21), text: "Dispatcher | Verifier PASS")]]
 
 @Suite struct SinglePRFlowTests {
     @Test("S1 entrega nova trava com PR único ligado") func newDraftLocksSinglePROn() throws {

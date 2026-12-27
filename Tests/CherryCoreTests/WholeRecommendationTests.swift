@@ -25,12 +25,12 @@ import Testing
         #expect(copied("the decider escalated 1 readiness question(s):\n- Which region? (why: spend. Recommendation: use the nearest)") == nil)
     }
 
-    @Test("a cut that falls on blanks is noticed, as it arrives from Trello", arguments: [" ", "\n", "  \n  "])
+    @Test("a cut that falls on blanks is noticed, as it arrives", arguments: [" ", "\n", "  \n  "])
     func cutOnBlank(_ gap: String) {
         let body = "Recommendation: drop it " + String(repeating: "x", count: 800 - 24 - gap.count) + gap // what the dispatcher keeps
         let comment = "Dispatcher | Sergio ask: Builder asks: which?\nDecider escalated: \(body)"
         for text in [comment, comment + "\nReply with a comment on this card; I pass it on and resume."] {
-            let ask = latestAsk([TrelloComment(at: noon, text: text)])?.text ?? ""
+            let ask = latestAsk([CardComment(at: noon, text: text)])?.text ?? ""
             #expect(ask.contains("drop it") && copied(ask) == nil)
         }
     }

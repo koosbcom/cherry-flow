@@ -5,7 +5,7 @@ import Testing
 /// A pretend board with one feature, and the book that follows it.
 private struct Desk {
     var book = DeliverableBook()
-    var lists: [String: [TrelloCard]] = [:]
+    var lists: [String: [BoardCard]] = [:]
     var states: [String: CardState] = [:]
     var repos: Set<String>? = ["acme/storefront"]
 
@@ -16,7 +16,7 @@ private struct Desk {
     }
     mutating func archive(_ link: String) { for k in lists.keys { lists[k]?.removeAll { $0.shortLink == link } } }
     var data: DispatcherData { DispatcherData(cards: states) }
-    var board: [FeatureCard] { featureCards(lists.map { TrelloList(name: $0.key, cards: $0.value) }, dispatcher: data, repos: repos, features: book.features) }
+    var board: [FeatureCard] { featureCards(lists.map { CardList(name: $0.key, cards: $0.value) }, dispatcher: data, repos: repos, features: book.features) }
     mutating func make(rollout: String? = "ROLL0001") -> Bool { book.save(Deliverable(id: "d", project: "Storefront", feature: "PI-33", name: "Background upload", rollout: rollout.map { "id-\($0)" }), board: board, dispatcher: data) }
     mutating func look() -> [String] { book.look(board, dispatcher: data).map(\.id) }
     var d: Deliverable { book.deliverables.first ?? Deliverable(project: "", feature: "", name: "missing") }
@@ -46,7 +46,7 @@ private struct Desk {
         _ = k.make()
         k.book.setFeature("", card: "id-AAAA1111"); k.book.setFeature(" PI-33 ", card: "id-BBBB2222"); _ = k.look()
         #expect(Set(k.d.cards.keys) == ["id-BBBB2222"])
-        let s = buildSnapshot(trello: k.lists.map { TrelloList(name: $0.key, cards: $0.value) }, dispatcher: k.data, t3: nil, features: k.book.features, now: noon)
+        let s = buildSnapshot(boardLists: k.lists.map { CardList(name: $0.key, cards: $0.value) }, dispatcher: k.data, t3: nil, features: k.book.features, now: noon)
         #expect(s.tasks.first { $0.id == "id-AAAA1111" }?.topic == nil && s.tasks.first { $0.id == "id-BBBB2222" }?.topic == "PI-33")
         k.book.setFeature(nil, card: "id-AAAA1111"); _ = k.look()
         #expect(k.d.cards.count == 2)

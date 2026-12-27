@@ -8,7 +8,7 @@ private let options = ["Check again", "Look at the pull request", "Open the card
 private func context() -> HelperContext {
     HelperContext(title: "Garden API: water schedule", link: "CF-12", desc: "Repo: acme/garden\nTopic: Watering", ask: "No green required CI on https://github.com/acme/garden/pull/7 after 60 min (state: none).",
                   repo: "acme/garden", folder: "/src/garden", pr: URL(string: "https://github.com/acme/garden/pull/7"),
-                  comments: [TrelloComment(at: Date(timeIntervalSince1970: 1), text: "Builder | pushed the branch")], review: nil)
+                  comments: [CardComment(at: Date(timeIntervalSince1970: 1), text: "Builder | pushed the branch")], review: nil)
 }
 private let facts = DecisionFacts(project: "Garden", feature: "Watering", deliverable: "Water on a schedule", task: "Garden API: water schedule", frees: 2,
                                   pr: URL(string: "https://github.com/acme/garden/pull/7"), repo: "acme/garden")

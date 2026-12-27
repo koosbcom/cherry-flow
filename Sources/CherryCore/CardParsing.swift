@@ -210,14 +210,14 @@ public func featureRenameSplit(_ cards: [FeatureCard], descs: [String: String], 
 }
 
 /// The board as CherryAgent has just changed it, so the app agrees with it before the next read: each card changed in place.
-public func editingCards(_ lists: [TrelloList], _ change: (inout TrelloCard) -> Void) -> [TrelloList] {
+public func editingCards(_ lists: [CardList], _ change: (inout BoardCard) -> Void) -> [CardList] {
     lists.map { l in var l = l; for i in l.cards.indices { change(&l.cards[i]) }; return l }
 }
 
 /// The board with these cards moved to the top of Discarded. Cards in Done stay, as CherryAgent leaves them. Unchanged without a Discarded list.
-public func discarding(_ lists: [TrelloList], cards ids: Set<String>) -> [TrelloList] {
+public func discarding(_ lists: [CardList], cards ids: Set<String>) -> [CardList] {
     guard let target = lists.firstIndex(where: { ListKind(listName: $0.name) == .discarded }) else { return lists }
-    var out = lists, taken: [TrelloCard] = []
+    var out = lists, taken: [BoardCard] = []
     for i in out.indices where i != target && ListKind(listName: out[i].name) != .done {
         taken += out[i].cards.filter { ids.contains($0.id) }
         out[i].cards.removeAll { ids.contains($0.id) }

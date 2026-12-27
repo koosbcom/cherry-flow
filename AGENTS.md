@@ -42,7 +42,7 @@ Run these from the repo root. Times were measured on an Apple Silicon Mac on a w
 
 ## Layout
 
-- `Sources/CherryCore/`: all logic, written without UI so it builds and tests on Linux too: parsing, decisions, the vault, the T3 and Trello readers. New behaviour goes here first, in a file named after the feature (`Sources/CherryCore/ReviewLoop.swift`).
+- `Sources/CherryCore/`: all logic, written without UI so it builds and tests on Linux too: parsing, decisions, the vault, the board and T3 readers. New behaviour goes here first, in a file named after the feature (`Sources/CherryCore/ReviewLoop.swift`).
 - `Sources/CherryStore/`: the SQLite cards database, CherryAgent's socket routes and the MCP server (`Store.swift`, `Agent.swift`, `MCP.swift`).
 - `Sources/CherryFlow/`: the SwiftUI app, macOS only (`#if os(macOS)` in `Package.swift`), Swift 5 language mode. Views call into CherryCore and stay thin. Big additions to `AppModel` go in extension files named `AppModel+<Area><step>.swift`, such as `Sources/CherryFlow/AppModel+AddProject10.swift`.
 - `Sources/cherry-agent/`, `Sources/cherry-flow/`, `Sources/cherry-inspect/`: one `main.swift` each. `cherry-flow mcp` serves MCP on stdio, `cherry-agent` owns the database, `cherry-inspect` reads a dispatcher folder and changes nothing.

@@ -72,10 +72,10 @@ public struct SinglePRRolloutView: Equatable, Sendable {
 
 /// An active single-PR rollout ask bound to its `Dispatcher | Sergio ask:` comment.
 public struct PendingSinglePRRollout: Equatable, Sendable {
-    public var ask: TrelloComment
+    public var ask: CardComment
     public var choice: SinglePRRolloutView
 
-    public init(ask: TrelloComment, choice: SinglePRRolloutView) {
+    public init(ask: CardComment, choice: SinglePRRolloutView) {
         self.ask = ask
         self.choice = choice
     }
@@ -112,7 +112,7 @@ public struct SinglePRMergedView: Equatable, Sendable {
 public enum SinglePRRolloutSendResult: Equatable, Sendable {
     case sent(AnswerWindow)
     /// The rollout note or dispatcher ask changed before sending; fresh comments are returned so the UI can refresh.
-    case changed(String, comments: [TrelloComment])
+    case changed(String, comments: [CardComment])
     case notSent(String)
     case unsure(String)
 }
@@ -450,11 +450,11 @@ public func rolloutMergedComplete(_ view: SinglePRMergedView?) -> Bool {
 }
 
 /// Combines cached comment lists for one card in chronological order, dropping exact `(at, text)` duplicates.
-public func mergedCardComments(_ first: [TrelloComment], _ second: [TrelloComment]) -> [TrelloComment] {
+public func mergedCardComments(_ first: [CardComment], _ second: [CardComment]) -> [CardComment] {
     let combined = (first + second).enumerated().sorted {
         $0.element.at != $1.element.at ? $0.element.at < $1.element.at : $0.offset < $1.offset
     }.map(\.element)
-    var out: [TrelloComment] = []
+    var out: [CardComment] = []
     for c in combined where !out.contains(c) {
         out.append(c)
     }
@@ -463,12 +463,12 @@ public func mergedCardComments(_ first: [TrelloComment], _ second: [TrelloCommen
 
 /// True when a dispatcher ask is asking to approve the single PR or reporting a single PR conflict
 /// (and not a different decision such as `single PR changed`).
-private func isDispatcherAskComment(_ comment: TrelloComment) -> Bool {
+private func isDispatcherAskComment(_ comment: CardComment) -> Bool {
     latestAsk([comment]) != nil
 }
 
 public func isSinglePRRolloutAsk(_ text: String) -> Bool {
-    let body = (latestAsk([TrelloComment(at: .distantPast, text: text)])?.text ?? text)
+    let body = (latestAsk([CardComment(at: .distantPast, text: text)])?.text ?? text)
         .trimmingCharacters(in: .whitespacesAndNewlines)
     let firstLine = body.split(whereSeparator: \.isNewline).first.map { String($0).lowercased() } ?? ""
     if firstLine.contains("single pr changed") { return false }
@@ -478,7 +478,7 @@ public func isSinglePRRolloutAsk(_ text: String) -> Bool {
 /// The active single-PR rollout ask bound to the card's latest `Dispatcher | Sergio ask:` comment,
 /// or nil when there is no active rollout ask, the latest ask is something else (e.g. `single PR changed`),
 /// the active round has no rollout note, or the card has already merged/deployed after that ask.
-public func pendingRollout(comments: [TrelloComment]) -> PendingSinglePRRollout? {
+public func pendingRollout(comments: [CardComment]) -> PendingSinglePRRollout? {
     let ordered = mergedCardComments(comments, [])
     guard let askIdx = ordered.indices.last(where: { isDispatcherAskComment(ordered[$0]) }),
           let ask = latestAsk(ordered),
@@ -510,12 +510,12 @@ public func pendingRollout(comments: [TrelloComment]) -> PendingSinglePRRollout?
 
 /// Convenience wrapper for callers holding comment strings in chronological order (oldest first).
 public func pendingRolloutChoice(comments: [String]) -> SinglePRRolloutView? {
-    let wrapped = comments.enumerated().map { TrelloComment(at: Date(timeIntervalSinceReferenceDate: Double($0.offset)), text: $0.element) }
+    let wrapped = comments.enumerated().map { CardComment(at: Date(timeIntervalSinceReferenceDate: Double($0.offset)), text: $0.element) }
     return pendingRollout(comments: wrapped)?.choice
 }
 
 /// True when the approval answer has already been posted after the active `Dispatcher | Sergio ask:` comment.
-public func rolloutApprovalSent(comments: [TrelloComment], for ask: TrelloComment, answer: String) -> Bool {
+public func rolloutApprovalSent(comments: [CardComment], for ask: CardComment, answer: String) -> Bool {
     let ordered = mergedCardComments(comments, [])
     guard let askIdx = ordered.indices.last(where: { isDispatcherAskComment(ordered[$0]) && ordered[$0].at == ask.at }) else {
         return false
@@ -526,7 +526,7 @@ public func rolloutApprovalSent(comments: [TrelloComment], for ask: TrelloCommen
 
 /// Convenience wrapper checking whether `answer` was posted after the active `Dispatcher | Sergio ask:` comment.
 public func rolloutApprovalSent(comments: [String], answer: String) -> Bool {
-    let wrapped = comments.enumerated().map { TrelloComment(at: Date(timeIntervalSinceReferenceDate: Double($0.offset)), text: $0.element) }
+    let wrapped = comments.enumerated().map { CardComment(at: Date(timeIntervalSinceReferenceDate: Double($0.offset)), text: $0.element) }
     guard let pending = pendingRollout(comments: wrapped) else { return false }
     return rolloutApprovalSent(comments: wrapped, for: pending.ask, answer: answer)
 }
@@ -551,7 +551,7 @@ public func singlePRChangesProblem(_ text: String, window: AnswerWindow) -> Stri
 
 /// Nil when `comments` still hold the shown rollout ask (and, for an approval, the exact shown summary: PRs, SHAs,
 /// checks, conflicts, reviews, rules and tasks); otherwise why the answer must not be sent.
-public func rolloutStillShown(_ comments: [TrelloComment], expected: PendingSinglePRRollout, requireSameChoice: Bool) -> String? {
+public func rolloutStillShown(_ comments: [CardComment], expected: PendingSinglePRRollout, requireSameChoice: Bool) -> String? {
     let changed = coreText("The single PR rollout note or question changed. Review it and confirm again.", table: rolloutTable)
     guard let current = pendingRollout(comments: comments), current.ask == expected.ask else { return changed }
     if requireSameChoice {
@@ -563,15 +563,15 @@ public func rolloutStillShown(_ comments: [TrelloComment], expected: PendingSing
 /// Sends a single-PR rollout approval or change request using `AnswerSender`, first confirming on fresh comments
 /// that the rendered ask and (for approvals) approved head SHA have not changed.
 public struct SinglePRRolloutSender: Sendable {
-    let reader: TrelloReader
-    let writer: TrelloWriter
+    let reader: BoardReader
+    let writer: CommentWriter
     let dispatcher: @Sendable () async -> DispatcherData?
     let web: AnswerSender.Web
     let pause: @Sendable (TimeInterval) async -> Void
 
     public init(
-        reader: TrelloReader,
-        writer: TrelloWriter,
+        reader: BoardReader,
+        writer: CommentWriter,
         dispatcher: @escaping @Sendable () async -> DispatcherData?,
         web: @escaping AnswerSender.Web,
         pause: @escaping @Sendable (TimeInterval) async -> Void
@@ -583,7 +583,7 @@ public struct SinglePRRolloutSender: Sendable {
         self.pause = pause
     }
 
-    /// Re-verifies the shown approval SHA and active ask on fresh Trello comments, then posts via `AnswerSender`.
+    /// Re-verifies the shown approval SHA and active ask on fresh comments, then posts via `AnswerSender`.
     public func sendApproval(card: String, title: String, expected: PendingSinglePRRollout, now: Date = Date()) async -> SinglePRRolloutSendResult {
         guard expected.choice.canApprove, let answer = expected.choice.approveAnswer else {
             return .notSent(coreText("The single PR cannot be approved yet.", table: rolloutTable))
@@ -619,7 +619,7 @@ public struct SinglePRRolloutSender: Sendable {
 
     private func verifyFresh(card: String, expected: PendingSinglePRRollout, requireSameChoice: Bool) async -> FreshCheck {
         let read = await web(reader.comments(card: card))
-        if read.status == 429 { return .failed(.notSent(trelloBusy)) }
+        if read.status == 429 { return .failed(.notSent(storeBusy)) }
         guard read.status == 200, let fresh = try? decodeComments(read.data) else {
             return .failed(.notSent(coreText("Cherry Flow did not show the comments on the card.", table: rolloutTable)))
         }

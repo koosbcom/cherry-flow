@@ -16,7 +16,7 @@ public struct CardWait: Equatable, Sendable {
 private func isParked(_ t: TaskItem) -> Bool { t.list == .backlog || t.list == .discarded }
 
 extension TaskItem {
-    /// How a person names the card: its CF id, or the short link of a Trello card.
+    /// How a person names the card: its CF id, or the short link of an imported card.
     var reference: String { id.uppercased().hasPrefix("CF-") || shortLink.isEmpty ? id : shortLink }
 }
 

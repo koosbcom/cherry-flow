@@ -35,7 +35,7 @@ private func namedByAgent(_ d: Decision) -> Bool {
 
 public struct GroupResult: Equatable, Sendable {
     public var sent: [String] = []
-    /// Cards whose answer was held back because Trello asked for a pause.
+    /// Cards whose answer was held back because CherryAgent asked for a pause.
     public var held: [String] = []
     public init(sent: [String] = [], held: [String] = []) { self.sent = sent; self.held = held }
 }
@@ -47,9 +47,9 @@ public func sendTogether(_ cards: [String], pause: () async -> Void, send: (Stri
         if i > 0 { await pause() }
         switch await send(card) {
         case .sent: result.sent.append(card)
-        // Trello asked for a pause, also while checking a post it did not confirm: the rest waits.
-        case .notSent(trelloBusy): result.held = Array(cards[(i + 1)...]); return result
-        case .unsure(let why) where why.contains(trelloBusy): result.held = Array(cards[(i + 1)...]); return result
+        // CherryAgent asked for a pause, also while checking a post it did not confirm: the rest waits.
+        case .notSent(storeBusy): result.held = Array(cards[(i + 1)...]); return result
+        case .unsure(let why) where why.contains(storeBusy): result.held = Array(cards[(i + 1)...]); return result
         default: break
         }
     }
@@ -58,7 +58,7 @@ public func sendTogether(_ cards: [String], pause: () async -> Void, send: (Stri
 
 /// The reply an agent may send for this ask, or nil. The same rule as answering together, for one card.
 /// The text is the dispatcher's own recommended reply, never the agent's.
-public func agentReply(ask: TrelloComment, pr: URL?, answer: Answerable) -> String? {
+public func agentReply(ask: CardComment, pr: URL?, answer: Answerable) -> String? {
     var d = classify(ask: ask.text, pr: pr)
     d.ask = ask; d.answer = answer
     guard d.kind == .retryAgent || d.kind == .checkAgain, d.lowRisk, !namedByAgent(d), !lacksChecks(d),

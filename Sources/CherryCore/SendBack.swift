@@ -277,23 +277,23 @@ public func bringBackStep(read: CardState??, head: String) -> BringBackStep {
 public struct HeldSendBack: Equatable, Sendable, Codable {
     public var note: String
     /// The ask the user clicked on, now out of date.
-    public var ask: TrelloComment
+    public var ask: CardComment
     /// Why the last try to send it, at the new approval, failed. While set, that approval shows with the held send-back.
     public var failure: String?
     /// CF-312: the board (card store) it was made on. Nil in files saved before.
     public var board: String?
-    public init(note: String, ask: TrelloComment, failure: String? = nil, board: String? = nil) { self.note = note; self.ask = ask; self.failure = failure; self.board = board }
+    public init(note: String, ask: CardComment, failure: String? = nil, board: String? = nil) { self.note = note; self.ask = ask; self.failure = failure; self.board = board }
 }
 
 public enum HeldStep: Equatable, Sendable {
     case wait
     /// A new approval ask is on the card: send it back now, on that head.
-    case sendNow(ask: TrelloComment)
+    case sendNow(ask: CardComment)
     /// The card finished or stopped: there is no approval left to send back.
     case drop
 }
 
-public func followHeld(_ h: HeldSendBack, state: CardState?, latestAsk: TrelloComment?) -> HeldStep {
+public func followHeld(_ h: HeldSendBack, state: CardState?, latestAsk: CardComment?) -> HeldStep {
     guard let state else { return .drop }
     switch state.phase {
     case .approval:
@@ -332,7 +332,7 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
     /// Card comments still to post, oldest first: each note stays until the card has it.
     public var owed: [String: [String]] = [:]
     /// The ask each card was sent back from, so that decision stays hidden.
-    public var handled: [String: TrelloComment] = [:]
+    public var handled: [String: CardComment] = [:]
     /// CF-494: the PR and head each card was already auto-sent-back for because of merge conflicts, so a builder that stops
     /// without pushing never loops forever on the same PR commit.
     public var conflictAutoSent: [String: String] = [:]
@@ -358,7 +358,7 @@ public struct SendBackLedger: Codable, Equatable, Sendable {
         questionConflictSent = try c.decodeIfPresent([String: String].self, forKey: .questionConflictSent) ?? [:]
         held = try c.decodeIfPresent([String: HeldSendBack].self, forKey: .held) ?? [:]
         owed = try c.decodeIfPresent([String: [String]].self, forKey: .owed) ?? [:]
-        handled = try c.decodeIfPresent([String: TrelloComment].self, forKey: .handled) ?? [:]
+        handled = try c.decodeIfPresent([String: CardComment].self, forKey: .handled) ?? [:]
         conflictAutoSent = try c.decodeIfPresent([String: String].self, forKey: .conflictAutoSent) ?? [:]
         conflictHelp = try c.decodeIfPresent([String: ConflictHelpState].self, forKey: .conflictHelp) ?? [:]
         verifiedApprovals = try c.decodeIfPresent([String: ApprovalVerification].self, forKey: .verifiedApprovals) ?? [:]

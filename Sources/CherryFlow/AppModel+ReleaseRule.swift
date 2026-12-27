@@ -18,12 +18,12 @@ struct ReleasePendingLine: Equatable {
     var line: String
 }
 
-/// The board a batch works on, with the Trello access and store read for it: every read and comment of the batch uses
+/// The board a batch works on, with the access and store read for it: every read and comment of the batch uses
 /// these, never whatever board is current when the request goes out.
 private struct ReleaseOrigin {
     let board: String
-    let reader: TrelloReader
-    let writer: TrelloWriter
+    let reader: BoardReader
+    let writer: CommentWriter
     let store: CardStore
 }
 
@@ -39,9 +39,9 @@ extension AppModel {
     func runDueReleases() {
         guard !sample, releaseWorker == nil else { return }
         let board = releaseBoardKey
-        let pending = trello.value == nil ? [] : releasePending.filter { $0.board == board }
-        let jobs = trello.value == nil ? [] : jobsToStart(board: board, pending: pending)
-        let unread = trello.value == nil ? [] : deliveryCardsToRead(board: board)
+        let pending = boardLists.value == nil ? [] : releasePending.filter { $0.board == board }
+        let jobs = boardLists.value == nil ? [] : jobsToStart(board: board, pending: pending)
+        let unread = boardLists.value == nil ? [] : deliveryCardsToRead(board: board)
         let cards = !jobs.isEmpty || !pending.isEmpty || !unread.isEmpty
         let scan = mergeReleaseScanDue()
         guard cards || scan else { return }
@@ -169,7 +169,7 @@ extension AppModel {
     /// Returns the keys of the delivery jobs it added to `releasesInProgress`.
     private func releaseBatch(_ jobs: [ReleaseJob], pending: [ReleasePendingLine], board: String, unread: [String]) async -> [String] {
         let storeNow = store
-        guard let access = try? await trelloAccess(), releaseBoardKey == board, store == storeNow else { return [] }
+        guard let access = try? await boardAccess(), releaseBoardKey == board, store == storeNow else { return [] }
         let origin = ReleaseOrigin(board: board, reader: access.reader, writer: access.writer, store: storeNow)
 
         // Lines made earlier whose comment failed. The comment may have been saved with its answer lost, so the card is read
@@ -252,7 +252,7 @@ extension AppModel {
         guard releaseBoardKey == origin.board else { return false }
         let r = await Web.load(origin.writer.comment(card: card, text: line), store: origin.store)
         guard r.status == 200 else { return false }
-        if releaseBoardKey == origin.board { noteSentComment(card, TrelloComment(at: Date(), text: line)) }
+        if releaseBoardKey == origin.board { noteSentComment(card, CardComment(at: Date(), text: line)) }
         return true
     }
 

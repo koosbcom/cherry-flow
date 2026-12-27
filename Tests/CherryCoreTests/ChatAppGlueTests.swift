@@ -69,7 +69,7 @@ import Testing
     @Test("cardSnapshot copies title, text, list and the open ask time")
     func snapshotWithOpenAsk() {
         var d = Decision(kind: .other, question: "Which one?")
-        let ask = TrelloComment(at: noon, text: "Which one?")
+        let ask = CardComment(at: noon, text: "Which one?")
         d.ask = ask
         d.answer = .yes(AnswerWindow(askAt: noon))
         let s = cardSnapshot(task: task("CF-7", list: .needsYou), desc: "The text.", decision: d)
@@ -85,7 +85,7 @@ import Testing
     @Test("cardSnapshot has no ask time when the decision cannot be answered")
     func snapshotWithoutOpenAsk() {
         var d = Decision(kind: .other, question: "Which one?")
-        d.ask = TrelloComment(at: noon, text: "Which one?")
+        d.ask = CardComment(at: noon, text: "Which one?")
         d.answer = .no("Already answered.")
         let s = cardSnapshot(task: task("CF-7"), desc: "", decision: d)
         #expect(s != nil)
@@ -113,7 +113,7 @@ import Testing
     func snapshotSeesWholeBoardTitle() {
         func board(_ name: String) -> TaskItem {
             let c = card("ab12", name, desc: "Text.")
-            return buildSnapshot(trello: [TrelloList(name: "Backlog", cards: [c])], dispatcher: DispatcherData(), t3: nil, now: noon).tasks[0]
+            return buildSnapshot(boardLists: [CardList(name: "Backlog", cards: [c])], dispatcher: DispatcherData(), t3: nil, now: noon).tasks[0]
         }
         let before = board("[Storefront] Fix totals · to do (priority 1)")
         let after = board("[Storefront] Fix totals · to do (priority 2)")
@@ -153,7 +153,7 @@ import Testing
         let mine = task("CF-1", repo: "acme/shop")
         let mineNoRepo = task("CF-2", title: "Plan", list: .toDo, repo: nil)
         let other = task("CF-9", project: "Warehouse", title: "Count stock", repo: "acme/stock")
-        let comment = TrelloComment(at: noon, text: "Looks stuck.")
+        let comment = CardComment(at: noon, text: "Looks stuck.")
         let m = chatMaterial(
             project: "Storefront",
             projectRepos: ["acme/shop"],

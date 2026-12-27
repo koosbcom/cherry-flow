@@ -30,7 +30,7 @@ import Testing
         desc: String = "Old description.",
         list: ListKind = .backlog,
         openAskAt: Date? = nil,
-        openAsk: TrelloComment? = nil
+        openAsk: CardComment? = nil
     ) -> CardSnapshot {
         CardSnapshot(
             card: card,
@@ -287,31 +287,31 @@ import Testing
         let ask1Time = sampleTime.addingTimeInterval(30)
         let ask2Time = sampleTime.addingTimeInterval(90)
 
-        let trelloCard = TrelloCard(id: "CF-45", shortLink: "CF-45", name: "[Storefront] Tax rounding", desc: standaloneContractDesc, lastActivity: sampleTime)
-        let ask1 = TrelloComment(at: ask1Time, text: "Dispatcher | Sergio ask:\nRound tax per line?\nReply with a comment on this card; I pass it on and resume.")
-        let ask2 = TrelloComment(at: ask2Time, text: "Dispatcher | Sergio ask:\nRound tax per invoice instead?\nReply with a comment on this card; I pass it on and resume.")
+        let boardCard = BoardCard(id: "CF-45", shortLink: "CF-45", name: "[Storefront] Tax rounding", desc: standaloneContractDesc, lastActivity: sampleTime)
+        let ask1 = CardComment(at: ask1Time, text: "Dispatcher | Sergio ask:\nRound tax per line?\nReply with a comment on this card; I pass it on and resume.")
+        let ask2 = CardComment(at: ask2Time, text: "Dispatcher | Sergio ask:\nRound tax per invoice instead?\nReply with a comment on this card; I pass it on and resume.")
 
         var dispatcher = DispatcherData()
         dispatcher.cards["CF-45"] = CardState(shortLink: "CF-45", phase: .asking, phaseAt: windowTime, askAt: windowTime, resumeTo: "building")
 
         let firstBoard = buildSnapshot(
-            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            boardLists: [CardList(name: "Needs you", cards: [boardCard])],
             dispatcher: dispatcher,
             t3: nil,
             comments: ["CF-45": [ask1]],
             now: ask2Time
         )
         let newerBoard = buildSnapshot(
-            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            boardLists: [CardList(name: "Needs you", cards: [boardCard])],
             dispatcher: dispatcher,
             t3: nil,
             comments: ["CF-45": [ask1, ask2]],
             now: ask2Time
         )
 
-        let savedSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: firstBoard.decisions)
-        let newerAskSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: newerBoard.decisions)
-        let closedAskSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: [])
+        let savedSnap = CardSnapshot(card: boardCard, list: .needsYou, decisions: firstBoard.decisions)
+        let newerAskSnap = CardSnapshot(card: boardCard, list: .needsYou, decisions: newerBoard.decisions)
+        let closedAskSnap = CardSnapshot(card: boardCard, list: .needsYou, decisions: [])
 
         func makeCheckedAnswer(id: String) throws -> ChatProposalItem {
             let proposal = ChatProposal(

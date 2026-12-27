@@ -65,7 +65,7 @@ private func route(_ router: Router, _ request: URLRequest) throws -> HTTPRespon
         #expect(reopenedDraft.dependencies == ["CF-1"])
         #expect(reopenedCard.desc.contains("Path: src/web"))
 
-        let snapshot = buildSnapshot(trello: reopenedLists, dispatcher: DispatcherData(), t3: nil, now: relationsNoon)
+        let snapshot = buildSnapshot(boardLists: reopenedLists, dispatcher: DispatcherData(), t3: nil, now: relationsNoon)
         let task = try #require(snapshot.tasks.first { $0.id == "CF-2" })
         #expect(task.cardRepo == "acme/web")
         #expect(task.cardRepos == ["acme/web", "acme/api"])

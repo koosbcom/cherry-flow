@@ -4,8 +4,8 @@ import Testing
 
 // CF-594: a To Do card whose groomer failed to start says so, with the next try, instead of "Getting ready". Every sample is invented.
 @Suite struct GroomFailureTests {
-    private func cf(_ n: Int, dependsOn: Int? = nil) -> TrelloCard {
-        TrelloCard(id: "CF-\(n)", shortLink: "CF-\(n)", name: "[Storefront] Task \(n)",
+    private func cf(_ n: Int, dependsOn: Int? = nil) -> BoardCard {
+        BoardCard(id: "CF-\(n)", shortLink: "CF-\(n)", name: "[Storefront] Task \(n)",
                    desc: "Repo: acme/shop\nDepends on: \(dependsOn.map { "D1 CF-\($0)" } ?? "none")", labels: [], lastActivity: noon)
     }
 
@@ -18,11 +18,11 @@ import Testing
         "Preparation failed. Retrying at \(failedAt.addingTimeInterval(3600).formatted(date: .omitted, time: .shortened))."
     }
 
-    private func board(_ lists: [ListKind: [TrelloCard]], groom: String = "{}", log: Data? = Data(), now: Date = noon) throws -> BoardSnapshot {
+    private func board(_ lists: [ListKind: [BoardCard]], groom: String = "{}", log: Data? = Data(), now: Date = noon) throws -> BoardSnapshot {
         var data = DispatcherData()
         data.groomFailures = try loadGroomFailures(state(groom))
         data.readEvents(log)
-        return buildSnapshot(trello: lists.map { TrelloList(name: $0.key.rawValue, cards: $0.value) }, dispatcher: data, t3: nil, now: now)
+        return buildSnapshot(boardLists: lists.map { CardList(name: $0.key.rawValue, cards: $0.value) }, dispatcher: data, t3: nil, now: now)
     }
     private func task(_ s: BoardSnapshot, _ id: String) throws -> TaskItem { try #require(s.tasks.first { $0.id == id }) }
 
@@ -73,7 +73,7 @@ import Testing
         var data = DispatcherData()
         data.groomFailures = try loadGroomFailures(state(#"{"CF-1":{"failedAt":\#(ms(ago(50)))}}"#))
         var clock = BoardRefreshClock(now: noon)
-        _ = buildSnapshot(trello: [TrelloList(name: "To Do", cards: [cf(1)])], dispatcher: data, t3: nil, comments: [:], unread: [], repos: nil,
+        _ = buildSnapshot(boardLists: [CardList(name: "To Do", cards: [cf(1)])], dispatcher: data, t3: nil, comments: [:], unread: [], repos: nil,
                           features: [:], resolvedCards: [], clock: &clock)
         #expect(clock.nextChange == ago(50).addingTimeInterval(3600))
     }
@@ -131,7 +131,7 @@ import Testing
     func cardStateAndGroomFailure(_ phase: Phase) throws {
         var data = DispatcherData(cards: ["CF-1": CardState(shortLink: "CF-1", phase: phase)])
         data.groomFailures = try loadGroomFailures(state(#"{"CF-1":{"failedAt":\#(ms(ago(15)))}}"#))
-        let s = buildSnapshot(trello: [TrelloList(name: "To Do", cards: [cf(1)])], dispatcher: data, t3: nil, now: noon)
+        let s = buildSnapshot(boardLists: [CardList(name: "To Do", cards: [cf(1)])], dispatcher: data, t3: nil, now: noon)
         let t = try task(s, "CF-1")
         #expect(t.boardLine == retry(ago(15)))
         #expect(!t.running)
@@ -142,7 +142,7 @@ import Testing
     func outranksBlockedBuilder() throws {
         var data = DispatcherData(cards: ["CF-1": CardState(shortLink: "CF-1", phase: .building, blocked: 2)])
         data.groomFailures = try loadGroomFailures(state(#"{"CF-1":{"failedAt":\#(ms(ago(15)))}}"#))
-        let s = buildSnapshot(trello: [TrelloList(name: "To Do", cards: [cf(1)])], dispatcher: data, t3: nil, now: noon)
+        let s = buildSnapshot(boardLists: [CardList(name: "To Do", cards: [cf(1)])], dispatcher: data, t3: nil, now: noon)
         let t = try task(s, "CF-1")
         #expect(t.boardLine == retry(ago(15)))
         #expect(t.stuck == retry(ago(15)))
@@ -153,7 +153,7 @@ import Testing
     func waitOutranksLeftoverBlock() throws {
         var data = DispatcherData(cards: ["CF-3": CardState(shortLink: "CF-3", phase: .building, blocked: 2)])
         data.groomFailures = try loadGroomFailures(state(#"{"CF-3":{"failedAt":\#(ms(ago(15)))}}"#))
-        let s = buildSnapshot(trello: [TrelloList(name: "To Do", cards: [cf(3, dependsOn: 2)]), TrelloList(name: "Building", cards: [cf(2)])],
+        let s = buildSnapshot(boardLists: [CardList(name: "To Do", cards: [cf(3, dependsOn: 2)]), CardList(name: "Building", cards: [cf(2)])],
                               dispatcher: data, t3: nil, now: noon)
         let t = try task(s, "CF-3")
         #expect(t.boardLine == "Waiting for CF-2")
@@ -172,7 +172,7 @@ import Testing
 
     @Test("Decider: a failed card behind CF-2 and a missing CF-7 keeps both dependency messages and still counts as stuck")
     func failureNextToBothDependencyMessages() throws {
-        let failed = TrelloCard(id: "CF-3", shortLink: "CF-3", name: "[Storefront] Task 3",
+        let failed = BoardCard(id: "CF-3", shortLink: "CF-3", name: "[Storefront] Task 3",
                                 desc: "Repo: acme/shop\nDepends on: D1 CF-2, D2 CF-7", labels: [], lastActivity: noon)
         let s = try board([.toDo: [failed], .building: [cf(2)]], groom: #"{"CF-3":{"failedAt":\#(ms(ago(20)))}}"#)
         let t = try task(s, "CF-3")
@@ -189,10 +189,10 @@ import Testing
     @Test("AC5 a failed card keeps its dispatcher phase, so a card behind it that is done still frees the cards after it")
     func failureKeepsDependencyResolution() throws {
         var data = DispatcherData(cards: ["CF-2": CardState(shortLink: "CF-2", phase: .done)])
-        let trello = [TrelloList(name: "To Do", cards: [cf(2), cf(3, dependsOn: 2)])]
-        let before = buildSnapshot(trello: trello, dispatcher: data, t3: nil, now: noon)
+        let boardLists = [CardList(name: "To Do", cards: [cf(2), cf(3, dependsOn: 2)])]
+        let before = buildSnapshot(boardLists: boardLists, dispatcher: data, t3: nil, now: noon)
         data.groomFailures = try loadGroomFailures(state(#"{"CF-2":{"failedAt":\#(ms(ago(10)))}}"#))
-        let after = buildSnapshot(trello: trello, dispatcher: data, t3: nil, now: noon)
+        let after = buildSnapshot(boardLists: boardLists, dispatcher: data, t3: nil, now: noon)
         #expect(try task(before, "CF-3").boardLine == "Getting ready")
         #expect(try task(after, "CF-3").boardLine == "Getting ready")
         #expect(try task(after, "CF-2").phase == .done)
@@ -204,7 +204,7 @@ import Testing
     func waitWithLeftoverPhase() throws {
         var data = DispatcherData(cards: ["CF-3": CardState(shortLink: "CF-3", phase: .stopped)])
         data.groomFailures = try loadGroomFailures(state(#"{"CF-3":{"failedAt":\#(ms(ago(10)))}}"#))
-        let s = buildSnapshot(trello: [TrelloList(name: "To Do", cards: [cf(3, dependsOn: 2)]), TrelloList(name: "Building", cards: [cf(2)])],
+        let s = buildSnapshot(boardLists: [CardList(name: "To Do", cards: [cf(3, dependsOn: 2)]), CardList(name: "Building", cards: [cf(2)])],
                               dispatcher: data, t3: nil, now: noon)
         let t = try task(s, "CF-3")
         #expect(t.boardLine == "Waiting for CF-2")

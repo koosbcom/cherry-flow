@@ -24,7 +24,7 @@ extension AppModel {
 
     /// Reads the repos due a read and makes the due cards. Does nothing while a run is going or no project has lint on.
     func runDueLintSetups() {
-        guard !sample, case .cherry = store, lintWorker == nil, trello.value != nil else { return }
+        guard !sample, case .cherry = store, lintWorker == nil, boardLists.value != nil else { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let rules = ProjectRulesBook.load(url: projectRulesURL(home: home))
         let projects = rules.rules.filter { $0.value.lint }.keys.sorted()
@@ -64,7 +64,7 @@ extension AppModel {
     }
 
     /// Every card desc on the board, for the `Lint setup:` lines.
-    private func lintBoardDescs() -> [String] { (trello.value ?? []).flatMap { $0.cards.map(\.desc) } }
+    private func lintBoardDescs() -> [String] { (boardLists.value ?? []).flatMap { $0.cards.map(\.desc) } }
 
     private func runLint(read: [String], bases: [String: String], projects: [String], repos: [String: [String]],
                          store storeNow: CardStore, bookURL url: URL) async {
@@ -105,6 +105,6 @@ extension AppModel {
                 made = true
             }
         }
-        if made { hurryTrello() }
+        if made { hurryBoard() }
     }
 }

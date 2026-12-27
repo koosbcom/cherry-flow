@@ -3,7 +3,7 @@ import Testing
 @testable import CherryCore
 
 private let asked = ago(30)
-private let question = TrelloComment(at: asked, text: "Dispatcher | Sergio ask: Builder asks: per line or per invoice?\nReply with a comment on this card; I pass it on and resume.")
+private let question = CardComment(at: asked, text: "Dispatcher | Sergio ask: Builder asks: per line or per invoice?\nReply with a comment on this card; I pass it on and resume.")
 private func ms(_ d: Date) -> Int { Int(d.timeIntervalSince1970 * 1000) }
 private func state(_ phase: Phase, _ link: String = "AAAA1111") -> CardState { CardState(shortLink: link, phase: phase, phaseAt: asked, askAt: asked) }
 private func yes(_ a: Answerable) -> Bool { if case .yes = a { true } else { false } }
@@ -48,19 +48,19 @@ private func loaded() throws -> DispatcherData { DispatcherData(cards: try loadS
         let d = DispatcherData(cards: ["x": state(.asking)], readiness: ["y": Readiness(askAt: asked, questions: 1)])
         for id in ["x", "y"] {
             #expect(yes(answerable(card: id, dispatcher: d, comments: [question])))
-            #expect(yes(answerable(card: id, dispatcher: d, comments: [question, TrelloComment(at: ago(40), text: "per line"), TrelloComment(at: ago(5), text: "Trello Desk | moved it")])))
-            #expect(why(answerable(card: id, dispatcher: d, comments: [TrelloComment(at: ago(5), text: "per line"), question]))?.contains("answered") == true)
+            #expect(yes(answerable(card: id, dispatcher: d, comments: [question, CardComment(at: ago(40), text: "per line"), CardComment(at: ago(5), text: "Trello Desk | moved it")])))
+            #expect(why(answerable(card: id, dispatcher: d, comments: [CardComment(at: ago(5), text: "per line"), question]))?.contains("answered") == true)
         }
     }
 
     @Test("A7 decisions carry their ask") func carry() {
-        let c = card("AAAA1111"), lists = [TrelloList(name: "Needs Sergio", cards: [c])], d = DispatcherData(cards: [c.id: state(.asking)])
-        let read = buildSnapshot(trello: lists, dispatcher: d, t3: nil, comments: [c.id: [question]], now: noon).decisions[0]
+        let c = card("AAAA1111"), lists = [CardList(name: "Needs Sergio", cards: [c])], d = DispatcherData(cards: [c.id: state(.asking)])
+        let read = buildSnapshot(boardLists: lists, dispatcher: d, t3: nil, comments: [c.id: [question]], now: noon).decisions[0]
         #expect(read.ask == latestAsk([question]))
         #expect(read.answer == .yes(AnswerWindow(askAt: asked, phaseAt: asked)))
-        let unread = buildSnapshot(trello: lists, dispatcher: d, t3: nil, comments: [c.id: [question]], unread: [c.id], now: noon).decisions[0]
+        let unread = buildSnapshot(boardLists: lists, dispatcher: d, t3: nil, comments: [c.id: [question]], unread: [c.id], now: noon).decisions[0]
         #expect(unread.ask == nil && !yes(unread.answer))
-        let none = buildSnapshot(trello: lists, dispatcher: d, t3: nil, now: noon).decisions[0]
+        let none = buildSnapshot(boardLists: lists, dispatcher: d, t3: nil, now: noon).decisions[0]
         #expect(none.ask == nil && !yes(none.answer))
     }
 

@@ -83,14 +83,14 @@ import Testing
 
     @Test("S5 open cards match the primary Repo line outside Done")
     func countsOpenCards() {
-        let board = buildSnapshot(trello: [
-            TrelloList(name: "Ready", cards: [
+        let board = buildSnapshot(boardLists: [
+            CardList(name: "Ready", cards: [
                 card("one", desc: "Repo: ORCHARD/Web"),
                 card("two", desc: "Repo: orchard/other\nRepos: orchard/web"),
                 card("three")
             ]),
-            TrelloList(name: "Verifying", cards: [card("four", desc: "Repo: orchard/web")]),
-            TrelloList(name: "Done", cards: [card("five", desc: "Repo: orchard/web")])
+            CardList(name: "Verifying", cards: [card("four", desc: "Repo: orchard/web")]),
+            CardList(name: "Done", cards: [card("five", desc: "Repo: orchard/web")])
         ], dispatcher: DispatcherData(), t3: nil, now: noon)
         #expect(openCards(of: "orchard/web", cards: board.tasks) == ["id-one", "id-four"])
     }

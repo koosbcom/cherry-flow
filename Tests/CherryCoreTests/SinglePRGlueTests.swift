@@ -82,10 +82,10 @@ private actor Overlap {
     @Test("S2 tarefas montadas do dispatcher com commits e revisão de cada uma") func tasksFromDispatcher() async throws {
         let runner = commitsByPR()
         // GA-1 failed a first review, then passed after the fix; GA-2 was let through by Sergio after a FAIL.
-        let comments = ["GA-1": [TrelloComment(at: ago(40), text: "Dispatcher | Verifier: FAIL (send-back 1/3). Findings sent to builder:\nF1. missing index"),
-                                 TrelloComment(at: ago(11), text: "Dispatcher | Verifier PASS and every check green. Merged the PR.")],
-                        "GA-2": [TrelloComment(at: ago(35), text: "Dispatcher | Verifier: FAIL (send-back 3/3). Findings sent to builder:\nF1. naming"),
-                                 TrelloComment(at: ago(31), text: "Sergio: ship it")]]
+        let comments = ["GA-1": [CardComment(at: ago(40), text: "Dispatcher | Verifier: FAIL (send-back 1/3). Findings sent to builder:\nF1. missing index"),
+                                 CardComment(at: ago(11), text: "Dispatcher | Verifier PASS and every check green. Merged the PR.")],
+                        "GA-2": [CardComment(at: ago(35), text: "Dispatcher | Verifier: FAIL (send-back 3/3). Findings sent to builder:\nF1. naming"),
+                                 CardComment(at: ago(31), text: "Sergio: ship it")]]
         let tasks = try await singlePRTasks(for: garden(), repo: app, dispatcher: dispatcher(), titles: ["GA-1": "Cart table, from Trello"],
                                             comments: comments, runner: runner)
         #expect(tasks.map(\.card) == ["GA-2", "GA-1"])

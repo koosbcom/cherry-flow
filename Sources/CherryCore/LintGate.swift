@@ -57,7 +57,7 @@ private func oneLine(_ s: String) -> String {
 }
 
 /// The repo's newest `Lint:` line among the comments (by date, then by order), or nil. Repos compare without case.
-public func latestLint(comments: [TrelloComment], repo: String) -> (sha: String, verdict: LintVerdict, local: Bool)? {
+public func latestLint(comments: [CardComment], repo: String) -> (sha: String, verdict: LintVerdict, local: Bool)? {
     let ordered = comments.enumerated().sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element)
     var found: (sha: String, verdict: LintVerdict, local: Bool)?
     for comment in ordered {
@@ -82,7 +82,7 @@ public func latestLint(comments: [TrelloComment], repo: String) -> (sha: String,
 
 /// Why the card may not go to Done yet, or nil. A repo with a CI check needs a green line without `(local: …)`; a repo
 /// whose lint has no CI check needs the builder's `(local: …)` green line. A repo without lint passes.
-public func lintDoneProblem(repo: String, lint: RepoLint, comments: [TrelloComment]) -> String? {
+public func lintDoneProblem(repo: String, lint: RepoLint, comments: [CardComment]) -> String? {
     guard case .configured(let command, let rawCheck) = lint else { return nil }
     let check = rawCheck.flatMap { $0.isEmpty ? nil : $0 }
     let run = command.map { oneLine($0) }.flatMap { $0.isEmpty ? nil : $0 } ?? "<command>"
@@ -136,7 +136,7 @@ public func readLintVerdict(repo: String, pr: Int, lint: RepoLint, runner: any C
 
 /// The `Lint:` line to comment, or nil when the repo's latest line already says this verdict for this head. A new head always
 /// gets a line, even with the same verdict, because the line is how CherryAgent learns the head. A local line never counts.
-public func lintLineToWrite(comments: [TrelloComment], repo: String, head: String, verdict: LintVerdict) -> String? {
+public func lintLineToWrite(comments: [CardComment], repo: String, head: String, verdict: LintVerdict) -> String? {
     let line = lintLine(repo: repo, head: head, verdict: verdict)
     if let latest = latestLint(comments: comments, repo: repo), !latest.local, latest.sha == head,
        lintLine(repo: repo, head: latest.sha, verdict: latest.verdict) == line { return nil }
@@ -159,7 +159,7 @@ public func lintReadJobs(tasks: [TaskItem], rules: ProjectRulesBook, book: LintB
 }
 
 /// One job: reads the PR and returns the line to comment after `comments`, or nil.
-public func lintReadLine(job: LintReadJob, comments: [TrelloComment], runner: any CommandRunner) -> String? {
+public func lintReadLine(job: LintReadJob, comments: [CardComment], runner: any CommandRunner) -> String? {
     guard let read = readLintVerdict(repo: job.repo, pr: job.pr, lint: job.lint, runner: runner) else { return nil }
     return lintLineToWrite(comments: comments, repo: job.repo, head: read.head, verdict: read.verdict)
 }

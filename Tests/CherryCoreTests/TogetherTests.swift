@@ -4,14 +4,14 @@ import Testing
 
 private let pr = URL(string: "https://github.com/acme/storefront/pull/7")!
 private func decisions(_ asks: [(String, String)], change: (inout CardState) -> Void = { _ in }) -> [Decision] {
-    var states: [String: CardState] = [:], comments: [String: [TrelloComment]] = [:]
+    var states: [String: CardState] = [:], comments: [String: [CardComment]] = [:]
     for (link, ask) in asks {
         var s = CardState(shortLink: link, repo: "acme/\(link.lowercased())", phase: .asking, phaseAt: ago(30), askAt: ago(30), pr: pr, resumeTo: "ci")
         change(&s)
         states["id-\(link)"] = s
-        comments["id-\(link)"] = [TrelloComment(at: ago(30), text: "Dispatcher | Sergio ask: \(ask)")]
+        comments["id-\(link)"] = [CardComment(at: ago(30), text: "Dispatcher | Sergio ask: \(ask)")]
     }
-    return buildSnapshot(trello: [TrelloList(name: "Needs Sergio", cards: asks.map { card($0.0) })], dispatcher: DispatcherData(cards: states), t3: nil, comments: comments, now: noon).decisions
+    return buildSnapshot(boardLists: [CardList(name: "Needs Sergio", cards: asks.map { card($0.0) })], dispatcher: DispatcherData(cards: states), t3: nil, comments: comments, now: noon).decisions
 }
 private func links(_ d: [Decision]) -> Set<String> { Set(d.compactMap { $0.card?.shortLink }) }
 private let verifier = "Verifier run failed: error. Reply anything to re-run verification."
@@ -49,7 +49,7 @@ private let waiting = "Still waiting after 3 business days: https://github.com/a
     }
 
     @Test("D4 one undo takes back all of them") func undo() {
-        let ask = TrelloComment(at: ago(30), text: "x"), three = ["a", "b", "c"].map { (card: $0, title: "Task \($0)", ask: ask) }
+        let ask = CardComment(at: ago(30), text: "x"), three = ["a", "b", "c"].map { (card: $0, title: "Task \($0)", ask: ask) }
         var box = Outbox()
         let added = box.addTogether(three, text: "Retry from where you stopped.", group: "g", now: noon)
         #expect(added == ["a", "b", "c"] && Set(box.items.map(\.sendAt)) == [noon.addingTimeInterval(5)] && box.items.allSatisfy { $0.group == "g" && !$0.typed })
@@ -63,7 +63,7 @@ private let waiting = "Still waiting after 3 business days: https://github.com/a
     }
 
     @Test("D5 skips cards that have an answer, and reads older files") func skips() throws {
-        let ask = TrelloComment(at: ago(30), text: "x")
+        let ask = CardComment(at: ago(30), text: "x")
         var box = Outbox()
         _ = box.add(card: "b", title: "B", text: "mine", typed: true, ask: ask, now: noon)
         let added = box.addTogether(["a", "b"].map { (card: $0, title: $0, ask: ask) }, text: "Retry", group: "g", now: noon)
@@ -75,7 +75,7 @@ private let waiting = "Still waiting after 3 business days: https://github.com/a
         #expect(read.items.map(\.id) == ["x"] && read.items.first?.group == nil)
     }
 
-    @Test("D6 sends one after the other and stops when Trello asks for it") func oneByOne() async {
+    @Test("D6 sends one after the other and stops when asked to pause") func oneByOne() async {
         let w = AnswerWindow(askAt: noon)
         func run(_ results: [String: SendResult]) async -> (GroupResult, [String]) {
             var log: [String] = []
@@ -86,23 +86,23 @@ private let waiting = "Still waiting after 3 business days: https://github.com/a
         #expect(all.0 == GroupResult(sent: ["a", "b", "c", "d"]) && all.1 == ["a", "pause", "b", "pause", "c", "pause", "d"])
         let some = await run(["a": .sent(w), "b": .notSent("The card was archived."), "c": .unsure("?"), "d": .sent(w)])
         #expect(some.0 == GroupResult(sent: ["a", "d"]))
-        let busy = await run(["a": .sent(w), "b": .notSent(trelloBusy), "c": .sent(w), "d": .sent(w)])
+        let busy = await run(["a": .sent(w), "b": .notSent(storeBusy), "c": .sent(w), "d": .sent(w)])
         #expect(busy.0 == GroupResult(sent: ["a"], held: ["c", "d"]) && busy.1 == ["a", "pause", "b"])
         let taken = await run(["a": .sent(w)]) // the others were taken back
         #expect(taken.0 == GroupResult(sent: ["a"]))
     }
 
     @Test("D7 a request for a pause is recognized at every step") func busy() async {
-        let reader = TrelloReader(boardID: "b"), writer = TrelloWriter()
+        let reader = BoardReader(boardID: "b"), writer = CommentWriter()
         let state = DispatcherData(cards: ["id-1": CardState(shortLink: "A", phase: .asking, phaseAt: ago(30), askAt: ago(30))])
-        let answer = PendingAnswer(id: "id-1", title: "T", text: "go on", typed: false, ask: TrelloComment(at: ago(30), text: "Q"), sendAt: noon)
+        let answer = PendingAnswer(id: "id-1", title: "T", text: "go on", typed: false, ask: CardComment(at: ago(30), text: "Q"), sendAt: noon)
         for step in ["card", "comments", "post"] {
             let r = await AnswerSender(reader: reader, writer: writer, dispatcher: { state }, web: { request in
                 let path = request.url?.path ?? "", kind = request.httpMethod == "POST" ? "post" : path.hasSuffix("/actions") ? "comments" : "card"
                 if kind == step { return (429, Data()) }
                 return (200, kind == "card" ? json(#"{"closed":false,"list":{"name":"Needs Sergio"}}"#) : json(#"[{"date":"2026-12-08T11:30:00.000Z","data":{"text":"Dispatcher | Sergio ask: Q"}}]"#))
             }, pause: { _ in }).send(answer)
-            #expect(r == .notSent(trelloBusy), "\(step)")
+            #expect(r == .notSent(storeBusy), "\(step)")
         }
     }
 }

@@ -149,21 +149,21 @@ func watcherAlerts() -> [Alert] {
     var out = questions(["A"]) + questions(["A", "B", "C", "D"])
 
     let empty = DispatcherData(cards: [:], readiness: [:])
-    let needs = [TrelloList(name: "Needs Sergio", cards: [card("X", "[Storefront] Task X")])]
-    func board(_ comments: [String: [TrelloComment]]) -> BoardSnapshot { buildSnapshot(trello: needs, dispatcher: empty, t3: nil, comments: comments, now: at(300)) }
+    let needs = [CardList(name: "Needs Sergio", cards: [card("X", "[Storefront] Task X")])]
+    func board(_ comments: [String: [CardComment]]) -> BoardSnapshot { buildSnapshot(boardLists: needs, dispatcher: empty, t3: nil, comments: comments, now: at(300)) }
     var w = Watcher()
     _ = w.look(Sighting(now: at(300), awakeSince: ago(60), dispatcher: empty, stateSaved: at(300), board: board([:])))
     let ask = "these cards wait in To Do for access that does not exist on this Mac yet:\n- A task: a key"
     out += w.look(Sighting(now: at(300), awakeSince: ago(60), dispatcher: empty, stateSaved: at(300),
-                           board: board(["id-X": [TrelloComment(at: at(299), text: "Dispatcher | Sergio ask: \(ask)")]]))).show
+                           board: board(["id-X": [CardComment(at: at(299), text: "Dispatcher | Sergio ask: \(ask)")]]))).show
 
-    let building = [TrelloList(name: "Building", cards: [card("NEW", "[Storefront] Slow one")])]
+    let building = [CardList(name: "Building", cards: [card("NEW", "[Storefront] Slow one")])]
     let start = DispatcherData(cards: ["id-NEW": CardState(shortLink: "NEW", phase: .building, phaseAt: ago(20), builder: "t-NEW")], readiness: [:])
     let t3 = T3Activity([T3Thread(id: "t-NEW", updatedAt: ago(20), active: true)])
     var s = Watcher()
-    _ = s.look(Sighting(now: noon, awakeSince: ago(600), dispatcher: start, stateSaved: noon, board: buildSnapshot(trello: building, dispatcher: start, t3: t3, comments: [:], now: noon)))
+    _ = s.look(Sighting(now: noon, awakeSince: ago(600), dispatcher: start, stateSaved: noon, board: buildSnapshot(boardLists: building, dispatcher: start, t3: t3, comments: [:], now: noon)))
     out += s.look(Sighting(now: at(660), awakeSince: ago(600), dispatcher: start, stateSaved: at(660),
-                           board: buildSnapshot(trello: building, dispatcher: start, t3: t3, comments: [:], now: at(660)))).show
+                           board: buildSnapshot(boardLists: building, dispatcher: start, t3: t3, comments: [:], now: at(660)))).show
 
     func fault(_ minutes: Double, fatal: Bool) -> DispatcherFault { DispatcherFault(at: ago(minutes), message: "fetch failed", fatal: fatal) }
     for (faults, saved) in [((1...3).map { fault(Double($0), fatal: true) }, noon), ((1...10).map { fault(Double($0) / 2, fatal: false) }, noon), ([], ago(5))] {

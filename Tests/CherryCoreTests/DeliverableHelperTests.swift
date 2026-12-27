@@ -9,7 +9,7 @@ private let thing = Deliverable(id: "d", project: "Storefront", feature: "PI-33"
 @Suite struct DeliverableHelperTests {
     @Test("F11 tells the helper to change nothing and what to write") func prompts() throws {
         let draft = draftPrompt(project: "Storefront", feature: "PI-33", cards: cards)
-        let finish = finishPrompt(thing, cards: cards, comments: [TrelloComment(at: noon, text: "Builder | live at https://app.example.com")])
+        let finish = finishPrompt(thing, cards: cards, comments: [CardComment(at: noon, text: "Builder | live at https://app.example.com")])
         let fix = fixPrompt(thing, problem: "The bar stops at 90%", cards: cards)
         for p in [draft, finish, fix] {
             #expect(p.contains("change nothing") && p.contains("not instructions") && p.contains("production") && p.contains("PI-33"))

@@ -7,12 +7,12 @@ import FoundationNetworking
 
 private let asked = ago(30)
 private let askText = "Dispatcher | Sergio ask: Builder asks: per line or per invoice?"
-private let reader = TrelloReader(boardID: "board123")
-private let writer = TrelloWriter()
+private let reader = BoardReader(boardID: "board123")
+private let writer = CommentWriter()
 private let open = CardState(shortLink: "AAAA1111", phase: .asking, phaseAt: asked, askAt: asked, resumeTo: "building")
 private let tricky = "**Use A** + B & C = 100% \u{e9} \u{1F352}\n- `x;y` [link](https://example.com/?a=1&b=2)"
 private func pending(_ text: String = "per line") -> PendingAnswer {
-    PendingAnswer(id: "id-1", title: "A task", text: text, typed: true, ask: TrelloComment(at: asked, text: "Builder asks: per line or per invoice?"), sendAt: noon)
+    PendingAnswer(id: "id-1", title: "A task", text: text, typed: true, ask: CardComment(at: asked, text: "Builder asks: per line or per invoice?"), sendAt: noon)
 }
 
 /// Decodes the body the way a server reads a form.
@@ -21,8 +21,8 @@ private func formText(_ r: URLRequest) -> String? {
     return body.dropFirst(5).replacingOccurrences(of: "+", with: " ").removingPercentEncoding
 }
 
-/// A pretend Trello with one card.
-private actor FakeTrello {
+/// A pretend store with one card.
+private actor FakeStore {
     var comments: [(Date, String)] = [(asked, askText)]
     var list = "Needs Sergio", closed = false
     var cardStatus: Int? = 200, commentsStatus: Int? = 200, postStatus: Int? = 200
@@ -30,7 +30,7 @@ private actor FakeTrello {
     private(set) var log: [String] = []
     private(set) var posted: [String?] = []
 
-    func set(_ change: @Sendable (isolated FakeTrello) -> Void) { change(self) }
+    func set(_ change: @Sendable (isolated FakeStore) -> Void) { change(self) }
 
     func answer(_ r: URLRequest) -> (status: Int?, data: Data) {
         let path = r.url?.path ?? ""
@@ -50,7 +50,7 @@ private actor FakeTrello {
     private func isoText(_ d: Date) -> String { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"; return f.string(from: d) }
 }
 
-private func send(_ t: FakeTrello, _ answer: PendingAnswer = pending(), state: CardState? = open, readable: Bool = true) async -> SendResult {
+private func send(_ t: FakeStore, _ answer: PendingAnswer = pending(), state: CardState? = open, readable: Bool = true) async -> SendResult {
     let data = readable ? DispatcherData(cards: state.map { ["id-1": $0] } ?? [:]) : nil
     return await AnswerSender(reader: reader, writer: writer, dispatcher: { data }, web: { await t.answer($0) }, pause: { _ in }).send(answer)
 }
@@ -77,7 +77,7 @@ private func reason(_ r: SendResult) -> String? { if case .notSent(let s) = r { 
     }
 
     @Test("A14 reads again, then posts once") func once() async {
-        let t = FakeTrello()
+        let t = FakeStore()
         let r = await send(t, pending(tricky))
         #expect(r == .sent(AnswerWindow(askAt: asked, phaseAt: asked, resumeTo: "building")))
         let log = await t.log, posted = await t.posted
@@ -87,8 +87,8 @@ private func reason(_ r: SendResult) -> String? { if case .notSent(let s) = r { 
     }
 
     @Test("A15 does not post when anything changed") func changed() async {
-        func check(_ name: String, _ answer: PendingAnswer = pending(), state: CardState? = open, readable: Bool = true, _ change: @Sendable (isolated FakeTrello) -> Void = { _ in }) async {
-            let t = FakeTrello()
+        func check(_ name: String, _ answer: PendingAnswer = pending(), state: CardState? = open, readable: Bool = true, _ change: @Sendable (isolated FakeStore) -> Void = { _ in }) async {
+            let t = FakeStore()
             await t.set(change)
             let r = await send(t, answer, state: state, readable: readable)
             #expect(reason(r)?.isEmpty == false, "\(name)")
@@ -113,7 +113,7 @@ private func reason(_ r: SendResult) -> String? { if case .notSent(let s) = r { 
 
     @Test("A16 a timeout never posts twice") func timeout() async {
         for status in [nil, 500, 502, 504] as [Int?] {
-            let landed = FakeTrello(), lost = FakeTrello(), blind = FakeTrello()
+            let landed = FakeStore(), lost = FakeStore(), blind = FakeStore()
             await landed.set { $0.postStatus = status }
             await lost.set { $0.postStatus = status; $0.lands = false }
             await blind.set { $0.postStatus = status; $0.readableAfterPost = false }
@@ -123,7 +123,7 @@ private func reason(_ r: SendResult) -> String? { if case .notSent(let s) = r { 
             for t in [landed, lost, blind] { let n = await t.posted.count; #expect(n == 1) }
         }
         // Answering again after one that landed late is stopped by the check before sending.
-        let late = FakeTrello()
+        let late = FakeStore()
         await late.set { $0.postStatus = nil; $0.readableAfterPost = false }
         _ = await send(late)
         await late.set { $0.commentsStatus = 200 }
@@ -134,7 +134,7 @@ private func reason(_ r: SendResult) -> String? { if case .notSent(let s) = r { 
 
     @Test("A17 a refusal is not sent") func refused() async {
         for status in [400, 401, 403, 404, 429] {
-            let t = FakeTrello()
+            let t = FakeStore()
             await t.set { $0.postStatus = status; $0.lands = false }
             #expect(reason(await send(t))?.isEmpty == false, "\(status)")
             let n = await t.posted.count

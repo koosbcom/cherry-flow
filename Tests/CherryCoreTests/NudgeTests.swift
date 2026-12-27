@@ -114,11 +114,11 @@ private func ids(_ items: [WaitingItem]) -> [String] { items.map(\.id) }
 
     @Test("a decision is known by its ask's own time; while its question can't be read it is not nudged and its entry stays") func unreadAsk() {
         let asked = noon.addingTimeInterval(-6 * 3600)
-        let q = TrelloComment(at: asked.addingTimeInterval(3), text: "Dispatcher | Sergio ask: Builder asks: per line or per invoice?\nReply with a comment on this card; I pass it on and resume.")
-        let c = card("AAAA1111"), lists = [TrelloList(name: "Needs Sergio", cards: [c])]
+        let q = CardComment(at: asked.addingTimeInterval(3), text: "Dispatcher | Sergio ask: Builder asks: per line or per invoice?\nReply with a comment on this card; I pass it on and resume.")
+        let c = card("AAAA1111"), lists = [CardList(name: "Needs Sergio", cards: [c])]
         let d = DispatcherData(cards: [c.id: CardState(shortLink: "AAAA1111", phase: .asking, phaseAt: asked, askAt: asked)])
         func decisions(unread: Bool) -> [Decision] {
-            buildSnapshot(trello: lists, dispatcher: d, t3: nil, comments: [c.id: [q]], unread: unread ? [c.id] : [], now: noon).decisions
+            buildSnapshot(boardLists: lists, dispatcher: d, t3: nil, comments: [c.id: [q]], unread: unread ? [c.id] : [], now: noon).decisions
         }
         #expect(decisions(unread: true).count == 1 && waitingDecision(decisions(unread: true)[0]) == nil)
         let read = waitingDecision(decisions(unread: false)[0])

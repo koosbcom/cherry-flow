@@ -52,7 +52,7 @@ public func draftPrompt(project: String, feature: String, cards: [HelperCard], l
 }
 
 /// Told where it runs: production, or the test environment the feature was planned for.
-public func finishPrompt(_ d: Deliverable, cards: [HelperCard], comments: [TrelloComment], language: OutputLanguage = .en) -> String {
+public func finishPrompt(_ d: Deliverable, cards: [HelperCard], comments: [CardComment], language: OutputLanguage = .en) -> String {
     let said = comments.sorted { $0.at < $1.at }.suffix(20).map { "- \($0.text.prefix(2000))" }.joined(separator: "\n")
     var testEnv: String? { if case .test(let env) = d.runsIn { env } else { nil } }
     let place = testEnv.map { "the test environment \($0)" } ?? "production"

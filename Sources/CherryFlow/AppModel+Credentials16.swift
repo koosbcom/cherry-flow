@@ -49,8 +49,8 @@ extension AppModel {
 
     /// CF-308: the cards in To Do that wait for a credential name, as access decisions on the Decisions screen. Read again at
     /// each board update and after the sheet saves or deletes. Names only: neither source holds values. No notification.
-    /// On CherryAgent its own list is read, so the project is the one its gate looks up, also for a renamed business; a
-    /// Trello board has one name per project and is read from the index file.
+    /// On CherryAgent its own list is read, so the project is the one its gate looks up, also for a renamed business.
+    /// Without CherryAgent (the sample board) the index file is read, with one name per project.
     func refreshCredentialWaits() {
         guard canOpenCredentials else { credentialWaits16 = []; return }
         // A card the board shows out of To Do stops waiting now, whether or not the read below works.
@@ -68,7 +68,7 @@ extension AppModel {
             return
         }
         let toDo = snapshot.tasks.filter { $0.list == .toDo }
-        let descs = Dictionary((trello.value ?? []).flatMap(\.cards).map { ($0.id, $0.desc) }, uniquingKeysWith: { a, _ in a })
+        let descs = Dictionary((boardLists.value ?? []).flatMap(\.cards).map { ($0.id, $0.desc) }, uniquingKeysWith: { a, _ in a })
         let index = CredentialIndex(url: credentialIndexURL(home: FileManager.default.homeDirectoryForCurrentUser))
         setCredentialWaits(credentialWaits(tasks: toDo.map { ($0, descs[$0.id] ?? "") }, index: index))
     }

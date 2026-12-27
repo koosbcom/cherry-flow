@@ -152,7 +152,7 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         repo: nil,
         pr: nil
     )
-    d.ask = TrelloComment(at: askAt, text: question)
+    d.ask = CardComment(at: askAt, text: question)
     d.answer = .yes(AnswerWindow(askAt: askAt, phaseAt: askAt, resumeTo: "building"))
     return d
 }
@@ -1872,7 +1872,7 @@ private func makeDecision(cardID: String, question: String, askAt: Date) -> Deci
         let imported = TaskItem(
             id: "CF-10",
             shortLink: "Aaaa1111",
-            url: URL(string: "https://trello.com/c/Aaaa1111")!,
+            url: cardLink("Aaaa1111"),
             project: "Storefront",
             title: "Imported base card",
             list: .toDo,

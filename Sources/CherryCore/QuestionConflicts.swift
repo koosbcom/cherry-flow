@@ -17,7 +17,7 @@ public let questionCheckGrace: TimeInterval = 10 * 60
 /// What the last look at the PR behind an open question found.
 public struct QuestionCheck: Codable, Equatable, Sendable {
     public var pr: URL
-    public var ask: TrelloComment
+    public var ask: CardComment
     public var at: Date
     /// The PR as read when it conflicted; nil when it did not.
     public var conflict: PRMergeState?
@@ -25,17 +25,17 @@ public struct QuestionCheck: Codable, Equatable, Sendable {
     public var help: ConflictHelpState?
     public var board: String?
 
-    public init(pr: URL, ask: TrelloComment, at: Date, conflict: PRMergeState? = nil, help: ConflictHelpState? = nil, board: String? = nil) {
+    public init(pr: URL, ask: CardComment, at: Date, conflict: PRMergeState? = nil, help: ConflictHelpState? = nil, board: String? = nil) {
         self.pr = pr; self.ask = ask; self.at = at; self.conflict = conflict; self.help = help; self.board = board
     }
 
-    func matches(pr: URL, ask: TrelloComment, board: String?) -> Bool {
+    func matches(pr: URL, ask: CardComment, board: String?) -> Bool {
         if let board, !sendBackEntryHere(self.board, current: board) { return false }
         return samePR(self.pr, pr) && sameQuestion(self.ask, ask)
     }
 }
 
-private func sameQuestion(_ a: TrelloComment, _ b: TrelloComment) -> Bool {
+private func sameQuestion(_ a: CardComment, _ b: CardComment) -> Bool {
     if let x = a.id, let y = b.id { return x == y }
     return a == b
 }
@@ -52,7 +52,7 @@ public struct QuestionConflictJob: Equatable, Sendable {
     public var card: String
     public var title: String
     public var pr: URL
-    public var ask: TrelloComment
+    public var ask: CardComment
     public var repo: String?
 }
 
@@ -138,7 +138,7 @@ public func checkQuestionConflict(
 
 /// The text to send for an answer on a card whose PR conflicts. A bare retry becomes the conflict itself, and anything else
 /// keeps the user's words first, so the builder hears about the conflict whatever the answer is.
-public func answerWithConflict(_ text: String, ask: TrelloComment, check: QuestionCheck?) -> String {
+public func answerWithConflict(_ text: String, ask: CardComment, check: QuestionCheck?) -> String {
     guard let check, let current = check.conflict, sameQuestion(check.ask, ask), !carriesConflict(text) else { return text }
     let conflict = conflictAnswer(pr: check.pr, current: current)
     let said = text.trimmingCharacters(in: .whitespacesAndNewlines)

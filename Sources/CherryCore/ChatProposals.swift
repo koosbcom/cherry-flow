@@ -95,7 +95,7 @@ public struct ChatProposal: Codable, Equatable, Identifiable, Sendable {
 /// What a target card looked like when a proposal was checked, so Apply can detect changes since then.
 public struct CardSnapshot: Codable, Equatable, Sendable {
     public var card: String
-    /// Supported Trello short link (or alias) when it differs from `card`, e.g. imported cards.
+    /// Supported short link (or alias) when it differs from `card`, e.g. imported cards.
     public var shortLink: String?
     public var title: String
     public var desc: String
@@ -104,7 +104,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
     /// Time of the card's open ask (`AnswerWindow.askAt`), when it has an unanswered decision open.
     public var openAskAt: Date?
     /// The card's open ask comment (`Decision.ask`), when it has an unanswered decision open.
-    public var openAsk: TrelloComment?
+    public var openAsk: CardComment?
 
     public init(
         card: String,
@@ -113,7 +113,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         desc: String,
         list: ListKind,
         openAskAt: Date? = nil,
-        openAsk: TrelloComment? = nil,
+        openAsk: CardComment? = nil,
         builderModel: ChatBuilderModel? = nil
     ) {
         self.card = card
@@ -133,13 +133,13 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
     }
 
     /// The open ask comment for a decision (`Decision.ask`), or nil when the decision is not open to an answer.
-    public static func openAsk(for decision: Decision?) -> TrelloComment? {
+    public static func openAsk(for decision: Decision?) -> CardComment? {
         guard let decision, case .yes = decision.answer else { return nil }
         return decision.ask
     }
 
     /// Captures a card from the board using its current open decision state.
-    public init(card: TrelloCard, list: ListKind, decision: Decision?) {
+    public init(card: BoardCard, list: ListKind, decision: Decision?) {
         self.init(
             card: card.id,
             shortLink: card.shortLink,
@@ -152,7 +152,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
     }
 
     /// Captures a card from the board by finding its current decision in `decisions`.
-    public init(card: TrelloCard, list: ListKind, decisions: [Decision] = []) {
+    public init(card: BoardCard, list: ListKind, decisions: [Decision] = []) {
         let ids = Set([card.id, card.shortLink].filter { !$0.isEmpty })
         let matching = decisions.first { d in
             guard let task = d.card else { return false }
@@ -178,7 +178,7 @@ public struct CardSnapshot: Codable, Equatable, Sendable {
         }
         list = parsed
         openAskAt = try c.decodeIfPresent(Date.self, forKey: .openAskAt)
-        openAsk = try c.decodeIfPresent(TrelloComment.self, forKey: .openAsk)
+        openAsk = try c.decodeIfPresent(CardComment.self, forKey: .openAsk)
         builderModel = try c.decodeIfPresent(ChatBuilderModel.self, forKey: .builderModel)
     }
 

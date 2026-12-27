@@ -25,7 +25,7 @@ extension AppModel {
 extension AppModel {
     var canRemoveGitHubRepo: Bool {
         guard case .cherry = store else { return false }
-        return !sample && loaded && readFolder == folder && trelloStore == store
+        return !sample && loaded && readFolder == folder && boardStore == store
     }
 
     func requestGitHubRepoRemoval(_ repo: String, project: String) -> String? {
@@ -113,7 +113,7 @@ extension AppModel {
                 settings.step9?.pendingRepoRemovalNotices = remaining.isEmpty ? nil : remaining
                 try? persistProjectSettings(project, settings)
             }
-            if !sent.isEmpty, store == pinned { hurryTrello() }
+            if !sent.isEmpty, store == pinned { hurryBoard() }
         }
     }
 }

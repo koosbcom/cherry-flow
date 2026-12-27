@@ -5,8 +5,8 @@ import Testing
 @Suite struct BoardSnapshotTests {
     @Test("T12 maps lists to columns") func columns() {
         let names = ["Backlog", "To Do", "Ready", "Building", "Verifying", "Needs Sergio", "Done", "Discarded"]
-        let lists = names.enumerated().map { i, n in TrelloList(name: n, cards: [card("CARD000\(i)")]) }
-        let s = buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let lists = names.enumerated().map { i, n in CardList(name: n, cards: [card("CARD000\(i)")]) }
+        let s = buildSnapshot(boardLists: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
         #expect(s.columns().map(\.kind.rawValue) == ["To Do", "Ready", "Building", "Verifying", "Needs you", "Done"])
         #expect(s.columns().map(\.tasks.count) == [1, 1, 1, 1, 1, 1])
         #expect(s.tasks(in: .backlog).map(\.shortLink) == ["CARD0000"] && s.tasks(in: .discarded).map(\.shortLink) == ["CARD0007"])
@@ -89,14 +89,14 @@ import Testing
             card("READY003", "[Orchard] Third", desc: "Topic: Alpha")
         ]
         let lists = [
-            TrelloList(name: "Ready", cards: ready),
-            TrelloList(name: "To Do", cards: [card("TODO0001", "[Harbor] Untagged")]),
-            TrelloList(name: "Building", cards: [card("ACTIVE01", "[Harbor] Active", desc: "Topic: Zulu")]),
-            TrelloList(name: "Backlog", cards: [card("BACKLOG1", "[Orchard] Later", desc: "Topic: Hidden")]),
-            TrelloList(name: "Discarded", cards: [card("DROPPED1", "[Harbor] Dropped", desc: "Topic: Hidden")])
+            CardList(name: "Ready", cards: ready),
+            CardList(name: "To Do", cards: [card("TODO0001", "[Harbor] Untagged")]),
+            CardList(name: "Building", cards: [card("ACTIVE01", "[Harbor] Active", desc: "Topic: Zulu")]),
+            CardList(name: "Backlog", cards: [card("BACKLOG1", "[Orchard] Later", desc: "Topic: Hidden")]),
+            CardList(name: "Discarded", cards: [card("DROPPED1", "[Harbor] Dropped", desc: "Topic: Hidden")])
         ]
         let dispatcher = DispatcherData(cards: ["id-ACTIVE01": CardState(shortLink: "ACTIVE01", phase: .building)])
-        return buildSnapshot(trello: lists, dispatcher: dispatcher, t3: nil, now: noon)
+        return buildSnapshot(boardLists: lists, dispatcher: dispatcher, t3: nil, now: noon)
     }
 
     private func expectProjection(_ snapshot: BoardSnapshot, project: String?, topic: String?) {
@@ -125,14 +125,14 @@ import Testing
     @Test("T13 Done keeps seven days") func doneWindow() {
         let day = 24.0 * 60
         // The second card was touched today, but the dispatcher finished it 8 days ago.
-        let lists = [TrelloList(name: "Done", cards: [card("RECENT01", active: ago(6 * day)), card("OLDCARD1", active: noon)])]
+        let lists = [CardList(name: "Done", cards: [card("RECENT01", active: ago(6 * day)), card("OLDCARD1", active: noon)])]
         let d = DispatcherData(cards: ["id-OLDCARD1": CardState(shortLink: "OLDCARD1", phase: .done, doneAt: ago(8 * day))])
-        #expect(buildSnapshot(trello: lists, dispatcher: d, t3: nil, now: noon).tasks(in: .done).map(\.shortLink) == ["RECENT01"])
+        #expect(buildSnapshot(boardLists: lists, dispatcher: d, t3: nil, now: noon).tasks(in: .done).map(\.shortLink) == ["RECENT01"])
     }
 
     @Test("T14 frozen cards are not running") func frozen() {
         let d = DispatcherData(cards: ["id-AAAA1111": CardState(shortLink: "AAAA1111", phase: .stopped)])
-        let s = buildSnapshot(trello: [TrelloList(name: "Building", cards: [card("AAAA1111")])], dispatcher: d, t3: nil, now: noon)
+        let s = buildSnapshot(boardLists: [CardList(name: "Building", cards: [card("AAAA1111")])], dispatcher: d, t3: nil, now: noon)
         #expect(s.running().isEmpty)
         #expect(s.tasks(in: .building).map(\.status) == ["Frozen"])
     }
@@ -140,7 +140,7 @@ import Testing
     @Test("T15 project filter applies to running") func projectFilter() {
         let cards = [card("AAAA1111", "[Storefront] One"), card("BBBB2222", "[Billing] Two"), card("CCCC3333", "[Storefront] Three")]
         let states = Dictionary(uniqueKeysWithValues: cards.map { ($0.id, CardState(shortLink: $0.shortLink, phase: .building, phaseAt: ago(3))) })
-        let s = buildSnapshot(trello: [TrelloList(name: "Building", cards: cards)], dispatcher: DispatcherData(cards: states), t3: nil, now: noon)
+        let s = buildSnapshot(boardLists: [CardList(name: "Building", cards: cards)], dispatcher: DispatcherData(cards: states), t3: nil, now: noon)
         #expect(s.running().count == 3)
         #expect(s.running(project: "Billing").map(\.title) == ["Two"])
     }
@@ -158,7 +158,7 @@ import Testing
         """#))
         let cards = (1...6).map { card("CARD000\($0)") }
         let activity = T3Activity([T3Thread(id: "thread:v", updatedAt: ago(45), active: false)])
-        let snapshot = buildSnapshot(trello: [TrelloList(name: "Verifying", cards: cards)], dispatcher: DispatcherData(cards: states), t3: activity, now: noon)
+        let snapshot = buildSnapshot(boardLists: [CardList(name: "Verifying", cards: cards)], dispatcher: DispatcherData(cards: states), t3: activity, now: noon)
         #expect(snapshot.running().map(\.status) == [
             "Waiting for reviewer quota", "Waiting for CI", "Waiting for reviewer quota", "Second model reviewing",
             "Preparing another review", "Waiting for CI",

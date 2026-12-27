@@ -8,7 +8,7 @@ public final class CardDetailReads {
     private struct Read {
         let generation = UUID()
         var callbacks: [Completion] = []
-        var posted: [TrelloComment] = []
+        var posted: [CardComment] = []
     }
 
     private var reads: [CardRelationsDraftKey: Read] = [:]
@@ -19,8 +19,8 @@ public final class CardDetailReads {
     @discardableResult
     public func request(
         _ key: CardRelationsDraftKey, reopening: Bool = false, after: Completion? = nil,
-        load: @escaping @MainActor () async -> [TrelloComment]?,
-        publish: @escaping @MainActor ([TrelloComment]?) -> Bool
+        load: @escaping @MainActor () async -> [CardComment]?,
+        publish: @escaping @MainActor ([CardComment]?) -> Bool
     ) -> Task<Void, Never>? {
         if !reopening, reads[key] != nil {
             if let after { reads[key]?.callbacks.append(after) }
@@ -39,7 +39,7 @@ public final class CardDetailReads {
         }
     }
 
-    public func notePosted(_ comment: TrelloComment, for key: CardRelationsDraftKey) {
+    public func notePosted(_ comment: CardComment, for key: CardRelationsDraftKey) {
         reads[key]?.posted.append(comment)
     }
 
@@ -51,7 +51,7 @@ public final class CardDetailReads {
         }
     }
 
-    private func merging(_ found: [TrelloComment], posted: [TrelloComment]) -> [TrelloComment] {
+    private func merging(_ found: [CardComment], posted: [CardComment]) -> [CardComment] {
         posted.reversed().filter { local in
             !found.contains { remote in
                 if let id = local.id { return id == remote.id }

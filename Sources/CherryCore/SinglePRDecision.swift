@@ -34,7 +34,7 @@ public func isApproveSinglePRAsk(_ text: String) -> Bool {
 /// The single PR approval a card's ask stands for, or nil when the ask is something else, the deliverable whose prod
 /// stage waits on this card is not found, or the card holds no readable rollout note for this ask (AC4).
 /// `comments` is read only once the ask and the deliverable match, so callers may pass something costly.
-public func singlePRApprovalAsk(card: String, ask: TrelloComment?, deliverables: [Deliverable], comments: () -> [TrelloComment]) -> SinglePRApprovalAsk? {
+public func singlePRApprovalAsk(card: String, ask: CardComment?, deliverables: [Deliverable], comments: () -> [CardComment]) -> SinglePRApprovalAsk? {
     guard let ask, isApproveSinglePRAsk(ask.text),
           let d = deliverables.first(where: { singlePRRolloutStage(for: $0)?.card == card }) else { return nil }
     // The state is the one the deliverable's Approve single PR panel reads, from the whole history, so both screens agree.
@@ -81,7 +81,7 @@ public func singlePRApprovalAsk(card: String, ask: TrelloComment?, deliverables:
 
 /// The `Single PR:` lines of a comment that is not an ask, also one the dispatcher posted under its own signature.
 private func singlePRNote(_ text: String) -> SinglePRAsk? {
-    guard latestAsk([TrelloComment(at: .distantPast, text: text)]) == nil else { return nil }
+    guard latestAsk([CardComment(at: .distantPast, text: text)]) == nil else { return nil }
     let signed = text.hasPrefix("Dispatcher | ") ? String(text.dropFirst("Dispatcher | ".count)) : text
     return parseSinglePRAsk(signed)
 }
@@ -95,7 +95,7 @@ private func repoOf(_ value: String, separator: String = ": ") -> String {
 
 /// The decision as the screen shows it for an `approve single PR` ask: the question in the app's language and no
 /// options, reply or recommendation, since the approval happens on the deliverable. Unchanged otherwise.
-public func withSinglePRApproval(_ d: Decision, deliverables: [Deliverable], comments: () -> [TrelloComment]) -> Decision {
+public func withSinglePRApproval(_ d: Decision, deliverables: [Deliverable], comments: () -> [CardComment]) -> Decision {
     guard let card = d.card?.id, let approval = singlePRApprovalAsk(card: card, ask: d.ask, deliverables: deliverables, comments: comments) else { return d }
     var out = d
     out.question = approval.question
