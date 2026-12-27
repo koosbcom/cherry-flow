@@ -9,31 +9,35 @@ import Testing
 
 @Suite struct CherryAppTests {
     @Test("E1 the dispatcher's config says where the cards live") func store() {
-        #expect(cardStore(config: Data(#"{"boardId":"b"}"#.utf8)) == .trello)
-        #expect(cardStore(config: Data(#"{"store":{"kind":"trello"}}"#.utf8)) == .trello)
+        #expect(cardStore(config: Data(#"{"boardId":"b"}"#.utf8)) == .unavailable)
+        #expect(cardStore(config: Data(#"{"store":{"kind":"trello"}}"#.utf8)) == .unavailable)
         #expect(cardStore(config: Data(#"{"store":{"kind":"cherry","socket":"/x/agent.sock"}}"#.utf8)) == .cherry(socket: "/x/agent.sock"))
-        #expect(cardStore(config: Data(#"{"store":{"kind":"cherry"}}"#.utf8)) == .trello) // the dispatcher would refuse to start too
-        #expect(cardStore(config: Data("not json".utf8)) == .trello)
+        #expect(cardStore(config: Data(#"{"store":{"kind":"cherry"}}"#.utf8)) == .unavailable) // the dispatcher would refuse to start too
+        #expect(cardStore(config: Data("not json".utf8)) == .unavailable)
     }
 
-    @Test("the board's settings are read with or without the keychain entry") func boardSettings() {
+    @Test("the board id is read without a keychain entry, and a config that can't be used says why") func board() throws {
         let store = #""store":{"kind":"cherry","socket":"/x/agent.sock"}"#
-        #expect(boardConfig(Data("{\"boardId\":\"b\",\(store)}".utf8)) == BoardConfig(boardID: "b", keychainService: nil))
-        #expect(boardConfig(Data("{\"boardId\":\"b\",\"keychain\":{\"service\":\"s\"},\(store)}".utf8)) == BoardConfig(boardID: "b", keychainService: "s"))
-        #expect(boardConfig(Data("{\(store)}".utf8)) == nil)
-        #expect(boardConfig(Data("not json".utf8)) == nil)
+        #expect(try readBoardID(config: Data("{\"boardId\":\"b\",\(store)}".utf8)) == "b")
+        #expect(try readBoardID(config: Data("{\"boardId\":\"b\",\"keychain\":{\"service\":\"s\"},\(store)}".utf8)) == "b")
+        for text in ["{\(store)}", "not json"] {
+            #expect(throws: BoardConfigProblem.unreadable) { try readBoardID(config: Data(text.utf8)) }
+        }
+        #expect(throws: BoardConfigProblem.unreadable) { try readBoardID(config: nil) }
+        for text in [#"{"boardId":"b"}"#, #"{"boardId":"b","store":{"kind":"trello"}}"#, #"{"boardId":"b","store":{"kind":"cherry"}}"#] {
+            #expect(throws: BoardConfigProblem.noStore) { try readBoardID(config: Data(text.utf8)) }
+        }
     }
 
-    @Test("E2 a Trello request becomes the same request to CherryAgent, without the key, and writes say they are the user's") func route() throws {
-        let reader = TrelloReader(boardID: "b1", key: "SECRETKEY", token: "SECRETTOKEN"), writer = TrelloWriter(key: "SECRETKEY", token: "SECRETTOKEN")
+    @Test("E2 card requests go to CherryAgent, writes say they are the user's, and nothing is routed for Trello") func route() throws {
+        let reader = TrelloReader(boardID: "b1"), writer = TrelloWriter()
         let board = try #require(agentRoute(reader.board()))
         #expect(board.method == "GET" && board.target.hasPrefix("/1/boards/b1/lists?") && board.target.contains("cards=open"))
         #expect(board.headers["X-Cherry-Author"] == nil && board.headers["X-Cherry-Client"] == cherryFlowStoreMarker)
-        for r in [board] { #expect(!r.target.contains("SECRET") && !r.headers.values.contains { $0.contains("SECRET") }) }
         let post = try #require(agentRoute(writer.comment(card: "CF-2", text: "go on & on")))
         #expect(post.method == "POST" && post.target == "/1/cards/CF-2/actions/comments" && post.headers["X-Cherry-Author"] == "user")
         #expect(post.headers["Content-Type"]?.contains("x-www-form-urlencoded") == true && String(decoding: post.body, as: UTF8.self) == "text=go%20on%20%26%20on")
-        #expect(!post.headers.values.contains { $0.contains("SECRET") })
+        #expect(agentRoute(URLRequest(url: URL(string: "https://api.trello.com/1/cards/CF-2")!)) == nil)
         #expect(agentRoute(URLRequest(url: URL(string: "https://github.com/x")!)) == nil)
         #expect(agentRoute(URLRequest(url: URL(string: "http://127.0.0.1:3773/api/x")!)) == nil) // T3 stays T3
     }

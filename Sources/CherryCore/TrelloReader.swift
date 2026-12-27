@@ -35,11 +35,10 @@ public struct TrelloComment: Codable, Equatable, Sendable {
     public static func == (a: TrelloComment, b: TrelloComment) -> Bool { a.at == b.at && a.text == b.text }
 }
 
-/// Builds read requests. It has no way to write.
+/// Builds read requests for CherryAgent. It has no way to write.
 public struct TrelloReader: Sendable {
     public let boardID: String
-    let key, token: String
-    public init(boardID: String, key: String, token: String) { self.boardID = boardID; self.key = key; self.token = token }
+    public init(boardID: String) { self.boardID = boardID }
 
     public func board() -> URLRequest {
         get("/1/boards/\(boardID)/lists", ["cards": "open", "card_fields": "name,desc,labels,shortLink,dateLastActivity", "filter": "open", "fields": "name,idBoard"])
@@ -53,11 +52,10 @@ public struct TrelloReader: Sendable {
 
     private func get(_ path: String, _ query: [String: String]) -> URLRequest {
         var c = URLComponents()
-        c.scheme = "https"; c.host = "api.trello.com"; c.path = path
+        c.scheme = "http"; c.host = agentHost; c.path = path
         c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         var r = URLRequest(url: c.url!)
         r.httpMethod = "GET"
-        r.setValue("OAuth oauth_consumer_key=\"\(key)\", oauth_token=\"\(token)\"", forHTTPHeaderField: "Authorization")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         return r
     }

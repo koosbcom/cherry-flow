@@ -135,7 +135,7 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
 
     func send(_ t: Trello, text: String = "per line", state: CardState? = CardState(shortLink: "x", phase: .asking, phaseAt: asked, askAt: asked, resumeTo: "building")) async -> String? {
         let data = state.map { DispatcherData(cards: ["x": $0]) }
-        let sender = AnswerSender(reader: TrelloReader(boardID: "b", key: "k", token: "t"), writer: TrelloWriter(key: "k", token: "t"),
+        let sender = AnswerSender(reader: TrelloReader(boardID: "b"), writer: TrelloWriter(),
                                   dispatcher: { data }, web: { t.answer($0) }, pause: { _ in })
         let answer = PendingAnswer(id: "x", title: "A task", text: text, typed: true, ask: TrelloComment(at: asked, text: "Builder asks: which one?"), sendAt: noon)
         switch await withCoreText(Self.pt, { await sender.send(answer) }) {

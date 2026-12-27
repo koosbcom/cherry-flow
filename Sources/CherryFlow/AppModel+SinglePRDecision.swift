@@ -2,11 +2,11 @@ import CherryCore
 import Foundation
 
 // CF-607: decisions as the screens show them. An `approve single PR` ask points at the deliverable's panel, and
-// "Open the card" names Trello only on a Trello board.
+// "Open the card" never names Trello.
 
 extension AppModel {
     func onScreen(_ d: Decision) -> Decision {
-        let board = onBoard(d, trello: !onCherry)
+        let board = onBoard(d, trello: false)
         guard let card = d.card?.id else { return board }
         return withSinglePRApproval(board, deliverables: book.deliverables) { cardComments(card) }
     }

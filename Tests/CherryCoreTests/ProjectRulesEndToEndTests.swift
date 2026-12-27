@@ -114,8 +114,8 @@ private final class FakeAgent: @unchecked Sendable {
 private final class FakeTrello: @unchecked Sendable {
     private var stored: [String: [(at: Date, text: String)]] = [:]
     private var clock = noon
-    let writer = TrelloWriter(key: "k-invented", token: "t-invented")
-    let reader = TrelloReader(boardID: "b-invented", key: "k-invented", token: "t-invented")
+    let writer = TrelloWriter()
+    let reader = TrelloReader(boardID: "b-invented")
 
     /// A comment someone else wrote (the dispatcher's `Merged:` lines).
     func seed(_ card: String, _ text: String, at: Date) { stored[card, default: []].append((at, text)) }
