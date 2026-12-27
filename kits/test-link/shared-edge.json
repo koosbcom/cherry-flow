@@ -693,6 +693,13 @@
                   "Resource": {
                     "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${PreviewDomain}"
                   }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "lambda:InvokeFunction",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-gate"
+                  }
                 }
               ]
             }
@@ -703,7 +710,10 @@
     "GateFunction": {
       "Type": "AWS::Lambda::Function",
       "Properties": {
-        "Description": "E-mail gate for test links: /_cherry/login",
+        "FunctionName": {
+          "Fn::Sub": "${AWS::StackName}-gate"
+        },
+        "Description": "E-mail gate for test links: /_cherry/login; code requests run in an async invoke of itself",
         "Runtime": "python3.12",
         "Handler": "handler.handler",
         "Timeout": 10,
@@ -1090,6 +1100,17 @@
             }
           ]
         }
+      }
+    },
+    "GateTaskInvokeConfig": {
+      "Type": "AWS::Lambda::EventInvokeConfig",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "GateFunction"
+        },
+        "Qualifier": "$LATEST",
+        "MaximumRetryAttempts": 0,
+        "MaximumEventAgeInSeconds": 120
       }
     }
   },

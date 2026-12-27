@@ -4,21 +4,29 @@ CloudFront sends /_cherry/* here (function URL, AWS_IAM, origin access control).
 checked the id and passes it in x-cherry-id, because a function URL only accepts its own Host.
 
 GET  /_cherry/login               the form (noindex).
-POST /_cherry/login  email=...    always the same page and status, held to HOLD_SECONDS; a 6-digit code goes out by
-                                  SES only when sha256(email) is in the entry's emailHashes and the id is under
-                                  MAX_REQUESTS this hour.
-POST /_cherry/login  email, code  the right code, within CODE_SECONDS and MAX_TRIES: cookie cf_preview =
-                                  HMAC-SHA256(key, "<id>|<exp>") until exp, and 302 to /.
+POST /_cherry/login  email=...    always the same page and status, held to HOLD_SECONDS. The answer only hands a task
+                                  to an async invoke of this same function, for every address, so the lookup and SES
+                                  never change its timing. The task sends a 6-digit code by SES only when
+                                  sha256(email) is in the entry's emailHashes and the id is under MAX_REQUESTS this
+                                  hour, after making sure __hmac is in the KeyValueStore.
+POST /_cherry/login  email, code  while __hmac is not in the KeyValueStore, a "try again" page that spends nothing.
+                                  Then the right code, within CODE_SECONDS and MAX_TRIES: cookie cf_preview =
+                                  HMAC-SHA256(key, "<id>|<exp>") until exp, and 302 to /. Each code carries a random
+                                  issue id `n`; counting a try and spending the code both require it, so a code issued
+                                  meanwhile is never touched and only one of two concurrent checks wins.
 
 The access table entry ({id, mode, exp, emailHashes}) is written by others; the gate only touches gateWindow,
 gateSends and gateCodes, with partial updates. Codes are kept as an HMAC, never in clear. Nothing logged names the
 e-mail, the code or the id. Standard library and boto3 only; boto3 is imported on first use so tests need none.
+The KeyValueStore API signs with SigV4A, which needs awscrt: the zip bundles boto3 and botocore[crt] from
+requirements.txt, and the function refuses to start without them.
 """
 
 import base64
 import hashlib
 import hmac
 import html
+import json
 import logging
 import os
 import secrets
@@ -106,6 +114,9 @@ SENT_PAGE = page("Check your e-mail",
                  "code")
 REFUSED_PAGE = page("Code not accepted",
                     "The code is wrong, expired or used too many times. Ask for a new one.", "email")
+WAIT_PAGE = page("Almost ready",
+                 "This preview is still getting ready. Wait a few seconds and send the same code again.", "code")
+TASK = "cherryGateTask"
 
 
 def respond(status, body, extra=None):
@@ -169,7 +180,7 @@ def _s(value):
 
 
 class Gate:
-    def __init__(self, *, dynamodb, ses, kvs, secrets, table_name, kvs_arn, secret_id, sender,
+    def __init__(self, *, dynamodb, ses, kvs, secrets, table_name, kvs_arn, secret_id, sender, enqueue,
                  clock=time.time, wait=time.sleep):
         self.dynamodb = dynamodb
         self.ses = ses
@@ -181,11 +192,14 @@ class Gate:
         self.sender = sender
         self.clock = clock
         self.wait = wait
+        self.enqueue = enqueue
         self._key = None
-        self._kvs_ready = False
 
     # entry ----------------------------------------------------------------------------------------------------------
     def handle(self, event):
+        # A function URL event never has this top-level key; only this function's own async invoke does.
+        if TASK in event:
+            return self._task(event)
         http = (event.get("requestContext") or {}).get("http") or {}
         method = http.get("method", "")
         path = event.get("rawPath") or http.get("path") or ""
@@ -267,14 +281,25 @@ class Gate:
 
     # POST e-mail ----------------------------------------------------------------------------------------------------
     def _request(self, gate_id, email):
+        """Same work for every address: hand the task over, then hold. The lookup and SES run in the task."""
         start = self.clock()
         try:
-            self._send_code(gate_id, email, int(start))
+            self.enqueue({TASK: "send", "id": gate_id, "email": email[:MAX_EMAIL + 1]})
         except Exception as error:  # noqa: BLE001 - the answer must not change; only the error's class is logged
-            log.warning("gate: code request failed (%s)", type(error).__name__)
+            log.warning("gate: code request hand-off failed (%s)", type(error).__name__)
         left = HOLD_SECONDS - (self.clock() - start)
         self.wait(max(0.0, left))
         return respond(200, SENT_PAGE)
+
+    def _task(self, event):
+        """The async half of a code request. Never raises, so Lambda never retries it into a second e-mail."""
+        try:
+            gate_id, email = event.get("id"), event.get("email")
+            if isinstance(gate_id, str) and gate_id and isinstance(email, str):
+                self._send_code(gate_id, email, int(self.clock()))
+        except Exception as error:  # noqa: BLE001
+            log.warning("gate: code request failed (%s)", type(error).__name__)
+        return {"done": True}
 
     def _send_code(self, gate_id, email, now):
         email = email.strip().lower()
@@ -292,10 +317,21 @@ class Gate:
         if mail_hash not in entry["emailHashes"]:
             log.info("gate: code request refused")
             return
+        # The key goes to the edge before the code goes out, so it has propagated by the time the code is typed.
+        if self._kvs_state() == "error":
+            log.warning("gate: no code sent, the signing key is not in the key value store")
+            return
         code = f"{secrets.randbelow(10 ** 6):06d}"
         stored = {"M": {"hash": _s(code_hash(self.key(), gate_id, mail_hash, code)),
-                        "exp": _n(now + CODE_SECONDS), "tries": _n(0)}}
-        self._update(gate_id, "SET gateCodes.#h = :code", {":code": stored}, {"#h": mail_hash})
+                        "exp": _n(now + CODE_SECONDS), "tries": _n(0), "n": _s(secrets.token_hex(16))}}
+        # Saved only while the entry still lets this address in; the e-mail goes only after the save.
+        if not self._update(
+                gate_id, "SET gateCodes.#h = :code",
+                {":code": stored, ":emails": _s("emails"), ":now": _n(now), ":mh": _s(mail_hash)},
+                {"#h": mail_hash, "#m": "mode", "#e": "exp"},
+                condition="attribute_exists(id) AND #m = :emails AND #e > :now AND contains(emailHashes, :mh)"):
+            log.info("gate: code request refused")
+            return
         self.ses.send_email(
             Source=self.sender,
             Destination={"ToAddresses": [email]},
@@ -310,6 +346,16 @@ class Gate:
 
     # POST code ------------------------------------------------------------------------------------------------------
     def _verify(self, gate_id, email, code):
+        # The cookie only works once __hmac is at the edge, so nothing is spent until the KeyValueStore has it. This
+        # comes before the code is looked at, so the wait page says nothing about the list.
+        try:
+            ready = self._kvs_state() == "present"
+        except Exception as error:  # noqa: BLE001
+            log.warning("gate: key value store check failed (%s)", type(error).__name__)
+            ready = False
+        if not ready:
+            log.info("gate: code check waits for the signing key")
+            return respond(200, WAIT_PAGE)
         try:
             granted = self._check_code(gate_id, email, code)
         except Exception as error:  # noqa: BLE001
@@ -319,7 +365,6 @@ class Gate:
             log.info("gate: code refused")
             return respond(200, REFUSED_PAGE)
         exp, now = granted
-        self._ensure_kvs_key()
         expires = datetime.fromtimestamp(exp, tz=timezone.utc).strftime("%a, %d %b %Y %H:%M:%S GMT")
         cookie = (f"{COOKIE}={cookie_value(self.key(), gate_id, exp)}; Path=/; Max-Age={exp - now}; "
                   f"Expires={expires}; HttpOnly; Secure; SameSite=Lax")
@@ -329,7 +374,7 @@ class Gate:
         return response
 
     def _check_code(self, gate_id, email, code):
-        """(exp, now) when the code is right, else None. Every try counts, right or wrong."""
+        """(exp, now) when the code is right and this check spent it, else None. Every try counts, right or wrong."""
         email = email.strip().lower()
         if not email or len(email) > MAX_EMAIL or not (len(code) == 6 and code.isascii() and code.isdigit()):
             return None
@@ -339,38 +384,44 @@ class Gate:
         if entry is None or mail_hash not in entry["emailHashes"]:
             return None
         stored = (entry.get("gateCodes") or {}).get(mail_hash)
-        if not isinstance(stored, dict):
+        if not isinstance(stored, dict) or not isinstance(stored.get("n"), str):
             return None
+        issue = {":n": _s(stored["n"])}
+        names = {"#h": mail_hash}
+        # Count the try on this issue only: a code issued since the read fails the condition and is left alone.
         if not self._update(
                 gate_id, "SET gateCodes.#h.tries = gateCodes.#h.tries + :one",
-                {":one": _n(1), ":max": _n(MAX_TRIES), ":now": _n(now)}, {"#h": mail_hash},
-                condition="attribute_exists(id) AND gateCodes.#h.tries < :max AND gateCodes.#h.exp > :now"):
+                {":one": _n(1), ":max": _n(MAX_TRIES), ":now": _n(now), **issue}, names,
+                condition=("attribute_exists(id) AND gateCodes.#h.n = :n AND gateCodes.#h.tries < :max "
+                           "AND gateCodes.#h.exp > :now")):
             return None
         expected = stored.get("hash", "")
         if not isinstance(expected, str) or not hmac.compare_digest(
                 expected, code_hash(self.key(), gate_id, mail_hash, code)):
             return None
-        # Single use: the code goes once it has worked.
-        self._update(gate_id, "REMOVE gateCodes.#h", names={"#h": mail_hash})
+        # Single use: only the check whose conditional removal wins gets the cookie.
+        if not self._update(gate_id, "REMOVE gateCodes.#h", issue, names,
+                            condition="attribute_exists(id) AND gateCodes.#h.n = :n"):
+            return None
         return entry["exp"], now
 
-    def _ensure_kvs_key(self):
-        """Writes __hmac into the KeyValueStore from the secret when it is missing. A failure is logged and retried
-        on the next sign-in; the viewer refuses every cookie until the key is there."""
-        if self._kvs_ready:
-            return
+    def _kvs_state(self):
+        """"present" when __hmac is in the KeyValueStore; "written" when this call had to write it from the secret
+        (it reaches the edge seconds later); "error" when it could not be checked or written."""
         try:
             try:
                 self.kvs.get_key(KvsARN=self.kvs_arn, Key=KVS_KEY)
+                return "present"
             except Exception as error:  # noqa: BLE001
                 if error_code(error) != "ResourceNotFoundException":
                     raise
-                etag = self.kvs.describe_key_value_store(KvsARN=self.kvs_arn)["ETag"]
-                self.kvs.put_key(KvsARN=self.kvs_arn, Key=KVS_KEY, Value=self.key(), IfMatch=etag)
-                log.info("gate: signing key written to the key value store")
-            self._kvs_ready = True
+            etag = self.kvs.describe_key_value_store(KvsARN=self.kvs_arn)["ETag"]
+            self.kvs.put_key(KvsARN=self.kvs_arn, Key=KVS_KEY, Value=self.key(), IfMatch=etag)
+            log.info("gate: signing key written to the key value store")
+            return "written"
         except Exception as error:  # noqa: BLE001
             log.warning("gate: could not check the signing key in the key value store (%s)", type(error).__name__)
+            return "error"
 
 
 def settings_from(env):
@@ -382,12 +433,30 @@ def settings_from(env):
             "secret_id": env["SECRET_ARN"]}
 
 
+def require_crt(has_crt):
+    """The KeyValueStore API signs with SigV4A, which botocore does only with awscrt. Without it the gate could never
+    write __hmac and every cookie would bounce, so it fails loudly at start instead."""
+    if not has_crt:
+        raise RuntimeError("awscrt is missing: build the gate zip with requirements.txt (botocore[crt])")
+
+
+def self_invoke(lambda_client, function_name):
+    """The hand-off for code requests: an async (Event) invoke of this same function."""
+    def enqueue(task):
+        lambda_client.invoke(FunctionName=function_name, InvocationType="Event",
+                             Payload=json.dumps(task).encode("utf-8"))
+    return enqueue
+
+
 _GATE = None
 
 
 def _default_gate():
-    import boto3  # Lambda's runtime ships boto3; tests never reach this line.
+    # The zip bundles boto3 and botocore[crt] (requirements.txt); tests never reach these lines.
+    import boto3
+    from botocore.compat import HAS_CRT
 
+    require_crt(HAS_CRT)
     settings = settings_from(os.environ)
     return Gate(
         dynamodb=boto3.client("dynamodb"),
@@ -395,6 +464,7 @@ def _default_gate():
         # KeyValueStore keys are global; its API signs with SigV4A.
         kvs=boto3.client("cloudfront-keyvaluestore", region_name="us-east-1"),
         secrets=boto3.client("secretsmanager"),
+        enqueue=self_invoke(boto3.client("lambda"), os.environ["AWS_LAMBDA_FUNCTION_NAME"]),
         **settings,
     )
 

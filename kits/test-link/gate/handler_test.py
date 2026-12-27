@@ -789,7 +789,7 @@ class VerifyCodeTests(unittest.TestCase):
 
     def test_kvs_failure_does_not_spend_the_code(self):
         class FlakyKvs(FakeKvs):
-            broken = True
+            broken = False
 
             def get_key(self, KvsARN, Key):
                 if self.broken:
@@ -798,6 +798,7 @@ class VerifyCodeTests(unittest.TestCase):
 
         kvs = FlakyKvs({"__hmac": KEY})
         (gate, table, *_), code = self.request_code(kvs=kvs)
+        kvs.broken = True
         failed = gate.handle(event("POST", form={"email": LISTED, "code": code}))
         self.assertNotEqual(failed["statusCode"], 302)
         self.assertEqual(table.items[ID]["gateCodes"][email_hash(LISTED)]["tries"], 0)
