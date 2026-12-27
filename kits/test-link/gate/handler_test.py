@@ -139,7 +139,10 @@ class FakeTable:
                 elif clause == "ADD":
                     path, val = part.split()
                     old = self._get(item, path, names)
-                    self._put(item, path, (0 if old is MISSING else old) + values[val], names)
+                    if isinstance(values[val], set):
+                        self._put(item, path, (set() if old is MISSING else set(old)) | values[val], names)
+                    else:
+                        self._put(item, path, (0 if old is MISSING else old) + values[val], names)
                 elif clause == "REMOVE":
                     self._remove(item, part, names)
         self.items[key] = item
@@ -488,8 +491,46 @@ class RequestCodeTests(unittest.TestCase):
             self.assertEqual(ses.sent, [], address)
             self.assertEqual(kvs.puts, [], address)
             self.assertEqual(len(tasks.items), 1)
-            self.assertEqual(sorted(tasks.items[0]), ["cherryGateTask", "email", "id"])
+            self.assertEqual(sorted(tasks.items[0]), ["cherryGateTask", "email", "id", "rid"])
             self.assertEqual(waits.calls, [handler.HOLD_SECONDS])
+
+    def test_a_task_delivered_twice_sends_once_and_counts_once(self):
+        # F7: Lambda may deliver one async event more than once. The second delivery must change nothing.
+        tasks = Tasks(auto=False)
+        gate, table, ses, *_ = build(tasks=tasks)
+        gate.handle(event("POST", form={"email": LISTED}))
+        task = tasks.items[0]
+        tasks.run(json.loads(json.dumps(task)))
+        first = sent_code(ses)
+        tasks.run(json.loads(json.dumps(task)))
+        self.assertEqual(len(ses.sent), 1)
+        self.assertEqual(table.items[ID]["gateSends"], 1)
+        self.assertEqual(gate.handle(event("POST", form={"email": LISTED, "code": first}))["statusCode"], 302)
+
+    def test_a_duplicate_outside_the_list_counts_once(self):
+        tasks = Tasks(auto=False)
+        gate, table, *_ = build(tasks=tasks)
+        gate.handle(event("POST", form={"email": OUTSIDER}))
+        task = tasks.items[0]
+        for _ in range(3):
+            tasks.run(json.loads(json.dumps(task)))
+        self.assertEqual(table.items[ID]["gateSends"], 1)
+
+    def test_each_post_gets_its_own_request_id(self):
+        tasks = Tasks(auto=False)
+        gate, table, ses, *_ = build(tasks=tasks)
+        gate.handle(event("POST", form={"email": LISTED}))
+        gate.handle(event("POST", form={"email": LISTED}))
+        self.assertNotEqual(tasks.items[0]["rid"], tasks.items[1]["rid"])
+        tasks.drain()
+        self.assertEqual(len(ses.sent), 2)
+        self.assertEqual(table.items[ID]["gateSends"], 2)
+
+    def test_a_task_without_a_request_id_does_nothing(self):
+        gate, table, ses, *_ = build()
+        gate.tasks.run({"cherryGateTask": "send", "id": ID, "email": LISTED})
+        self.assertEqual(ses.sent, [])
+        self.assertNotIn("gateSends", table.items[ID])
 
     def test_wait_is_what_is_left_of_the_hold(self):
         clock = Clock()
@@ -814,6 +855,56 @@ class VerifyCodeTests(unittest.TestCase):
         del kvs.store["__hmac"]
         outsider = gate.handle(event("POST", form={"email": OUTSIDER, "code": "123456"}))
         self.assertEqual((listed["statusCode"], listed["body"]), (outsider["statusCode"], outsider["body"]))
+
+    # F2: the KVS API shows the key before every edge location has it.
+    def cookie_from(self, response):
+        return response["cookies"][0].split(";")[0].split("=", 1)[1]
+
+    def login_with_cookie(self, gate, value, style="cookies"):
+        request = event()
+        if style == "cookies":
+            request["cookies"] = ["other=1", f"cf_preview={value}"]
+        else:
+            request["headers"]["cookie"] = f"other=1; cf_preview={value}"
+        return gate.handle(request)
+
+    def test_bounced_back_with_a_valid_cookie_waits_for_the_edge_instead_of_asking_again(self):
+        # The viewer refused the fresh cookie (the key has not reached this edge yet) and sent him to the login page.
+        # The gate sees the cookie is good, so it keeps him signed in and retries / until the edge catches up.
+        (gate, *_), code = self.request_code()
+        granted = gate.handle(event("POST", form={"email": LISTED, "code": code}))
+        value = self.cookie_from(granted)
+        self.assertEqual(value, VECTOR["cookie"])
+        for style in ("cookies", "header"):
+            response = self.login_with_cookie(gate, value, style)
+            self.assertEqual(response["statusCode"], 200)
+            self.assertNotIn("<form", response["body"])
+            self.assertIn('http-equiv="refresh"', response["body"])
+            self.assertIn("url=/", response["body"])
+            self.assertEqual(header(response, "x-robots-tag"), "noindex")
+            self.assertEqual(header(response, "cache-control"), "no-store")
+
+    def test_a_wrong_or_stale_cookie_gets_the_login_form(self):
+        gate, table, _, _, clock, _ = build()
+        other = handler.cookie_value(KEY, "another-id", EXP)
+        for value in (other, "", "x" * 64, VECTOR["cookie"][:-1] + "0"):
+            self.assertIn("<form", self.login_with_cookie(gate, value)["body"], value)
+        clock.now = EXP
+        self.assertIn("<form", self.login_with_cookie(gate, VECTOR["cookie"])["body"])
+        clock.now = NOW
+        table.items[ID]["mode"] = "link"
+        self.assertIn("<form", self.login_with_cookie(gate, VECTOR["cookie"])["body"])
+
+    def test_cookie_check_failure_falls_back_to_the_login_form(self):
+        class Broken(FakeTable):
+            def get_item(self, **kwargs):
+                raise RuntimeError("throttled")
+
+        gate, *_ = build()
+        gate.dynamodb = Broken({})
+        response = self.login_with_cookie(gate, VECTOR["cookie"])
+        self.assertEqual(response["statusCode"], 200)
+        self.assertIn("<form", response["body"])
 
     # F3: concurrent requests on the same address.
     def test_a_check_never_removes_a_code_issued_meanwhile(self):
