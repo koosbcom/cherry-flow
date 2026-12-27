@@ -14,6 +14,7 @@ import unittest
 import urllib.request
 import urllib.response
 import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 import build
@@ -164,8 +165,16 @@ class FakeDynamo:
         self.calls = []
         self.fail_update = None
 
+    failing_reads = None  # [reads to let through, reads to fail], armed by a test
+
     def get_item(self, TableName, Key, ConsistentRead=False):
         self.calls.append(("GetItem", TableName))
+        if self.failing_reads is not None:
+            if self.failing_reads[0] > 0:
+                self.failing_reads[0] -= 1
+            elif self.failing_reads[1] > 0:
+                self.failing_reads[1] -= 1
+                raise FakeClientError("ProvisionedThroughputExceededException", "slow down")
         key = Key["id"]["S"]
         item = self.tables[TableName].get(key)
         return {"Item": json.loads(json.dumps(item))} if item else {}
@@ -265,10 +274,16 @@ class FakeKvs:
 
     after_describe = None
 
+    after_get = None
+
     def get_key(self, KvsARN, Key):
         if Key not in self.entries:
             raise FakeClientError("ResourceNotFoundException", "no such key")
-        return {"Key": Key, "Value": self.entries[Key], "ItemCount": len(self.entries)}
+        answer = {"Key": Key, "Value": self.entries[Key], "ItemCount": len(self.entries)}
+        if self.after_get:
+            hook, self.after_get = self.after_get, None
+            hook()
+        return answer
 
     def probing(self):
         raw = self.entries.get(ENV_ID)
@@ -350,7 +365,10 @@ class FakeCfn:
 
     lookup_errors = 0
 
+    event_lookups = 0
+
     def describe_stack_events(self, StackName):
+        self.event_lookups += 1
         if self.lookup_errors:
             self.lookup_errors -= 1
             raise FakeClientError("Throttling", "Rate exceeded")
@@ -1171,6 +1189,103 @@ class CliReasonTests(unittest.TestCase):
         failure = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
         self.assertIn("Parameter RulePriority is invalid", failure)
         self.assertNotIn("Quota", failure)
+
+
+class TakeBackEvidenceTests(unittest.TestCase):
+    """F6 round 4: a build that lost its item deletes access only on a read that shows the reaper's claim."""
+
+    def newer_publishes_then_reads_fail(self, dynamo, kvs, failures):
+        def publish():
+            item = dynamo.tables[ENV["SANDBOXES_TABLE"]][ENV_ID]
+            item.update({"buildRun": {"S": "newer-build"}, "mode": {"S": "link"}, "status": {"S": "ready"},
+                         "readyAt": {"N": str(NOW + 5)}})
+            access = dynamo.tables[ENV["ACCESS_TABLE"]].setdefault(ENV_ID, {"id": {"S": ENV_ID}})
+            access.update({"mode": {"S": "link"}, "exp": {"N": str(EXPIRES)}})
+            kvs.entries[ENV_ID] = json.dumps({"mode": "link", "exp": EXPIRES})
+            kvs.etag += 1
+            # The older build's next ownership read sees the takeover; the reads after it are throttled.
+            dynamo.failing_reads = [1, failures]
+        return publish
+
+    def assert_newer_kept(self, builder, dynamo, kvs, lam):
+        self.assertFalse(builder.run())
+        self.assertEqual(json.loads(kvs.entries[ENV_ID]), {"mode": "link", "exp": EXPIRES})
+        self.assertEqual(dynamo.item(ENV["ACCESS_TABLE"], ENV_ID)["mode"], "link")
+        self.assertEqual(dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["status"], "ready")
+        self.assertNotIn(("DeleteItem", ENV["ACCESS_TABLE"]), dynamo.calls)
+        self.assertEqual(lam.invokes, [])
+
+    def test_a_throttled_read_is_retried_before_deciding(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        kvs.before_put = self.newer_publishes_then_reads_fail(dynamo, kvs, failures=2)
+        self.assert_newer_kept(builder, dynamo, kvs, lam)
+
+    def test_an_unreadable_item_is_no_evidence_of_the_reaper(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        kvs.before_put = self.newer_publishes_then_reads_fail(dynamo, kvs, failures=1000)
+        self.assert_newer_kept(builder, dynamo, kvs, lam)
+        self.assertTrue(any('"take-back-unknown"' in line for line in world.logs))
+
+
+class StackEventsOnlyOnStackFailureTests(unittest.TestCase):
+    """F7 round 4: no stack event is read unless the CLI says the stack operation failed."""
+
+    def test_a_cli_rejection_reads_no_stack_events(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
+        self.assertFalse(builder.run())
+        self.assertEqual(cfn.event_lookups, 0)
+        self.assertIn("Parameter RulePriority is invalid", dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"])
+
+    def test_a_successful_deploy_reads_no_stack_events(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        self.assertTrue(builder.run())
+        self.assertEqual(cfn.event_lookups, 0)
+
+    def test_a_stack_failure_whose_operation_started_before_this_deploy_keeps_the_cli_message(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        old = datetime.fromtimestamp(NOW - 3600, tz=timezone.utc)
+        cfn.events = [
+            {"LogicalResourceId": "DataTable", "ResourceType": "AWS::DynamoDB::Table", "Timestamp": old,
+             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Table limit exceeded"},
+            {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
+             "Timestamp": old, "ResourceStatus": "CREATE_IN_PROGRESS", "ResourceStatusReason": "User Initiated"},
+        ]
+        runner.deploy_result = (255, "Failed to create/update the stack. Run describe-stack-events for details")
+        self.assertFalse(builder.run())
+        failure = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
+        self.assertNotIn("Table limit", failure)
+        self.assertIn("describe-stack-events", failure)
+
+    def test_a_stack_failure_of_this_deploy_names_the_resource(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        now = datetime.fromtimestamp(NOW, tz=timezone.utc)
+        cfn.events_after_deploy = [
+            {"LogicalResourceId": "Cache", "ResourceType": "AWS::ElastiCache::ServerlessCache", "Timestamp": now,
+             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Quota reached"},
+            {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
+             "Timestamp": now, "ResourceStatus": "CREATE_IN_PROGRESS", "ResourceStatusReason": "User Initiated"},
+        ]
+        runner.deploy_result = (255, "Failed to create/update the stack.")
+        self.assertFalse(builder.run())
+        self.assertIn("Cache: Quota reached", dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"])
+
+
+class ProbeEntryReadTests(unittest.TestCase):
+    """F13: the probe's mode and exp come from the entry as read under the ETag the put is conditioned on."""
+
+    def test_a_write_after_the_probe_reads_the_entry_is_not_undone(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        kvs.entries[ENV_ID] = json.dumps({"mode": "link", "exp": EXPIRES - 100})
+
+        def app_switches_to_emails():
+            kvs.entries[ENV_ID] = json.dumps({"mode": "emails", "exp": EXPIRES - 50})
+            kvs.etag += 1
+
+        kvs.after_get = app_switches_to_emails
+        self.assertTrue(builder.run())
+        during = http.entries[0]
+        self.assertEqual((during["mode"], during["exp"]), ("emails", EXPIRES - 50))
 
 
 class LogTests(unittest.TestCase):
