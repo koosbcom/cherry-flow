@@ -208,7 +208,11 @@ INVOKE_ACTIONS = ("lambda:invokefunction", "lambda:invokeasync")
 
 
 def reaches_function(arn, pattern):
-    """True when the pattern grants the function itself or any version or alias of it (ARN plus :qualifier)."""
+    """True when the pattern grants the function itself or any version or alias of it (ARN plus :qualifier).
+    IAM fills the fields an incomplete ARN leaves out with *, so a pattern with fewer than 7 fields is padded first."""
+    fields = pattern.split(":")
+    if fields[0] == "arn" and len(fields) < 7:
+        pattern = ":".join(fields + ["*"] * (7 - len(fields)))
     unqualified = ":".join(pattern.split(":")[:7])
     return any(fnmatch.fnmatchcase(candidate, pattern) for candidate in (arn, arn + ":1", arn + ":$LATEST")) \
         or (pattern.count(":") == 7 and fnmatch.fnmatchcase(arn, unqualified))
