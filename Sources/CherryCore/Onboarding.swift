@@ -349,8 +349,9 @@ extension Onboarding {
 
 /// What GitHub's onboarding uses: the git and gh setup, gh's own sign-in check and the official sign-in with a given gh.
 public struct GitHubOnboarding: Sendable {
-    /// The first gh that knows `auth login --clipboard`; older ones stop at the unknown flag.
-    static let clipboardGHVersion = [2, 79, 0]
+    /// gh's sign-in for github.com, with only flags gh 2.40.0 and later know (no `--clipboard`). gh prints the one-time
+    /// code and the page, which `LoginCapture` reads from its output.
+    static let loginArguments = ["auth", "login", "--hostname", "github.com", "--web", "--git-protocol", "https"]
     static let host = "github.com"
 
     let setup: GitHubSetup
@@ -358,7 +359,7 @@ public struct GitHubOnboarding: Sendable {
     let login: @Sendable (_ gh: String) -> LoginSession
 
     /// `loggedIn` defaults to `gh auth status --hostname github.com` through the setup's runner, logging only the result;
-    /// `login` defaults to `LoginCapture` with `LoginTarget.github`, with flags the installed gh knows.
+    /// `login` defaults to `LoginCapture` with `LoginTarget.github` and `loginArguments`.
     public init(
         setup: GitHubSetup,
         loggedIn: (@Sendable () -> Bool)? = nil,
@@ -379,8 +380,7 @@ public struct GitHubOnboarding: Sendable {
         self.loggedIn = check
         self.login = login ?? { gh in
             #if os(macOS) || os(Linux)
-            let version = Self.version(of: gh, setup: setup)
-            let source = Self.loginSource(ghVersion: version)
+            let source = Self.loginSource()
             return Onboarding.captureLogin(
                 .github, cli: gh, process: process?() ?? LiveLoginProcess(), environment: setup.tools.childEnvironment(),
                 source: { _ in source }
@@ -396,15 +396,13 @@ public struct GitHubOnboarding: Sendable {
         }
     }
 
-    /// gh's sign-in for github.com, without `--clipboard` when the gh is older than the version that added it (or its
-    /// version can't be read). The app shows the code itself, so nothing is lost.
-    static func loginSource(ghVersion: [Int]?) -> LoginSource? {
+    /// gh's sign-in source with `loginArguments`; the code and page are read from gh's output.
+    static func loginSource() -> LoginSource? {
         guard let source = toolSource(.gh).login else { return nil }
-        if let ghVersion, !ghVersion.lexicographicallyPrecedes(clipboardGHVersion) { return source }
         return LoginSource(
-            arguments: source.arguments.filter { $0 != "--clipboard" }, urlCapture: source.urlCapture,
-            needsEnter: source.needsEnter, opensSystemBrowser: source.opensSystemBrowser, callback: source.callback,
-            allowedHosts: source.allowedHosts, window: source.window
+            arguments: loginArguments, urlCapture: source.urlCapture, needsEnter: source.needsEnter,
+            opensSystemBrowser: source.opensSystemBrowser, callback: source.callback, allowedHosts: source.allowedHosts,
+            window: source.window
         )
     }
 

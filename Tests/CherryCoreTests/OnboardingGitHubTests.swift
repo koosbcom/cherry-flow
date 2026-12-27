@@ -134,12 +134,15 @@ private final class GitHubWorld: Sendable {
 
     var labels: [String] { changes.withLock { $0 }.map(label) }
 
-    func onboarding(online: Bool = true) -> Onboarding {
+    /// `process` keeps the production sign-in (`LoginCapture` with gh's real arguments) and fakes only the command.
+    func onboarding(online: Bool = true, process: (any LoginProcess & Sendable)? = nil) -> Onboarding {
         let setup = GitHubSetup(
             home: home.path, roots: [appToolsDirectory(home: home.path).path], runner: mac, downloader: downloads,
             clock: fakeClock(), arch: "arm64"
         )
-        let github = GitHubOnboarding(setup: setup, login: { [self] _ in
+        let github = process.map { process in
+            GitHubOnboarding(setup: setup, loggedIn: nil, login: nil, process: { process })
+        } ?? GitHubOnboarding(setup: setup, login: { [self] _ in
             logins.withLock { $0 += 1 }
             let ending = endings.withLock { $0.count > 1 ? $0.removeFirst() : $0[0] }
             let (events, continuation) = AsyncStream<LoginEvent>.makeStream()
@@ -328,23 +331,26 @@ private func label(_ state: OnboardingState) -> String {
         #expect(world.onboarding().inspect(.github) == .connected)
     }
 
-    @Test("F1 the real sign-in uses only flags the installed gh knows", arguments: [
-        ("2.40.0", false), ("2.63.0", false), ("2.78.9", false), ("2.79.0", true), ("2.102.1", true),
-    ])
-    func loginFlagsMatchTheInstalledGH(version: String, clipboard: Bool) async throws {
+    @Test("F1 connect launches gh with flags gh 2.40.0 and 2.63.0 know, no --clipboard")
+    func connectLaunchesGHWithOldFlags() async throws {
         let world = try GitHubWorld()
         defer { world.remove() }
-        world.mac.state.withLock { $0.ghVersion = version }
-        let setup = GitHubSetup(home: world.home.path, roots: [], runner: world.mac, downloader: world.downloads, clock: fakeClock())
-        let process = RecordingProcess()
-        let github = GitHubOnboarding(setup: setup, loggedIn: { false }, login: nil, process: { process })
-        let session = github.login("/invented/gh")
-        for _ in 0..<500 where process.started == nil { try await Task.sleep(for: .milliseconds(10)) }
-        session.cancel()
-        let args = try #require(process.started)
-        #expect(Array(args.prefix(4)) == ["/invented/gh", "auth", "login", "--web"])
-        #expect(args.contains("--hostname") && args.contains("github.com"))
-        #expect(args.contains("--clipboard") == clipboard)
+        let process = GHLoginProcess(mac: world.mac)
+        let final = await world.onboarding(process: process).connect(.github, onChange: world.record)
+        #expect(final == .connected)
+        let gh = appToolsDirectory(home: world.home.path).appendingPathComponent("gh").path
+        #expect(process.started == [gh, "auth", "login", "--hostname", "github.com", "--web", "--git-protocol", "https"])
+        #expect(process.started?.contains("--clipboard") == false)
+        // The code and page came from gh's output, not the clipboard.
+        let sessions = world.changes.withLock { $0 }.compactMap { state -> LoginSession? in
+            if case let .waitingForLogin(session) = state { return session }
+            return nil
+        }
+        let session = try #require(sessions.first)
+        var events: [LoginEvent] = []
+        for await event in session.events { events.append(event) }
+        #expect(events.first == .deviceCode("ABCD-1234", URL(string: "https://github.com/login/device")!))
+        #expect(world.mac.setupGitCalls == 1)
     }
 
     @Test("F3 git's helper resets decide; only this gh counts", arguments: [
@@ -385,15 +391,22 @@ private func label(_ state: OnboardingState) -> String {
     }
 }
 
-/// Records the command a sign-in starts; prints nothing and runs until stopped.
-private final class RecordingProcess: LoginProcess, Sendable {
+/// Plays gh's `auth login --web` without a terminal: records the command, prints the code and the page as gh does,
+/// and leaves the fake Mac signed in, as finishing the page would.
+private final class GHLoginProcess: LoginProcess, Sendable {
+    private let mac: Mac
     private let state = Mutex<(args: [String]?, continuation: AsyncStream<String>.Continuation?)>((nil, nil))
     var started: [String]? { state.withLock { $0.args } }
     var exitStatus: Int32? { nil }
 
+    init(mac: Mac) { self.mac = mac }
+
     func start(_ args: [String], environment: [String: String]) -> AsyncStream<String> {
         let (stream, continuation) = AsyncStream<String>.makeStream()
         state.withLock { $0 = (args, continuation) }
+        continuation.yield("! First copy your one-time code: ABCD-1234")
+        continuation.yield("Open this URL to continue in your web browser: https://github.com/login/device")
+        mac.state.withLock { $0.loggedIn = true }
         return stream
     }
 
