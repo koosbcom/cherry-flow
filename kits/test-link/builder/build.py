@@ -69,12 +69,11 @@ TRANSIENT = {"Throttling", "ThrottlingException", "TooManyRequestsException", "R
              "PreconditionFailed"}
 PROBE_HEADER = "x-cherry-probe"
 STACK_FAILED = "Failed to create/update the stack"
+# CloudFormation's clock and this build's may differ a little.
+EVENT_SKEW_SECONDS = 60
 
 _EMAIL = re.compile(r"[^\s@\"'<>()\[\],;:]+@[^\s@\"'<>()\[\],;:]+")
 _HASH = re.compile(r"\b[0-9a-fA-F]{32,}\b|[A-Za-z0-9+/]{40,}={0,2}")
-
-
-UNKNOWN_HISTORY = object()
 
 
 class BuildError(Exception):
@@ -548,42 +547,30 @@ class Builder:
             argv += ["--s3-bucket", self.env["ARTIFACTS_BUCKET"], "--s3-prefix", f"{self.env_id}/template"]
         argv += ["--parameter-overrides"] + [f"{k}={v}" for k, v in sorted(params.items())]
         argv += ["--tags", f"{ID_TAG}={self.env_id}", f"{EXPIRES_TAG}={iso(expires)}"]
-        marker = self.latest_event(stack)
+        started = self.clock()
         self.log("deploy", id=self.env_id)
         code, output = self.run_command(argv)
         if code != 0:
             # Only a failed stack operation has events of its own; any other refusal (a bad parameter, a
-            # throttle, a denied call) is told by the CLI, and older events would only mislead.
-            events = STACK_FAILED in output and self.stack_failure(stack, marker)
+            # throttle, a denied call) is told by the CLI, and no event is read for it.
+            events = STACK_FAILED in output and self.stack_failure(stack, started)
             reason = events or _last_line(output)
             raise BuildError(f"deploy of {stack} failed: {reason}")
         self.log("deployed", id=self.env_id)
 
-    def latest_event(self, stack):
-        """The newest stack event before this deploy, so its failure is never read from an older operation.
-        None when the stack has no event yet or does not exist; UNKNOWN_HISTORY when the lookup failed otherwise
-        (throttled, denied), and then no event is trusted."""
-        try:
-            events = self.cfn.describe_stack_events(StackName=stack).get("StackEvents", [])
-        except Exception as exc:
-            if error_code(exc) == "ValidationError" and "does not exist" in str(exc):
-                return None
-            return UNKNOWN_HISTORY
-        return events[0].get("EventId") if events else None
-
-    def stack_failure(self, stack, marker):
-        """The first resource failure among the events this deploy made (newest first, down to marker); "" when it
-        made none, or when the events before the deploy could not be read, so the CLI's own message is kept."""
-        if marker is UNKNOWN_HISTORY:
-            return ""
+    def stack_failure(self, stack, started):
+        """The first resource failure of the stack's latest operation (newest first, down to its start), counting
+        only events stamped no earlier than this deploy began (less EVENT_SKEW_SECONDS); "" when there is none,
+        so the CLI's own message is kept."""
         try:
             events = self.cfn.describe_stack_events(StackName=stack).get("StackEvents", [])
         except Exception:
             return ""
         latest = []
         for event in events:
-            if marker is not None and event.get("EventId") == marker:
-                break
+            stamp = event.get("Timestamp")
+            if isinstance(stamp, datetime) and stamp.timestamp() < started - EVENT_SKEW_SECONDS:
+                break  # older than this deploy: an earlier operation's
             if event.get("ResourceType") == "AWS::CloudFormation::Stack" and event.get("ResourceStatus") in (
                     "CREATE_IN_PROGRESS", "UPDATE_IN_PROGRESS", "IMPORT_IN_PROGRESS"):
                 break
@@ -701,27 +688,33 @@ class Builder:
         """Puts this id's KVS entry with a fresh probe: an existing entry keeps its mode and exp (a redeployed link
         stays as it was), else mode "building", which the viewer answers 404 to all but the probe. From here the key
         exists, so a reaper delete changes the store's ETag and fails every later put of this build."""
-        current = None
-        try:
-            current = json.loads(self.kvs.get_key(KvsARN=self.env["ACCESS_KVS_ARN"], Key=self.env_id)["Value"])
-        except Exception as exc:
-            if error_code(exc) != "ResourceNotFoundException" and not isinstance(exc, ValueError):
-                raise
-        current = current if isinstance(current, dict) else {}
-        mode = current.get("mode") if current.get("mode") in ("link", "emails") else "building"
-        exp = current.get("exp") if isinstance(current.get("exp"), int) and mode != "building" else int(expires)
         self.probe = secrets.token_urlsafe(24)
-        self.fenced_put({"mode": mode, "exp": exp, "probe": self.probe}, "probe")
+
+        def entry():
+            # Read after the ETag the put is conditioned on, so a write in between fails the put and is reread.
+            current = None
+            try:
+                current = json.loads(self.kvs.get_key(KvsARN=self.env["ACCESS_KVS_ARN"], Key=self.env_id)["Value"])
+            except Exception as exc:
+                if error_code(exc) != "ResourceNotFoundException" and not isinstance(exc, ValueError):
+                    raise
+            current = current if isinstance(current, dict) else {}
+            mode = current.get("mode") if current.get("mode") in ("link", "emails") else "building"
+            exp = current.get("exp") if isinstance(current.get("exp"), int) and mode != "building" else int(expires)
+            return {"mode": mode, "exp": exp, "probe": self.probe}
+
+        self.fenced_put(entry, "probe")
         self.log("probe-ready", id=self.env_id)
 
     def fenced_put(self, entry, step):
-        """Reads the store's ETag, checks the item is still this build's, puts with IfMatch, then checks again.
-        A write between the ETag read and the put fails the put (and the retry rechecks); the check after the put
-        catches a reaper that finished while the key was still absent, whose delete left the ETag unchanged."""
+        """Reads the store's ETag, builds the entry (entry may be a function, called after that read), checks the
+        item is still this build's, puts with IfMatch, then checks again. A write between the ETag read and the
+        put fails the put, and the retry reads and rechecks everything; the check after the put catches a reaper
+        that finished while the key was still absent, whose delete left the ETag unchanged."""
         arn = self.env["ACCESS_KVS_ARN"]
-        value = json.dumps(entry)
         for attempt in range(KVS_ATTEMPTS):
             etag = self.kvs.describe_key_value_store(KvsARN=arn)["ETag"]
+            value = json.dumps(entry() if callable(entry) else entry)
             self.stop_if_not_mine(self.sandbox_item(), step)
             try:
                 self.kvs.put_key(KvsARN=arn, Key=self.env_id, Value=value, IfMatch=etag)
@@ -741,11 +734,13 @@ class Builder:
         if not self.wrote_kvs:
             return
         try:
-            started = self.reaper_started(self.sandbox_item())
+            item = self._retrying(self.sandbox_item)
         except Exception as exc:
+            # No evidence of the reaper: a newer build may own the entry, so it stays. If the reaper did take the
+            # link, its own delete sequence removes the entry, and the sweep retries a failed one.
             self.log("take-back-unknown", id=self.env_id, reason=f"{type(exc).__name__}: {exc}")
-            started = True  # the item cannot be read: an entry with no owner is the worse outcome
-        if started:
+            return
+        if self.reaper_started(item):
             self.remove_access()
 
     def _retrying(self, call):
@@ -786,16 +781,23 @@ class Builder:
         self.log("ready", id=self.env_id)
 
     def fail(self, reason):
-        """status=failed with the reason, then the reaper. Each step is tried even when the other fails."""
+        """status=failed with the reason (retried on transient errors), then the reaper. The reaper is called only
+        once failed is written on this build's item: that write proves the link is still this build's, so a newer
+        build's link is never deleted. Without it, nothing more is done; the sweep removes the link at its expiry.
+        Before the claim nothing is this build's, so nothing is written."""
+        if self.build_run is None:
+            self.log("failed-before-claim", id=self.env_id)
+            return
         try:
-            self.update_sandbox("SET #status = :failed, failure = :reason, failedAt = :now",
-                                {":failed": {"S": "failed"}, ":reason": {"S": reason},
-                                 ":now": {"N": str(int(self.clock()))}})
+            self._retrying(lambda: self.update_sandbox(
+                "SET #status = :failed, failure = :reason, failedAt = :now",
+                {":failed": {"S": "failed"}, ":reason": {"S": reason}, ":now": {"N": str(int(self.clock()))}}))
         except Superseded:
             self.log("superseded", id=self.env_id, step="failed")
             return
         except Exception as exc:
             self.log("status-write-failed", id=self.env_id, reason=f"{type(exc).__name__}: {exc}")
+            return
         try:
             self.lam.invoke(FunctionName=self.env["REAPER_ARN"], InvocationType="Event",
                             Payload=json.dumps({"id": self.env_id}))
