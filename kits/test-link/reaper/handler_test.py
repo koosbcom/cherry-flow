@@ -875,5 +875,88 @@ class LogTests(unittest.TestCase):
             self.assertIsNone(HASH_RE.search(reason), reason)
 
 
+class BuildFencedRequestTests(unittest.TestCase):
+    """CF-629: a failed build's {"id", "buildRun"} deletes only while the item still names that build."""
+
+    def assert_untouched(self, w, result):
+        self.assertEqual(result, {"deleted": [], "failed": [], "skipped": [ID_A]})
+        self.assertIn(ID_A, w.kvs)
+        self.assertIn(ID_A, w.access)
+        self.assertEqual(w.stacks[f"cherry-preview-{ID_A}"]["StackStatus"], "CREATE_COMPLETE")
+        self.assertEqual(w.ops("kvs", "delete_key"), [])
+        self.assertEqual(w.ops("dynamodb", "delete_item"), [])
+        self.assertEqual(w.ops("cloudformation", "delete_stack"), [])
+        item = w.item(ID_A)
+        self.assertNotIn("deleteRun", item)
+        self.assertEqual(item["status"], "ready")
+        self.assertIn({"event": "delete-skipped", "id": ID_A, "reason": "the item names another build"},
+                      [json.loads(line) for line in w.logs])
+
+    def test_a_newer_build_that_claimed_before_the_request_keeps_its_link(self):
+        w = World()
+        w.add_env(ID_A, status="ready", buildRun="newer-build")
+        reaper, _ = make(w)
+        self.assert_untouched(w, reaper.run({"id": ID_A, "buildRun": "older-build"}))
+        self.assertEqual(w.ops("dynamodb", "update_item"), [])
+
+    def test_a_newer_build_that_claims_between_the_read_and_the_claim_keeps_its_link(self):
+        w = World()
+        w.add_env(ID_A, status="failed", buildRun="older-build")
+
+        def newer_build_claims():
+            w.sandboxes[ID_A]["buildRun"] = {"S": "newer-build"}
+            w.sandboxes[ID_A]["status"] = {"S": "ready"}
+
+        w.hooks[("dynamodb", "update_item")] = newer_build_claims  # just before the reaper's claim lands
+        reaper, _ = make(w)
+        self.assert_untouched(w, reaper.run({"id": ID_A, "buildRun": "older-build"}))
+        self.assertEqual(len(w.ops("dynamodb", "update_item")), 1, "only the refused claim")
+
+    def test_the_same_build_still_deletes(self):
+        w = World()
+        w.add_env(ID_A, status="failed", buildRun="older-build")
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A, "buildRun": "older-build"})["deleted"], [ID_A])
+        self.assertEqual(w.item(ID_A)["status"], "deleted")
+        self.assertNotIn(ID_A, w.kvs)
+        self.assertEqual(w.stacks[f"cherry-preview-{ID_A}"]["StackStatus"], "DELETE_COMPLETE")
+
+    def test_the_same_build_claim_retries_and_still_checks_the_build(self):
+        w = World()
+        w.add_env(ID_A, status="failed", buildRun="older-build")
+        # Something else changes the item (not the build) before the claim: the retry rereads and still deletes.
+        w.hooks[("dynamodb", "update_item")] = lambda: w.sandboxes[ID_A].update({"expiresAt": {"N": str(NOW + 2 * HOUR)}})
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A, "buildRun": "older-build"})["deleted"], [ID_A])
+
+    def test_an_id_alone_still_deletes_whatever_build_the_item_names(self):
+        w = World()
+        w.add_env(ID_A, status="ready", buildRun="newer-build")
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A})["deleted"], [ID_A])
+        self.assertEqual(w.item(ID_A)["status"], "deleted")
+
+    def test_a_missing_item_with_a_build_writes_and_deletes_nothing(self):
+        w = World()
+        w.add_env(ID_A, item=False)
+        reaper, _ = make(w)
+        result = reaper.run({"id": ID_A, "buildRun": "older-build"})
+        self.assertEqual(result, {"deleted": [], "failed": [], "skipped": [ID_A]})
+        self.assertIsNone(w.item(ID_A))
+        self.assertEqual(w.ops("dynamodb", "update_item"), [])
+        self.assertIn(ID_A, w.kvs)
+        self.assertIn({"event": "delete-skipped", "id": ID_A, "reason": "no item"},
+                      [json.loads(line) for line in w.logs])
+
+    def test_a_build_token_that_is_not_text_is_refused(self):
+        w = World()
+        w.add_env(ID_A)
+        reaper, _ = make(w)
+        for bad in (None, 7, "", "has spaces", "x" * 65):
+            with self.assertRaises(ValueError):
+                reaper.run({"id": ID_A, "buildRun": bad})
+        self.assertEqual(w.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
