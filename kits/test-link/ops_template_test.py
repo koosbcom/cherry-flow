@@ -80,6 +80,17 @@ SHARED_ARNS = {
 }
 
 
+# The builder's one grant on the reaper, and the denies that keep shared functions out of reach.
+REAPER_INVOKE = {"Effect": "Allow", "Action": ["lambda:InvokeFunction"],
+                 "Resource": [{"Fn::GetAtt": ["ReaperFunction", "Arn"]}]}
+COUNTER_SEED_DENY = {"Effect": "Deny", "Action": ["lambda:InvokeFunction"],
+                     "Resource": [{"Fn::GetAtt": ["CounterSeedFunction", "Arn"]}]}
+REAPER_DENY = {"Effect": "Deny", "Action": ["lambda:*"], "Resource": [
+    {"Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-reaper"},
+    {"Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-counter-seed"},
+]}
+
+
 # Invented values for the parameters and for the edge exports this stack imports.
 PARAMETERS = {"KitBucket": "kit-bucket", "BuilderCodeKey": "builder.zip", "ReaperCodeKey": "reaper.zip"}
 IMPORTS = {
@@ -191,6 +202,15 @@ def shared_reach(policy):
                 if fnmatch.fnmatchcase(arn, pattern):
                     found.append((name, pattern))
     return found
+
+
+def invoked_functions(statement):
+    """The shared functions an Allow statement lets its holder invoke, by any action that covers lambda:InvokeFunction."""
+    if statement["Effect"] != "Allow" or not any(fnmatch.fnmatchcase("lambda:InvokeFunction", action)
+                                                 for action in as_list(statement["Action"])):
+        return set()
+    return {name for pattern in resolved_patterns(statement["Resource"])
+            for name in ("reaper", "counter seed") if fnmatch.fnmatchcase(SHARED_ARNS[name], pattern)}
 
 
 def environment_policies():
@@ -486,12 +506,29 @@ class OpsTemplateTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             shared_reach([grant])
 
+    def test_builder_may_invoke_the_reaper_in_its_own_statement(self):
+        # A failed build hands its leftovers to the reaper; this statement is all the builder gets for it.
+        self.assertIn(REAPER_INVOKE, role_statements("BuilderRole"))
+
     def test_builder_seed_data_stays_off_shared_functions(self):
+        # The only Allow of the builder that reaches a shared function is the exact reaper statement.
+        reaper_grants = []
         for statement in role_statements("BuilderRole"):
-            if statement["Effect"] == "Allow" and "lambda:InvokeFunction" in as_list(statement["Action"]):
-                for pattern in resolved_patterns(statement["Resource"]):
-                    for name in ("reaper", "counter seed"):
-                        self.assertFalse(fnmatch.fnmatchcase(SHARED_ARNS[name], pattern), pattern)
+            reached = invoked_functions(statement)
+            self.assertNotIn("counter seed", reached, statement)
+            if reached:
+                self.assertEqual(statement, REAPER_INVOKE)
+                reaper_grants.append(statement)
+        self.assertEqual(reaper_grants, [REAPER_INVOKE])
+        self.assertIn(COUNTER_SEED_DENY, role_statements("BuilderRole"))
+
+    def test_only_the_scheduler_and_the_builder_invoke_the_reaper(self):
+        # The environment roles (deploy role and boundary) stay off the reaper; who may call it is a closed list.
+        callers = {where.split(".")[0] for where, statement in statements() if "reaper" in invoked_functions(statement)}
+        self.assertEqual(callers, {"SchedulerRole", "BuilderRole"})
+        for where, policy in environment_policies().items():
+            self.assertNotIn("reaper", [name for name, _ in shared_reach(policy)], where)
+        self.assertIn(REAPER_DENY, role_statements("DeployRole"))
 
     def test_roles_are_named_cherry_preview(self):
         for name, role in of_type("AWS::IAM::Role").items():
