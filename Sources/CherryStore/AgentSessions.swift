@@ -116,6 +116,7 @@ public actor AgentSessions {
         let token = UUID()
         var writes: [HeldWrite]
         var attempt = 0
+        var lastError: (any Error)?
         var task: Task<Void, Never>?
     }
 
@@ -172,6 +173,8 @@ public actor AgentSessions {
     }
 
     public func send(_ id: String, text: String, cwd: URL? = nil) async throws {
+        // A held question decides whether this message answers it, so held writes are saved first.
+        flushBacklog(id)
         // No screen shows a helper's own question, so the app's next message is the only answer it can get.
         let open = try storage.read(id)
         if open.config.access == .readOnly, live[id] != nil, cwd == nil, let asked = open.pending.first {
@@ -192,6 +195,8 @@ public actor AgentSessions {
             row.config.cwd = cwd
         }
         row.run()
+        // On the same connection the message must not jump ahead of, or replace, what the agent already said.
+        if !moved, live[id] != nil { try requireSaved(id) }
         try save(row, event: .user(text))
         if moved { await disconnect(id) }
         if live[id] == nil, row.providerID == nil {
@@ -218,7 +223,9 @@ public actor AgentSessions {
         guard row.resetsAt == nil else { throw AgentSessionError.paused }
         guard let request = row.pending.first(where: { $0.requestId == requestId }) else { throw AgentSessionError.requestNotFound }
         guard live[id] != nil || row.providerID != nil else { throw AgentSessionError.noProviderID }
+        let keepsConnection = live[id] != nil
         let driver = try await connected(row)
+        if keepsConnection { try requireSaved(id) }
         row = try storage.read(id)
         guard row.resetsAt == nil else { throw AgentSessionError.paused }
         row.pending.removeAll { $0.requestId == requestId }
@@ -228,12 +235,14 @@ public actor AgentSessions {
         do {
             try await driver.answer(requestId: requestId, text: text)
         } catch {
+            // The connection stays, so writes it held while the answer was sent stay queued too.
+            flushBacklog(id)
             var current = try storage.read(id)
             if current.resetsAt == nil, current.state == .running || current.state == .waiting {
                 current.state = .waiting
                 current.lastError = "agent answer failed"
                 if !current.pending.contains(where: { $0.requestId == requestId }) { current.pending.append(request) }
-                try save(current)
+                try storage.write(current, now: now())
             }
             throw error
         }
@@ -484,9 +493,9 @@ public actor AgentSessions {
         do {
             try apply(write, for: id)
         } catch {
-            log("agent session \(id) could not save \(write.name), retrying: \(Self.describe(error))")
             backlogs[id] = Backlog(writes: [write])
             scheduleFlush(id)
+            log("agent session \(id) could not save \(write.name), retrying: \(Self.describe(error))")
         }
     }
 
@@ -519,6 +528,7 @@ public actor AgentSessions {
                 try apply(write, for: id)
             } catch {
                 backlog.attempt += 1
+                backlog.lastError = error
                 backlogs[id] = backlog
                 return false
             }
@@ -528,6 +538,10 @@ public actor AgentSessions {
         backlogs[id] = nil
         log("agent session \(id) saved \(count) held writes after \(backlog.attempt + 1) attempts")
         return true
+    }
+
+    private func requireSaved(_ id: String) throws {
+        guard flushBacklog(id) else { throw backlogs[id]?.lastError ?? StoreError.sqlite("held agent session writes not saved") }
     }
 
     private func scheduleFlush(_ id: String) {
@@ -592,8 +606,9 @@ public actor AgentSessions {
 
     private func continueWork(_ paused: SessionRow) async throws {
         let id = paused.config.id
-        // Held writes may carry the provider id, so the row is read again once they are saved.
-        var row = flushBacklog(id) ? try storage.read(id) : paused
+        // Held writes may carry the provider id, so the row is read again even when only some of them were saved.
+        flushBacklog(id)
+        var row = try storage.read(id)
         let prompt = try row.providerID == nil ? "\(Self.continuationPrompt)\n\n\(handoff(id))" : nil
         row.run()
         try save(row, event: .user(Self.continuationPrompt))
