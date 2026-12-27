@@ -43,7 +43,8 @@ import Testing
 
         func configure(_ board: String) throws {
             let id = folder.lastPathComponent + board
-            let config = #"{"boardId":"\#(id)","keychain":{"service":"fixture"},"store":{"kind":"cherry","socket":"\#(board)"}}"#
+            // No `keychain`, as retire-trello leaves the file: Cherry Flow's own store must load without it.
+            let config = #"{"boardId":"\#(id)","store":{"kind":"cherry","socket":"\#(board)"}}"#
             try Data(config.utf8).write(to: folder.appendingPathComponent("config.json"))
         }
 

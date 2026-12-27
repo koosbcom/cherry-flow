@@ -486,16 +486,15 @@ final class AppModel {
 
     func trelloAccess() async throws -> (reader: TrelloReader, writer: TrelloWriter) {
         if let access { return access }
-        struct Config: Decodable { struct K: Decodable { var service: String }; var boardId: String; var keychain: K }
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")), let c = try? JSONDecoder().decode(Config.self, from: data) else {
-            throw Problem(description: String(localized: "config.json could not be read", table: "AppMessages", bundle: .cherry))
-        }
+        let unreadable = Problem(description: String(localized: "config.json could not be read", table: "AppMessages", bundle: .cherry))
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: folder).appendingPathComponent("config.json")), let c = boardConfig(data) else { throw unreadable }
         // On Cherry Flow the requests go to CherryAgent's socket without the Trello key, which is not needed or read.
-        if case .cherry = store { return (TrelloReader(boardID: c.boardId, key: "", token: ""), TrelloWriter(key: "", token: "")) }
+        if case .cherry = store { return (TrelloReader(boardID: c.boardID, key: "", token: ""), TrelloWriter(key: "", token: "")) }
         guard !BoardPerf.active else { throw CancellationError() }
-        let key = try await Keychain.read(service: c.keychain.service, account: "trello-key")
-        let token = try await Keychain.read(service: c.keychain.service, account: "trello-token")
-        return (TrelloReader(boardID: c.boardId, key: key, token: token), TrelloWriter(key: key, token: token))
+        guard let service = c.keychainService else { throw unreadable }
+        let key = try await Keychain.read(service: service, account: "trello-key")
+        let token = try await Keychain.read(service: service, account: "trello-token")
+        return (TrelloReader(boardID: c.boardID, key: key, token: token), TrelloWriter(key: key, token: token))
     }
 
     typealias BoardRequest = (URLRequest, CardStore) async -> (status: Int?, data: Data)
