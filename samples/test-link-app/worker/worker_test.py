@@ -145,6 +145,20 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(made, {"table": "horta-orders", "url": "https://example.test"})
         self.assertIn("order#o-1", table.items)
 
+    def test_a_health_probe_builds_the_dependencies_and_writes_nothing(self):
+        table, pay = FakeTable(), FakePay()
+        env = {"TABLE_NAME": "horta-orders", "FAKE_EXTERNAL_URL": "https://example.test"}
+        with mock.patch.dict(os.environ, env), \
+                mock.patch.object(handler, "make_table", lambda name: table), \
+                mock.patch.object(handler, "make_pay", lambda url: pay):
+            self.assertEqual(handler.handler({"healthcheck": True}, None), {"ok": True})
+        self.assertEqual((table.items, pay.calls), ({}, []))
+
+    def test_a_health_probe_reports_a_missing_variable(self):
+        with mock.patch.dict(os.environ, {"FAKE_EXTERNAL_URL": "https://example.test"}, clear=True):
+            reply = handler.handler({"healthcheck": True}, None)
+        self.assertEqual(reply, {"ok": False, "error": "RuntimeError: TABLE_NAME is not set"})
+
 
 if __name__ == "__main__":
     unittest.main()

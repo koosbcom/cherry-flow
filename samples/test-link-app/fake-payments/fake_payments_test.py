@@ -68,6 +68,16 @@ class FakePaymentsTests(unittest.TestCase):
         alb = {"httpMethod": "GET", "path": "/fake-external/health/"}
         self.assertEqual(self.call(alb), (200, {"status": "ok"}))
 
+    def test_every_reply_has_the_alb_response_shape(self):
+        events = [url_event("GET", "/fake-external/health"), {"httpMethod": "GET", "path": "/fake-external/health"},
+                  url_event("POST", "/fake-external/payments", {"order_id": "o", "amount_cents": 1}),
+                  url_event("POST", "/fake-external/payments", "bad"), url_event("GET", "/x")]
+        for event in events:
+            reply = handler.handler(event, None)
+            self.assertEqual(set(reply), {"statusCode", "headers", "body", "isBase64Encoded"}, event)
+            self.assertIs(reply["isBase64Encoded"], False)
+            json.loads(reply["body"])
+
     def test_bad_requests(self):
         self.assertEqual(self.call(url_event("POST", "/fake-external/payments", "not json"))[0], 400)
         self.assertEqual(self.call(url_event("POST", "/fake-external/payments", {"amount_cents": 1}))[0], 400)

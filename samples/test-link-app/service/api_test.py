@@ -6,6 +6,7 @@ Run from this folder: python3 -m unittest -v api_test
 import io
 import json
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -21,6 +22,12 @@ from cache import CacheError, Valkey
 SEED = Path(__file__).resolve().parent.parent / "seed" / "data.json"
 
 
+class ConditionalCheckFailed(Exception):
+    """Looks like botocore's ClientError for a failed condition."""
+
+    response = {"Error": {"Code": "ConditionalCheckFailedException"}}
+
+
 class FakeTable:
     """Stands in for a boto3 DynamoDB Table; numbers come back as Decimal, as boto3 returns them."""
 
@@ -28,13 +35,23 @@ class FakeTable:
         self.items = {item["pk"]: item for item in items}
         self.page_size = page_size
         self.fail_put = None
+        self.reads = []
 
-    def put_item(self, Item):  # noqa: N803 - boto3's argument name
+    def put_item(self, Item, ConditionExpression=None, ExpressionAttributeNames=None,  # noqa: N803
+                 ExpressionAttributeValues=None):
         if self.fail_put:
             raise self.fail_put
+        if ConditionExpression is not None:
+            # The service's only condition: the stored item's status equals one value.
+            assert ConditionExpression == "#s = :expected", ConditionExpression
+            assert ExpressionAttributeNames == {"#s": "status"}
+            current = self.items.get(Item["pk"])
+            if not current or current.get("status") != ExpressionAttributeValues[":expected"]:
+                raise ConditionalCheckFailed()
         self.items[Item["pk"]] = json.loads(json.dumps(Item), parse_int=Decimal, parse_float=Decimal)
 
-    def get_item(self, Key):  # noqa: N803
+    def get_item(self, Key, ConsistentRead=False):  # noqa: N803
+        self.reads.append((Key["pk"], ConsistentRead))
         item = self.items.get(Key["pk"])
         return {"Item": item} if item else {}
 
@@ -51,11 +68,13 @@ class FakeTable:
 
 
 class FakeSqs:
-    def __init__(self, error=None):
-        self.sent, self.error = [], error
+    def __init__(self, error=None, before_error=None):
+        self.sent, self.error, self.before_error = [], error, before_error
 
     def send_message(self, QueueUrl, MessageBody):  # noqa: N803
         if self.error:
+            if self.before_error:
+                self.before_error(json.loads(MessageBody))
             raise self.error
         self.sent.append((QueueUrl, json.loads(MessageBody)))
 
@@ -146,13 +165,29 @@ class OrderTests(unittest.TestCase):
             "order_id": "o-1", "harvest_id": "alface", "customer": "Vizinha do 12", "quantity": 2,
             "total_cents": 900, "created_at": "2026-12-26T12:00:00Z"})])
 
-    def test_a_queue_failure_marks_the_order_not_queued(self):
+    def test_a_queue_failure_marks_the_order_as_maybe_queued(self):
         api, parts = make_api(sqs=FakeSqs(error=RuntimeError("queue is gone")))
         status, body = self.post(api, {"harvest_id": "alface", "quantity": 1, "customer": "Ana"})
-        self.assertEqual((status, body["order_id"]), (503, "o-1"))
+        self.assertEqual((status, body["order_id"], body["status"]), (503, "o-1", "queue_unknown"))
         item = parts["table"].items["order#o-1"]
-        self.assertEqual(item["status"], "not_queued")
+        self.assertEqual(item["status"], "queue_unknown")
         self.assertEqual(item["error"], "RuntimeError: queue is gone")
+
+    def test_a_queue_timeout_after_the_worker_paid_keeps_paid(self):
+        # SQS took the message, the worker paid the order, then the reply to the service timed out.
+        table = FakeTable(HARVESTS)
+
+        def worker_runs(order):
+            table.put_item(Item=dict(order, pk=f"order#{order['order_id']}", status="paid",
+                                     payment={"status": "approved", "payment_id": "pay_x"}))
+
+        api, _ = make_api(table=table, sqs=FakeSqs(error=TimeoutError("read timed out"), before_error=worker_runs))
+        status, body = self.post(api, {"harvest_id": "alface", "quantity": 1, "customer": "Ana"})
+        self.assertEqual((status, body["status"]), (201, "paid"))
+        item = table.items["order#o-1"]
+        self.assertEqual(item["status"], "paid")
+        self.assertEqual(item["payment"]["payment_id"], "pay_x")
+        self.assertNotIn("error", item)
 
     def test_a_storage_failure_does_not_queue_the_order(self):
         api, parts = make_api(s3=FakeS3(error=RuntimeError("no bucket")))
@@ -160,6 +195,18 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(status, 503)
         self.assertEqual(parts["sqs"].sent, [])
         self.assertEqual(parts["table"].items["order#o-1"]["status"], "not_queued")
+
+    def test_a_storage_failure_never_overwrites_a_final_status(self):
+        api, parts = make_api()
+
+        def fail_after_paid(**kwargs):
+            parts["table"].items["order#o-1"]["status"] = "paid"
+            raise RuntimeError("no bucket")
+
+        parts["s3"].put_object = fail_after_paid
+        status, body = self.post(api, {"harvest_id": "alface", "quantity": 1, "customer": "Ana"})
+        self.assertEqual((status, body["status"]), (201, "paid"))
+        self.assertEqual(parts["table"].items["order#o-1"]["status"], "paid")
 
     def test_a_table_failure_queues_nothing(self):
         api, parts = make_api()
@@ -193,6 +240,7 @@ class OrderTests(unittest.TestCase):
         status, body = api.route("GET", "/api/orders/o-1", b"")
         self.assertEqual((status, body["status"], body["quantity"]), (200, "paid", 1))
         self.assertNotIn("pk", body)
+        self.assertEqual(parts["table"].reads[-1], ("order#o-1", True))
         self.assertEqual(api.route("GET", "/api/orders/nope", b"")[0], 404)
         self.assertEqual(api.route("GET", "/api/orders/a%2Fb", b"")[0], 404)
 
@@ -307,6 +355,74 @@ class HttpTests(unittest.TestCase):
             raise urllib.error.HTTPError(request.full_url, 502, "bad", {}, io.BytesIO(b"down"))
 
         self.assertEqual(app.http_get("https://example.test/x", opener=opener), (502, b"down"))
+
+
+class FakeAws:
+    """What app.build needs from boto3: clients and a table factory."""
+
+    def __init__(self):
+        import health_test
+
+        self.fakes = {"lambda": health_test.FakeLambda(), "sqs": health_test.FakeSqs(),
+                      "dynamodb": health_test.FakeDynamo(), "s3": health_test.FakeS3()}
+
+    def client(self, name):
+        return self.fakes[name]
+
+    def table(self, name):
+        return FakeTable(HARVESTS)
+
+
+FULL_ENV = {
+    "WEB_FUNCTION_NAME": "horta-web-fn", "WORKER_FUNCTION_NAME": "horta-worker",
+    "QUEUE_URL": "https://sqs.example.test/q/orders", "TABLE_NAME": "horta", "BUCKET_NAME": "horta-files",
+    "CACHE_HOST": "cache.example.test", "FAKE_EXTERNAL_URL": "https://example.test/",
+}
+
+
+class StartupTests(unittest.TestCase):
+    def test_missing_variables_start_the_server_and_health_names_them(self):
+        env = {k: v for k, v in FULL_ENV.items() if k not in ("TABLE_NAME", "CACHE_HOST", "QUEUE_URL", "BUCKET_NAME")}
+        built = app.build(env, FakeAws())
+        status, body = serve(built.handler, b"GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n")
+        self.assertEqual(status, 503)
+        self.assertEqual(body["database"], "RuntimeError: TABLE_NAME is not set")
+        self.assertEqual(body["cache"], "RuntimeError: CACHE_HOST is not set")
+        self.assertEqual(body["queue"], "RuntimeError: QUEUE_URL is not set")
+        self.assertEqual(body["storage"], "RuntimeError: BUCKET_NAME is not set")
+        self.assertEqual(body["service"], "ok")
+        status, body = serve(built.handler, b"GET /api/harvests HTTP/1.1\r\nHost: x\r\n\r\n")
+        self.assertEqual((status, body["error"]), (500, "RuntimeError: TABLE_NAME is not set"))
+        self.assertEqual(built.seed(SEED), 0)
+
+    def test_a_full_environment_starts_healthy_but_for_the_cache(self):
+        built = app.build(FULL_ENV, FakeAws())
+        with mock.patch.object(built.cache, "ping", return_value=True), \
+                mock.patch.object(app, "http_get", lambda url: (200, b'{"status": "ok"}')):
+            built = app.build(FULL_ENV, FakeAws())
+            built.cache.ping = lambda: True
+            status, body = serve(built.handler, b"GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n")
+        self.assertEqual((status, set(body.values())), (200, {"ok"}), body)
+        self.assertGreater(built.seed(SEED), 0)
+
+
+class ThreadTableTests(unittest.TestCase):
+    def test_each_thread_gets_its_own_table(self):
+        made = []
+
+        def make():
+            made.append(FakeTable(HARVESTS))
+            return made[-1]
+
+        table = app.ThreadLocalTable(make)
+        table.get_item(Key={"pk": "harvest#alface"})
+        table.get_item(Key={"pk": "harvest#alface"})
+        thread = threading.Thread(target=lambda: table.get_item(Key={"pk": "harvest#couve"}))
+        thread.start()
+        thread.join()
+        self.assertEqual(len(made), 2)
+        self.assertEqual([r[0] for r in made[0].reads], ["harvest#alface", "harvest#alface"])
+        self.assertEqual([r[0] for r in made[1].reads], ["harvest#couve"])
 
 
 class HealthTimeoutTests(unittest.TestCase):

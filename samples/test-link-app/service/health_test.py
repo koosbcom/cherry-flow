@@ -18,14 +18,29 @@ ENV = {
 }
 
 
+class FakePayload:
+    def __init__(self, data):
+        self.data = data
+
+    def read(self):
+        return self.data
+
+
 class FakeLambda:
-    def __init__(self, states=None):
-        self.states = states or {}
+    """Answers invoke like Lambda: each function's reply is set per test."""
+
+    def __init__(self, replies=None):
+        self.replies = replies or {}
         self.asked = []
 
-    def get_function_configuration(self, FunctionName):  # noqa: N803 - boto3's argument name
-        self.asked.append(FunctionName)
-        return {"State": self.states.get(FunctionName, "Active")}
+    def invoke(self, FunctionName, InvocationType, Payload):  # noqa: N803 - boto3's argument names
+        self.asked.append((FunctionName, InvocationType, json.loads(Payload)))
+        reply = self.replies.get(FunctionName, {"ok": True})
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, tuple):  # (FunctionError, payload)
+            return {"StatusCode": 200, "FunctionError": reply[0], "Payload": FakePayload(json.dumps(reply[1]).encode())}
+        return {"StatusCode": 200, "Payload": FakePayload(json.dumps(reply).encode())}
 
 
 class FakeSqs:
@@ -91,12 +106,30 @@ class HealthTests(unittest.TestCase):
         _, body = health.report(checks(cache=FakeCache(error=TimeoutError("timed out"))))
         self.assertEqual(body["cache"], "TimeoutError: timed out")
 
-    def test_a_function_that_is_not_active_is_an_error(self):
-        lam = FakeLambda(states={"horta-worker": "Failed"})
-        _, body = health.report(checks(lambda_client=lam))
-        self.assertEqual(body["function"], "RuntimeError: horta-worker is Failed")
+    def test_web_and_function_are_probed_by_invoking_them(self):
+        lam = FakeLambda()
+        health.report(checks(lambda_client=lam))
+        self.assertCountEqual(lam.asked, [
+            ("horta-web-fn", "RequestResponse", {"healthcheck": True}),
+            ("horta-worker", "RequestResponse", {"healthcheck": True}),
+        ])
+
+    def test_a_web_fn_that_cannot_serve_the_page_is_an_error(self):
+        lam = FakeLambda({"horta-web-fn": {"ok": False, "error": "FileNotFoundError: index.html"}})
+        code, body = health.report(checks(lambda_client=lam))
+        self.assertEqual(code, 503)
+        self.assertEqual(body["web"], "RuntimeError: horta-web-fn: FileNotFoundError: index.html")
+        self.assertEqual(body["function"], "ok")
+
+    def test_a_worker_that_crashes_is_an_error(self):
+        crash = ("Unhandled", {"errorType": "ImportError", "errorMessage": "No module named 'handler'"})
+        _, body = health.report(checks(lambda_client=FakeLambda({"horta-worker": crash})))
+        self.assertEqual(body["function"], "RuntimeError: horta-worker: ImportError: No module named 'handler'")
         self.assertEqual(body["web"], "ok")
-        self.assertCountEqual(lam.asked, ["horta-web-fn", "horta-worker"])
+
+    def test_a_probe_reply_that_is_not_ok_json_is_an_error(self):
+        _, body = health.report(checks(lambda_client=FakeLambda({"horta-worker": "hello"})))
+        self.assertEqual(body["function"], "RuntimeError: horta-worker: unexpected reply")
 
     def test_an_external_that_answers_500_is_an_error(self):
         _, body = health.report(checks(http_get=lambda url: (500, b"boom")))

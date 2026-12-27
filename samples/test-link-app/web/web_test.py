@@ -28,6 +28,26 @@ class WebFnTests(unittest.TestCase):
         reply = handler.handler({"httpMethod": "GET", "path": "/"}, None)
         self.assertEqual(reply["statusCode"], 200)
 
+    def test_every_reply_has_the_alb_response_shape(self):
+        events = [url_event("GET", "/"), {"httpMethod": "GET", "path": "/"}, url_event("GET", "/nope"),
+                  url_event("POST", "/"), url_event("HEAD", "/")]
+        for event in events:
+            reply = handler.handler(event, None)
+            self.assertEqual(set(reply), {"statusCode", "headers", "body", "isBase64Encoded"}, event)
+            self.assertIs(reply["isBase64Encoded"], False)
+            self.assertIsInstance(reply["body"], str)
+
+    def test_a_health_probe_renders_the_page_without_side_effects(self):
+        reply = handler.handler({"healthcheck": True}, None)
+        self.assertEqual(reply, {"ok": True})
+
+    def test_a_health_probe_reports_a_missing_page(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(handler, "PAGE", Path(folder) / "index.html"):
+            reply = handler.handler({"healthcheck": True}, None)
+        self.assertEqual(reply["ok"], False)
+        self.assertIn("FileNotFoundError", reply["error"])
+
     def test_head_has_no_body(self):
         reply = handler.handler(url_event("HEAD", "/"), None)
         self.assertEqual((reply["statusCode"], reply["body"]), (200, ""))
