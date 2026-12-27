@@ -191,7 +191,7 @@ public func loginState(provider: AgentProvider, statusOutput: String, exitCode: 
         if exitCode == 0 { return .connected }
         if exitCode == 1 { return .signedOut }
     }
-    return .unknown(coreText("Could not determine the CLI login method.", table: "Onboarding"))
+    return .unknown(coreText("Could not tell how you are signed in.", table: "Onboarding"))
 }
 
 /// Plain sentences for every setting that makes `provider` bill a paid key. Derived from `configIssues`, so both agree.

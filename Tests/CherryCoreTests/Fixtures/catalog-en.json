@@ -979,6 +979,76 @@
    "-": "English"
   }
  },
+ "ClaudeDriver": {
+  "probe": {
+   "-": "English"
+  },
+  "A Claude Code session ID is required to resume.": {
+   "-": "A Claude Code session ID is required to resume."
+  },
+  "This Claude Code question is no longer pending.": {
+   "-": "This Claude Code question is no longer pending."
+  },
+  "Claude Code already has an open session or an active turn.": {
+   "-": "Claude Code already has an open session or an active turn."
+  },
+  "Claude Code was not found. Install it to start a session.": {
+   "-": "Claude Code was not found. Install it to start a session."
+  },
+  "Open a Claude Code session before sending a message.": {
+   "-": "Open a Claude Code session before sending a message."
+  },
+  "Claude Code was interrupted.": {
+   "-": "Claude Code was interrupted."
+  },
+  "Claude Code exited without a turn result (exit status %lld).": {
+   "-": "Claude Code exited without a turn result (exit status %lld)."
+  },
+  "Open a valid task directory. Full access requires the root of its Git clone.": {
+   "-": "Open a valid task directory. Full access requires the root of its Git clone."
+  },
+  "Claude Code needs a subscription login with no API key.": {
+   "-": "Claude Code needs a subscription login with no API key."
+  }
+ },
+ "CodexDriver": {
+  "Approved by Codex session access.": {
+   "-": "Approved by Codex session access."
+  },
+  "Codex is signed in with an API key. Sign in with your ChatGPT subscription.": {
+   "-": "Codex is signed in with an API key. Sign in with your ChatGPT subscription."
+  },
+  "Codex returned an invalid app-server response.": {
+   "-": "Codex returned an invalid app-server response."
+  },
+  "Denied by Codex session access.": {
+   "-": "Denied by Codex session access."
+  },
+  "Install the Codex CLI to start a session.": {
+   "-": "Install the Codex CLI to start a session."
+  },
+  "Sign in to Codex with your ChatGPT subscription.": {
+   "-": "Sign in to Codex with your ChatGPT subscription."
+  },
+  "The Codex CLI exited (status %lld).": {
+   "-": "The Codex CLI exited (status %lld)."
+  },
+  "The Codex session is already open.": {
+   "-": "The Codex session is already open."
+  },
+  "This Codex question is no longer pending.": {
+   "-": "This Codex question is no longer pending."
+  },
+  "Wait for the Codex session to open.": {
+   "-": "Wait for the Codex session to open."
+  },
+  "Wait for the Codex turn or question to finish.": {
+   "-": "Wait for the Codex turn or question to finish."
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
  "Common": {
   "probe": {
    "-": "English"
@@ -1129,74 +1199,64 @@
    "-": "English"
   }
  },
+ "LoginWindow": {
+  "Copied": {
+   "-": "Copied"
+  },
+  "Copy": {
+   "-": "Copy"
+  },
+  "GitHub code": {
+   "-": "GitHub code"
+  },
+  "Sign in": {
+   "-": "Sign in"
+  },
+  "Type this code on the GitHub page": {
+   "-": "Type this code on the GitHub page"
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
  "MarkDelivered": {
   "probe": {
    "-": "English"
   }
  },
  "Onboarding": {
-   "No internet connection. Check your Wi‑Fi and click Try again.": {
-    "-": "No internet connection. Check your Wi‑Fi and click Try again."
-   },
-   "Sign-in was cancelled. Click Try again when you want to sign in.": {
-    "-": "Sign-in was cancelled. Click Try again when you want to sign in."
-   },
-   "Sign-in took too long. Click Try again and finish signing in in the window.": {
-    "-": "Sign-in took too long. Click Try again and finish signing in in the window."
-   },
-   "Sign-in did not finish. Click Try again and sign in with your account.": {
-    "-": "Sign-in did not finish. Click Try again and sign in with your account."
-   },
-   "The service did not respond right now. Wait a minute and click Try again.": {
-    "-": "The service did not respond right now. Wait a minute and click Try again."
-   },
-   "The download came out damaged. Click Try again to download it once more.": {
-    "-": "The download came out damaged. Click Try again to download it once more."
-   },
-   "Your Mac is out of space. Free up space and click Try again.": {
-    "-": "Your Mac is out of space. Free up space and click Try again."
-   },
-   "The Apple tools installation did not finish. Click Try again, then Install in the Apple window.": {
-    "-": "The Apple tools installation did not finish. Click Try again, then Install in the Apple window."
-   },
-   "The installation did not finish. Click Try again.": {
-    "-": "The installation did not finish. Click Try again."
-   },
-   "The settings could not be saved. Click Try again.": {
-    "-": "The settings could not be saved. Click Try again."
-   },
-   "A Claude Code session ID is required to resume.": {
-    "-": "A Claude Code session ID is required to resume."
-   },
-   "This Claude Code question is no longer pending.": {
-    "-": "This Claude Code question is no longer pending."
-   },
-   "Claude Code already has an open session or an active turn.": {
-    "-": "Claude Code already has an open session or an active turn."
-   },
-   "Claude Code was not found. Install it to start a session.": {
-    "-": "Claude Code was not found. Install it to start a session."
-   },
-   "Open a Claude Code session before sending a message.": {
-    "-": "Open a Claude Code session before sending a message."
-   },
-   "Claude Code was interrupted.": {
-    "-": "Claude Code was interrupted."
-   },
-   "Claude Code exited without a turn result (exit status %lld).": {
-    "-": "Claude Code exited without a turn result (exit status %lld)."
-   },
-   "Open a valid task directory. Full access requires the root of its Git clone.": {
-    "-": "Open a valid task directory. Full access requires the root of its Git clone."
-   },
-   "Claude Code needs a subscription login with no API key.": {
-    "-": "Claude Code needs a subscription login with no API key."
-   },
+  "No internet connection. Check your Wi‑Fi and click Try again.": {
+   "-": "No internet connection. Check your Wi‑Fi and click Try again."
+  },
+  "Sign-in was cancelled. Click Try again when you want to sign in.": {
+   "-": "Sign-in was cancelled. Click Try again when you want to sign in."
+  },
+  "Sign-in took too long. Click Try again and finish signing in in the window.": {
+   "-": "Sign-in took too long. Click Try again and finish signing in in the window."
+  },
+  "Sign-in did not finish. Click Try again and sign in with your account.": {
+   "-": "Sign-in did not finish. Click Try again and sign in with your account."
+  },
+  "The service did not respond right now. Wait a minute and click Try again.": {
+   "-": "The service did not respond right now. Wait a minute and click Try again."
+  },
+  "The download came out damaged. Click Try again to download it once more.": {
+   "-": "The download came out damaged. Click Try again to download it once more."
+  },
+  "Your Mac is out of space. Free up space and click Try again.": {
+   "-": "Your Mac is out of space. Free up space and click Try again."
+  },
+  "The Apple tools installation did not finish. Click Try again, then Install in the Apple window.": {
+   "-": "The Apple tools installation did not finish. Click Try again, then Install in the Apple window."
+  },
+  "The installation did not finish. Click Try again.": {
+   "-": "The installation did not finish. Click Try again."
+  },
+  "The settings could not be saved. Click Try again.": {
+   "-": "The settings could not be saved. Click Try again."
+  },
   "%@ requires version %@ or later.": {
    "-": "%@ requires version %@ or later."
-  },
-  "API key detected": {
-   "-": "API key detected"
   },
   "Antigravity": {
    "-": "Antigravity"
@@ -1228,32 +1288,17 @@
   "Connected": {
    "-": "Connected"
   },
-  "Could not check the CLI version. Open Terminal to check the installation, then retry.": {
-   "-": "Could not check the CLI version. Open Terminal to check the installation, then retry."
-  },
-  "Could not determine the CLI login method.": {
-   "-": "Could not determine the CLI login method."
-  },
   "Could not read the %@ version. Version %@ or later is required.": {
    "-": "Could not read the %@ version. Version %@ or later is required."
   },
   "Could not save provider setup. Check that the app can write to Application Support, then retry.": {
    "-": "Could not save provider setup. Check that the app can write to Application Support, then retry."
   },
-  "Could not verify sign-in. Check the CLI in Terminal, then retry.": {
-   "-": "Could not verify sign-in. Check the CLI in Terminal, then retry."
-  },
   "Finish": {
    "-": "Finish"
   },
   "Install and sign in": {
    "-": "Install and sign in"
-  },
-  "Install npm or Homebrew in Terminal, then retry.": {
-   "-": "Install npm or Homebrew in Terminal, then retry."
-  },
-  "Installation failed. Install the CLI in Terminal, then retry.": {
-   "-": "Installation failed. Install the CLI in Terminal, then retry."
   },
   "Installing…": {
    "-": "Installing…"
@@ -1266,12 +1311,6 @@
   },
   "Provider setup": {
    "-": "Provider setup"
-  },
-  "Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry.": {
-   "-": "Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry."
-  },
-  "Remove the Gemini model provider from your Antigravity settings to use your subscription.": {
-   "-": "Remove the Gemini model provider from your Antigravity settings to use your subscription."
   },
   "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription.": {
    "-": "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription."
@@ -1306,32 +1345,41 @@
   "Sign in": {
    "-": "Sign in"
   },
-  "Sign out of Codex in Terminal, sign back in with ChatGPT, then retry.": {
-   "-": "Sign out of Codex in Terminal, sign back in with ChatGPT, then retry."
-  },
-  "Sign-in did not complete. Retry and finish signing in with your subscription.": {
-   "-": "Sign-in did not complete. Retry and finish signing in with your subscription."
-  },
-  "Sign-in timed out. Finish signing in in your browser, then retry.": {
-   "-": "Sign-in timed out. Finish signing in in your browser, then retry."
-  },
   "The %@ session driver is not available yet.": {
    "-": "The %@ session driver is not available yet."
   },
   "Try again": {
    "-": "Try again"
   },
-  "Update Claude Code to 2.1.348 or later in Terminal, then retry.": {
-   "-": "Update Claude Code to 2.1.348 or later in Terminal, then retry."
-  },
-  "Update required": {
-   "-": "Update required"
-  },
-  "Waiting for browser sign-in…": {
-   "-": "Waiting for browser sign-in…"
-  },
   "probe": {
    "-": "English"
+  },
+  "Could not tell how you are signed in.": {
+   "-": "Could not tell how you are signed in."
+  },
+  "Waiting for the Apple tools…": {
+   "-": "Waiting for the Apple tools…"
+  },
+  "Updating…": {
+   "-": "Updating…"
+  },
+  "Waiting for you to sign in…": {
+   "-": "Waiting for you to sign in…"
+  },
+  "Needs a quick fix": {
+   "-": "Needs a quick fix"
+  },
+  "Fixing…": {
+   "-": "Fixing…"
+  },
+  "Fix": {
+   "-": "Fix"
+  },
+  "Not now": {
+   "-": "Not now"
+  },
+  "%@ needs a quick fix": {
+   "-": "%@ needs a quick fix"
   }
  },
  "ProjectGitHubRepos": {
@@ -1390,16 +1438,16 @@
    "-": "English"
   }
  },
+ "SessionClones": {
+  "probe": {
+   "-": "English"
+  }
+ },
  "Settings": {
   "%lld fallbacks": {
    "plural.one": "%lld fallback",
    "plural.other": "%lld fallbacks"
   },
-  "probe": {
-   "-": "English"
-  }
- },
- "SessionClones": {
   "probe": {
    "-": "English"
   }
@@ -1454,44 +1502,6 @@
    "-": "English"
   }
  },
- "CodexDriver": {
-  "Approved by Codex session access.": {
-   "-": "Approved by Codex session access."
-  },
-  "Codex is signed in with an API key. Sign in with your ChatGPT subscription.": {
-   "-": "Codex is signed in with an API key. Sign in with your ChatGPT subscription."
-  },
-  "Codex returned an invalid app-server response.": {
-   "-": "Codex returned an invalid app-server response."
-  },
-  "Denied by Codex session access.": {
-   "-": "Denied by Codex session access."
-  },
-  "Install the Codex CLI to start a session.": {
-   "-": "Install the Codex CLI to start a session."
-  },
-  "Sign in to Codex with your ChatGPT subscription.": {
-   "-": "Sign in to Codex with your ChatGPT subscription."
-  },
-  "The Codex CLI exited (status %lld).": {
-   "-": "The Codex CLI exited (status %lld)."
-  },
-  "The Codex session is already open.": {
-   "-": "The Codex session is already open."
-  },
-  "This Codex question is no longer pending.": {
-   "-": "This Codex question is no longer pending."
-  },
-  "Wait for the Codex session to open.": {
-   "-": "Wait for the Codex session to open."
-  },
-  "Wait for the Codex turn or question to finish.": {
-   "-": "Wait for the Codex turn or question to finish."
-  },
-  "probe": {
-   "-": "English"
-  }
- },
  "SinglePR": {
   "All tasks share one PR per repo; it is merged only at the production rollout.": {
    "-": "All tasks share one PR per repo; it is merged only at the production rollout."
@@ -1525,26 +1535,6 @@
   }
  },
  "Update": {
-  "probe": {
-   "-": "English"
-  }
- },
- "LoginWindow": {
-  "Copied": {
-   "-": "Copied"
-  },
-  "Copy": {
-   "-": "Copy"
-  },
-  "GitHub code": {
-   "-": "GitHub code"
-  },
-  "Sign in": {
-   "-": "Sign in"
-  },
-  "Type this code on the GitHub page": {
-   "-": "Type this code on the GitHub page"
-  },
   "probe": {
    "-": "English"
   }

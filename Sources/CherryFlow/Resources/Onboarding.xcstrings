@@ -1,1058 +1,834 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "A Claude Code session ID is required to resume.": {
+    "%@ requires version %@ or later.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A Claude Code session ID is required to resume."
+            "value": "%@ requires version %@ or later."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Informe o ID da sessão do Claude Code para retomar."
+            "value": "%@ requer a versão %@ ou posterior."
           }
         }
       }
     },
-    "This Claude Code question is no longer pending.": {
+    "Antigravity": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This Claude Code question is no longer pending."
+            "value": "Antigravity"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esta pergunta do Claude Code já não está pendente."
+            "value": "Antigravity"
           }
         }
       }
     },
-    "Claude Code already has an open session or an active turn.": {
+    "Antigravity is optional. Third-party use may be restricted by its terms. Cherry Flow uses the official CLI through ACP.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Code already has an open session or an active turn."
+            "value": "Antigravity is optional. Third-party use may be restricted by its terms. Cherry Flow uses the official CLI through ACP."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Claude Code já tem uma sessão aberta ou um turno em andamento."
+            "value": "O Antigravity é opcional. Os termos podem limitar o uso em apps de terceiros. O Cherry Flow usa o CLI oficial via ACP."
           }
         }
       }
     },
-    "Claude Code was not found. Install it to start a session.": {
+    "Antigravity terms": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Code was not found. Install it to start a session."
+            "value": "Antigravity terms"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Instale o Claude Code para iniciar uma sessão."
+            "value": "Termos do Antigravity"
           }
         }
       }
     },
-    "Open a Claude Code session before sending a message.": {
+    "Checking…": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open a Claude Code session before sending a message."
+            "value": "Checking…"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abra uma sessão do Claude Code antes de enviar uma mensagem."
+            "value": "Verificando…"
           }
         }
       }
     },
-    "Claude Code was interrupted.": {
+    "Choose a provider to sign in with your subscription.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Code was interrupted."
+            "value": "Choose a provider to sign in with your subscription."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Claude Code foi interrompido."
+            "value": "Escolha um provedor para entrar com sua assinatura."
           }
         }
       }
     },
-    "Claude Code exited without a turn result (exit status %lld).": {
+    "Claude Code": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Code exited without a turn result (exit status %lld)."
+            "value": "Claude Code"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Claude Code encerrou o turno sem resultado (código de saída %lld)."
+            "value": "Claude Code"
           }
         }
       }
     },
-    "Open a valid task directory. Full access requires the root of its Git clone.": {
+    "Codex": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open a valid task directory. Full access requires the root of its Git clone."
+            "value": "Codex"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Abra um diretório válido para a tarefa. O acesso total exige a raiz do clone Git."
+            "value": "Codex"
           }
         }
       }
     },
-    "Claude Code needs a subscription login with no API key.": {
+    "Connect anyway": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Claude Code needs a subscription login with no API key."
+            "value": "Connect anyway"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Entre no Claude Code com sua assinatura e sem chave de API."
+            "value": "Conectar mesmo assim"
           }
         }
       }
     },
-    "%@ requires version %@ or later." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ requires version %@ or later."
+    "Connect your providers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect your providers"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ requer a versão %@ ou posterior."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conecte seus provedores"
           }
         }
       }
     },
-    "Antigravity" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Antigravity"
+    "Connected": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Antigravity"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectado"
           }
         }
       }
     },
-    "Antigravity is optional. Third-party use may be restricted by its terms. Cherry Flow uses the official CLI through ACP." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Antigravity is optional. Third-party use may be restricted by its terms. Cherry Flow uses the official CLI through ACP."
+    "Could not read the %@ version. Version %@ or later is required.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read the %@ version. Version %@ or later is required."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Antigravity é opcional. Os termos podem limitar o uso em apps de terceiros. O Cherry Flow usa o CLI oficial via ACP."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível ler a versão do %@. É necessária a versão %@ ou posterior."
           }
         }
       }
     },
-    "Antigravity terms" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Antigravity terms"
+    "Could not save provider setup. Check that the app can write to Application Support, then retry.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not save provider setup. Check that the app can write to Application Support, then retry."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Termos do Antigravity"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confira se o app tem permissão para gravar na pasta Application Support e tente salvar novamente."
           }
         }
       }
     },
-    "API key detected" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "API key detected"
+    "Finish": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chave de API detectada"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Concluir"
           }
         }
       }
     },
-    "Checking…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Checking…"
+    "Install and sign in": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install and sign in"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verificando…"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instalar e entrar"
           }
         }
       }
     },
-    "Choose a provider to sign in with your subscription." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choose a provider to sign in with your subscription."
+    "Installing…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installing…"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Escolha um provedor para entrar com sua assinatura."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instalando…"
           }
         }
       }
     },
-    "Claude Code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude Code"
+    "Opening sign-in…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opening sign-in…"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Claude Code"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrindo login…"
           }
         }
       }
     },
-    "Codex" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Codex"
+    "Optional · Review terms": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optional · Review terms"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Codex"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opcional · Ver termos"
           }
         }
       }
     },
-    "Connect anyway" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connect anyway"
+    "probe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Conectar mesmo assim"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
           }
         }
       }
     },
-    "Connect your providers" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connect your providers"
+    "Provider setup": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Provider setup"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Conecte seus provedores"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configuração de provedores"
           }
         }
       }
     },
-    "Connected" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected"
+    "Sign in": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Conectado"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entrar"
           }
         }
       }
     },
-    "Could not check the CLI version. Open Terminal to check the installation, then retry." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Could not check the CLI version. Open Terminal to check the installation, then retry."
+    "The %@ session driver is not available yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The %@ session driver is not available yet."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Confira a instalação do CLI no Terminal e tente verificar a versão novamente."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O driver de sessão do %@ ainda não está disponível."
           }
         }
       }
     },
-    "Could not determine the CLI login method." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Could not determine the CLI login method."
+    "Try again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível identificar o método de login do CLI."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tentar de novo"
           }
         }
       }
     },
-    "Could not read the %@ version. Version %@ or later is required." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Could not read the %@ version. Version %@ or later is required."
+    "No internet connection. Check your Wi‑Fi and click Try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No internet connection. Check your Wi‑Fi and click Try again."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível ler a versão do %@. É necessária a versão %@ ou posterior."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sem conexão com a internet. Confira o Wi‑Fi e clique em Tentar de novo."
           }
         }
       }
     },
-    "Could not save provider setup. Check that the app can write to Application Support, then retry." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Could not save provider setup. Check that the app can write to Application Support, then retry."
+    "Sign-in was cancelled. Click Try again when you want to sign in.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in was cancelled. Click Try again when you want to sign in."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Confira se o app tem permissão para gravar na pasta Application Support e tente salvar novamente."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O login foi cancelado. Clique em Tentar de novo quando quiser entrar."
           }
         }
       }
     },
-    "Could not verify sign-in. Check the CLI in Terminal, then retry." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Could not verify sign-in. Check the CLI in Terminal, then retry."
+    "Sign-in took too long. Click Try again and finish signing in in the window.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in took too long. Click Try again and finish signing in in the window."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Confira o login no CLI pelo Terminal e tente verificar novamente."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O login demorou demais. Clique em Tentar de novo e termine de entrar na janela."
           }
         }
       }
     },
-    "Finish" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Finish"
+    "Sign-in did not finish. Click Try again and sign in with your account.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in did not finish. Click Try again and sign in with your account."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Concluir"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O login não terminou. Clique em Tentar de novo e entre com a sua conta."
           }
         }
       }
     },
-    "Install and sign in" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Install and sign in"
+    "The service did not respond right now. Wait a minute and click Try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The service did not respond right now. Wait a minute and click Try again."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Instalar e entrar"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O serviço não respondeu agora. Espere um minuto e clique em Tentar de novo."
           }
         }
       }
     },
-    "Install npm or Homebrew in Terminal, then retry." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Install npm or Homebrew in Terminal, then retry."
+    "The download came out damaged. Click Try again to download it once more.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The download came out damaged. Click Try again to download it once more."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Instale o npm ou o Homebrew no Terminal e tente de novo."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O download veio com defeito. Clique em Tentar de novo para baixar outra vez."
           }
         }
       }
     },
-    "Installation failed. Install the CLI in Terminal, then retry." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Installation failed. Install the CLI in Terminal, then retry."
+    "Your Mac is out of space. Free up space and click Try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac is out of space. Free up space and click Try again."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Instale o CLI pelo Terminal e tente de novo."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falta espaço no Mac. Libere espaço e clique em Tentar de novo."
           }
         }
       }
     },
-    "Installing…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Installing…"
+    "The Apple tools installation did not finish. Click Try again, then Install in the Apple window.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Apple tools installation did not finish. Click Try again, then Install in the Apple window."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Instalando…"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A instalação das ferramentas da Apple não terminou. Clique em Tentar de novo e depois em Instalar na janela da Apple."
           }
         }
       }
     },
-    "Opening sign-in…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opening sign-in…"
+    "The installation did not finish. Click Try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The installation did not finish. Click Try again."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrindo login…"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A instalação não terminou. Clique em Tentar de novo."
           }
         }
       }
     },
-    "Optional · Review terms" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Optional · Review terms"
+    "The settings could not be saved. Click Try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The settings could not be saved. Click Try again."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opcional · Ver termos"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível salvar os ajustes. Clique em Tentar de novo."
           }
         }
       }
     },
-    "probe" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "English"
+    "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Português (Brasil)"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O %@ está conectado com uma chave paga em vez da sua assinatura. O Cherry Flow pode desconectá-lo para você entrar com a sua assinatura."
           }
         }
       }
     },
-    "Provider setup" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Provider setup"
+    "Antigravity is set to use a paid Gemini key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity is set to use a paid Gemini key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Configuração de provedores"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Antigravity está configurado para usar uma chave paga do Gemini em vez da sua assinatura. O Cherry Flow pode corrigir isso e guarda uma cópia da configuração atual."
           }
         }
       }
     },
-    "Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry."
+    "%@ is using a paid key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is using a paid key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remova a chave de API ou apiKeyHelper da configuração do Claude Code, entre com sua assinatura e tente de novo."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O %@ está usando uma chave paga em vez da sua assinatura. O Cherry Flow pode corrigir isso e guarda uma cópia da configuração atual."
           }
         }
       }
     },
-    "Remove the Gemini model provider from your Antigravity settings to use your subscription." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remove the Gemini model provider from your Antigravity settings to use your subscription."
+    "There is nothing to fix.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There is nothing to fix."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Remova o provedor de modelos Gemini das configurações do Antigravity para usar sua assinatura."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não há nada para corrigir."
           }
         }
       }
     },
-    "Sign in" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sign in"
+    "Fix one provider at a time.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix one provider at a time."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Entrar"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrija um provedor de cada vez."
           }
         }
       }
     },
-    "Sign out of Codex in Terminal, sign back in with ChatGPT, then retry." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sign out of Codex in Terminal, sign back in with ChatGPT, then retry."
+    "Cherry Flow could not sign %@ out. Try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cherry Flow could not sign %@ out. Try again."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saia do Codex no Terminal, entre com o ChatGPT e tente de novo."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Cherry Flow não conseguiu desconectar o %@. Tente de novo."
           }
         }
       }
     },
-    "Sign-in did not complete. Retry and finish signing in with your subscription." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sign-in did not complete. Retry and finish signing in with your subscription."
+    "Cherry Flow could not read %@, so nothing was changed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cherry Flow could not read %@, so nothing was changed."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tente de novo e conclua o login com sua assinatura."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Cherry Flow não conseguiu ler %@, então nada foi alterado."
           }
         }
       }
     },
-    "Sign-in timed out. Finish signing in in your browser, then retry." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sign-in timed out. Finish signing in in your browser, then retry."
+    "Cherry Flow could not save a copy of %@, so nothing was changed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cherry Flow could not save a copy of %@, so nothing was changed."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O tempo de login expirou. Conclua o login no navegador e tente de novo."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Cherry Flow não conseguiu guardar uma cópia de %@, então nada foi alterado."
           }
         }
       }
     },
-    "The %@ session driver is not available yet." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The %@ session driver is not available yet."
+    "Cherry Flow could not change %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cherry Flow could not change %@."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O driver de sessão do %@ ainda não está disponível."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Cherry Flow não conseguiu alterar %@."
           }
         }
       }
     },
-    "Try again" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Try again"
+    "%@ changed while Cherry Flow was fixing it, so nothing was changed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ changed while Cherry Flow was fixing it, so nothing was changed."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tentar de novo"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ mudou enquanto o Cherry Flow corrigia, então nada foi alterado."
           }
         }
       }
     },
-    "Update Claude Code to 2.1.348 or later in Terminal, then retry." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Update Claude Code to 2.1.348 or later in Terminal, then retry."
+    "Could not tell how you are signed in.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not tell how you are signed in."
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Atualize o Claude Code para a versão 2.1.348 ou posterior no Terminal e tente de novo."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível saber como você entrou."
           }
         }
       }
     },
-    "Update required" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Update required"
+    "Waiting for the Apple tools…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the Apple tools…"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Atualização necessária"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando as ferramentas da Apple…"
           }
         }
       }
     },
-    "Waiting for browser sign-in…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Waiting for browser sign-in…"
+    "Updating…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating…"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aguardando login no navegador…"
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualizando…"
           }
         }
       }
     },
-    "No internet connection. Check your Wi‑Fi and click Try again." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No internet connection. Check your Wi‑Fi and click Try again."
+    "Waiting for you to sign in…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for you to sign in…"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sem conexão com a internet. Confira o Wi‑Fi e clique em Tentar de novo."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando você entrar…"
           }
         }
       }
     },
-    "Sign-in was cancelled. Click Try again when you want to sign in." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sign-in was cancelled. Click Try again when you want to sign in."
+    "Needs a quick fix": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs a quick fix"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O login foi cancelado. Clique em Tentar de novo quando quiser entrar."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Precisa de um ajuste"
           }
         }
       }
     },
-    "Sign-in took too long. Click Try again and finish signing in in the window." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sign-in took too long. Click Try again and finish signing in in the window."
+    "Fixing…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fixing…"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O login demorou demais. Clique em Tentar de novo e termine de entrar na janela."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrigindo…"
           }
         }
       }
     },
-    "Sign-in did not finish. Click Try again and sign in with your account." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sign-in did not finish. Click Try again and sign in with your account."
+    "Fix": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fix"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O login não terminou. Clique em Tentar de novo e entre com a sua conta."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrigir"
           }
         }
       }
     },
-    "The service did not respond right now. Wait a minute and click Try again." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The service did not respond right now. Wait a minute and click Try again."
+    "Not now": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not now"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O serviço não respondeu agora. Espere um minuto e clique em Tentar de novo."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agora não"
           }
         }
       }
     },
-    "The download came out damaged. Click Try again to download it once more." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The download came out damaged. Click Try again to download it once more."
+    "%@ needs a quick fix": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ needs a quick fix"
           }
         },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O download veio com defeito. Clique em Tentar de novo para baixar outra vez."
-          }
-        }
-      }
-    },
-    "Your Mac is out of space. Free up space and click Try again." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your Mac is out of space. Free up space and click Try again."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Falta espaço no Mac. Libere espaço e clique em Tentar de novo."
-          }
-        }
-      }
-    },
-    "The Apple tools installation did not finish. Click Try again, then Install in the Apple window." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The Apple tools installation did not finish. Click Try again, then Install in the Apple window."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A instalação das ferramentas da Apple não terminou. Clique em Tentar de novo e depois em Instalar na janela da Apple."
-          }
-        }
-      }
-    },
-    "The installation did not finish. Click Try again." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The installation did not finish. Click Try again."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A instalação não terminou. Clique em Tentar de novo."
-          }
-        }
-      }
-    },
-    "The settings could not be saved. Click Try again." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The settings could not be saved. Click Try again."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível salvar os ajustes. Clique em Tentar de novo."
-          }
-        }
-      }
-    },
-    "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O %@ está conectado com uma chave paga em vez da sua assinatura. O Cherry Flow pode desconectá-lo para você entrar com a sua assinatura."
-          }
-        }
-      }
-    },
-    "Antigravity is set to use a paid Gemini key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Antigravity is set to use a paid Gemini key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Antigravity está configurado para usar uma chave paga do Gemini em vez da sua assinatura. O Cherry Flow pode corrigir isso e guarda uma cópia da configuração atual."
-          }
-        }
-      }
-    },
-    "%@ is using a paid key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ is using a paid key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O %@ está usando uma chave paga em vez da sua assinatura. O Cherry Flow pode corrigir isso e guarda uma cópia da configuração atual."
-          }
-        }
-      }
-    },
-    "There is nothing to fix." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "There is nothing to fix."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não há nada para corrigir."
-          }
-        }
-      }
-    },
-    "Fix one provider at a time." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fix one provider at a time."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Corrija um provedor de cada vez."
-          }
-        }
-      }
-    },
-    "Cherry Flow could not sign %@ out. Try again." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cherry Flow could not sign %@ out. Try again."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Cherry Flow não conseguiu desconectar o %@. Tente de novo."
-          }
-        }
-      }
-    },
-    "Cherry Flow could not read %@, so nothing was changed." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cherry Flow could not read %@, so nothing was changed."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Cherry Flow não conseguiu ler %@, então nada foi alterado."
-          }
-        }
-      }
-    },
-    "Cherry Flow could not save a copy of %@, so nothing was changed." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cherry Flow could not save a copy of %@, so nothing was changed."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Cherry Flow não conseguiu guardar uma cópia de %@, então nada foi alterado."
-          }
-        }
-      }
-    },
-    "Cherry Flow could not change %@." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cherry Flow could not change %@."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O Cherry Flow não conseguiu alterar %@."
-          }
-        }
-      }
-    },
-    "%@ changed while Cherry Flow was fixing it, so nothing was changed." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ changed while Cherry Flow was fixing it, so nothing was changed."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ mudou enquanto o Cherry Flow corrigia, então nada foi alterado."
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ precisa de um ajuste"
           }
         }
       }

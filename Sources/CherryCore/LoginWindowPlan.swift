@@ -87,3 +87,11 @@ private func sameOrigin(_ a: URL, _ b: URL) -> Bool {
     }
     return a.scheme?.lowercased() == b.scheme?.lowercased() && a.host?.lowercased() == b.host?.lowercased() && port(a) == port(b)
 }
+
+/// The onboarding state once a step that ran a sign-in ends. When the step ended in a problem and the sign-in window
+/// reported its own (it could not open, say), the window's problem is shown: it tells the person more. Any other ending
+/// stands, so Connected is only ever what the provider's own check confirmed.
+public func onboardingState(after final: OnboardingState, windowProblem: OnboardingProblem?) -> OnboardingState {
+    guard case .problem = final, let windowProblem else { return final }
+    return .problem(windowProblem)
+}

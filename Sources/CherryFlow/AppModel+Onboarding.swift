@@ -63,6 +63,12 @@ final class OnboardingSession {
     private(set) var saveFailed = false
     private var allowsAntigravity: Bool
     @ObservationIgnored private var running: [OnboardingTarget: Task<Void, Never>] = [:]
+    /// The onboarding window, where each sign-in window is placed.
+    @ObservationIgnored weak var window: NSWindow?
+    /// The sign-in window open for each target, kept alive until it reports how the sign-in ended.
+    @ObservationIgnored private var logins: [OnboardingTarget: LoginWindowController] = [:]
+    /// A problem the sign-in window reported itself, which says more than the step's own ending.
+    @ObservationIgnored private var windowProblems: [OnboardingTarget: OnboardingProblem] = [:]
     /// Work from closed sessions that was cancelled but may still be finishing a step that already started.
     /// A reopened session waits for it, so the two never run at once.
     private static var unfinished: [Task<Void, Never>] = []
@@ -121,6 +127,7 @@ final class OnboardingSession {
         _ step: @escaping @Sendable (Onboarding, Bool, @escaping @Sendable (OnboardingState) async -> Void) async -> OnboardingState
     ) {
         guard busy.insert(target).inserted else { return }
+        windowProblems[target] = nil
         let onboarding = onboarding, consent = allowsAntigravity
         let earlier = Self.unfinished
         running[target] = Task {
@@ -136,30 +143,39 @@ final class OnboardingSession {
             running[target] = nil
             busy.remove(target)
             guard !Task.isCancelled else { return }
-            states[target] = final
+            states[target] = onboardingState(after: final, windowProblem: windowProblems.removeValue(forKey: target))
         }
     }
 
     /// The window closed: stops every install, fix or sign-in still running. Cancelling the task stops its sign-in.
     func end() {
         for task in running.values { task.cancel() }
+        // Cancelling each step stops its sign-in, and the sign-in window closes when its events end.
         Self.unfinished += running.values
         running = [:]
     }
 
     private func update(_ state: OnboardingState, for target: OnboardingTarget) {
         states[target] = state
-        // Until the in-app sign-in window lands, the page opens in the default browser.
-        // Codex and Antigravity open the browser themselves, so their page is not opened a second time.
-        let opensItself = toolSource(target.provider?.managedTool ?? LoginTarget.github.tool).login?.opensSystemBrowser ?? false
-        if case let .waitingForLogin(session) = state, !opensItself {
-            Task {
-                for await event in session.events {
-                    switch event {
-                    case .open(let page), .deviceCode(_, let page): NSWorkspace.shared.open(page)
-                    case .connected, .problem: break
-                    }
-                }
+        if case let .waitingForLogin(login) = state { showLogin(login, for: target) }
+    }
+
+    /// Opens the official sign-in page in a window next to the onboarding. It closes by itself on Connected or a problem;
+    /// the step running the sign-in settles the state, and a problem the window saw itself replaces the step's vaguer one.
+    private func showLogin(_ login: LoginSession, for target: OnboardingTarget) {
+        guard let window else {
+            // No window to place it next to: stop the sign-in instead of leaving it running unseen.
+            login.cancel()
+            return
+        }
+        let controller = LoginWindowController(target: target.loginTarget)
+        logins[target] = controller
+        controller.present(events: login.events, anchor: window, cancel: login.cancel) { [weak self, weak controller] outcome in
+            guard let self else { return }
+            if let controller, self.logins[target] === controller { self.logins[target] = nil }
+            if case .problem(let problem) = outcome {
+                self.windowProblems[target] = problem
+                login.cancel()
             }
         }
     }
@@ -172,6 +188,15 @@ final class OnboardingSession {
         } catch {
             saveFailed = true
             return false
+        }
+    }
+}
+
+private extension OnboardingTarget {
+    var loginTarget: LoginTarget {
+        switch self {
+        case .agent(let provider): .agent(provider)
+        case .github: .github
         }
     }
 }
@@ -191,6 +216,7 @@ final class OnboardingWindow {
             window?.close()
         })
         window.center()
+        session.window = window
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: window, queue: .main
         ) { [weak self] _ in
