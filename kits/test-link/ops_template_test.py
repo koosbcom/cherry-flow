@@ -80,15 +80,124 @@ SHARED_ARNS = {
 }
 
 
+# Invented values for the parameters and for the edge exports this stack imports.
+PARAMETERS = {"KitBucket": "kit-bucket", "BuilderCodeKey": "builder.zip", "ReaperCodeKey": "reaper.zip"}
+IMPORTS = {
+    "CherryPreview-AccessTableName": "cherry-preview-edge-AccessTable-1A2B3C4D5E6F",
+    "CherryPreview-AccessKvsArn": "arn:aws:cloudfront::111111111111:key-value-store/0a1b2c3d",
+    "CherryPreview-AlbListenerArn":
+        "arn:aws:elasticloadbalancing:us-east-1:111111111111:listener/app/cherry-preview-edge/50dc6c495c0c9188/f2f7dc8efc522ab2",
+}
+
+
+class Unresolved(Exception):
+    pass
+
+
+def own_ref(name):
+    """What Ref returns for a resource of this stack, filled with the invented account and region."""
+    resource = RESOURCES[name]
+    props, kind = resource.get("Properties", {}), resource["Type"]
+    named = {"AWS::DynamoDB::Table": "TableName", "AWS::ECR::Repository": "RepositoryName",
+             "AWS::Lambda::Function": "FunctionName", "AWS::IAM::Role": "RoleName",
+             "AWS::Logs::LogGroup": "LogGroupName", "AWS::Scheduler::ScheduleGroup": "Name",
+             "AWS::CodeBuild::Project": "Name", "AWS::S3::Bucket": "BucketName"}
+    if kind in named:
+        return resolve(props[named[kind]])
+    if kind == "AWS::IAM::ManagedPolicy":
+        return f"arn:aws:iam::111111111111:policy/{props['ManagedPolicyName']}"
+    raise Unresolved(f"Ref {name}")
+
+
+def own_arn(name):
+    """What Fn::GetAtt <name>.Arn returns."""
+    kind, ref = RESOURCES[name]["Type"], own_ref(name)
+    arns = {
+        "AWS::DynamoDB::Table": f"arn:aws:dynamodb:us-east-1:111111111111:table/{ref}",
+        "AWS::S3::Bucket": f"arn:aws:s3:::{ref}",
+        "AWS::ECR::Repository": f"arn:aws:ecr:us-east-1:111111111111:repository/{ref}",
+        "AWS::Lambda::Function": f"arn:aws:lambda:us-east-1:111111111111:function:{ref}",
+        "AWS::IAM::Role": f"arn:aws:iam::111111111111:role/{ref}",
+        "AWS::Logs::LogGroup": f"arn:aws:logs:us-east-1:111111111111:log-group:{ref}:*",
+    }
+    if kind not in arns:
+        raise Unresolved(f"Fn::GetAtt {name}.Arn")
+    return arns[kind]
+
+
+def resolve(node):
+    """The string a value becomes once deployed in the invented account; raises Unresolved for anything else."""
+    if isinstance(node, str):
+        return node
+    if not (isinstance(node, dict) and len(node) == 1):
+        raise Unresolved(repr(node))
+    (function, argument), = node.items()
+    if function == "Ref":
+        if argument in PSEUDO:
+            return PSEUDO[argument]
+        if argument in PARAMETERS:
+            return PARAMETERS[argument]
+        return own_ref(argument)
+    if function == "Fn::GetAtt":
+        name, attribute = argument if isinstance(argument, list) else argument.split(".", 1)
+        if attribute != "Arn":
+            raise Unresolved(f"Fn::GetAtt {name}.{attribute}")
+        return own_arn(name)
+    if function == "Fn::ImportValue":
+        return IMPORTS[resolve(argument)]
+    if function == "Fn::Split":
+        return resolve(argument[1]).split(argument[0])
+    if function == "Fn::Select":
+        items = argument[1] if isinstance(argument[1], list) else resolve(argument[1])
+        return resolve(items[int(argument[0])])
+    if function == "Fn::Join":
+        return argument[0].join(resolve(item) for item in argument[1])
+    if function == "Fn::Sub":
+        text, variables = (argument, {}) if isinstance(argument, str) else argument
+
+        def value(match):
+            variable = match.group(1)
+            if variable in variables:
+                return resolve(variables[variable])
+            if "." in variable:
+                return resolve({"Fn::GetAtt": variable})
+            return resolve({"Ref": variable})
+        return re.sub(r"\$\{([^}!]*)\}", value, text)
+    raise Unresolved(function)
+
+
 def resolved_patterns(resources):
-    """The resource patterns that resolve with pseudo parameters alone; references to this stack are skipped."""
+    """Every resource pattern of a statement, resolved; nothing is skipped."""
     for resource in as_list(resources):
-        text = resource["Fn::Sub"] if isinstance(resource, dict) and "Fn::Sub" in resource else resource
-        if not isinstance(text, str):
+        yield resolve(resource)
+
+
+ECR_PULL = {"ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"}
+
+
+def shared_reach(policy):
+    """(shared resource, pattern) for every Allow in the policy that reaches a shared resource."""
+    found = []
+    for statement in policy:
+        actions = set(as_list(statement["Action"]))
+        # The listed reads on "*" touch no resource; test_no_resource_star covers them.
+        if statement["Effect"] != "Allow" or actions <= STAR_ACTIONS:
             continue
-        text = re.sub(r"\$\{(AWS::[A-Za-z]+)\}", lambda m: PSEUDO[m.group(1)], text)
-        if "${" not in text:
-            yield text
+        for pattern in resolved_patterns(statement["Resource"]):
+            for name, arn in SHARED_ARNS.items():
+                # Environment tasks pull their image from the shared repository; that read is the one exception.
+                if name == "image repository" and actions <= ECR_PULL:
+                    continue
+                if fnmatch.fnmatchcase(arn, pattern):
+                    found.append((name, pattern))
+    return found
+
+
+def environment_policies():
+    return {
+        "DeployRole": role_statements("DeployRole"),
+        "EnvironmentBoundary": RESOURCES["EnvironmentBoundary"]["Properties"]["PolicyDocument"]["Statement"],
+    }
 
 
 def strings_outside_sub(node):
@@ -312,18 +421,37 @@ class OpsTemplateTests(unittest.TestCase):
 
     def test_environment_permissions_exclude_shared_resources(self):
         # What an environment stack (deploy role) or an environment role (boundary) may touch: its own resources only.
-        policies = {
-            "DeployRole": role_statements("DeployRole"),
-            "EnvironmentBoundary": RESOURCES["EnvironmentBoundary"]["Properties"]["PolicyDocument"]["Statement"],
+        for where, policy in environment_policies().items():
+            self.assertEqual(shared_reach(policy), [], where)
+
+    def test_every_policy_resource_resolves(self):
+        # A pattern the check cannot resolve would be skipped silently, so every one must resolve.
+        for where, statement in statements():
+            for pattern in resolved_patterns(statement["Resource"]):
+                self.assertNotIn("${", pattern, where)
+
+    def test_shared_reach_sees_imports_variable_maps_and_getatt(self):
+        partition = "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}"
+        grants = {
+            "edge access table": {"Fn::Sub": [partition + ":table/${Table}",
+                                              {"Table": {"Fn::ImportValue": "CherryPreview-AccessTableName"}}]},
+            "reaper": {"Fn::GetAtt": ["ReaperFunction", "Arn"]},
+            "sandboxes table": {"Fn::Sub": "${SandboxesTable.Arn}"},
+            "artifact": {"Fn::Sub": "${ArtifactsBucket.Arn}/*"},
         }
-        for where, policy in policies.items():
-            for statement in policy:
-                # The listed reads on "*" touch no resource; test_no_resource_star covers them.
-                if statement["Effect"] != "Allow" or set(as_list(statement["Action"])) <= STAR_ACTIONS:
-                    continue
-                for pattern in resolved_patterns(statement["Resource"]):
-                    for name, arn in SHARED_ARNS.items():
-                        self.assertFalse(fnmatch.fnmatchcase(arn, pattern), f"{where} reaches the {name}: {pattern}")
+        for name, resource in grants.items():
+            for where, policy in environment_policies().items():
+                grant = {"Effect": "Allow", "Action": ["dynamodb:PutItem", "lambda:InvokeFunction", "s3:PutObject"],
+                         "Resource": [resource]}
+                self.assertIn(name, [n for n, _ in shared_reach(policy + [grant])], f"{where} + {name}")
+
+    def test_an_unresolvable_resource_fails_the_check(self):
+        grant = {"Effect": "Allow", "Action": ["dynamodb:PutItem"], "Resource": [{"Fn::ImportValue": "Unknown"}]}
+        with self.assertRaises(KeyError):
+            shared_reach([grant])
+        grant["Resource"] = [{"Fn::Sub": "${NoSuchResource.Arn}"}]
+        with self.assertRaises(KeyError):
+            shared_reach([grant])
 
     def test_builder_seed_data_stays_off_shared_functions(self):
         for statement in role_statements("BuilderRole"):
