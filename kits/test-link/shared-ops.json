@@ -1,0 +1,1603 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "cherry-preview-ops: sandboxes list, artifacts, image repository, builder, reaper and the 15-minute sweep for test links. Deploy in the same region as cherry-preview-edge (us-east-1), whose exports it imports. The builder and reaper code come from KitBucket.",
+  "Parameters": {
+    "KitBucket": {
+      "Type": "String",
+      "Description": "S3 bucket with the kit's code bundles, uploaded by env setup."
+    },
+    "BuilderCodeKey": {
+      "Type": "String",
+      "Description": "Key of the builder zip in KitBucket; it holds build.py at the top level."
+    },
+    "ReaperCodeKey": {
+      "Type": "String",
+      "Description": "Key of the reaper zip in KitBucket; its handler is reaper.handler (Python 3.12)."
+    }
+  },
+  "Resources": {
+    "SandboxesTable": {
+      "Type": "AWS::DynamoDB::Table",
+      "Properties": {
+        "TableName": "cherry-preview-sandboxes",
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "id",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "id",
+            "KeyType": "HASH"
+          }
+        ],
+        "SSESpecification": {
+          "SSEEnabled": true
+        }
+      }
+    },
+    "CounterSeedLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/cherry-preview-counter-seed",
+        "RetentionInDays": 14
+      }
+    },
+    "CounterSeedRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "cherry-preview-counter-seed",
+        "Description": "Writes the ALB rule priority counter into cherry-preview-sandboxes once",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "seed-counter",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "CounterSeedLogGroup",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:PutItem"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "SandboxesTable",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "CounterSeedFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": "cherry-preview-counter-seed",
+        "Runtime": "python3.12",
+        "Handler": "index.handler",
+        "Timeout": 60,
+        "MemorySize": 128,
+        "Role": {
+          "Fn::GetAtt": [
+            "CounterSeedRole",
+            "Arn"
+          ]
+        },
+        "LoggingConfig": {
+          "LogGroup": {
+            "Ref": "CounterSeedLogGroup"
+          }
+        },
+        "Code": {
+          "ZipFile": "# Seeds the ALB rule priority counter in the sandboxes table once; the builder takes the next\n# priority with UpdateItem ADD rulePriority :1. Always answers CloudFormation, so a failure never hangs the stack.\nimport json\nimport urllib.request\n\nimport boto3\nfrom botocore.exceptions import ClientError\n\n\ndef answer(event, status, reason):\n    body = json.dumps({\n        \"Status\": status, \"Reason\": reason[:500],\n        \"PhysicalResourceId\": event.get(\"PhysicalResourceId\") or \"counter#rulePriority\",\n        \"StackId\": event[\"StackId\"], \"RequestId\": event[\"RequestId\"],\n        \"LogicalResourceId\": event[\"LogicalResourceId\"], \"Data\": {},\n    }).encode()\n    request = urllib.request.Request(event[\"ResponseURL\"], data=body, method=\"PUT\",\n                                     headers={\"Content-Type\": \"\", \"Content-Length\": str(len(body))})\n    urllib.request.urlopen(request, timeout=30)\n\n\ndef handler(event, context):\n    status, reason = \"SUCCESS\", \"ok\"\n    try:\n        if event[\"RequestType\"] in (\"Create\", \"Update\"):\n            props = event[\"ResourceProperties\"]\n            try:\n                boto3.client(\"dynamodb\").put_item(\n                    TableName=props[\"TableName\"],\n                    Item={\"id\": {\"S\": props[\"CounterId\"]}, \"rulePriority\": {\"N\": \"0\"}},\n                    ConditionExpression=\"attribute_not_exists(id)\")\n            except ClientError as error:\n                # The counter already exists: keep its value, priorities in use must not repeat.\n                if error.response[\"Error\"][\"Code\"] != \"ConditionalCheckFailedException\":\n                    raise\n    except Exception as error:\n        status, reason = \"FAILED\", f\"{error.__class__.__name__}: {error}\"\n    print(json.dumps({\"request\": event.get(\"RequestType\"), \"status\": status, \"reason\": reason}))\n    answer(event, status, reason)\n"
+        }
+      }
+    },
+    "RulePriorityCounter": {
+      "Type": "AWS::CloudFormation::CustomResource",
+      "Properties": {
+        "ServiceToken": {
+          "Fn::GetAtt": [
+            "CounterSeedFunction",
+            "Arn"
+          ]
+        },
+        "ServiceTimeout": 300,
+        "TableName": {
+          "Ref": "SandboxesTable"
+        },
+        "CounterId": "counter#rulePriority"
+      }
+    },
+    "ArtifactsBucket": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketName": {
+          "Fn::Sub": "cherry-preview-artifacts-${AWS::AccountId}-${AWS::Region}"
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "expire-after-8-days",
+              "Status": "Enabled",
+              "ExpirationInDays": 8,
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    "ArtifactsBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {
+          "Ref": "ArtifactsBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "TlsOnly",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "ArtifactsBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${ArtifactsBucket.Arn}/*"
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "EcrRepository": {
+      "Type": "AWS::ECR::Repository",
+      "Properties": {
+        "RepositoryName": "cherry-preview",
+        "EmptyOnDelete": true,
+        "ImageTagMutability": "MUTABLE",
+        "ImageScanningConfiguration": {
+          "ScanOnPush": false
+        },
+        "LifecyclePolicy": {
+          "LifecyclePolicyText": "{\"rules\":[{\"rulePriority\":1,\"description\":\"Expire untagged images after 1 day\",\"selection\":{\"tagStatus\":\"untagged\",\"countType\":\"sinceImagePushed\",\"countUnit\":\"days\",\"countNumber\":1},\"action\":{\"type\":\"expire\"}},{\"rulePriority\":2,\"description\":\"Keep the newest 50 images\",\"selection\":{\"tagStatus\":\"any\",\"countType\":\"imageCountMoreThan\",\"countNumber\":50},\"action\":{\"type\":\"expire\"}}]}"
+        }
+      }
+    },
+    "ScheduleGroup": {
+      "Type": "AWS::Scheduler::ScheduleGroup",
+      "Properties": {
+        "Name": "cherry-preview"
+      }
+    },
+    "EnvironmentBoundary": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "ManagedPolicyName": "cherry-preview-env-boundary",
+        "Description": "Most a role made by an environment stack can ever do: cherry-preview-env-* resources only",
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "ecr:GetAuthorizationToken"
+              ],
+              "Resource": "*"
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "ecr:BatchGetImage",
+                "ecr:GetDownloadUrlForLayer",
+                "ecr:BatchCheckLayerAvailability"
+              ],
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "EcrRepository",
+                    "Arn"
+                  ]
+                }
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "logs:CreateLogGroup",
+                "logs:CreateLogStream",
+                "logs:PutLogEvents"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:cherry-preview-env-*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/cherry-preview-env-*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ecs/cherry-preview-env-*"
+                }
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:*"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/cherry-preview-env-*"
+                }
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "sqs:*"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:cherry-preview-env-*"
+                }
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "s3:*"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::cherry-preview-env-*"
+                }
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "lambda:InvokeFunction"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-env-*"
+                }
+              ]
+            },
+            {
+              "Effect": "Deny",
+              "Action": [
+                "dynamodb:*",
+                "s3:*"
+              ],
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "SandboxesTable",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${SandboxesTable.Arn}/*"
+                },
+                {
+                  "Fn::GetAtt": [
+                    "ArtifactsBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${ArtifactsBucket.Arn}/*"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "DeployRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "cherry-preview-deploy",
+        "Description": "Role CloudFormation uses for each cherry-preview environment stack",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "cloudformation.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "deploy-environment",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ecs:*"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/cherry-preview-env-*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/cherry-preview-env-*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/cherry-preview-env-*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/cherry-preview-env-*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "elasticloadbalancing:CreateRule"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::ImportValue": "CherryPreview-AlbListenerArn"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "elasticloadbalancing:*"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": [
+                        "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener-rule/${ListenerPath}/*",
+                        {
+                          "ListenerPath": {
+                            "Fn::Select": [
+                              1,
+                              {
+                                "Fn::Split": [
+                                  "listener/",
+                                  {
+                                    "Fn::ImportValue": "CherryPreview-AlbListenerArn"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/cherry-preview-env-*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:*"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-env-*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sqs:*"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:cherry-preview-env-*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:*"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/cherry-preview-env-*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:*"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::cherry-preview-env-*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:*"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:cherry-preview-env-*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/cherry-preview-env-*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ecs/cherry-preview-env-*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "iam:CreateRole",
+                    "iam:PutRolePolicy",
+                    "iam:AttachRolePolicy",
+                    "iam:PutRolePermissionsBoundary"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cherry-preview-env-*"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "iam:PermissionsBoundary": {
+                        "Ref": "EnvironmentBoundary"
+                      }
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "iam:GetRole",
+                    "iam:GetRolePolicy",
+                    "iam:ListRolePolicies",
+                    "iam:ListAttachedRolePolicies",
+                    "iam:DeleteRole",
+                    "iam:DeleteRolePolicy",
+                    "iam:DetachRolePolicy",
+                    "iam:TagRole",
+                    "iam:UntagRole"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cherry-preview-env-*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "iam:PassRole"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cherry-preview-env-*"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "iam:PassedToService": [
+                        "ecs-tasks.amazonaws.com",
+                        "lambda.amazonaws.com"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "Effect": "Deny",
+                  "Action": [
+                    "dynamodb:*",
+                    "s3:*"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "SandboxesTable",
+                        "Arn"
+                      ]
+                    },
+                    {
+                      "Fn::Sub": "${SandboxesTable.Arn}/*"
+                    },
+                    {
+                      "Fn::GetAtt": [
+                        "ArtifactsBucket",
+                        "Arn"
+                      ]
+                    },
+                    {
+                      "Fn::Sub": "${ArtifactsBucket.Arn}/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Deny",
+                  "Action": [
+                    "lambda:*"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-reaper"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-counter-seed"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "SchedulerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "cherry-preview-scheduler",
+        "Description": "EventBridge Scheduler invokes cherry-preview-reaper with it",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "scheduler.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "invoke-reaper",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:InvokeFunction"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "ReaperFunction",
+                        "Arn"
+                      ]
+                    },
+                    {
+                      "Fn::Sub": "${ReaperFunction.Arn}:*"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "BuilderLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/aws/codebuild/cherry-preview-builder",
+        "RetentionInDays": 14
+      }
+    },
+    "BuilderRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "cherry-preview-builder",
+        "Description": "CodeBuild role of cherry-preview-builder: builds the image and deploys one environment stack",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "codebuild.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "build-environment",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "BuilderLogGroup",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::${KitBucket}/${BuilderCodeKey}"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:ListBucket"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "ArtifactsBucket",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject",
+                    "s3:DeleteObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${ArtifactsBucket.Arn}/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ecr:GetAuthorizationToken"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ecr:BatchCheckLayerAvailability",
+                    "ecr:BatchGetImage",
+                    "ecr:GetDownloadUrlForLayer",
+                    "ecr:InitiateLayerUpload",
+                    "ecr:UploadLayerPart",
+                    "ecr:CompleteLayerUpload",
+                    "ecr:PutImage",
+                    "ecr:DescribeImages"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "EcrRepository",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:Query"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "SandboxesTable",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:DeleteItem"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": [
+                        "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AccessTableName}",
+                        {
+                          "AccessTableName": {
+                            "Fn::ImportValue": "CherryPreview-AccessTableName"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudfront-keyvaluestore:DescribeKeyValueStore",
+                    "cloudfront-keyvaluestore:GetKey",
+                    "cloudfront-keyvaluestore:PutKey",
+                    "cloudfront-keyvaluestore:DeleteKey",
+                    "cloudfront-keyvaluestore:UpdateKeys"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::ImportValue": "CherryPreview-AccessKvsArn"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "elasticloadbalancing:CreateRule"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::ImportValue": "CherryPreview-AlbListenerArn"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "elasticloadbalancing:CreateRule",
+                    "elasticloadbalancing:ModifyRule",
+                    "elasticloadbalancing:DeleteRule",
+                    "elasticloadbalancing:AddTags"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": [
+                        "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener-rule/${ListenerPath}/*",
+                        {
+                          "ListenerPath": {
+                            "Fn::Select": [
+                              1,
+                              {
+                                "Fn::Split": [
+                                  "listener/",
+                                  {
+                                    "Fn::ImportValue": "CherryPreview-AlbListenerArn"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudformation:ListStacks"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudformation:DescribeStacks",
+                    "cloudformation:DescribeStackEvents",
+                    "cloudformation:DescribeStackResources",
+                    "cloudformation:GetTemplate",
+                    "cloudformation:DescribeChangeSet",
+                    "cloudformation:ExecuteChangeSet",
+                    "cloudformation:DeleteChangeSet",
+                    "cloudformation:DeleteStack",
+                    "cloudformation:TagResource"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/cherry-preview-*/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudformation:CreateStack",
+                    "cloudformation:UpdateStack",
+                    "cloudformation:CreateChangeSet"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/cherry-preview-*/*"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "cloudformation:RoleArn": {
+                        "Fn::GetAtt": [
+                          "DeployRole",
+                          "Arn"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "Effect": "Deny",
+                  "Action": [
+                    "cloudformation:*"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/cherry-preview-edge/*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/cherry-preview-ops/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "iam:PassRole"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "DeployRole",
+                        "Arn"
+                      ]
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "iam:PassedToService": "cloudformation.amazonaws.com"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "scheduler:CreateSchedule",
+                    "scheduler:UpdateSchedule",
+                    "scheduler:GetSchedule",
+                    "scheduler:DeleteSchedule"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/cherry-preview/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "iam:PassRole"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "SchedulerRole",
+                        "Arn"
+                      ]
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "iam:PassedToService": "scheduler.amazonaws.com"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:PutItem",
+                    "dynamodb:BatchWriteItem"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/cherry-preview-env-*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:PutObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::cherry-preview-env-*/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:InvokeFunction"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-env-*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Deny",
+                  "Action": [
+                    "dynamodb:BatchWriteItem",
+                    "dynamodb:DeleteItem"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "SandboxesTable",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Deny",
+                  "Action": [
+                    "lambda:InvokeFunction"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "CounterSeedFunction",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "BuilderProject": {
+      "Type": "AWS::CodeBuild::Project",
+      "Properties": {
+        "Name": "cherry-preview-builder",
+        "Description": "Builds the pinned commits of one test link and deploys its stack; start with ENV_ID and PINS",
+        "ServiceRole": {
+          "Fn::GetAtt": [
+            "BuilderRole",
+            "Arn"
+          ]
+        },
+        "Source": {
+          "Type": "NO_SOURCE",
+          "BuildSpec": "version: 0.2\nenv:\n  shell: bash\nphases:\n  build:\n    commands:\n      - test -n \"$ENV_ID\" || { echo \"ENV_ID is empty\"; exit 1; }\n      - rm -rf /tmp/builder && mkdir -p /tmp/builder\n      - aws s3 cp \"s3://$KIT_BUCKET/$BUILDER_CODE_KEY\" /tmp/builder.zip\n      - unzip -q /tmp/builder.zip -d /tmp/builder\n      - cd /tmp/builder && python3 build.py\n"
+        },
+        "Artifacts": {
+          "Type": "NO_ARTIFACTS"
+        },
+        "TimeoutInMinutes": 60,
+        "QueuedTimeoutInMinutes": 30,
+        "LogsConfig": {
+          "CloudWatchLogs": {
+            "Status": "ENABLED",
+            "GroupName": {
+              "Ref": "BuilderLogGroup"
+            }
+          }
+        },
+        "Environment": {
+          "Type": "LINUX_CONTAINER",
+          "ComputeType": "BUILD_GENERAL1_MEDIUM",
+          "Image": "aws/codebuild/amazonlinux-x86_64-standard:5.0",
+          "PrivilegedMode": true,
+          "EnvironmentVariables": [
+            {
+              "Name": "ENV_ID",
+              "Type": "PLAINTEXT",
+              "Value": ""
+            },
+            {
+              "Name": "PINS",
+              "Type": "PLAINTEXT",
+              "Value": ""
+            },
+            {
+              "Name": "KIT_BUCKET",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Ref": "KitBucket"
+              }
+            },
+            {
+              "Name": "BUILDER_CODE_KEY",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Ref": "BuilderCodeKey"
+              }
+            },
+            {
+              "Name": "ARTIFACTS_BUCKET",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Ref": "ArtifactsBucket"
+              }
+            },
+            {
+              "Name": "SANDBOXES_TABLE",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Ref": "SandboxesTable"
+              }
+            },
+            {
+              "Name": "ECR_REPOSITORY_URI",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Fn::GetAtt": [
+                  "EcrRepository",
+                  "RepositoryUri"
+                ]
+              }
+            },
+            {
+              "Name": "DEPLOY_ROLE_ARN",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Fn::GetAtt": [
+                  "DeployRole",
+                  "Arn"
+                ]
+              }
+            },
+            {
+              "Name": "SCHEDULE_GROUP",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Ref": "ScheduleGroup"
+              }
+            },
+            {
+              "Name": "SCHEDULER_ROLE_ARN",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Fn::GetAtt": [
+                  "SchedulerRole",
+                  "Arn"
+                ]
+              }
+            },
+            {
+              "Name": "REAPER_ARN",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Fn::GetAtt": [
+                  "ReaperFunction",
+                  "Arn"
+                ]
+              }
+            },
+            {
+              "Name": "ACCESS_TABLE",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Fn::ImportValue": "CherryPreview-AccessTableName"
+              }
+            },
+            {
+              "Name": "ACCESS_KVS_ARN",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Fn::ImportValue": "CherryPreview-AccessKvsArn"
+              }
+            },
+            {
+              "Name": "ALB_LISTENER_ARN",
+              "Type": "PLAINTEXT",
+              "Value": {
+                "Fn::ImportValue": "CherryPreview-AlbListenerArn"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "ReaperLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/cherry-preview-reaper",
+        "RetentionInDays": 14
+      }
+    },
+    "ReaperRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "cherry-preview-reaper",
+        "Description": "Lambda role of cherry-preview-reaper: deletes expired or requested environments and sweeps leftovers",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "reap-environments",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "ReaperLogGroup",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:Query",
+                    "dynamodb:Scan"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "SandboxesTable",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudformation:ListStacks"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "tag:GetResources"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ce:GetCostAndUsage"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudformation:DeleteStack",
+                    "cloudformation:DescribeStacks",
+                    "cloudformation:DescribeStackEvents",
+                    "cloudformation:DescribeStackResources"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/cherry-preview-*/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Deny",
+                  "Action": [
+                    "cloudformation:*"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/cherry-preview-edge/*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/cherry-preview-ops/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "iam:PassRole"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "DeployRole",
+                        "Arn"
+                      ]
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "iam:PassedToService": "cloudformation.amazonaws.com"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "scheduler:GetSchedule",
+                    "scheduler:DeleteSchedule"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/cherry-preview/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:ListBucket"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "ArtifactsBucket",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:DeleteObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${ArtifactsBucket.Arn}/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ecr:ListImages",
+                    "ecr:DescribeImages",
+                    "ecr:BatchDeleteImage"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "EcrRepository",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:DeleteItem"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": [
+                        "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${AccessTableName}",
+                        {
+                          "AccessTableName": {
+                            "Fn::ImportValue": "CherryPreview-AccessTableName"
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudfront-keyvaluestore:DescribeKeyValueStore",
+                    "cloudfront-keyvaluestore:DeleteKey"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::ImportValue": "CherryPreview-AccessKvsArn"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "elasticloadbalancing:DeleteRule"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": [
+                        "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:listener-rule/${ListenerPath}/*",
+                        {
+                          "ListenerPath": {
+                            "Fn::Select": [
+                              1,
+                              {
+                                "Fn::Split": [
+                                  "listener/",
+                                  {
+                                    "Fn::ImportValue": "CherryPreview-AlbListenerArn"
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "ReaperFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": "cherry-preview-reaper",
+        "Description": "Input {\"id\": \"<env id>\"} or {\"sweep\": true}",
+        "Runtime": "python3.12",
+        "Handler": "reaper.handler",
+        "Timeout": 900,
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "ReaperRole",
+            "Arn"
+          ]
+        },
+        "LoggingConfig": {
+          "LogGroup": {
+            "Ref": "ReaperLogGroup"
+          }
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "KitBucket"
+          },
+          "S3Key": {
+            "Ref": "ReaperCodeKey"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "SANDBOXES_TABLE": {
+              "Ref": "SandboxesTable"
+            },
+            "ARTIFACTS_BUCKET": {
+              "Ref": "ArtifactsBucket"
+            },
+            "ECR_REPOSITORY": {
+              "Ref": "EcrRepository"
+            },
+            "SCHEDULE_GROUP": {
+              "Ref": "ScheduleGroup"
+            },
+            "DEPLOY_ROLE_ARN": {
+              "Fn::GetAtt": [
+                "DeployRole",
+                "Arn"
+              ]
+            },
+            "ACCESS_TABLE": {
+              "Fn::ImportValue": "CherryPreview-AccessTableName"
+            },
+            "ACCESS_KVS_ARN": {
+              "Fn::ImportValue": "CherryPreview-AccessKvsArn"
+            },
+            "ALB_LISTENER_ARN": {
+              "Fn::ImportValue": "CherryPreview-AlbListenerArn"
+            }
+          }
+        }
+      }
+    },
+    "SweepSchedule": {
+      "Type": "AWS::Scheduler::Schedule",
+      "Properties": {
+        "Name": "cherry-preview-sweep",
+        "GroupName": {
+          "Ref": "ScheduleGroup"
+        },
+        "Description": "Second guarantee: the reaper sweeps expired environments and leftovers by tag",
+        "ScheduleExpression": "rate(15 minutes)",
+        "State": "ENABLED",
+        "FlexibleTimeWindow": {
+          "Mode": "OFF"
+        },
+        "Target": {
+          "Arn": {
+            "Fn::GetAtt": [
+              "ReaperFunction",
+              "Arn"
+            ]
+          },
+          "RoleArn": {
+            "Fn::GetAtt": [
+              "SchedulerRole",
+              "Arn"
+            ]
+          },
+          "Input": "{\"sweep\": true}",
+          "RetryPolicy": {
+            "MaximumRetryAttempts": 2,
+            "MaximumEventAgeInSeconds": 600
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "ArtifactsBucket": {
+      "Description": "Artifacts at s3://<bucket>/<id>/<owner>-<repo>.zip; objects expire after 8 days",
+      "Value": {
+        "Ref": "ArtifactsBucket"
+      },
+      "Export": {
+        "Name": "CherryPreview-ArtifactsBucket"
+      }
+    },
+    "SandboxesTable": {
+      "Description": "cherry-preview-sandboxes, key id; the item counter#rulePriority holds the last ALB rule priority",
+      "Value": {
+        "Ref": "SandboxesTable"
+      },
+      "Export": {
+        "Name": "CherryPreview-SandboxesTable"
+      }
+    },
+    "ReaperArn": {
+      "Description": "cherry-preview-reaper; input {\"id\": ...} or {\"sweep\": true}",
+      "Value": {
+        "Fn::GetAtt": [
+          "ReaperFunction",
+          "Arn"
+        ]
+      },
+      "Export": {
+        "Name": "CherryPreview-ReaperArn"
+      }
+    },
+    "SchedulerRoleArn": {
+      "Description": "Role for schedules in the cherry-preview group that invoke the reaper",
+      "Value": {
+        "Fn::GetAtt": [
+          "SchedulerRole",
+          "Arn"
+        ]
+      },
+      "Export": {
+        "Name": "CherryPreview-SchedulerRoleArn"
+      }
+    },
+    "BuilderProject": {
+      "Description": "CodeBuild project; start it with ENV_ID and PINS",
+      "Value": {
+        "Ref": "BuilderProject"
+      },
+      "Export": {
+        "Name": "CherryPreview-BuilderProject"
+      }
+    }
+  }
+}
