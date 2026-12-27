@@ -294,6 +294,10 @@ public actor AgentSessions {
         _ = try await connect(row, prompt: prompt)
     }
 
+    func injectWriteFault(_ fault: (@Sendable () throws -> Void)?) {
+        storage.fault = fault
+    }
+
     public func status(_ id: String) throws -> AgentSessionStatus {
         let row = try storage.read(id)
         return row.status(lastReplyAt: row.state == .idle ? try storage.lastReplyAt(id) : nil)
@@ -734,8 +738,10 @@ private struct SessionEventPayload: Encodable {
     }
 }
 
-private struct SessionStorage {
+private final class SessionStorage {
     private let db: DB
+    /// Tests make SQLite writes fail through this, the way a full disk does.
+    var fault: (@Sendable () throws -> Void)?
     private static let sessionColumns = """
         SELECT id, card, role, title, cwd, access, provider, model, effort, provider_id, state, last_error,
                resets_at, quota_attempt, pending, settled_at
@@ -764,6 +770,7 @@ private struct SessionStorage {
     }
 
     func write(_ row: SessionRow, event: SessionEventPayload? = nil, now: Date) throws {
+        try fault?()
         let pending = String(decoding: try JSONEncoder().encode(row.pending), as: UTF8.self)
         try db.transaction {
             try db.run("""

@@ -44,7 +44,17 @@ private actor SessionDriverFake: AgentDriver {
         return stream.stream
     }
 
-    func send(_ text: String) { sent.append(text) }
+    private var sendFails = false
+
+    func failSends() { sendFails = true }
+
+    func send(_ text: String) async throws {
+        guard sendFails else { return sent.append(text) }
+        // The agent still talks while the message fails to go out.
+        stream.continuation.yield(.text("Half a row."))
+        try await Task.sleep(for: .milliseconds(50))
+        throw SessionDriverFakeError.sendFailed
+    }
     func answer(requestId: String, text: String) { answers[requestId] = text }
 
     func interrupt() {
@@ -55,6 +65,23 @@ private actor SessionDriverFake: AgentDriver {
 
     func emit(_ event: AgentEvent) { stream.continuation.yield(event) }
     func finish() { stream.continuation.finish() }
+}
+
+private enum SessionDriverFakeError: Error { case sendFailed }
+
+/// Fails the next `count` session writes, then lets them through.
+private final class WriteFault: Sendable {
+    private let left: Mutex<Int>
+
+    init(failing count: Int) { left = Mutex(count) }
+
+    func check() throws {
+        let fails = left.withLock { value in
+            defer { value = max(0, value - 1) }
+            return value > 0
+        }
+        if fails { throw StoreError.sqlite("database or disk is full") }
+    }
 }
 
 private final class LogLines: Sendable {
@@ -604,6 +631,49 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
             #expect(await claude.prompts.count == 1)
             #expect(try await supervisor.status(id).state == "running")
             try healWrites(disk)
+        }
+    }
+    @Test("F2 F5 a helper's message is routed by the state after the last save attempt", arguments: [2, 3])
+    func sendRoutesAfterLastAttempt(failing count: Int) async throws {
+        let log = LogLines()
+        let supervisor = try sessions(log: log)
+        let id = try await start(supervisor)
+        let fault = WriteFault(failing: count)
+        await supervisor.injectWriteFault { try fault.check() }
+        await claude.emit(.question(id: "choice", text: "Which bed?", options: []))
+        try await eventually { !log.lines.isEmpty }
+        var refused = 0
+        while true {
+            do {
+                try await supervisor.send(id, text: "The sunny one.")
+                break
+            } catch is StoreError {
+                refused += 1
+                try #require(refused < 5)
+            }
+            #expect(await claude.answers.isEmpty)
+            #expect(await claude.sent.isEmpty)
+        }
+        #expect(await claude.answers == ["choice": "The sunny one."])
+        #expect(await claude.sent.isEmpty)
+        #expect(try await supervisor.pending(id).isEmpty)
+        #expect(try await supervisor.events(id, since: 0).map(\.type) == ["user", "question", "user"])
+    }
+
+    @Test("F1 a failed send on the same connection keeps what the agent said meanwhile")
+    func failedSendKeepsHeldWrites() async throws {
+        try await withDatabase { path in
+            let log = LogLines()
+            let supervisor = try sessions(path: path, log: log)
+            let id = try await start(supervisor)
+            await claude.failSends()
+            let disk = try failWrites(path, on: "INSERT ON agent_events", when: "NEW.type = 'text'")
+            await #expect(throws: SessionDriverFakeError.self) { try await supervisor.send(id, text: "Now the roses.") }
+            #expect(log.lines.contains { $0.contains("could not save text") })
+            #expect(try await supervisor.status(id).lastError == "agent send failed")
+            try healWrites(disk)
+            try await advanceUntil { try await supervisor.last(id)?.text == "Half a row." }
+            #expect(try await supervisor.events(id, since: 0).map(\.type) == ["user", "user", "text"])
         }
     }
 }
