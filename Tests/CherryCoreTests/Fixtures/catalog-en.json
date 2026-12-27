@@ -1519,5 +1519,55 @@
   "probe": {
    "-": "English"
   }
+ },
+ "InfraDiagram": {
+  "Infrastructure": {
+   "-": "Infrastructure"
+  },
+  "Opens the full text": {
+   "-": "Opens the full text"
+  },
+  "Support items": {
+   "-": "Support items"
+  },
+  "added": {
+   "-": "added"
+  },
+  "cache": {
+   "-": "cache"
+  },
+  "changed": {
+   "-": "changed"
+  },
+  "database": {
+   "-": "database"
+  },
+  "external": {
+   "-": "external"
+  },
+  "fake": {
+   "-": "fake"
+  },
+  "function": {
+   "-": "function"
+  },
+  "probe": {
+   "-": "English"
+  },
+  "queue": {
+   "-": "queue"
+  },
+  "removed": {
+   "-": "removed"
+  },
+  "service": {
+   "-": "service"
+  },
+  "storage": {
+   "-": "storage"
+  },
+  "web": {
+   "-": "web"
+  }
  }
 }

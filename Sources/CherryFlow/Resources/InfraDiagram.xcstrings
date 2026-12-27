@@ -1,0 +1,278 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Infrastructure": {
+      "comment": "Accessible title of the diagram of what a delivery adds, changes or removes in the infrastructure.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Infrastructure"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Infraestrutura"
+          }
+        }
+      }
+    },
+    "Opens the full text": {
+      "comment": "VoiceOver hint of an infra item that opens its full text in a popover.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens the full text"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre o texto completo"
+          }
+        }
+      }
+    },
+    "Support items": {
+      "comment": "Heading of the list under the infra diagram: DNS records, certificates, roles and rules.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Support items"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Itens de apoio"
+          }
+        }
+      }
+    },
+    "added": {
+      "comment": "Read out for an infra item or support item the delivery adds.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "added"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "adicionado"
+          }
+        }
+      }
+    },
+    "cache": {
+      "comment": "Kind of an infra item: a cache.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cache"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cache"
+          }
+        }
+      }
+    },
+    "changed": {
+      "comment": "Read out for an infra item or support item the delivery changes.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "changed"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "alterado"
+          }
+        }
+      }
+    },
+    "database": {
+      "comment": "Kind of an infra item: a database.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "database"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "banco de dados"
+          }
+        }
+      }
+    },
+    "external": {
+      "comment": "Kind of an infra item: a service outside the system.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "external"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "externo"
+          }
+        }
+      }
+    },
+    "fake": {
+      "comment": "Badge on an infra item that is a stand-in, such as a stub or an emulator.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "fake"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "falso"
+          }
+        }
+      }
+    },
+    "function": {
+      "comment": "Kind of an infra item: a serverless function.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "function"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "função"
+          }
+        }
+      }
+    },
+    "probe": {
+      "comment": "Shows which language the table loads, for --l10n-probe.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        }
+      }
+    },
+    "queue": {
+      "comment": "Kind of an infra item: a message queue.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "queue"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "fila"
+          }
+        }
+      }
+    },
+    "removed": {
+      "comment": "Read out for an infra item or support item the delivery removes.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "removed"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "removido"
+          }
+        }
+      }
+    },
+    "service": {
+      "comment": "Kind of an infra item: a running service.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "service"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "serviço"
+          }
+        }
+      }
+    },
+    "storage": {
+      "comment": "Kind of an infra item: file or object storage.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "storage"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "armazenamento"
+          }
+        }
+      }
+    },
+    "web": {
+      "comment": "Kind of an infra item: what users reach, such as a site or a web app.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "web"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "web"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
