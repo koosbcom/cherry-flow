@@ -85,6 +85,7 @@ public actor AgentSessions {
     public static let retention: TimeInterval = 30 * 24 * 60 * 60
     private static let quotaDelays: [TimeInterval] = [15 * 60, 30 * 60, 60 * 60, 120 * 60]
     private static let continuationPrompt = "Continue where you stopped."
+    private static let saveRetryDelays: [TimeInterval] = [1, 2, 5, 15, 30, 60]
 
     private struct Live {
         let driver: any AgentDriver
@@ -97,6 +98,27 @@ public actor AgentSessions {
         let task: Task<Void, Never>
     }
 
+    /// A driver write SQLite refused, kept in memory so the session's end is not lost.
+    private enum HeldWrite {
+        case event(AgentEvent, at: Date)
+        case streamEnded
+
+        var name: String {
+            switch self {
+            case .event(let event, let date): SessionEventPayload.driver(event, at: date, paused: false).type
+            case .streamEnded: "stream end"
+            }
+        }
+    }
+
+    /// Writes waiting, in order, for the database to accept them again.
+    private struct Backlog {
+        let token = UUID()
+        var writes: [HeldWrite]
+        var attempt = 0
+        var task: Task<Void, Never>?
+    }
+
     private let storage: SessionStorage
     private let factory: DriverFactory
     private let now: @Sendable () -> Date
@@ -105,6 +127,7 @@ public actor AgentSessions {
     private var live: [String: Live] = [:]
     private var retries: [String: Retry] = [:]
     private var busy: Set<String> = []
+    private var backlogs: [String: Backlog] = [:]
     private var quota = QuotaRouter()
 
     public var depletedUntil: [String: Date] { quota.depletedUntil }
@@ -124,6 +147,7 @@ public actor AgentSessions {
     deinit {
         for entry in live.values { entry.reader.cancel() }
         for retry in retries.values { retry.task.cancel() }
+        for backlog in backlogs.values { backlog.task?.cancel() }
     }
 
     private static func waitUntil(_ deadline: Date) async throws {
@@ -155,6 +179,7 @@ public actor AgentSessions {
         }
         try beginCommand(id)
         defer { busy.remove(id) }
+        flushBacklog(id)
         var row = try storage.read(id)
         try row.requireOpen()
         guard row.resetsAt == nil else { throw AgentSessionError.paused }
@@ -167,7 +192,7 @@ public actor AgentSessions {
             row.config.cwd = cwd
         }
         row.run()
-        try storage.write(row, event: .user(text), now: now())
+        try save(row, event: .user(text))
         if moved { await disconnect(id) }
         if live[id] == nil, row.providerID == nil {
             _ = try await connect(row, prompt: text)
@@ -187,6 +212,7 @@ public actor AgentSessions {
     private func reply(_ id: String, requestId: String, text: String, event: SessionEventPayload) async throws {
         try beginCommand(id)
         defer { busy.remove(id) }
+        flushBacklog(id)
         var row = try storage.read(id)
         try row.requireOpen()
         guard row.resetsAt == nil else { throw AgentSessionError.paused }
@@ -198,7 +224,7 @@ public actor AgentSessions {
         row.pending.removeAll { $0.requestId == requestId }
         row.state = row.pending.isEmpty ? .running : .waiting
         row.lastError = nil
-        try storage.write(row, event: event, now: now())
+        try save(row, event: event)
         do {
             try await driver.answer(requestId: requestId, text: text)
         } catch {
@@ -207,7 +233,7 @@ public actor AgentSessions {
                 current.state = .waiting
                 current.lastError = "agent answer failed"
                 if !current.pending.contains(where: { $0.requestId == requestId }) { current.pending.append(request) }
-                try storage.write(current, now: now())
+                try save(current)
             }
             throw error
         }
@@ -224,6 +250,7 @@ public actor AgentSessions {
     private func end(_ id: String, settle: Bool) async throws {
         try beginCommand(id)
         defer { busy.remove(id) }
+        flushBacklog(id)
         var row = try storage.read(id)
         guard row.settledAt == nil else { return }
         let date = now()
@@ -233,7 +260,7 @@ public actor AgentSessions {
         row.resetsAt = nil
         row.quotaAttempt = 0
         if settle { row.settledAt = date }
-        try storage.write(row, now: date)
+        try save(row, now: date)
         await disconnect(id)
         removeHelperDirectory(row)
     }
@@ -241,6 +268,7 @@ public actor AgentSessions {
     public func switchProvider(_ id: String, provider: AgentProvider, model: String, effort: Effort) async throws {
         try beginCommand(id)
         defer { busy.remove(id) }
+        flushBacklog(id)
         var row = try storage.read(id)
         try row.requireOpen()
         guard row.provider != provider else { throw AgentSessionError.sameProvider }
@@ -252,7 +280,7 @@ public actor AgentSessions {
         row.pending = []
         row.quotaAttempt = 0
         row.run()
-        try storage.write(row, now: now())
+        try save(row)
         await disconnect(id)
         _ = try await connect(row, prompt: prompt)
     }
@@ -376,6 +404,8 @@ public actor AgentSessions {
             await self?.streamEnded(id, generation: generation)
         }
         live[id] = Live(driver: driver, generation: generation, reader: reader)
+        // Writes held from an earlier connection describe a turn this one replaced.
+        dropBacklog(id)
         return driver
     }
 
@@ -391,6 +421,7 @@ public actor AgentSessions {
 
     private func disconnect(_ id: String) async {
         retries.removeValue(forKey: id)?.task.cancel()
+        dropBacklog(id)
         if let current = live.removeValue(forKey: id) {
             // A driver closes once nobody reads its events, and a closed driver has no turn left to interrupt.
             await current.driver.interrupt()
@@ -414,19 +445,55 @@ public actor AgentSessions {
     }
 
     private func fail(_ id: String, message: String) throws {
+        try markFailed(id, message: message, superseding: true)
+    }
+
+    private func markFailed(_ id: String, message: String, superseding: Bool) throws {
         var row = try storage.read(id)
         row.state = .error
         row.lastError = message
         row.pending = []
-        try storage.write(row, now: now())
+        if superseding { try save(row) } else { try storage.write(row, now: now()) }
         removeHelperDirectory(row)
+    }
+
+    /// A command's own write wins over driver writes still held from before it.
+    private func save(_ row: SessionRow, event: SessionEventPayload? = nil, now date: Date? = nil) throws {
+        try storage.write(row, event: event, now: date ?? now())
+        dropBacklog(row.config.id)
     }
 
     private func receive(_ event: AgentEvent, for id: String, generation: UUID) {
         guard live[id]?.generation == generation else { return }
+        hold(.event(event, at: now()), for: id)
+    }
+
+    private func streamEnded(_ id: String, generation: UUID) {
+        guard live[id]?.generation == generation else { return }
+        live[id] = nil
+        hold(.streamEnded, for: id)
+    }
+
+    /// Writes now, or keeps the write in memory behind earlier ones SQLite refused, so none is lost or reordered.
+    private func hold(_ write: HeldWrite, for id: String) {
+        if let backlog = backlogs[id] {
+            backlogs[id]?.writes.append(write)
+            log("agent session \(id) holds \(write.name) behind \(backlog.writes.count) unsaved writes")
+            return
+        }
         do {
+            try apply(write, for: id)
+        } catch {
+            log("agent session \(id) could not save \(write.name), retrying: \(Self.describe(error))")
+            backlogs[id] = Backlog(writes: [write])
+            scheduleFlush(id)
+        }
+    }
+
+    private func apply(_ write: HeldWrite, for id: String) throws {
+        switch write {
+        case .event(let event, let date):
             var row = try storage.read(id)
-            let date = now()
             let wasActive = row.state == .running || row.state == .waiting
             let paused = row.resetsAt != nil
             let reset = row.apply(event, now: date, delays: Self.quotaDelays)
@@ -436,20 +503,57 @@ public actor AgentSessions {
                 quota.markDepleted(row.provider.rawValue, until: reset)
                 scheduleRetry(id, at: reset)
             }
-        } catch {
-            log("agent session event could not be saved")
+        case .streamEnded:
+            let row = try storage.read(id)
+            if row.state == .running { try markFailed(id, message: "agent event stream ended", superseding: false) }
         }
     }
 
-    private func streamEnded(_ id: String, generation: UUID) {
-        guard live[id]?.generation == generation else { return }
-        live[id] = nil
-        do {
-            let row = try storage.read(id)
-            if row.state == .running { try fail(id, message: "agent event stream ended") }
-        } catch {
-            log("agent session state could not be saved")
+    /// Saves the held writes in order and stops at the first one SQLite still refuses.
+    @discardableResult
+    private func flushBacklog(_ id: String) -> Bool {
+        guard var backlog = backlogs[id] else { return true }
+        let count = backlog.writes.count
+        while let write = backlog.writes.first {
+            do {
+                try apply(write, for: id)
+            } catch {
+                backlog.attempt += 1
+                backlogs[id] = backlog
+                return false
+            }
+            backlog.writes.removeFirst()
         }
+        backlog.task?.cancel()
+        backlogs[id] = nil
+        log("agent session \(id) saved \(count) held writes after \(backlog.attempt + 1) attempts")
+        return true
+    }
+
+    private func scheduleFlush(_ id: String) {
+        guard let backlog = backlogs[id] else { return }
+        let token = backlog.token
+        let deadline = now() + Self.saveRetryDelays[min(backlog.attempt, Self.saveRetryDelays.count - 1)]
+        backlogs[id]?.task = Task { [weak self, sleepUntil] in
+            do { try await sleepUntil(deadline) } catch { return }
+            guard !Task.isCancelled else { return }
+            await self?.retryBacklog(id, token: token)
+        }
+    }
+
+    private func retryBacklog(_ id: String, token: UUID) {
+        guard backlogs[id]?.token == token else { return }
+        if !flushBacklog(id) { scheduleFlush(id) }
+    }
+
+    private func dropBacklog(_ id: String) {
+        guard let backlog = backlogs.removeValue(forKey: id) else { return }
+        backlog.task?.cancel()
+        log("agent session \(id) dropped \(backlog.writes.count) held writes replaced by a later command or connection")
+    }
+
+    private static func describe(_ error: any Error) -> String {
+        (error as? StoreError)?.message ?? String(describing: error)
     }
 
     private func scheduleRetry(_ id: String, at deadline: Date) {
@@ -487,11 +591,12 @@ public actor AgentSessions {
     }
 
     private func continueWork(_ paused: SessionRow) async throws {
-        var row = paused
-        let id = row.config.id
+        let id = paused.config.id
+        // Held writes may carry the provider id, so the row is read again once they are saved.
+        var row = flushBacklog(id) ? try storage.read(id) : paused
         let prompt = try row.providerID == nil ? "\(Self.continuationPrompt)\n\n\(handoff(id))" : nil
         row.run()
-        try storage.write(row, event: .user(Self.continuationPrompt), now: now())
+        try save(row, event: .user(Self.continuationPrompt))
         await disconnect(id)
         let driver = try await connect(row, prompt: prompt)
         if prompt == nil { try await deliver(id) { try await driver.send(Self.continuationPrompt) } }
