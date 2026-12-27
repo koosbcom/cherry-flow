@@ -58,7 +58,7 @@ import Testing
 
     @Test(arguments: ["invented private output", #"{"loggedIn":true}"#, #"{"loggedIn":true,"authMethod":"invented private output"}"#])
     func unknownClaudeLoginUsesFixedMessage(output: String) {
-        #expect(loginState(provider: .claudeAgent, statusOutput: output, exitCode: 0) == .unknown("Could not determine the CLI login method."))
+        #expect(loginState(provider: .claudeAgent, statusOutput: output, exitCode: 0) == .unknown("Could not tell how you are signed in."))
     }
 
     @Test func codexAndAntigravityLogin() throws {
@@ -67,7 +67,7 @@ import Testing
         #expect(loginState(provider: .codex, statusOutput: try fixture("codex-signed-out.txt"), exitCode: 1) == .signedOut)
         #expect(loginState(provider: .antigravity, statusOutput: try fixture("agy-subscription.txt"), exitCode: 0) == .connected)
         #expect(loginState(provider: .antigravity, statusOutput: try fixture("agy-signed-out.txt"), exitCode: 1) == .signedOut)
-        #expect(loginState(provider: .antigravity, statusOutput: "invented private output", exitCode: 2) == .unknown("Could not determine the CLI login method."))
+        #expect(loginState(provider: .antigravity, statusOutput: "invented private output", exitCode: 2) == .unknown("Could not tell how you are signed in."))
     }
 
     @Test func buildsProviderArguments() {

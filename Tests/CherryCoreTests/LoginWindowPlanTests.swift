@@ -73,4 +73,13 @@ import Testing
         let oddPort = try url("https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A9999%2Fauth%2Fcallback")
         #expect(!loginWindowAllows(try url("http://localhost:9999/auth/callback"), for: .agent(.codex), page: oddPort))
     }
+
+    // CF-580: what the onboarding shows once a step that ran a sign-in ends.
+    @Test("o problema visto pela janela de login volta para a sessão") func windowProblemReachesSession() {
+        #expect(onboardingState(after: .problem(.loginCancelled), windowProblem: .loginFailed) == .problem(.loginFailed))
+        #expect(onboardingState(after: .problem(.offline), windowProblem: nil) == .problem(.offline))
+        // Connected comes only from the provider's own check: a problem from the window never overrides it.
+        #expect(onboardingState(after: .connected, windowProblem: .loginFailed) == .connected)
+        #expect(onboardingState(after: .needsLogin, windowProblem: .loginCancelled) == .needsLogin)
+    }
 }

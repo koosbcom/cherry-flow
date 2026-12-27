@@ -5,6 +5,8 @@ struct OnboardingView: View {
     let session: OnboardingSession
     let close: () -> Void
     @State private var showsAntigravityTerms = false
+    /// The fix question each target was last answered for (Fix, Not now or Esc), so the alert asks once per click.
+    @State private var answeredFix: [OnboardingTarget: [ConfigIssue]] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -18,18 +20,26 @@ struct OnboardingView: View {
             }
 
             HStack(alignment: .top, spacing: 16) {
-                ForEach(AgentProvider.allCases, id: \.self) { provider in
-                    providerButton(provider)
+                ForEach(OnboardingTarget.all, id: \.self) { target in
+                    targetButton(target)
                 }
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(AgentProvider.allCases, id: \.self) { provider in
-                    if let guidance = guidance(for: provider) {
+                ForEach(OnboardingTarget.all, id: \.self) { target in
+                    if case .problem(let problem) = session.states[target] {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
-                            Text(verbatim: provider.displayName).fontWeight(.semibold)
-                            guidance
+                            Text(verbatim: target.displayName).fontWeight(.semibold)
+                            Text(verbatim: problem.message)
+                            Spacer(minLength: 8)
+                            Button {
+                                answeredFix[target] = nil
+                                session.retry(target)
+                            } label: {
+                                Text("Try again", tableName: "Onboarding", bundle: .cherry)
+                            }
+                            .disabled(session.busy.contains(target))
                         }
                         .foregroundStyle(.secondary)
                     }
@@ -57,7 +67,7 @@ struct OnboardingView: View {
             }
         }
         .padding(30)
-        .frame(width: 800)
+        .frame(width: 1000)
         .background {
             LinearGradient(colors: [Color(nsColor: .controlBackgroundColor), Color(nsColor: .windowBackgroundColor)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -75,18 +85,63 @@ struct OnboardingView: View {
             Text("Antigravity is optional. Third-party use may be restricted by its terms. Cherry Flow uses the official CLI through ACP.",
                  tableName: "Onboarding", bundle: .cherry)
         }
+        .alert(fixTitle, isPresented: showsFix, presenting: pendingFix) { pending in
+            Button {
+                answeredFix[pending.target] = pending.issues
+                session.applyFix(pending.target)
+            } label: {
+                Text("Fix", tableName: "Onboarding", bundle: .cherry)
+            }
+            Button(role: .cancel) {
+                answeredFix[pending.target] = pending.issues
+            } label: {
+                Text("Not now", tableName: "Onboarding", bundle: .cherry)
+            }
+        } message: { pending in
+            Text(verbatim: pending.issues.map(\.summary).joined(separator: "\n\n"))
+        }
     }
 
-    private func providerButton(_ provider: AgentProvider) -> some View {
-        let state = session.states[.agent(provider)]
-        let isBusy = session.busy.contains(.agent(provider))
+    /// The first target asking to fix its settings that the person has not answered yet.
+    private var pendingFix: PendingFix? {
+        for target in OnboardingTarget.all {
+            if case .needsFix(let issues) = session.states[target], answeredFix[target] != issues {
+                return PendingFix(target: target, issues: issues)
+            }
+        }
+        return nil
+    }
+
+    private var showsFix: Binding<Bool> {
+        Binding {
+            pendingFix != nil
+        } set: { shown in
+            // Esc or a click outside counts as Not now.
+            if !shown, let pending = pendingFix { answeredFix[pending.target] = pending.issues }
+        }
+    }
+
+    private var fixTitle: Text {
+        guard let pending = pendingFix else { return Text(verbatim: "") }
+        return Text("\(pending.target.displayName) needs a quick fix", tableName: "Onboarding", bundle: .cherry)
+    }
+
+    private func targetButton(_ target: OnboardingTarget) -> some View {
+        let state = session.states[target]
+        let isBusy = session.busy.contains(target)
         return Button {
-            if state == .needsConsent { showsAntigravityTerms = true }
-            else { session.connect(.agent(provider)) }
+            switch state {
+            case .needsConsent?: showsAntigravityTerms = true
+            // Asks again: the click reopens the fix question instead of fixing without it.
+            case .needsFix?: answeredFix[target] = nil
+            default:
+                answeredFix[target] = nil
+                session.connect(target)
+            }
         } label: {
             VStack(spacing: 12) {
                 ZStack(alignment: .topTrailing) {
-                    Image(systemName: provider.symbol)
+                    Image(systemName: target.symbol)
                         .font(.system(size: 30, weight: .semibold))
                         .frame(width: 65, height: 65)
                         .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 20))
@@ -101,7 +156,7 @@ struct OnboardingView: View {
                 }
                 .accessibilityHidden(true)
 
-                Text(verbatim: provider.displayName)
+                Text(verbatim: target.displayName)
                     .font(.system(size: 20, weight: .semibold))
                 HStack(spacing: 6) {
                     if isBusy {
@@ -117,7 +172,7 @@ struct OnboardingView: View {
             .frame(maxWidth: .infinity, minHeight: 158)
             .accessibilityElement(children: .combine)
         }
-        .buttonStyle(OnboardingButtonStyle(colors: provider.colors))
+        .buttonStyle(OnboardingButtonStyle(colors: target.colors))
         .disabled(isBusy || state == .connected)
     }
 
@@ -126,36 +181,25 @@ struct OnboardingView: View {
         case .none: Text("Checking…", tableName: "Onboarding", bundle: .cherry)
         case .needsConsent: Text("Optional · Review terms", tableName: "Onboarding", bundle: .cherry)
         case .notFound: Text("Install and sign in", tableName: "Onboarding", bundle: .cherry)
-        case .waitingForAppleTools, .installing, .updating: Text("Installing…", tableName: "Onboarding", bundle: .cherry)
+        case .waitingForAppleTools: Text("Waiting for the Apple tools…", tableName: "Onboarding", bundle: .cherry)
+        case .installing: Text("Installing…", tableName: "Onboarding", bundle: .cherry)
+        case .updating: Text("Updating…", tableName: "Onboarding", bundle: .cherry)
         case .needsLogin: isBusy
             ? Text("Opening sign-in…", tableName: "Onboarding", bundle: .cherry)
             : Text("Sign in", tableName: "Onboarding", bundle: .cherry)
-        case .waitingForLogin: Text("Waiting for browser sign-in…", tableName: "Onboarding", bundle: .cherry)
+        case .waitingForLogin: Text("Waiting for you to sign in…", tableName: "Onboarding", bundle: .cherry)
         case .connected: Text("Connected", tableName: "Onboarding", bundle: .cherry)
-        case .needsFix, .fixing: Text("API key detected", tableName: "Onboarding", bundle: .cherry)
+        case .needsFix: Text("Needs a quick fix", tableName: "Onboarding", bundle: .cherry)
+        case .fixing: Text("Fixing…", tableName: "Onboarding", bundle: .cherry)
         case .problem: Text("Try again", tableName: "Onboarding", bundle: .cherry)
         }
     }
+}
 
-    private func guidance(for provider: AgentProvider) -> Text? {
-        switch session.states[.agent(provider)] {
-        case .needsFix:
-            switch provider {
-            case .claudeAgent:
-                Text("Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry.",
-                     tableName: "Onboarding", bundle: .cherry)
-            case .codex:
-                Text("Sign out of Codex in Terminal, sign back in with ChatGPT, then retry.", tableName: "Onboarding", bundle: .cherry)
-            case .antigravity:
-                Text("Remove the Gemini model provider from your Antigravity settings to use your subscription.",
-                     tableName: "Onboarding", bundle: .cherry)
-            }
-        case .problem(let problem):
-            Text(verbatim: problem.message)
-        default:
-            nil
-        }
-    }
+/// The fix question shown in the alert: whose settings, and the issues found.
+private struct PendingFix {
+    let target: OnboardingTarget
+    let issues: [ConfigIssue]
 }
 
 private struct OnboardingButtonStyle: ButtonStyle {
@@ -189,23 +233,33 @@ private struct OnboardingButtonStyle: ButtonStyle {
     }
 }
 
-private extension AgentProvider {
+private extension OnboardingTarget {
+    var displayName: String {
+        switch self {
+        case .agent(let provider): provider.displayName
+        case .github: "GitHub"
+        }
+    }
+
     var symbol: String {
         switch self {
-        case .claudeAgent: "sun.max"
-        case .codex: "chevron.left.forwardslash.chevron.right"
-        case .antigravity: "sparkles"
+        case .agent(.claudeAgent): "sun.max"
+        case .agent(.codex): "chevron.left.forwardslash.chevron.right"
+        case .agent(.antigravity): "sparkles"
+        case .github: "arrow.triangle.branch"
         }
     }
 
     var colors: [Color] {
         switch self {
-        case .claudeAgent:
+        case .agent(.claudeAgent):
             [Color(red: 0.64, green: 0.29, blue: 0.19), Color(red: 0.35, green: 0.12, blue: 0.09)]
-        case .codex:
+        case .agent(.codex):
             [Color(red: 0.19, green: 0.44, blue: 0.37), Color(red: 0.07, green: 0.25, blue: 0.22)]
-        case .antigravity:
+        case .agent(.antigravity):
             [Color(red: 0.33, green: 0.36, blue: 0.65), Color(red: 0.16, green: 0.19, blue: 0.40)]
+        case .github:
+            [Color(red: 0.27, green: 0.29, blue: 0.33), Color(red: 0.09, green: 0.10, blue: 0.12)]
         }
     }
 }

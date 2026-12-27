@@ -12,7 +12,8 @@ final class LoginWindowController: NSObject {
     private let target: LoginTarget
     private let kind: LoginWindowKind
     private weak var anchor: NSWindow?
-    private var capture: LoginCapture?
+    /// Stops the sign-in command, which then ends the events with `.loginCancelled`.
+    private var cancelLogin: (@Sendable () -> Void)?
     private var done: ((LoginOutcome) -> Void)?
     private var listener: Task<Void, Never>?
     private var session: ASWebAuthenticationSession?
@@ -29,11 +30,13 @@ final class LoginWindowController: NSObject {
 
     /// Follows `events` until the sign-in ends, then calls `done` once. A second call shows nothing, leaves the first
     /// sign-in alone and reports `.loginFailed` to its own `done` at once.
-    func present(events: AsyncStream<LoginEvent>, anchor: NSWindow, capture: LoginCapture, done: @escaping (LoginOutcome) -> Void) {
+    func present(
+        events: AsyncStream<LoginEvent>, anchor: NSWindow, cancel: @escaping @Sendable () -> Void, done: @escaping (LoginOutcome) -> Void
+    ) {
         guard !presented else { return done(.problem(.loginFailed)) }
         presented = true
         self.anchor = anchor
-        self.capture = capture
+        cancelLogin = cancel
         self.done = done
         listener = Task { [weak self] in
             for await event in events {
@@ -77,7 +80,7 @@ final class LoginWindowController: NSObject {
     /// The person closed the window or the sheet: the command stops and the stream ends with `.loginCancelled`.
     private func cancelByPerson() {
         guard done != nil else { return }
-        capture?.cancel()
+        cancelLogin?()
     }
 
     // MARK: - The page
@@ -100,7 +103,7 @@ final class LoginWindowController: NSObject {
         self.session = session
         if !session.start() {
             self.session = nil
-            capture?.cancel()
+            cancelLogin?()
             finish(.problem(.loginFailed))
         }
     }
@@ -112,7 +115,7 @@ final class LoginWindowController: NSObject {
         if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
             cancelByPerson()
         } else if error != nil {
-            capture?.cancel()
+            cancelLogin?()
             finish(.problem(.loginFailed))
         }
         // A callback with no error never comes: the CLI receives the provider's answer, and `.connected` closes the window.
