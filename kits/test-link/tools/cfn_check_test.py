@@ -229,6 +229,20 @@ class BrokenTemplateTests(CheckerTestCase):
                 path = self.write("kits/test-link/shared-x.json", template)
                 self.assertOneProblem(self.problems(path), "Fn::ImportValue", "literal")
 
+    def test_import_through_a_select_with_a_non_ascii_digit_index_fails_without_a_traceback(self):
+        exporter = valid_template()
+        exporter["Outputs"]["Vpc"] = {"Value": "x", "Export": {"Name": "CherryPreview-VpcId"}}
+        self.write("kits/test-link/shared-edge.json", exporter)
+        template = valid_template()
+        template["Outputs"] = {}
+        template["Resources"]["Queue"]["Properties"]["QueueName"] = {
+            "Fn::ImportValue": {"Fn::Select": ["\u00b2", ["CherryPreview-VpcId"]]}}
+        path = self.write("samples/test-link-app/infra/template.json", template)
+        result = self.run_tool(path)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stdout + result.stderr)
+        self.assertIn("Fn::ImportValue", result.stderr)
+
     def test_import_from_an_outside_exporter_linked_into_the_kit_fails(self):
         outside = self.write("elsewhere/other.json", {"Resources": {}, "Outputs": {
             "X": {"Value": "x", "Export": {"Name": "CherryPreview-Elsewhere"}}}})

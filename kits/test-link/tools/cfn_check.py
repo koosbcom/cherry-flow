@@ -150,8 +150,14 @@ def constant_string(node):
         if not (isinstance(argument, list) and len(argument) == 2):
             return None
         index = argument[0]
-        if isinstance(index, str) and index.isdigit():
-            index = int(index)
+        if isinstance(index, str):
+            # Only ASCII 0-9: str.isdigit() also accepts characters such as "²" that int() rejects.
+            if not (index.isascii() and index.isdigit()):
+                return None
+            try:
+                index = int(index)
+            except ValueError:
+                return None
         if not isinstance(index, int) or isinstance(index, bool) or index < 0:
             return None
         items = constant_list(argument[1])
