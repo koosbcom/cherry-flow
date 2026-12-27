@@ -213,6 +213,52 @@ def invoked_functions(statement):
             for name in ("reaper", "counter seed") if fnmatch.fnmatchcase(SHARED_ARNS[name], pattern)}
 
 
+def builder_shared_function_problems(policy):
+    """What is wrong with a builder policy's reach into the shared functions: empty when the one grant is REAPER_INVOKE."""
+    problems, reaper_grants = [], []
+    for statement in policy:
+        reached = invoked_functions(statement)
+        if "counter seed" in reached:
+            problems.append(("grant on the counter seed", statement))
+        if "reaper" in reached:
+            if statement == REAPER_INVOKE:
+                reaper_grants.append(statement)
+            else:
+                problems.append(("other grant on the reaper", statement))
+    if reaper_grants != [REAPER_INVOKE]:
+        problems.append(("reaper grants", reaper_grants))
+    if COUNTER_SEED_DENY not in policy:
+        problems.append(("counter seed deny missing", COUNTER_SEED_DENY))
+    return problems
+
+
+def reaper_callers(found):
+    """The resources whose policies (given as (where, statement) pairs) let someone invoke the reaper."""
+    return {re.split(r"[.\[]", where)[0] for where, statement in found if "reaper" in invoked_functions(statement)}
+
+
+# Grants on a shared function that a check must catch: any letter case, wildcards and qualified ARNs (version, alias).
+FUNCTION_ARN = "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:"
+SNEAKY_GRANTS = {
+    "lower-case action on the reaper": {"Effect": "Allow", "Action": ["lambda:invokefunction"],
+                                        "Resource": [{"Fn::GetAtt": ["ReaperFunction", "Arn"]}]},
+    "lambda:Invoke* on the reaper": {"Effect": "Allow", "Action": "lambda:Invoke*",
+                                     "Resource": [{"Fn::GetAtt": ["ReaperFunction", "Arn"]}]},
+    "every version of the reaper": {"Effect": "Allow", "Action": ["lambda:InvokeFunction"],
+                                    "Resource": [{"Fn::Sub": "${ReaperFunction.Arn}:*"}]},
+    "reaper version 1": {"Effect": "Allow", "Action": ["lambda:InvokeFunction"],
+                         "Resource": [{"Fn::Sub": FUNCTION_ARN + "cherry-preview-reaper:1"}]},
+    "reaper alias, upper-case action": {"Effect": "Allow", "Action": ["LAMBDA:INVOKEFUNCTION"],
+                                        "Resource": [{"Fn::Sub": FUNCTION_ARN + "cherry-preview-reaper:live"}]},
+    "counter seed $LATEST": {"Effect": "Allow", "Action": ["lambda:InvokeFunction"],
+                             "Resource": [{"Fn::Sub": "${CounterSeedFunction.Arn}:$LATEST"}]},
+    "every version of the counter seed": {"Effect": "Allow", "Action": ["lambda:InvokeFunction"],
+                                          "Resource": [{"Fn::Sub": FUNCTION_ARN + "cherry-preview-counter-seed:*"}]},
+    "lambda:invokeasync on the counter seed": {"Effect": "Allow", "Action": ["lambda:invokeasync"],
+                                               "Resource": [{"Fn::GetAtt": ["CounterSeedFunction", "Arn"]}]},
+}
+
+
 def environment_policies():
     return {
         "DeployRole": role_statements("DeployRole"),
@@ -512,23 +558,31 @@ class OpsTemplateTests(unittest.TestCase):
 
     def test_builder_seed_data_stays_off_shared_functions(self):
         # The only Allow of the builder that reaches a shared function is the exact reaper statement.
-        reaper_grants = []
-        for statement in role_statements("BuilderRole"):
-            reached = invoked_functions(statement)
-            self.assertNotIn("counter seed", reached, statement)
-            if reached:
-                self.assertEqual(statement, REAPER_INVOKE)
-                reaper_grants.append(statement)
-        self.assertEqual(reaper_grants, [REAPER_INVOKE])
-        self.assertIn(COUNTER_SEED_DENY, role_statements("BuilderRole"))
+        self.assertEqual(builder_shared_function_problems(role_statements("BuilderRole")), [])
+
+    def test_builder_check_rejects_any_other_grant_on_a_shared_function(self):
+        policy = role_statements("BuilderRole")
+        for name, grant in SNEAKY_GRANTS.items():
+            self.assertNotEqual(builder_shared_function_problems(policy + [grant]), [], name)
+        self.assertNotEqual(builder_shared_function_problems(policy + [REAPER_INVOKE]), [], "a second exact grant")
+        self.assertNotEqual(builder_shared_function_problems([s for s in policy if s != COUNTER_SEED_DENY]), [],
+                            "counter seed deny removed")
 
     def test_only_the_scheduler_and_the_builder_invoke_the_reaper(self):
         # The environment roles (deploy role and boundary) stay off the reaper; who may call it is a closed list.
-        callers = {where.split(".")[0] for where, statement in statements() if "reaper" in invoked_functions(statement)}
-        self.assertEqual(callers, {"SchedulerRole", "BuilderRole"})
+        self.assertEqual(reaper_callers(statements()), {"SchedulerRole", "BuilderRole"})
         for where, policy in environment_policies().items():
             self.assertNotIn("reaper", [name for name, _ in shared_reach(policy)], where)
         self.assertIn(REAPER_DENY, role_statements("DeployRole"))
+
+    def test_reaper_check_catches_environment_grants_in_any_case_or_on_a_qualified_arn(self):
+        found = list(statements())
+        for name, grant in SNEAKY_GRANTS.items():
+            if "reaper" not in name:
+                continue
+            for where in ("DeployRole.deploy-environment[99]", "EnvironmentBoundary[99]"):
+                callers = reaper_callers(found + [(where, grant)])
+                self.assertIn(re.split(r"[.\[]", where)[0], callers, f"{where} + {name}")
 
     def test_roles_are_named_cherry_preview(self):
         for name, role in of_type("AWS::IAM::Role").items():
