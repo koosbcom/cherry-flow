@@ -18,6 +18,7 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
     var activeRuleSet: String?
     var costTagActive = false
     var pipFails = false
+    var costTagUnknown = false
 
     func run(_ args: [String], in dir: URL) -> CommandResult {
         commands.append(args)
@@ -40,6 +41,8 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
         case ("s3api", "create-bucket"):
             bucketExists = true
             return ok("{}")
+        case ("s3api", "put-public-access-block"):
+            return ok("")
         case ("s3api", "head-object"):
             return objects.contains(value("--key") ?? "") ? ok("{}") : CommandResult(status: 254, out: "", err: "An error occurred (404) when calling the HeadObject operation: Not Found")
         case ("s3api", "put-object"):
@@ -74,6 +77,7 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
             let status = costTagActive ? "Active" : "Inactive"
             return ok(#"{"CostAllocationTags":[{"TagKey":"cherry-preview-id","Type":"UserDefined","Status":"\#(status)"}]}"#)
         case ("ce", "update-cost-allocation-tags-status"):
+            if costTagUnknown { return ok(#"{"Errors":[{"TagKey":"cherry-preview-id","Code":"TagKeysNotFoundException","Message":"Tag key not found"}]}"#) }
             costTagActive = true
             return ok(#"{"Errors":[]}"#)
         default:
@@ -188,7 +192,7 @@ private struct Sandbox {
         for args in validate {
             let url = try #require(args.firstIndex(of: "--template-url").map { args[$0 + 1] })
             #expect(url.hasPrefix("https://\(bucket).s3.us-east-1.amazonaws.com/templates/"))
-            #expect(aws.objects.contains(String(url.split(separator: "/", maxSplits: 3).last ?? "")))
+            #expect(aws.objects.contains(url.components(separatedBy: ".amazonaws.com/").last ?? ""))
         }
         #expect(edge.contains("--s3-bucket") && edge.contains(bucket))
     }
@@ -212,6 +216,34 @@ private struct Sandbox {
         for zip in one {
             #expect(zip.key == "\(zip.name)/\(testLinkSHA256Hex(try Data(contentsOf: zip.file))).zip")
         }
+    }
+
+    @Test("CF-630 a code zip keeps nested paths and the executable bit, leaves Python caches out, and unzip accepts it")
+    func zipIsValid() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let folder = box.root.appendingPathComponent("pkg")
+        let files = ["handler.py": String(repeating: "print('x')\n", count: 200), "lib/a/b.py": "B = 1\n", "lib/bin/run": "#!/bin/sh\n",
+                     "lib/__pycache__/b.cpython-312.pyc": "cache", "empty.txt": ""]
+        for (path, text) in files {
+            let url = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.appendingPathComponent("lib/bin/run").path)
+        let data = try deterministicZip(folder: folder)
+        #expect(try zipEntryNames(data) == ["empty.txt", "handler.py", "lib/a/b.py", "lib/bin/run"])
+        let unzip = URL(fileURLWithPath: "/usr/bin/unzip")
+        guard FileManager.default.isExecutableFile(atPath: unzip.path) else { return }
+        let zip = box.root.appendingPathComponent("pkg.zip")
+        try data.write(to: zip)
+        let out = box.root.appendingPathComponent("out")
+        let test = ProcessRunner().run([unzip.path, "-q", zip.path, "-d", out.path], in: box.root)
+        #expect(test.status == 0, "\(test.err)")
+        #expect(try String(contentsOf: out.appendingPathComponent("handler.py"), encoding: .utf8) == files["handler.py"])
+        let mode = try FileManager.default.attributesOfItem(atPath: out.appendingPathComponent("lib/bin/run").path)[.posixPermissions] as? NSNumber
+        #expect(mode?.intValue == 0o755)
+        #expect(!FileManager.default.fileExists(atPath: out.appendingPathComponent("lib/__pycache__").path))
     }
 
     @Test("CF-630 a profile that is not signed in says how to sign in, exits 1 and touches nothing else")
@@ -283,6 +315,25 @@ private struct Sandbox {
         #expect(result.output.contains("No matching distribution found"))
         #expect(!aws.ran("s3api put-object"))
         #expect(!aws.ran("cloudformation deploy"))
+    }
+
+    @Test("CF-630 a cost tag AWS has not seen yet is a note, not a failure, and the next run turns it on")
+    func costTagNotSeenYet() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        aws.costTagUnknown = true
+        let first = box.setup(aws)
+        #expect(first.code == 0, "\(first.output)")
+        #expect(first.output.contains("Tag key not found"))
+        let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: box.environment)) as? [String: Any])
+        #expect((saved["costAllocationTag"] as? [String: Any])?["active"] as? Bool == false)
+        aws.costTagUnknown = false
+        #expect(box.setup(aws).code == 0)
+        let again = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: box.environment)) as? [String: Any])
+        #expect((again["costAllocationTag"] as? [String: Any])?["active"] as? Bool == true)
+        let attributes = try FileManager.default.attributesOfItem(atPath: box.environment.path)
+        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
     }
 
     @Test("CF-630 a second run sends no zip again and changes nothing")

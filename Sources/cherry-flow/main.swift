@@ -18,6 +18,19 @@ if args.first == "clone" {
     exit(result.code)
 }
 
+// `env setup` deploys the test link's shared stacks with the aws CLI; the kit ships in the app's Resources/kits/test-link.
+if args.first == "env" {
+    let contents = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
+    var awsEnvironment = env
+    awsEnvironment["AWS_PAGER"] = ""
+    let result = runEnvCommand(args, runner: ProcessRunner(environment: awsEnvironment),
+                               support: URL(fileURLWithPath: home + "/Library/Application Support/Cherry Flow", isDirectory: true),
+                               bundledKit: contents?.appendingPathComponent("Resources/kits/test-link", isDirectory: true))
+    let output = result.code == 2 ? FileHandle.standardError : FileHandle.standardOutput
+    output.write(Data((result.output + "\n").utf8))
+    exit(result.code)
+}
+
 var socket = env["CHERRY_FLOW_SOCKET"] ?? home + "/Library/Application Support/Cherry Flow/agent.sock"
 // `run` reads the Keychain on CherryAgent's word, so it takes no --socket, and then `run --socket …` is wrong use (2);
 // it follows CHERRY_FLOW_SOCKET only without the Keychain.
