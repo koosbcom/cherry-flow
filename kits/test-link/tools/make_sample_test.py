@@ -177,5 +177,87 @@ class MakeSampleScriptTests(unittest.TestCase):
         self.assertFalse(target.exists())
 
 
+    def commit_all(self, repo, ident, message):
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=self.env)
+        subprocess.run(["git", "-C", str(repo), *ident, "commit", "-qm", message], check=True, env=self.env)
+
+    def outside_folder(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "b.txt").write_text("invented fixture from outside\n", encoding="utf-8")
+        (outside / "a.txt").write_text("invented fixture from outside\n", encoding="utf-8")
+        (outside / "cherry-preview.json").write_text('{"version": 1}\n', encoding="utf-8")
+        return outside
+
+    def assert_no_fixture(self, target):
+        if not target.exists():
+            return
+        for path in target.rglob("*"):
+            if path.is_file() and ".git" not in path.relative_to(target).parts:
+                self.assertNotIn("fixture", path.read_text(encoding="utf-8", errors="replace"), path)
+
+    def test_a_tracked_folder_replaced_by_a_symlink_is_refused(self):
+        repo, app, ident = self.fake_repo()
+        (app / "sub").mkdir()
+        (app / "sub" / "b.txt").write_text("sample\n", encoding="utf-8")
+        self.commit_all(repo, ident, "sub")
+        shutil.rmtree(app / "sub")
+        (app / "sub").symlink_to(self.outside_folder(), target_is_directory=True)
+        target = self.tmp / "horta"
+        result = self.run_fake(repo, target)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symlink", result.stderr)
+        self.assertFalse(target.exists())
+
+    def test_an_app_folder_that_is_a_symlink_is_refused(self):
+        repo, app, _ = self.fake_repo()
+        shutil.rmtree(app)
+        app.symlink_to(self.outside_folder(), target_is_directory=True)
+        target = self.tmp / "horta"
+        result = self.run_fake(repo, target)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symlink", result.stderr)
+        self.assertFalse(target.exists())
+
+    def test_a_samples_folder_that_is_a_symlink_is_refused(self):
+        repo, app, _ = self.fake_repo()
+        elsewhere = self.tmp / "elsewhere"
+        shutil.move(str(repo / "samples"), elsewhere)
+        (elsewhere / "test-link-app" / "a.txt").write_text("invented fixture from outside\n", encoding="utf-8")
+        (repo / "samples").symlink_to(elsewhere, target_is_directory=True)
+        target = self.tmp / "horta"
+        result = self.run_fake(repo, target)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symlink", result.stderr)
+        self.assertFalse(target.exists())
+
+    def test_copies_the_tracked_content_not_an_unstaged_edit(self):
+        repo, app, _ = self.fake_repo()
+        (app / "a.txt").write_text("invented fixture written after the commit\n", encoding="utf-8")
+        target = self.tmp / "horta"
+        result = self.run_fake(repo, target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((target / "a.txt").read_text(encoding="utf-8"), "sample\n")
+        self.assert_no_fixture(target)
+
+    def test_a_tracked_file_missing_from_the_work_tree_is_still_copied(self):
+        repo, app, _ = self.fake_repo()
+        (app / "a.txt").unlink()
+        target = self.tmp / "horta"
+        result = self.run_fake(repo, target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((target / "a.txt").read_text(encoding="utf-8"), "sample\n")
+
+    def test_the_executable_bit_is_kept(self):
+        repo, app, ident = self.fake_repo()
+        (app / "run.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+        (app / "run.sh").chmod(0o755)
+        self.commit_all(repo, ident, "exec")
+        target = self.tmp / "horta"
+        self.assertEqual(self.run_fake(repo, target).returncode, 0)
+        self.assertTrue(os.access(target / "run.sh", os.X_OK))
+        self.assertFalse(os.access(target / "a.txt", os.X_OK))
+
+
 if __name__ == "__main__":
     unittest.main()
