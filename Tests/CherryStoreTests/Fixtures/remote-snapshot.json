@@ -79,7 +79,7 @@
         },
         {
           "action": "openCard",
-          "detail": "Read everything on Trello.",
+          "detail": "Read everything on the card.",
           "label": "Open the card",
           "recommended": false
         }

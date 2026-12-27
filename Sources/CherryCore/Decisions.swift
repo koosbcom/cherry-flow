@@ -18,7 +18,7 @@ public struct DecisionOption: Equatable, Sendable {
     }
 
     /// Its label and detail are shown, so they follow the app's language.
-    static var openCard: DecisionOption { keyed { DecisionOption(label: coreText("Open the card", table: "Decisions"), detail: coreText("Read everything on Trello.", table: "Decisions"), action: .openCard) } }
+    static var openCard: DecisionOption { keyed { DecisionOption(label: coreText("Open the card", table: "Decisions"), detail: coreText("Read everything on the card.", table: "Decisions"), action: .openCard) } }
 }
 
 /// An option built twice: as shown, and in English for its `key`.

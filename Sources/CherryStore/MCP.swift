@@ -15,7 +15,7 @@ enum Tools {
         tool("cherry_flow_board", "Read Cherry Flow's board: one line per open card with its CF id, list and title, Needs Sergio first. Done and Discarded are only counted unless you name that list. Reads only.",
              ["list": text("Optional: only this list, e.g. \"Needs Sergio\", \"To Do\", \"Done\".")], required: []),
         tool("cherry_flow_card", "Read one card: its CF id, the dispatcher's short id, list, title, whether it is archived, and the dispatcher's latest question on it. Reads only.",
-             ["card": text("The card's CF id (CF-12), or its old Trello short id.")], required: ["card"]),
+             ["card": text("The card's CF id (CF-12), or its old short id.")], required: ["card"]),
         tool("cherry_flow_create_task", "Create a task in To Do or Backlog, never anywhere else. To Do needs a full card contract: a [Project] title, a Repo: line, a Depends on: line (or Depends on: none) naming real cards, an ## Acceptance criteria section, at most 8,000 characters. Backlog takes anything. If something is missing you get the reason; fix it and call again.",
              ["list": text("\"To Do\" or \"Backlog\"."), "title": text("The card title, e.g. \"[Shop] Add the field\"."), "description": text("The card contract."), "agent": text("Your agent name, as Sergio knows it.")],
              required: ["list", "title", "description", "agent"]),

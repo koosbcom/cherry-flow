@@ -56,13 +56,13 @@
         }
       }
     },
-    "Could not reach Trello.": {
-      "comment": "Error shown when Trello credentials or access fail while sending a single-PR rollout answer.",
+    "Could not reach the board.": {
+      "comment": "Error shown when the board cannot be reached while sending a single-PR rollout answer.",
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Não foi possível acessar o Trello."
+            "value": "Não foi possível acessar o quadro."
           }
         }
       }
@@ -276,13 +276,13 @@
         }
       }
     },
-    "Trello did not show the comments on the card.": {
-      "comment": "Error shown when Trello fails to return comments before sending a single-PR rollout answer.",
+    "Cherry Flow did not show the comments on the card.": {
+      "comment": "Error shown when the comments cannot be read before sending a single-PR rollout answer.",
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Trello não mostrou os comentários do card."
+            "value": "O Cherry Flow não mostrou os comentários do card."
           }
         }
       }

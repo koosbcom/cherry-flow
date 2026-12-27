@@ -163,7 +163,7 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         reasons.append(await send(Trello(comments: 200, post: nil)))
         #expect(reasons.allSatisfy { $0 != nil })
         translated(reasons.compactMap { $0 }, "AnswerSender")
-        #expect(reasons[0] == "PT:Trello did not show the card PT:(error 500).")
+        #expect(reasons[0] == "PT:Cherry Flow did not show the card PT:(error 500).")
         #expect(withCoreText(Self.pt) { trelloBusy }.hasPrefix("PT:"))
     }
 
@@ -345,6 +345,6 @@ private let pr = URL(string: "https://github.com/acme/shop/pull/7")!
         #expect(answerTarget(.builder) == "the builder")
         #expect(answerNotes(String(repeating: "a ", count: 400), AnswerWindow(askAt: asked), kind: .question) == ["Agents that start later only see the first 700 characters. This has 799."])
         #expect(ReviewLoop(reviews: 1, sameCommit: 0, asks: 1, repeated: nil, ledger: []).summary == "1 review, 1 ask to you.")
-        #expect(trelloBusy == "Trello is asking for fewer requests. Try again in a few minutes.")
+        #expect(trelloBusy == "Cherry Flow is busy. Try again in a few minutes.")
     }
 }

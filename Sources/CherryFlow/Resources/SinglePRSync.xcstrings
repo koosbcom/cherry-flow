@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "The comments of card %@ could not be read, so the review verdict is not known." : {
-      "comment" : "Inside the single PR error: a task card's Trello comments could not be read. Card id.",
+      "comment" : "Inside the single PR error: a task card's comments could not be read. Card id.",
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
@@ -23,13 +23,13 @@
         }
       }
     },
-    "Trello could not be reached to read the review verdicts." : {
-      "comment" : "Inside the single PR error: no Trello access to read the task cards' comments.",
+    "The board could not be reached to read the review verdicts." : {
+      "comment" : "Inside the single PR error: the board could not be reached to read the task cards' comments.",
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não foi possível acessar o Trello para ler os vereditos da revisão."
+            "value" : "Não foi possível acessar o quadro para ler os vereditos da revisão."
           }
         }
       }

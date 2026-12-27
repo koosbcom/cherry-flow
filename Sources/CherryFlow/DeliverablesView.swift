@@ -256,7 +256,7 @@ private struct ComplaintView: View {
                 ScrollView { Text(fix).font(.system(size: 13)).foregroundStyle(Color.soft).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 220)
                 HStack(spacing: 10) {
                     Button { model.copy(fix) } label: { Text("Copy the card", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass).controlSize(.large)
-                    (deliverable.stages.isEmpty || !model.onCherry ? Text("Create it on Trello with the feature \(deliverable.feature). It joins by itself.", tableName: "Deliverables", bundle: .cherry) : Text("Cherry Flow put it in To Do. When it is done, the stages start again from the first one.", tableName: "Deliverables", bundle: .cherry)).font(.system(size: 13)).foregroundStyle(Color.soft)
+                    (deliverable.stages.isEmpty || !model.onCherry ? Text("Create a card from it with the feature \(deliverable.feature). It joins by itself.", tableName: "Deliverables", bundle: .cherry) : Text("Cherry Flow put it in To Do. When it is done, the stages start again from the first one.", tableName: "Deliverables", bundle: .cherry)).font(.system(size: 13)).foregroundStyle(Color.soft)
                 }
             } else if model.starting.contains(deliverable.id) || deliverable.job?.kind == .fix {
                 Waiting(text: String(localized: "A helper is looking for the cause and writes the fix card", table: "Deliverables", bundle: .cherry))
@@ -300,7 +300,7 @@ private struct Verdict: View {
                         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.white.opacity(0.34)) }
                     Button { model.complain(deliverable.id, problem) } label: { Text("Write the fix card", tableName: "Deliverables", bundle: .cherry) }.buttonStyle(.glass).controlSize(.large).disabled(problem.isEmpty)
                 }
-                Text("Nothing is posted on Trello. A helper writes the card, and you paste it there.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft)
+                (deliverable.stages.isEmpty ? Text("A helper writes the card, and you create it.", tableName: "Deliverables", bundle: .cherry) : Text("A helper writes the card, and Cherry Flow puts it in To Do.", tableName: "Deliverables", bundle: .cherry)).font(.system(size: 13)).foregroundStyle(Color.soft)
             }
         }
     }
@@ -479,7 +479,7 @@ struct FeatureMenu: View {
                 VStack(alignment: .leading, spacing: 6) { label; menu.fixedSize() }
                 VStack(alignment: .leading, spacing: 6) { label; wrappingMenu }
             }
-            if model.hasOwnFeature(task.id) { Text("Set by you. Trello is not changed.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft) }
+            if model.hasOwnFeature(task.id) { Text("Set by you. The card is not changed.", tableName: "Deliverables", bundle: .cherry).font(.system(size: 13)).foregroundStyle(Color.soft) }
         }
         .alert(Text("Feature of this card", tableName: "Deliverables", bundle: .cherry), isPresented: $asking) {
             TextField(text: $other) { Text(verbatim: "PI-33") }
@@ -497,7 +497,7 @@ struct FeatureMenu: View {
         Divider()
         Button { other = ""; asking = true } label: { Text("Another one", tableName: "Deliverables", bundle: .cherry) }
         Button { model.setFeature("", of: task.id) } label: { Text("None", tableName: "Deliverables", bundle: .cherry) }
-        if model.hasOwnFeature(task.id) { Button { model.setFeature(nil, of: task.id) } label: { Text("Use the one from Trello", tableName: "Deliverables", bundle: .cherry) } }
+        if model.hasOwnFeature(task.id) { Button { model.setFeature(nil, of: task.id) } label: { Text("Use the one from the card", tableName: "Deliverables", bundle: .cherry) } }
     }
 
     private var menu: some View {

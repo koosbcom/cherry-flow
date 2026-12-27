@@ -21,7 +21,7 @@ public struct TrelloWriter: Sendable {
 }
 
 /// Shown to the user; compared only with messages built in the same run, so it may follow the app's language.
-public var trelloBusy: String { coreText("Trello is asking for fewer requests. Try again in a few minutes.", table: "Decisions") }
+public var trelloBusy: String { coreText("Cherry Flow is busy. Try again in a few minutes.", table: "Decisions") }
 
 public enum SendResult: Equatable, Sendable { case sent(AnswerWindow), notSent(String), unsure(String) }
 
@@ -43,12 +43,12 @@ public struct AnswerSender: Sendable {
         struct Place: Decodable { struct L: Decodable { var name: String }; var closed: Bool; var list: L }
         let card = await web(reader.card(answer.id))
         if card.status == 429 { return .notSent(trelloBusy) }
-        guard card.status == 200, let place = try? JSONDecoder().decode(Place.self, from: card.data) else { return .notSent(coreText("Trello did not show the card%@.", table: "Decisions", code(card.status))) }
+        guard card.status == 200, let place = try? JSONDecoder().decode(Place.self, from: card.data) else { return .notSent(coreText("Cherry Flow did not show the card%@.", table: "Decisions", code(card.status))) }
         if place.closed { return .notSent(coreText("The card was archived.", table: "Decisions")) }
         if [.done, .discarded].contains(ListKind(listName: place.list.name)) { return .notSent(coreText("The card was moved to %@.", table: "Decisions", place.list.name)) }
         let read = await web(reader.comments(card: answer.id))
         if read.status == 429 { return .notSent(trelloBusy) }
-        guard let before = found(read) else { return .notSent(coreText("Trello did not show the comments on the card.", table: "Decisions")) }
+        guard let before = found(read) else { return .notSent(coreText("Cherry Flow did not show the comments on the card.", table: "Decisions")) }
         guard let data = await dispatcher() else { return .notSent(coreText("The dispatcher's files could not be read.", table: "Decisions")) }
 
         let window: AnswerWindow
@@ -64,7 +64,7 @@ public struct AnswerSender: Sendable {
         switch status {
         case 200?: return .sent(window)
         case 429?: return .notSent(trelloBusy)
-        case let s? where (400..<500).contains(s): return .notSent(coreText("Trello refused the comment%@.", table: "Decisions", code(s)))
+        case let s? where (400..<500).contains(s): return .notSent(coreText("Cherry Flow refused the comment%@.", table: "Decisions", code(s)))
         default: break
         }
         // No clear reply, so it may be on the card. Nobody had answered a moment ago, so this text can only be ours.
@@ -77,8 +77,8 @@ public struct AnswerSender: Sendable {
             known = true
             if after.contains(where: { $0.at > window.askAt && words($0.text) == words(answer.text) }) { return .sent(window) }
         }
-        return known ? .notSent(coreText("Trello did not confirm it%@, and the answer is not on the card.", table: "Decisions", code(status)))
-            : .unsure(coreText("Trello did not confirm it%@. It may have arrived, so look at the card first.", table: "Decisions", code(status)) + (busy ? " \(trelloBusy)" : ""))
+        return known ? .notSent(coreText("Cherry Flow did not confirm it%@, and the answer is not on the card.", table: "Decisions", code(status)))
+            : .unsure(coreText("Cherry Flow did not confirm it%@. It may have arrived, so look at the card first.", table: "Decisions", code(status)) + (busy ? " \(trelloBusy)" : ""))
     }
 
     private func found(_ r: (status: Int?, data: Data)) -> [TrelloComment]? { r.status == 200 ? try? decodeComments(r.data) : nil }

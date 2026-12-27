@@ -621,7 +621,7 @@ public struct SinglePRRolloutSender: Sendable {
         let read = await web(reader.comments(card: card))
         if read.status == 429 { return .failed(.notSent(trelloBusy)) }
         guard read.status == 200, let fresh = try? decodeComments(read.data) else {
-            return .failed(.notSent(coreText("Trello did not show the comments on the card.", table: rolloutTable)))
+            return .failed(.notSent(coreText("Cherry Flow did not show the comments on the card.", table: rolloutTable)))
         }
         if let why = rolloutStillShown(fresh, expected: expected, requireSameChoice: requireSameChoice) {
             return .failed(.changed(why, comments: fresh))

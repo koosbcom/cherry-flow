@@ -275,7 +275,7 @@ import Testing
         #expect(chatAnswerOutcome(.sent).state == .applied)
         #expect(chatAnswerOutcome(.undone).state == .failed("Undone. Nothing was sent."))
         #expect(chatAnswerOutcome(.notQueued("No open question.")).state == .failed("No open question."))
-        #expect(chatAnswerOutcome(.notSent("Trello did not answer.")).state == .failed("Trello did not answer."))
+        #expect(chatAnswerOutcome(.notSent("Cherry Flow did not answer.")).state == .failed("Cherry Flow did not answer."))
     }
 
     // MARK: settle (S3)
@@ -321,9 +321,9 @@ import Testing
     @Test("settle finds the card by its short link too")
     func settleByShortLink() {
         var s = session([[answerItem("p1", card: "CF-2", state: .applying)]])
-        let settled = s.settle(card: "s-CF-2", event: .notSent("Trello did not answer."))
+        let settled = s.settle(card: "s-CF-2", event: .notSent("Cherry Flow did not answer."))
         #expect(settled)
-        #expect(states(s) == ["p1": .failed("Trello did not answer.")])
+        #expect(states(s) == ["p1": .failed("Cherry Flow did not answer.")])
     }
 
     @Test("settle on queued keeps the item applying")

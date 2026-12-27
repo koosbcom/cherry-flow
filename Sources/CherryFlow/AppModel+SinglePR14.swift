@@ -161,7 +161,7 @@ extension AppModel {
                 )
                 result = await sender.sendApproval(card: card, title: title, expected: expected)
             } catch {
-                say(String(localized: "Could not reach Trello.", table: "SinglePRRollout", bundle: .cherry))
+                say(String(localized: "Could not reach the board.", table: "SinglePRRollout", bundle: .cherry))
                 return
             }
             guard detailSource == source else { return }
@@ -235,7 +235,7 @@ extension AppModel {
                 )
                 result = await sender.sendChanges(card: card, title: title, text: clean, expected: expected)
             } catch {
-                say(String(localized: "Could not reach Trello.", table: "SinglePRRollout", bundle: .cherry))
+                say(String(localized: "Could not reach the board.", table: "SinglePRRollout", bundle: .cherry))
                 onSent(false)
                 return
             }

@@ -194,18 +194,12 @@ extension SinglePRRolloutTests {
         #expect(projectShowing(d, selected: "Garden") == "Shop")
     }
 
-    @Test("CF-607 AC5 Abrir o cartão só fala em Trello no quadro do Trello") func openCardDetail() {
+    @Test("CF-607 AC5 Abrir o cartão diz para ler tudo no cartão") func openCardDetail() {
         let d = classify(ask: "Builder is blocked (decision): something else", pr: URL(string: "https://github.com/owner/repo/pull/3"))
-        #expect(onBoard(d, trello: true) == d)
-        let cherry = onBoard(d, trello: false)
-        let open = cherry.alternatives.first { $0.action == .openCard }
+        let open = d.alternatives.first { $0.action == .openCard }
         #expect(open?.label == "Open the card")
         #expect(open?.detail == "Read everything on the card.")
         #expect(open?.key == "Open the card")
-        #expect(cherry.alternatives.filter { $0.action != .openCard } == d.alternatives.filter { $0.action != .openCard })
-        // "Open the list" also opens the card but keeps its own detail.
-        let access = classify(ask: "these cards wait in To Do for access: a key", pr: nil)
-        #expect(onBoard(access, trello: false).recommended == access.recommended)
     }
 }
 
@@ -224,7 +218,7 @@ extension DecisionsCoreTextTests {
         translated(a.blockers, "blockers")
         #expect(shown[0].question.contains("owner/repo#12"))
 
-        let open = withCoreText(Self.pt) { onBoard(classify(ask: "Builder is blocked (decision): x", pr: nil), trello: false) }.alternatives.first { $0.action == .openCard }
+        let open = withCoreText(Self.pt) { classify(ask: "Builder is blocked (decision): x", pr: nil) }.alternatives.first { $0.action == .openCard }
         translated([open?.detail ?? ""], "open the card")
         #expect(open?.key == "Open the card")
     }

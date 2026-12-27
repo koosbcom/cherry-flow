@@ -1073,12 +1073,12 @@
         }
       }
     },
-    "Create it on Trello with the feature %@. It joins by itself.": {
+    "Create a card from it with the feature %@. It joins by itself.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Crie-o no Trello com a funcionalidade %@. Ele entra sozinho."
+            "value": "Crie um cartão com ele e a funcionalidade %@. Ele entra sozinho."
           }
         }
       }
@@ -1783,12 +1783,22 @@
         }
       }
     },
-    "Nothing is posted on Trello. A helper writes the card, and you paste it there.": {
+    "A helper writes the card, and Cherry Flow puts it in To Do.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nada é publicado no Trello. Um ajudante escreve o cartão, e você o cola lá."
+            "value": "Um ajudante escreve o cartão, e o Cherry Flow o coloca em A fazer."
+          }
+        }
+      }
+    },
+    "A helper writes the card, and you create it.": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um ajudante escreve o cartão, e você o cria."
           }
         }
       }
@@ -2423,12 +2433,12 @@
         }
       }
     },
-    "Set by you. Trello is not changed.": {
+    "Set by you. The card is not changed.": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Definida por você. O Trello não é alterado."
+            "value": "Definida por você. O cartão não é alterado."
           }
         }
       }
@@ -2963,12 +2973,12 @@
         }
       }
     },
-    "Use the one from Trello": {
+    "Use the one from the card": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usar a do Trello"
+            "value": "Usar a do cartão"
           }
         }
       }

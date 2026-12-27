@@ -78,7 +78,7 @@ public struct FailedReview: Equatable, Sendable {
     /// Why the reply for these findings can't go to Trello, or nil.
     public func replyProblem(fixing: Set<Int>, rest: Rest) -> String? {
         guard let text = reply(fixing: fixing, rest: rest), text.utf16.count > 16_384 else { return nil }
-        return coreText("This reply is %@ characters, and Trello takes at most 16,384. Untick some findings, or write your own answer below.", table: "Decisions", text.utf16.count.formatted())
+        return coreText("This reply is %@ characters, and an answer takes at most 16,384. Untick some findings, or write your own answer below.", table: "Decisions", text.utf16.count.formatted())
     }
 
     /// The dispatcher reads `drop F3, F5` in the answer, shows the whole answer to the next reviewer, and starts the counts over.

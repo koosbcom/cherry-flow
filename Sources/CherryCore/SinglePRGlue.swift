@@ -114,7 +114,7 @@ public struct SinglePRCommentsError: Error, CustomStringConvertible {
     public init(card: String?) { self.card = card }
     public var description: String {
         card.map { coreText("The comments of card %@ could not be read, so the review verdict is not known.", table: "SinglePRSync", $0) }
-            ?? coreText("Trello could not be reached to read the review verdicts.", table: "SinglePRSync")
+            ?? coreText("The board could not be reached to read the review verdicts.", table: "SinglePRSync")
     }
 }
 

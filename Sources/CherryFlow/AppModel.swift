@@ -1854,7 +1854,7 @@ final class AppModel {
     }
 
     /// The whole notice for answers Trello held back. `trelloBusy` itself stays English: CherryCore matches on it.
-    static let trelloBusyNotice = String(localized: "This answer was not sent. Trello is asking for fewer requests. Try again in a few minutes.", table: "AppMessages", bundle: .cherry)
+    static let trelloBusyNotice = String(localized: "This answer was not sent. Cherry Flow is busy. Try again in a few minutes.", table: "AppMessages", bundle: .cherry)
 
     func agentError(_ r: (status: Int?, data: Data)) -> String {
         if let message = (try? JSONSerialization.jsonObject(with: r.data) as? [String: Any])?["error"] as? String { return message }

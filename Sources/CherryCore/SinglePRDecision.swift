@@ -110,19 +110,3 @@ public func withSinglePRApproval(_ d: Decision, deliverables: [Deliverable], com
 public func projectShowing(_ d: Deliverable, selected: String?) -> String? {
     selected == nil || selected == d.project ? selected : d.project
 }
-
-/// "Open the card" names Trello only on a Trello board; on Cherry Flow's own board it says to read the card (AC5).
-public func onBoard(_ d: Decision, trello: Bool) -> Decision {
-    guard !trello else { return d }
-    let key = DecisionOption.openCard.key
-    var out = d
-    func fix(_ o: DecisionOption) -> DecisionOption {
-        guard o.action == .openCard, o.key == key else { return o }
-        var o = o
-        o.detail = coreText("Read everything on the card.", table: "Decisions")
-        return o
-    }
-    out.recommended = d.recommended.map(fix)
-    out.alternatives = d.alternatives.map(fix)
-    return out
-}

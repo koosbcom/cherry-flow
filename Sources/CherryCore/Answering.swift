@@ -62,7 +62,7 @@ public func looksSigned(_ text: String) -> Bool {
 public func answerProblem(_ text: String, _ window: AnswerWindow) -> String? {
     let word = trimmed(text).lowercased()
     if word.isEmpty { return coreText("The answer is empty.", table: "Decisions") }
-    if text.utf16.count > 16_384 { return coreText("Trello takes at most 16,384 characters.", table: "Decisions") }
+    if text.utf16.count > 16_384 { return coreText("An answer takes at most 16,384 characters.", table: "Decisions") }
     if window.resumeTo == "starting", word != "retry" { return coreText("Here the dispatcher only understands the word retry.", table: "Decisions") }
     if looksSigned(text) { return coreText("The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar.", table: "Decisions") }
     if word.hasPrefix("override:") { return coreText("Leave out \"override:\". The agent would get this answer twice.", table: "Decisions") }
