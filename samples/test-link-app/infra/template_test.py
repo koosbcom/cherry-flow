@@ -1,15 +1,12 @@
 """Reads infra/template.json and cherry-preview.json and checks the promises of one test-link environment.
 
 Run from this folder: python3 -m unittest -v template_test
-It also runs inside a copy made by scripts/make-test-link-sample.sh; the script's own tests run only in the repo.
+It also runs, unchanged, inside a copy made by scripts/make-test-link-sample.sh. The script's tests are in
+kits/test-link/tools/make_sample_test.py, which only exists in the cherry-flow repo.
 """
 
 import json
-import os
 import re
-import shutil
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -19,8 +16,6 @@ TEMPLATE = json.loads((HERE / "template.json").read_text(encoding="utf-8"))
 RESOURCES = TEMPLATE["Resources"]
 PARAMETERS = TEMPLATE.get("Parameters", {})
 MANIFEST = json.loads((APP / "cherry-preview.json").read_text(encoding="utf-8"))
-REPO = APP.parents[1]
-MAKE_SAMPLE = REPO / "scripts" / "make-test-link-sample.sh"
 
 PREFIX = "cherry-preview-${EnvId}"
 SIX_PARAMETERS = {"EnvId", "PreviewDomain", "RulePriority", "ServiceImageUri", "ArtifactsBucket", "CodePrefix"}
@@ -318,6 +313,20 @@ class ComponentTests(unittest.TestCase):
         worker = RESOURCES[self.function_named("worker")]["Properties"]
         self.assertEqual(worker["Environment"]["Variables"]["FAKE_EXTERNAL_URL"], expected)
 
+    def test_the_worker_has_time_to_answer_with_partial_failures(self):
+        # The worker handles a batch one record at a time; each record may wait HTTP_TIMEOUT on the fake external
+        # plus a DynamoDB write. The function must return batchItemFailures before its own timeout, or the
+        # records that already succeeded are retried too.
+        text = (APP / "worker" / "handler.py").read_text(encoding="utf-8")
+        http_timeout = int(re.search(r"^HTTP_TIMEOUT = (\d+)$", text, re.M).group(1))
+        per_record = http_timeout + 10  # 10 s for the DynamoDB write and its retries
+        startup = 10
+        worker = RESOURCES[self.function_named("worker")]["Properties"]
+        (mapping,) = of_type("AWS::Lambda::EventSourceMapping").values()
+        batch = mapping["Properties"]["BatchSize"]
+        self.assertLessEqual(batch * per_record + startup, worker["Timeout"])
+        self.assertNotIn("MaximumBatchingWindowInSeconds", mapping["Properties"])
+
     def test_lambda_code_comes_from_the_artifacts_bucket_under_the_code_prefix(self):
         for item in MANIFEST["functions"]:
             props = RESOURCES[self.function_named(item["name"])]["Properties"]
@@ -360,99 +369,6 @@ class ManifestTests(unittest.TestCase):
         for path in filter(None, paths):
             self.assertFalse(Path(path).is_absolute(), path)
             self.assertTrue((APP / path).resolve().is_relative_to(APP), path)
-
-
-@unittest.skipUnless(MAKE_SAMPLE.is_file(), "scripts/make-test-link-sample.sh lives in the cherry-flow repo only")
-class MakeSampleScriptTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull,
-                        GIT_CONFIG_NOSYSTEM="1", HOME=str(self.tmp))
-        for key in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_DIR",
-                    "GIT_WORK_TREE", "GIT_INDEX_FILE"):
-            self.env.pop(key, None)
-
-    def run_script(self, *args):
-        return subprocess.run(["bash", str(MAKE_SAMPLE), *args], capture_output=True, text=True, env=self.env,
-                              timeout=60)
-
-    def git(self, folder, *args):
-        return subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, env=self.env,
-                              check=True).stdout
-
-    def test_makes_a_repo_with_one_commit_a_clean_status_and_no_remote(self):
-        target = self.tmp / "nested" / "horta"
-        result = self.run_script(str(target))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.git(target, "rev-list", "--count", "HEAD").strip(), "1")
-        self.assertEqual(self.git(target, "status", "--porcelain"), "")
-        self.assertEqual(self.git(target, "remote").strip(), "")
-        files = set(self.git(target, "ls-files").split())
-        for path in ("cherry-preview.json", "infra/template.json", "infra/template_test.py", "service/Dockerfile",
-                     "web/handler.py", "worker/handler.py", "fake-payments/handler.py", "seed/data.json"):
-            self.assertIn(path, files)
-        self.assertFalse(any("__pycache__" in f or f.endswith(".pyc") for f in files))
-        self.assertEqual((target / "infra" / "template.json").read_bytes(), (HERE / "template.json").read_bytes())
-
-    def test_the_copy_runs_its_own_template_tests(self):
-        target = self.tmp / "horta"
-        self.assertEqual(self.run_script(str(target)).returncode, 0)
-        result = subprocess.run(["python3", "-m", "unittest", "template_test"], cwd=target / "infra",
-                                capture_output=True, text=True, env=dict(self.env, PYTHONDONTWRITEBYTECODE="1"),
-                                timeout=120)
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-
-    def test_refuses_a_folder_that_is_not_empty_and_leaves_it_alone(self):
-        target = self.tmp / "horta"
-        target.mkdir()
-        (target / "mine.txt").write_text("keep", encoding="utf-8")
-        result = self.run_script(str(target))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("not empty", result.stderr)
-        self.assertEqual(sorted(p.name for p in target.iterdir()), ["mine.txt"])
-
-    def test_an_empty_existing_folder_is_used(self):
-        target = self.tmp / "horta"
-        target.mkdir()
-        self.assertEqual(self.run_script(str(target)).returncode, 0)
-        self.assertEqual(self.git(target, "rev-list", "--count", "HEAD").strip(), "1")
-
-    def test_needs_exactly_one_folder(self):
-        for args in ((), ("a", "b")):
-            result = self.run_script(*[str(self.tmp / a) for a in args])
-            self.assertEqual(result.returncode, 2, args)
-            self.assertIn("usage", result.stderr)
-        self.assertEqual(list(self.tmp.iterdir()), [])
-
-    def test_a_failed_commit_removes_the_folder_it_made(self):
-        target = self.tmp / "horta"
-        fake_bin = self.tmp / "bin"
-        fake_bin.mkdir()
-        real_git = shutil.which("git")
-        fake = fake_bin / "git"
-        fake.write_text(f'#!/bin/sh\nfor a in "$@"; do [ "$a" = commit ] && exit 1; done\nexec "{real_git}" "$@"\n',
-                        encoding="utf-8")
-        fake.chmod(0o755)
-        self.env["PATH"] = f"{fake_bin}{os.pathsep}{self.env['PATH']}"
-        result = self.run_script(str(target))
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(target.exists())
-
-    def test_a_failed_commit_in_an_empty_existing_folder_empties_it_again(self):
-        target = self.tmp / "horta"
-        target.mkdir()
-        fake_bin = self.tmp / "bin"
-        fake_bin.mkdir()
-        real_git = shutil.which("git")
-        fake = fake_bin / "git"
-        fake.write_text(f'#!/bin/sh\nfor a in "$@"; do [ "$a" = commit ] && exit 1; done\nexec "{real_git}" "$@"\n',
-                        encoding="utf-8")
-        fake.chmod(0o755)
-        self.env["PATH"] = f"{fake_bin}{os.pathsep}{self.env['PATH']}"
-        self.assertNotEqual(self.run_script(str(target)).returncode, 0)
-        self.assertTrue(target.is_dir())
-        self.assertEqual(list(target.iterdir()), [])
 
 
 if __name__ == "__main__":
