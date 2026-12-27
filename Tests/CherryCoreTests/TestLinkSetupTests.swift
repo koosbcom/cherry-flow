@@ -609,6 +609,8 @@ private struct Sandbox {
         let box = try Sandbox()
         defer { box.cleanup() }
         let aws = FakeAWS()
+        // A sandbox account that pays its own bills: without --billing-profile the cost tag calls use --profile.
+        aws.billingProfile = "cherry-sandbox"
         let bundled = runEnvCommand(["env", "setup", "--profile", "cherry-sandbox", "--domain", "preview.example.test"],
                                     runner: aws, support: box.support, bundledKit: box.kit)
         #expect(bundled.code == 0, "\(bundled.output)")
