@@ -18,7 +18,8 @@ Runs in the CodeBuild project cherry-preview-builder (kits/test-link/shared-ops.
      the emailHashes the app wrote stay), in the KeyValueStore {mode, exp} without the probe; then status=ready
      with readyAt. Every KVS put reads the ETag, checks the item is still this build's, puts with IfMatch and
      checks again; a build that loses the item to the reaper takes back what it wrote.
-Any failure writes status=failed with a readable failure and invokes the reaper with {"id": <id>}, so nothing is
+Any failure writes status=failed with a readable failure and invokes the reaper with {"id": <id>, "buildRun": <this
+build's token>}, so nothing is
 left behind. A link the reaper is already deleting is left alone: nothing is written and the reaper is not called.
 
 Log lines are JSON with the id, steps and scrubbed reasons only: no e-mail, no hash, no commit sha.
@@ -807,7 +808,9 @@ class Builder:
         self.log("ready", id=self.env_id)
 
     def fail(self, reason):
-        """status=failed with the reason (retried on transient errors), then the reaper. The reaper is called only
+        """status=failed with the reason (retried on transient errors), then the reaper with {"id", "buildRun"}: it
+        deletes only while the item still names this build, so a newer build that claims first keeps its link
+        even when this request waits in the reaper's queue. The reaper is called only
         once failed is written on this build's item: that write proves the link is still this build's, so a newer
         build's link is never deleted. Without it, nothing more is done; the sweep removes the link at its expiry.
         Before the claim nothing is this build's, so nothing is written."""
@@ -826,7 +829,7 @@ class Builder:
             return
         try:
             self.lam.invoke(FunctionName=self.env["REAPER_ARN"], InvocationType="Event",
-                            Payload=json.dumps({"id": self.env_id}))
+                            Payload=json.dumps({"id": self.env_id, "buildRun": self.build_run}))
             self.log("reaper", id=self.env_id)
         except Exception as exc:
             self.log("reaper-failed", id=self.env_id, reason=f"{type(exc).__name__}: {exc}")
