@@ -11,6 +11,12 @@ Input {"id": "<env id>"} (the app, or the per-link schedule cherry-preview-<id>)
   6. write status=deleted, or status=delete-failed with reason, failedAt (first failure) and deleteAttempts.
 Every step passes when its resource is already gone, so the sequence can run again from the top.
 
+Input {"id": "<env id>", "buildRun": "<token>"} (a failed build, CF-629) runs the same sequence only while the item
+still names that build: buildRun is checked on every read and is part of the claim's condition, so a newer build
+that claimed first keeps its link, also when the claim is retried. Its claim also writes status=deleting (step 2)
+in the same conditional write, before access is removed, so a newer build's claim is refused from then on. When
+buildRun differs or there is no item, the request is skipped and logged, and nothing is written or deleted.
+
 Input {"sweep": true} (every 15 min) runs that sequence for: items whose expiresAt is past; items left in deleting
 by a run that died; cherry-preview-* stacks with no item, or whose cherry-preview-expires tag is past; and
 delete-failed items whose first failure is under 24 h old. Older failures are skipped, stay delete-failed and get
@@ -40,6 +46,8 @@ RESERVED_IDS = {"edge", "ops", "sweep"}
 # The app's sandbox id: 26 lowercase base32 characters (Sources/CherryCore/TestLink.swift). Nothing else is an id,
 # so a hash or an e-mail given as an id is refused before it can reach a log line.
 ID_PATTERN = re.compile(r"^[a-z2-7]{26}$")
+# A build's token on the item (the builder's buildRun).
+BUILD_RUN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 RETRY_WINDOW = 24 * 3600
 # A deleting item older than this was left by a run that died (Lambda stops at 15 min).
 STUCK_DELETING = 20 * 60
@@ -160,8 +168,11 @@ class Reaper:
         if "id" in event:
             if not valid_id(event["id"]):
                 raise ValueError("id is not an environment id")
+            build_run = event.get("buildRun")
+            if "buildRun" in event and not (isinstance(build_run, str) and BUILD_RUN_PATTERN.match(build_run)):
+                raise ValueError("buildRun is not a build token")
             result = {"deleted": [], "failed": [], "skipped": []}
-            self._record(result, event["id"], self.delete(event["id"]))
+            self._record(result, event["id"], self.delete(event["id"], build_run=build_run))
             return result
         if event.get("sweep") is True:
             return self.sweep()
@@ -169,25 +180,32 @@ class Reaper:
 
     @staticmethod
     def _record(result, env_id, outcome):
-        result[{"deleted": "deleted", "superseded": "skipped"}.get(outcome, "failed")].append(env_id)
+        result[{"deleted": "deleted", "superseded": "skipped", "skipped": "skipped"}.get(outcome, "failed")] \
+            .append(env_id)
 
     # The delete sequence
 
-    def delete(self, env_id, observed=None, retries=2):
+    def delete(self, env_id, observed=None, retries=2, build_run=None):
         """Runs the whole sequence. observed is the raw item this decision was made on ({} for no item); without it
         the item is read here and a claim lost to a concurrent change is retried with a fresh read, as the app or
         the schedule asked for this delete, unless that read shows deleted: then nothing is claimed or written. Returns "deleted", "failed" or "superseded" (another run, or a change
-        to the item, took over). Never raises: a failed status write is logged, and an item left in deleting is
-        picked up again by the sweep after STUCK_DELETING."""
+        to the item, took over) or "skipped" (build_run given and the item, on any read, names another build or is
+        missing). Never raises: a failed status write is logged, and an item left in deleting is picked up again by
+        the sweep after STUCK_DELETING."""
         run = uuid.uuid4().hex[:12]
         for attempt in range(retries + 1):
             try:
                 seen = self.read(env_id) if observed is None else observed
+                if build_run is not None and _plain(seen.get("buildRun", {"NULL": True})) != build_run:
+                    # A newer build owns the link (or there is none): its link stays, nothing is written.
+                    self.log("delete-skipped", id=env_id,
+                             reason="no item" if not seen else "the item names another build")
+                    return "skipped"
                 if attempt > 0 and _plain(seen.get("status", {"NULL": True})) == "deleted":
                     # Lost the claim to a run that has finished: its deleted stands, so claim and write nothing.
                     self.log("delete-superseded", id=env_id, step="claim")
                     return "superseded"
-                self.claim(env_id, seen, run)
+                self.claim(env_id, seen, run, build_run)
                 break
             except Exception as exc:
                 if error_code(exc) != "ConditionalCheckFailedException":
@@ -433,10 +451,13 @@ class Reaper:
             kwargs["ConditionExpression"] = condition
         self.dynamodb.update_item(**kwargs)
 
-    def claim(self, env_id, seen, run):
-        """Puts this run's token on the item, only if the item is still as seen (raw attributes, {} for none)."""
+    def claim(self, env_id, seen, run, build_run=None):
+        """Puts this run's token on the item, only if the item is still as seen (raw attributes, {} for none) and,
+        with build_run, still names that build. With build_run the same write sets status deleting (and
+        deletingAt), before any access is removed, so from then on a newer build's claim is refused."""
         names = {"#id": "id", "#run": "deleteRun"}
         values = {":run": {"S": run}, ":now": _typed(self.clock())}
+        expression = "SET #run = :run, claimedAt = :now"
         if not seen:
             condition = "attribute_not_exists(#id)"
         else:
@@ -449,8 +470,15 @@ class Reaper:
                 else:
                     parts.append(f"attribute_not_exists(#c{n})")
             condition = "attribute_exists(#id) AND " + " AND ".join(parts)
+        if build_run is not None:
+            names["#build"] = "buildRun"
+            values[":build"] = {"S": build_run}
+            condition += " AND #build = :build"
+            names["#status"] = "status"
+            values[":status"] = {"S": "deleting"}
+            expression += ", #status = :status, deletingAt = :now"
         self.dynamodb.update_item(TableName=self.env["SANDBOXES_TABLE"], Key={"id": {"S": env_id}},
-                                  UpdateExpression="SET #run = :run, claimedAt = :now",
+                                  UpdateExpression=expression,
                                   ExpressionAttributeNames=names, ExpressionAttributeValues=values,
                                   ConditionExpression=condition)
 

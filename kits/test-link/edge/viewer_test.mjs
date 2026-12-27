@@ -182,3 +182,62 @@ test('an x-cherry-id sent by the viewer never reaches an origin', async () => {
   const gate = await handler(forged(vector.id, '/_cherry/login'));
   assert.equal(gate.headers['x-cherry-id'].value, vector.id);
 });
+
+// CF-629: the builder checks a new or redeployed link before it is published, with a random probe on the entry.
+const probe = 'p7Rk2_q9Zx4mW6c1V5b8N2t4Y9u3HsLd';
+const buildingId = 'b4u1l2d3i4n5g6i7d8b9u0i1l2d3i4n5';
+
+function withProbe(id, uri, value, cookies) {
+  const event = request(id, uri, cookies);
+  if (value !== undefined) event.request.headers['x-cherry-probe'] = { value };
+  return event;
+}
+
+function probeStore() {
+  const store = baseStore();
+  store[buildingId] = JSON.stringify({ mode: 'building', exp: vector.exp, probe });
+  store[linkId] = JSON.stringify({ mode: 'link', exp: vector.exp, probe });
+  store[vector.id] = JSON.stringify({ mode: 'emails', exp: vector.exp, probe });
+  return store;
+}
+
+test('a building link passes only the request carrying its probe, without the header', async () => {
+  const handler = load(probeStore(), beforeExp);
+  const result = await handler(withProbe(buildingId, '/api/health', probe));
+  assert.ok(isPassThrough(result));
+  assert.equal(result.headers['x-cherry-probe'], undefined);
+});
+
+test('a building link is 404 without the probe or with another one', async () => {
+  const handler = load(probeStore(), beforeExp);
+  assert.equal((await handler(withProbe(buildingId, '/api/health'))).statusCode, 404);
+  assert.equal((await handler(withProbe(buildingId, '/api/health', probe.slice(0, -1) + 'x'))).statusCode, 404);
+  assert.equal((await handler(withProbe(buildingId, '/api/health', ''))).statusCode, 404);
+  assert.equal((await handler(withProbe(buildingId, '/_cherry/login'))).statusCode, 404);
+});
+
+test('a building entry without a probe is 404 even to a request with the header', async () => {
+  const store = baseStore();
+  store[buildingId] = JSON.stringify({ mode: 'building', exp: vector.exp });
+  const handler = load(store, beforeExp);
+  assert.equal((await handler(withProbe(buildingId, '/', ''))).statusCode, 404);
+  assert.equal((await handler(withProbe(buildingId, '/', 'anything'))).statusCode, 404);
+});
+
+test('an emails link being redeployed lets the probe through without a cookie, and others still log in', async () => {
+  const handler = load(probeStore(), beforeExp);
+  const probed = await handler(withProbe(vector.id, '/api/health', probe));
+  assert.ok(isPassThrough(probed));
+  assert.equal(probed.headers['x-cherry-probe'], undefined);
+  assert.equal((await handler(withProbe(vector.id, '/api/health', 'wrong'))).statusCode, 302);
+  const viewer = await handler(withProbe(vector.id, '/', 'wrong', { cf_preview: vector.cookie }));
+  assert.ok(isPassThrough(viewer));
+  assert.equal(viewer.headers['x-cherry-probe'], undefined);
+});
+
+test('an x-cherry-probe sent by a viewer never reaches an origin', async () => {
+  const handler = load(baseStore(), beforeExp);
+  const result = await handler(withProbe(linkId, '/', 'forged'));
+  assert.ok(isPassThrough(result));
+  assert.equal(result.headers['x-cherry-probe'], undefined);
+});
