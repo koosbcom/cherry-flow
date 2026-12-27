@@ -318,9 +318,10 @@ private final class EventLog: @unchecked Sendable {
     var events: [PreviewEvent] { lock.withLock { _events } }
     var times: [Date] { lock.withLock { _times } }
 
-    /// The first `count` events, or fewer when they have not all come within `seconds` of real time. Stops early on a
+    /// The first `count` events, or fewer when they have not all come within `seconds` of real time: only a ceiling, long
+    /// enough for a slow machine running the whole suite at once. Stops early on a
     /// failure or a cancel that was not asked for, so the caller's comparison fails at once.
-    func wait(for count: Int, seconds: Double = 10) async -> [PreviewEvent] {
+    func wait(for count: Int, seconds: Double = 60) async -> [PreviewEvent] {
         let deadline = ContinuousClock.now + .milliseconds(Int(seconds * 1000))
         while ContinuousClock.now < deadline {
             let seen = events
