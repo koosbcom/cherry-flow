@@ -22,21 +22,32 @@ HTTP_TIMEOUT = 5
 REQUIRED = ("order_id", "harvest_id", "quantity", "total_cents")
 
 
+def external_route(base_url, route):
+    """Returns <base_url without its trailing slash><route>. FAKE_EXTERNAL_URL must be http(s) with a host and
+    no query or fragment; anything else raises ValueError before any call is made."""
+    parts = urllib.parse.urlsplit(base_url or "")
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment \
+            or "?" in base_url or "#" in base_url:
+        raise ValueError(f"FAKE_EXTERNAL_URL must be an http(s) URL with a host and no query or fragment: {base_url!r}")
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/") + route, "", ""))
+
+
 def http_pay(base_url, opener=urllib.request.urlopen):
     """Returns pay(order_id, amount_cents) that POSTs to <base_url>/fake-external/payments.
 
-    Raises ValueError at once for a URL that is not http(s) with a host, so the health probe shows it.
+    Raises ValueError at once for a bad FAKE_EXTERNAL_URL, so the health probe shows it. Any reply that is not
+    2xx raises, so the order is retried and never recorded as processed.
     """
-    parts = urllib.parse.urlsplit(base_url or "")
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ValueError(f"FAKE_EXTERNAL_URL is not an http(s) URL with a host: {base_url!r}")
-    url = base_url.rstrip("/") + "/fake-external/payments"
+    url = external_route(base_url, "/fake-external/payments")
 
     def pay(order_id, amount_cents):
         data = json.dumps({"order_id": order_id, "amount_cents": amount_cents}).encode()
         request = urllib.request.Request(url, data=data, method="POST",
                                          headers={"content-type": "application/json"})
         with opener(request, timeout=HTTP_TIMEOUT) as reply:
+            status = getattr(reply, "status", None)
+            if status is None or not 200 <= status < 300:
+                raise RuntimeError(f"fake external answered {status}")
             return json.loads(reply.read())
 
     return pay

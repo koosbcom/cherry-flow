@@ -2,12 +2,23 @@
 
 import json
 import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 
 COMPONENTS = ("web", "service", "function", "queue", "database", "cache", "storage", "external")
 # Each check carries its own client timeout; this caps the whole report if one still hangs.
 REPORT_TIMEOUT = 8
+
+
+def external_route(base_url, route):
+    """Returns <base_url without its trailing slash><route>. FAKE_EXTERNAL_URL must be http(s) with a host and
+    no query or fragment; anything else raises ValueError before any call is made."""
+    parts = urllib.parse.urlsplit(base_url or "")
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment \
+            or "?" in base_url or "#" in base_url:
+        raise ValueError(f"FAKE_EXTERNAL_URL must be an http(s) URL with a host and no query or fragment: {base_url!r}")
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/") + route, "", ""))
 
 
 def _need(env, name):
@@ -57,8 +68,8 @@ def build_checks(env, *, lambda_client, sqs, dynamodb, s3, cache, http_get):
         s3.head_bucket(Bucket=_need(env, "BUCKET_NAME"))
 
     def external():
-        status, body = http_get(_need(env, "FAKE_EXTERNAL_URL").rstrip("/") + "/fake-external/health")
-        if status != 200:
+        status, body = http_get(external_route(_need(env, "FAKE_EXTERNAL_URL"), "/fake-external/health"))
+        if not 200 <= status < 300:
             raise RuntimeError(f"fake external answered {status}")
         if json.loads(body).get("status") != "ok":
             raise RuntimeError("fake external is not ok")
