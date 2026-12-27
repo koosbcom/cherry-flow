@@ -20,7 +20,7 @@ public func cardStore(config: Data) -> CardStore {
 /// What a board read needs from the dispatcher's `config.json`.
 public struct BoardConfig: Equatable, Sendable {
     public var boardID: String
-    /// Only Trello needs it. Nil once `retire-trello` has removed the `keychain` entry.
+    /// Only Trello needs it. Nil when the file has no `keychain` entry.
     public var keychainService: String?
 }
 
