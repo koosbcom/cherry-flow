@@ -585,7 +585,7 @@ extension VisualPlanProbe {
         ],
         links: [.init(from: "web", to: "api", label: "HTTPS"), .init(from: "api", to: "carts"), .init(from: "api", to: "events"),
                 .init(from: "events", to: "merge"), .init(from: "api", to: "pay"), .init(from: "events", to: "events", label: "retry"),
-                .init(from: "pay", to: "pay", label: "Retry billing events")],
+                .init(from: "pay", to: "pay", label: "billing events synchronize synchronize")],
         support: [.init(label: "DNS record for the cart API", change: .added), .init(label: "IAM role of the session cache", change: .removed)])
 
     static func runInfra(model: AppModel) async throws {

@@ -47,4 +47,4 @@ A bucket for cart exports # --infra-diagram-probe's invented infra diagram on th
 A stub of the payment provider # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
 DNS record for the cart API # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
 IAM role of the session cache # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
-Retry billing events # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
+billing events synchronize synchronize # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
