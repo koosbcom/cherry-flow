@@ -1,7 +1,9 @@
 // Viewer-request function for https://<id>.<preview domain> (CloudFront Functions, cloudfront-js-2.0).
 // The KeyValueStore maps id -> {"mode":"link"|"emails","exp":<epoch seconds>} and holds the HMAC key under "__hmac".
 // Unknown id: 404. Link mode: pass. Emails mode: needs cookie cf_preview = hex HMAC-SHA256(key, "<id>|<exp>") before exp,
-// else 302 to /_cherry/login. /_cherry/* passes for a known id. The id is a bearer secret, so nothing here logs.
+// else 302 to /_cherry/login. /_cherry/* passes for a known id; in emails mode it carries the id in x-cherry-id,
+// because the gate's function URL cannot see the viewer's Host. Any x-cherry-id the viewer sent is dropped first.
+// The id is a bearer secret, so nothing here logs.
 // shared-edge.json inlines this file as FunctionCode; edge_template_test.py keeps the two equal.
 import cf from 'cloudfront';
 import crypto from 'crypto';
@@ -43,6 +45,7 @@ function sameText(a, b) {
 
 async function handler(event) {
   const request = event.request;
+  delete request.headers['x-cherry-id'];
   const host = request.headers.host ? request.headers.host.value.toLowerCase() : '';
   const id = host.split('.')[0];
   if (host.indexOf('.') < 0 || !ID_PATTERN.test(id)) return notFound();
@@ -59,7 +62,10 @@ async function handler(event) {
 
   if (entry.mode === 'link') return request;
   if (entry.mode !== 'emails') return notFound();
-  if (request.uri.startsWith('/_cherry/')) return request;
+  if (request.uri.startsWith('/_cherry/')) {
+    request.headers['x-cherry-id'] = { value: id };
+    return request;
+  }
 
   const now = Math.floor(Date.now() / 1000);
   const cookie = request.cookies && request.cookies.cf_preview ? request.cookies.cf_preview.value : '';

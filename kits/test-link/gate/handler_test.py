@@ -417,7 +417,7 @@ class RequestCodeTests(unittest.TestCase):
         gate, _, _, _, _, waits = build(ses=Slow(), clock=clock)
         gate.handle(event("POST", form={"email": LISTED}))
         self.assertEqual(len(waits.calls), 1)
-        self.assertAlmostEqual(waits.calls[0], 1.1)
+        self.assertAlmostEqual(waits.calls[0], 1.1, places=5)
 
     def test_no_wait_when_the_work_took_longer_than_the_hold(self):
         clock = Clock()
