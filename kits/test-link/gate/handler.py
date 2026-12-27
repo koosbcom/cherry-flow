@@ -20,7 +20,7 @@ POST /_cherry/login  email, code  while __hmac is not in the KeyValueStore, a "t
                                   meanwhile is never touched and only one of two concurrent checks wins.
 
 The access table entry ({id, mode, exp, emailHashes}) is written by others; the gate only touches gateWindow,
-gateSends, reqIds and gateCodes, with partial updates. Codes are kept as an HMAC, never in clear. Nothing logged names the
+gateSends, reqIds, prevReqIds and gateCodes, with partial updates. Codes are kept as an HMAC, never in clear. Nothing logged names the
 e-mail, the code or the id. Standard library and boto3 only; boto3 is imported on first use so tests need none.
 The KeyValueStore API signs with SigV4A, which needs awscrt: the zip bundles boto3 and botocore[crt] from
 requirements.txt, and the function refuses to start without them.
@@ -46,6 +46,10 @@ MAX_REQUESTS = 5
 WINDOW_SECONDS = 3600
 MAX_BODY = 4096
 MAX_EMAIL = 320
+# A task older than this is never acted on. It covers the stack's MaximumEventAgeInSeconds (120) and stays far below
+# WINDOW_SECONDS, so a redelivery always lands in the window of its first delivery or the next one, and both windows'
+# request ids are kept (reqIds, prevReqIds).
+MAX_TASK_AGE = 300
 COOKIE = "cf_preview"
 KVS_KEY = "__hmac"
 
@@ -311,12 +315,15 @@ class Gate:
     def _charge(self, gate_id, now, rid, mail_hash, stored):
         """One conditional partial update: charges the hourly quota, records rid in reqIds (refusing a rid already
         there, which is Lambda delivering the same async event again) and, for an address on the list, writes the code.
-        It also requires the entry to still let the address in. A new hour starts the count and reqIds over. False when
-        any condition fails; nothing was written then. Never touches mode, exp or emailHashes."""
+        It also requires the entry to still let the address in. A new hour starts the count and reqIds over, keeping the
+        last hour's ids in prevReqIds: a task is acted on only within MAX_TASK_AGE of its POST, so a redelivery always
+        finds its rid in one of the two. False when any condition fails; nothing was written then. Never touches mode,
+        exp or emailHashes."""
         names = {"#m": "mode", "#e": "exp"}
         values = {":now": _n(now), ":one": _n(1), ":max": _n(MAX_REQUESTS), ":start": _n(now - WINDOW_SECONDS),
                   ":emails": _s("emails"), ":rid": _s(rid), ":rids": {"SS": [rid]}}
-        eligible = "attribute_exists(id) AND #m = :emails AND #e > :now AND NOT contains(reqIds, :rid)"
+        eligible = ("attribute_exists(id) AND #m = :emails AND #e > :now AND NOT contains(reqIds, :rid) "
+                    "AND NOT contains(prevReqIds, :rid)")
         code_set = ""
         if stored is not None:
             names["#h"] = mail_hash
@@ -325,8 +332,11 @@ class Gate:
             code_set = ", gateCodes.#h = :code"
         # DynamoDB refuses a value the expressions do not use, so the new-hour branch leaves :max out.
         new_hour = {k: v for k, v in values.items() if k != ":max"}
+        # A string set cannot be empty, so a first hour keeps a placeholder "-" as the previous hour's ids.
+        new_hour[":nil"] = {"SS": ["-"]}
         if self._update(
-                gate_id, "SET gateWindow = :now, gateSends = :one, reqIds = :rids" + code_set,
+                gate_id, ("SET gateWindow = :now, gateSends = :one, prevReqIds = if_not_exists(reqIds, :nil), "
+                          "reqIds = :rids" + code_set),
                 new_hour, names,
                 condition=eligible + " AND (attribute_not_exists(gateWindow) OR gateWindow <= :start)"):
             return True
@@ -342,7 +352,7 @@ class Gate:
         try:
             email = email.strip().lower()[:MAX_EMAIL + 1]
             self.enqueue({TASK: "send", "id": gate_id, "email": email, "emailHash": email_hash(email),
-                          "rid": uuid.uuid4().hex})
+                          "rid": uuid.uuid4().hex, "at": int(start)})
         except Exception as error:  # noqa: BLE001 - the answer must not change; only the error's class is logged
             log.warning("gate: code request hand-off failed (%s)", type(error).__name__)
         left = HOLD_SECONDS - (self.clock() - start)
@@ -352,8 +362,9 @@ class Gate:
     def _task(self, event):
         """The async half of a code request. Never raises, so Lambda never retries it into a second e-mail."""
         try:
-            gate_id, email, rid = event.get("id"), event.get("email"), event.get("rid")
-            if (isinstance(gate_id, str) and gate_id and isinstance(email, str)
+            gate_id, email, rid, at = event.get("id"), event.get("email"), event.get("rid"), event.get("at")
+            fresh = isinstance(at, int) and not isinstance(at, bool) and 0 <= int(self.clock()) - at <= MAX_TASK_AGE
+            if (fresh and isinstance(gate_id, str) and gate_id and isinstance(email, str)
                     and isinstance(rid, str) and 0 < len(rid) <= 64
                     and event.get("emailHash") == email_hash(email)):
                 self._send_code(gate_id, email, int(self.clock()), rid)

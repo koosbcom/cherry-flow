@@ -5,6 +5,7 @@ No AWS account and no boto3 needed; nothing here sleeps.
 """
 
 import base64
+import copy
 import hashlib
 import hmac
 import io
@@ -130,9 +131,8 @@ class FakeTable:
         names = ExpressionAttributeNames or {}
         values = {k: to_py(v) for k, v in (ExpressionAttributeValues or {}).items()}
         current = self.items.get(key)
-        item = json.loads(json.dumps(current, default=list)) if current is not None else {"id": key}
-        if current is not None and isinstance(current.get("emailHashes"), set):
-            item["emailHashes"] = set(current["emailHashes"])
+        # A deep copy keeps string sets as sets, as DynamoDB keeps SS.
+        item = copy.deepcopy(current) if current is not None else {"id": key}
         if ConditionExpression and not self._cond(ConditionExpression, item if current is not None else {}, names, values):
             raise ConditionFailed()
         for clause, body in self._clauses(UpdateExpression):
