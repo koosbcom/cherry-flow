@@ -15,6 +15,8 @@ CONTRACT = {
     "CherryPreview-VpcId", "CherryPreview-PublicSubnetIds", "CherryPreview-AppSecurityGroupId",
     "CherryPreview-AlbListenerArn", "CherryPreview-Domain", "CherryPreview-AccessKvsArn",
     "CherryPreview-AccessTableName", "CherryPreview-DistributionId",
+    # CF-624: the e-mail gate and its inbox.
+    "CherryPreview-InboxBucket", "CherryPreview-GateFunctionName", "CherryPreview-ReceiptRuleSet",
 }
 
 
@@ -41,7 +43,7 @@ class EdgeTemplateTests(unittest.TestCase):
         self.assertNotIn("us-east-1", json.dumps(RESOURCES))
 
     def test_parameters(self):
-        self.assertEqual(set(TEMPLATE["Parameters"]), {"PreviewDomain", "HostedZoneId", "KitBucket"})
+        self.assertEqual(set(TEMPLATE["Parameters"]), {"PreviewDomain", "HostedZoneId", "KitBucket", "GateCodeKey"})
 
     def test_noindex_header_is_on_every_response(self):
         name, policy = only("AWS::CloudFront::ResponseHeadersPolicy")
@@ -49,7 +51,8 @@ class EdgeTemplateTests(unittest.TestCase):
         self.assertIn({"Header": "X-Robots-Tag", "Value": "noindex", "Override": True}, headers)
         behavior = distribution_config()["DefaultCacheBehavior"]
         self.assertEqual(behavior["ResponseHeadersPolicyId"], {"Ref": name})
-        self.assertNotIn("CacheBehaviors", distribution_config())
+        for extra in distribution_config().get("CacheBehaviors", []):
+            self.assertEqual(extra["ResponseHeadersPolicyId"], {"Ref": name}, extra["PathPattern"])
 
     def test_alb_default_action_is_a_fixed_404(self):
         _, listener = only("AWS::ElasticLoadBalancingV2::Listener")
@@ -93,7 +96,7 @@ class EdgeTemplateTests(unittest.TestCase):
 
     def test_exports_are_exactly_the_contract(self):
         names = [o["Export"]["Name"] for o in TEMPLATE["Outputs"].values() if "Export" in o]
-        self.assertEqual(len(names), 8)
+        self.assertEqual(len(names), len(CONTRACT))
         self.assertEqual(set(names), CONTRACT)
 
     def test_wildcard_alias_certificate_and_records(self):
