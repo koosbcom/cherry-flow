@@ -3,6 +3,7 @@
 Run from this folder: python3 -m unittest -v api_test
 """
 
+import email.message
 import io
 import json
 import tempfile
@@ -10,6 +11,8 @@ import threading
 import time
 import unittest
 import urllib.error
+import urllib.request
+import urllib.response
 from decimal import Decimal
 from pathlib import Path
 from unittest import mock
@@ -330,6 +333,28 @@ class ValkeyTests(unittest.TestCase):
         self.assertTrue(sock.closed)
 
 
+class FakeTransport(urllib.request.BaseHandler):
+    """Stands in for the network under urllib's real opener: answers each request from a list, in order."""
+
+    handler_order = 100  # Before urllib's own HTTP(S) handlers, so nothing leaves the process.
+
+    def __init__(self, *replies):
+        self.replies, self.requests = list(replies), []
+
+    def _answer(self, request):
+        self.requests.append((request.get_method(), request.full_url))
+        status, headers, body = self.replies.pop(0)
+        message = email.message.Message()
+        for key, value in headers.items():
+            message[key] = value
+        return urllib.response.addinfourl(io.BytesIO(body), message, request.full_url, status)
+
+    http_open = https_open = _answer
+
+
+REDIRECT = (302, {"Location": "https://elsewhere.test/approve"}, b"")
+
+
 class FakeConnection:
     """Enough of a socket for BaseHTTPRequestHandler."""
 
@@ -377,6 +402,28 @@ class HttpTests(unittest.TestCase):
         handler = app.make_handler(api, {})
         status, body = serve(handler, b"GET /api/harvests HTTP/1.1\r\nHost: x\r\n\r\n")
         self.assertEqual((status, body["error"]), (500, "RuntimeError: throttled"))
+
+    def test_http_get_does_not_follow_a_redirect(self):
+        transport = FakeTransport(REDIRECT, (200, {}, b'{"status": "ok"}'))
+        status, _ = app.http_get("https://example.test/fake-external/health", opener=app.no_redirect_opener(transport))
+        self.assertEqual(status, 302)
+        self.assertEqual(transport.requests, [("GET", "https://example.test/fake-external/health")])
+
+    def test_a_redirected_external_is_an_error_in_health(self):
+        transport = FakeTransport(REDIRECT, (200, {}, b'{"status": "ok"}'))
+        opener = app.no_redirect_opener(transport)
+        checks = health.build_checks(
+            {"FAKE_EXTERNAL_URL": "https://example.test"}, lambda_client=None, sqs=None, dynamodb=None, s3=None,
+            cache=None, http_get=lambda url: app.http_get(url, opener=opener))
+        _, body = health.report(checks)
+        self.assertEqual(body["external"], "RuntimeError: fake external answered 302")
+
+    def test_http_get_refuses_redirects_by_default(self):
+        transport = FakeTransport(REDIRECT, (200, {}, b'{"status": "ok"}'))
+        real = app.no_redirect_opener
+        with mock.patch.object(app, "no_redirect_opener", lambda: real(transport)):
+            status, _ = app.http_get("https://example.test/fake-external/health")
+        self.assertEqual((status, len(transport.requests)), (302, 1))
 
     def test_http_get_returns_error_statuses(self):
         def opener(request, timeout):

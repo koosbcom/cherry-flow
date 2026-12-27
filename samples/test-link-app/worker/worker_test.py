@@ -6,11 +6,36 @@ Run from this folder: python3 -m unittest -v worker_test
 import io
 import json
 import os
+import email.message
 import unittest
 import urllib.error
+import urllib.request
+import urllib.response
 from unittest import mock
 
 import handler
+
+
+class FakeTransport(urllib.request.BaseHandler):
+    """Stands in for the network under urllib's real opener: answers each request from a list, in order."""
+
+    handler_order = 100  # Before urllib's own HTTP(S) handlers, so nothing leaves the process.
+
+    def __init__(self, *replies):
+        self.replies, self.requests = list(replies), []
+
+    def _answer(self, request):
+        self.requests.append((request.get_method(), request.full_url))
+        status, headers, body = self.replies.pop(0)
+        message = email.message.Message()
+        for key, value in headers.items():
+            message[key] = value
+        return urllib.response.addinfourl(io.BytesIO(body), message, request.full_url, status)
+
+    http_open = https_open = _answer
+
+
+REDIRECT = (302, {"Location": "https://elsewhere.test/approve"}, b"")
 
 
 class Reply:
@@ -206,6 +231,31 @@ class WorkerTests(unittest.TestCase):
             result = handler.process(event(order()), table, pay)
             self.assertEqual(result, {"batchItemFailures": [{"itemIdentifier": "m-0"}]})
             self.assertEqual(table.items, {})
+
+    def test_the_fake_transport_does_follow_a_redirect_in_a_default_opener(self):
+        # Proves the fake below reaches urllib's redirect handling, so the next test means something.
+        transport = FakeTransport(REDIRECT, (200, {}, b'{"status": "approved"}'))
+        urllib.request.build_opener(transport).open("https://example.test/x", timeout=1).read()
+        self.assertEqual(len(transport.requests), 2)
+
+    def test_a_redirect_from_the_fake_external_is_not_followed(self):
+        approved = (200, {}, b'{"status": "approved", "payment_id": "pay_r"}')
+        transport = FakeTransport(REDIRECT, approved)
+        pay = handler.http_pay("https://example.test", opener=handler.no_redirect_opener(transport))
+        table = FakeTable()
+        result = handler.process(event(order()), table, pay)
+        self.assertEqual(result, {"batchItemFailures": [{"itemIdentifier": "m-0"}]})
+        self.assertEqual(table.items, {})
+        self.assertEqual(transport.requests, [("POST", "https://example.test/fake-external/payments")])
+
+    def test_the_default_opener_refuses_redirects(self):
+        transport = FakeTransport(REDIRECT, (200, {}, b'{"status": "approved", "payment_id": "pay_r"}'))
+        real = handler.no_redirect_opener
+        with mock.patch.object(handler, "no_redirect_opener", lambda: real(transport)):
+            pay = handler.http_pay("https://example.test")
+        with self.assertRaises(urllib.error.HTTPError):
+            pay("o-1", 900)
+        self.assertEqual(len(transport.requests), 1)
 
     def test_an_http_error_from_urlopen_is_a_failure_too(self):
         def opener(request, timeout):
