@@ -267,6 +267,15 @@ SNEAKY_GRANTS = {
                                           "Resource": [{"Fn::Sub": FUNCTION_ARN + "cherry-preview-counter-seed:*"}]},
     "lambda:invokeasync on the counter seed": {"Effect": "Allow", "Action": ["lambda:invokeasync"],
                                                "Resource": [{"Fn::GetAtt": ["CounterSeedFunction", "Arn"]}]},
+    # IAM fills the fields an incomplete ARN leaves out with *, so these cover the reaper and the counter seed.
+    "incomplete ARN up to the account (reaches the reaper)": {
+        "Effect": "Allow", "Action": ["lambda:InvokeFunction"],
+        "Resource": [{"Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}"}]},
+    "incomplete ARN up to function (reaches the reaper)": {
+        "Effect": "Allow", "Action": ["lambda:InvokeFunction"],
+        "Resource": [{"Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function"}]},
+    "incomplete ARN with only the service (reaches the reaper)": {
+        "Effect": "Allow", "Action": ["lambda:InvokeFunction"], "Resource": ["arn:aws:lambda"]},
 }
 
 
