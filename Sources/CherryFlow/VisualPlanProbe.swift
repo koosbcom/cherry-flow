@@ -9,9 +9,23 @@ import SwiftUI
 /// opens a card, presses Create, opens the created deliverable and an older one without a flow, and opens the full text of a
 /// diagram box, a timeline step and a scenario card. One screenshot per scenario goes into <dir>. One `PASS` or `FAIL` line
 /// per scenario; exit 0 when all pass, 1 otherwise, 2 for a wrong command line.
+///
+/// `--sample --infra-diagram-probe <dir>` (CF-623) is a mode of its own: it gives the same proposed plan an invented infra
+/// diagram, then checks on the plan and on the created deliverable that the diagram sits right of the user flow and its
+/// support list under it. One `PASS` or `FAIL` line each for `plan` and `deliverable`; the five scenarios above do not run.
 @MainActor enum VisualPlanProbe {
+    /// True with `--infra-diagram-probe`, the CF-623 mode.
+    static let infraMode = CommandLine.arguments.contains("--infra-diagram-probe")
     static let folder: String? = {
         let args = CommandLine.arguments
+        if args.contains("--visual-plan-probe"), infraMode { stop(2, "--visual-plan-probe and --infra-diagram-probe run one at a time") }
+        if infraMode {
+            guard args.contains("--sample") else { stop(2, "--infra-diagram-probe needs --sample: it runs on the sample board only") }
+            guard let i = args.firstIndex(of: "--infra-diagram-probe"), i + 1 < args.count, !args[i + 1].hasPrefix("--") else {
+                stop(2, "--infra-diagram-probe needs a folder for the screenshots")
+            }
+            return args[i + 1]
+        }
         guard let i = args.firstIndex(of: "--visual-plan-probe") else { return nil }
         guard args.contains("--sample") else { stop(2, "--visual-plan-probe needs --sample: it runs on the sample board only") }
         guard i + 1 < args.count, !args[i + 1].hasPrefix("--") else { stop(2, "--visual-plan-probe needs a folder for the screenshots") }
@@ -34,7 +48,7 @@ import SwiftUI
     private static func say(_ line: String) { FileHandle.standardOutput.write(Data((line + "\n").utf8)) }
     /// The scenarios that have printed their line.
     private static var reported = Set<String>()
-    private static let scenarios = ["S1", "S2", "S3", "S4", "S5"]
+    private static var scenarios: [String] { infraMode ? ["plan", "deliverable"] : ["S1", "S2", "S3", "S4", "S5"] }
     /// The scenarios that printed FAIL, so the ones that build on them can say they were skipped.
     private static var failedIDs = Set<String>()
     /// Prints the scenario's one line, `PASS Sn: …` or `FAIL Sn: …`.
@@ -55,7 +69,7 @@ import SwiftUI
         guard on, !started else { return }
         started = true
         Task {
-            do { try await run(model: model) } catch {
+            do { try await (infraMode ? runInfra(model: model) : run(model: model)) } catch {
                 // The board or the window never came: every scenario still gets its own line, saying why it did not run.
                 for id in scenarios where !reported.contains(id) { check(false, id, "did not run: \(error)") }
             }
@@ -89,6 +103,8 @@ import SwiftUI
         let label: String
         let value: String
         let hint: String
+        /// The `accessibilityIdentifier` the view set, such as `infra-diagram`.
+        var identifier = ""
         var text: String { [label, value, hint].joined(separator: " ") }
         /// Where it is on screen, as AppKit reports it to assistive apps.
         var frame: NSRect? { (node.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue }
@@ -174,7 +190,8 @@ import SwiftUI
             guard depth < 60, found.count < 4000, let node = any as? NSObject, seen.insert(ObjectIdentifier(node)).inserted else { return }
             func text(_ name: String) -> String { ask(node, name).map { $0 as? String ?? "\($0)" } ?? "" }
             let label = text("accessibilityLabel").isEmpty ? text("accessibilityTitle") : text("accessibilityLabel")
-            found.append(Element(node: node, label: label, value: text("accessibilityValue"), hint: text("accessibilityHelp")))
+            found.append(Element(node: node, label: label, value: text("accessibilityValue"), hint: text("accessibilityHelp"),
+                                 identifier: text("accessibilityIdentifier")))
             for child in ask(node, "accessibilityChildren") as? [Any] ?? [] { walk(child, depth: depth + 1) }
             // SwiftUI builds its elements when they are asked for: go through the views too, not only what the window lists.
             if let window = any as? NSWindow, let content = window.contentView { walk(content, depth: depth + 1) }
@@ -308,7 +325,8 @@ import SwiftUI
         return d
     }
 
-    private static func run(model: AppModel) async throws {
+    /// The window open, sized to the screen, with its accessibility tree awake.
+    private static func openWindow(model: AppModel) async throws {
         NSApp.activate(ignoringOtherApps: true)
         try await wait("the sample board", upTo: 15) { model.canPlanFeatures && !model.snapshot.projects.isEmpty }
         model.showWindow()
@@ -321,7 +339,10 @@ import SwiftUI
         // Big enough that the diagram, the timeline and the cards are all laid out at once.
         if let w = window, let screen = w.screen ?? NSScreen.main { w.setFrame(screen.visibleFrame, display: true) }
         window?.makeKeyAndOrderFront(nil)
+    }
 
+    private static func run(model: AppModel) async throws {
+        try await openWindow(model: model)
         let project = model.snapshot.tasks.first(where: { $0.repo != nil })?.project ?? model.snapshot.projects[0]
         let repo = model.featureRepos(project).first ?? "acme/storefront"
         let made = await planAndCreate(model: model, project: project, repo: repo)
@@ -543,5 +564,98 @@ import SwiftUI
     /// A planned card on the board: a button that shows its ref and title.
     private static func cardMatch(_ e: Element, _ card: CardDraft) -> Bool {
         e.label.contains(card.ref) && e.label.contains(parseTitle(card.title).title)
+    }
+}
+
+// MARK: - CF-623: the infra diagram beside the user flow
+
+extension VisualPlanProbe {
+    /// Invented: one item of each of the 8 kinds, each change at least once, one fake and 2 support items.
+    static let infraSample = InfraDiagram(
+        items: [
+            .init(id: "web", kind: .web, label: "Storefront", detail: "The shop's web app, with the saved cart page", change: .changed),
+            .init(id: "api", kind: .service, label: "Cart API", detail: "The cart service that keeps carts per account", change: .changed),
+            .init(id: "merge", kind: .function, label: "Merge carts", detail: "Merges a guest cart into the account's on sign in", change: .added),
+            .init(id: "events", kind: .queue, label: "Cart events", detail: "Events sent when a cart changes", change: .added),
+            .init(id: "carts", kind: .database, label: "Carts table", detail: "A table for saved carts", change: .added),
+            .init(id: "session", kind: .cache, label: "Session cache", detail: "The old session cache that held guest carts", change: .removed),
+            .init(id: "exports", kind: .storage, label: "Cart exports", detail: "A bucket for cart exports", change: .added),
+            .init(id: "pay", kind: .external, label: "Payments", detail: "A stub of the payment provider", change: .added, fake: true),
+        ],
+        links: [.init(from: "web", to: "api", label: "HTTPS"), .init(from: "api", to: "carts"), .init(from: "api", to: "events"),
+                .init(from: "events", to: "merge"), .init(from: "api", to: "pay")],
+        support: [.init(label: "DNS record for the cart API", change: .added), .init(label: "IAM role of the session cache", change: .removed)])
+
+    static func runInfra(model: AppModel) async throws {
+        try await openWindow(model: model)
+        let project = model.snapshot.tasks.first(where: { $0.repo != nil })?.project ?? model.snapshot.projects[0]
+        let repo = model.featureRepos(project).first ?? "acme/storefront"
+        let feature = feature(project: project, repo: repo)
+        model.addVisualPlanProbeDraft(feature)
+        model.openFeatureFlow(draftID)
+        model.lockFeature(draftID)
+        let reviewed = await waited("the proposed plan", upTo: 90) {
+            model.featureDraft(draftID).map { $0.phase == .review && !model.featureEstimating(draftID) && $0.plan != nil } ?? false
+        }
+        if reviewed { model.setVisualPlanProbeInfra(draftID, infraSample) }
+        guard reviewed, model.featureDraft(draftID)?.plan?.infraDiagram == infraSample, model.featureDraft(draftID)?.plan?.userFlow != nil else {
+            check(false, "plan", "the proposed plan did not open with a user flow and the infra diagram: \(model.featureProblems[draftID] ?? "no problem")")
+            _ = skipped("deliverable", after: "plan")
+            return
+        }
+        let plan = await infraPlaced(shot: "plan-infra-diagram.png")
+        check(plan.ok, "plan", plan.line)
+
+        // Create, then the deliverable it made.
+        ui?.open(nil)
+        _ = await waited("the editor to close", upTo: 3) { ui?.inspectorCollapsed != false }
+        guard click(find(window, { $0.label == createWord })),
+              await waited("the cards to be created", upTo: 30, { model.featureDraft(draftID)?.phase == .created }) else {
+            check(false, "deliverable", "Create feature did not create the cards: \(model.featureProblems[draftID] ?? "no problem")")
+            return
+        }
+        if model.featureOpen { _ = await waited("the flow to close", upTo: 15) { !model.featureOpen } }
+        if model.featureOpen { model.closeFeatureFlow() }
+        let name = feature.deliverable.feature
+        guard await waited("the deliverable to be saved", upTo: 15, { model.book.deliverables.contains { $0.project == project && $0.feature == name } }),
+              let made = model.book.deliverables.first(where: { $0.project == project && $0.feature == name }) else {
+            check(false, "deliverable", "the deliverable was not saved after Create")
+            return
+        }
+        guard made.infraDiagram == infraSample, await open(made, model: model) else {
+            check(false, "deliverable", "the deliverable did not open with the infra diagram: carried \(made.infraDiagram == infraSample)")
+            return
+        }
+        let shown = await infraPlaced(shot: "deliverable-infra-diagram.png")
+        check(shown.ok, "deliverable", shown.line)
+    }
+
+    /// Waits for both diagrams, then checks that `infra-diagram` is right of the user flow, beside it, with `infra-support`
+    /// under it and every item shown. Shoots the window for the record.
+    private static func infraPlaced(shot: String) async -> (ok: Bool, line: String) {
+        let ready = await waited("the user flow and the infra diagram", upTo: 10) {
+            let tree = elements(window)
+            return tree.contains { $0.label == userFlowWord } && tree.contains { $0.identifier == "infra-diagram" }
+        }
+        guard ready else { return (false, "screen without \"User flow\" or infra-diagram") }
+        try? await Task.sleep(for: .milliseconds(800)) // the screen has slid in and measured its width
+        let tree = elements(window)
+        let flow = tree.first { $0.label == userFlowWord }?.frame
+        let infra = tree.first { $0.identifier == "infra-diagram" }?.frame
+        let support = tree.first { $0.identifier == "infra-support" }?.frame
+        let items = infraSample.items.filter { item in tree.contains { $0.identifier == "infra-item-\(item.id)" } }.count
+        // AppKit's screen frames grow upwards: right of means a larger x, under means a smaller y.
+        var right = false, under = false
+        if let flow, let infra {
+            right = infra.minX >= flow.maxX - 1 && infra.minY < flow.maxY && infra.maxY > flow.minY
+        }
+        if let infra, let support {
+            under = support.maxY <= infra.minY + 1 && support.minX >= infra.minX - 1 && support.minX < infra.maxX
+        }
+        let shotOK = window.map { shoot($0, shot) } ?? false
+        func describe(_ r: NSRect?) -> String { r.map { "x \(Int($0.minX))-\(Int($0.maxX)) y \(Int($0.minY))-\(Int($0.maxY))" } ?? "missing" }
+        return (right && under && items == infraSample.items.count && shotOK,
+                "infra-diagram right of the user flow: \(right), infra-support under it: \(under), \(items) of \(infraSample.items.count) items shown, "
+                + "flow \(describe(flow)), infra \(describe(infra)), support \(describe(support)), screenshot \(shotOK)")
     }
 }

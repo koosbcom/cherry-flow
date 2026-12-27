@@ -2137,6 +2137,13 @@ final class AppModel {
         editFeatureDrafts { $0.save(d) }
     }
 
+    /// `--infra-diagram-probe` (CF-623): adds the probe's invented infra diagram to the plan the sample helpers proposed.
+    func setVisualPlanProbeInfra(_ id: String, _ infra: InfraDiagram) {
+        guard sample, VisualPlanProbe.on, var d = featureDraft(id), d.plan != nil else { return }
+        d.plan?.infraDiagram = infra
+        editFeatureDrafts { $0.save(d) }
+    }
+
     /// Esc. The draft stays as it is, with its threads; a created feature whose deliverable is saved is put away.
     func closeFeatureFlow() {
         featureOpen = false

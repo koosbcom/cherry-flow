@@ -135,7 +135,8 @@ struct PlanReviewView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 EstimateHeader(estimate: draft.estimate, after: landing)
-                if let flow = plan.userFlow { UserFlowDiagram(flow: flow) }
+                // CF-623: the infra diagram beside the user flow, or under it in a narrow window; either one alone when the other is missing.
+                if plan.userFlow != nil || plan.infraDiagram != nil { FlowAndInfra(flow: plan.userFlow, infra: plan.infraDiagram) }
                 if !plan.objections.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("The check still objects", tableName: "Feature", bundle: .cherry).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.amber)

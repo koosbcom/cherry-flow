@@ -74,6 +74,13 @@ import Testing
         #expect(layout.arrows == [InfraDiagramLayout.Arrow(from: "web", to: "api", label: "HTTPS"), InfraDiagramLayout.Arrow(from: "api", to: "db", label: nil)])
     }
 
+    @Test("CF-623 only columns with a box are drawn, in role order") func shownColumns() {
+        #expect(InfraDiagramLayout(Self.sample).shownColumns == [.entry, .middle, .data, .outside])
+        let two = InfraDiagram(items: [Item(id: "d", kind: .database, label: "Data", detail: "", change: .added),
+                                       Item(id: "w", kind: .web, label: "Site", detail: "", change: .changed)])
+        #expect(InfraDiagramLayout(two).shownColumns == [.entry, .data])
+    }
+
     @Test("CF-623 a repeated id keeps its first item") func repeatedID() {
         let diagram = InfraDiagram(items: [Item(id: "a", kind: .web, label: "One", detail: "", change: .added),
                                            Item(id: "a", kind: .database, label: "Two", detail: "", change: .removed)])

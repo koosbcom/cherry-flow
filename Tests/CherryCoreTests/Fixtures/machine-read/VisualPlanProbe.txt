@@ -36,3 +36,14 @@ FAIL screenshots: $DEST is not a plain folder # scripts/visual-plan-probe.sh FAI
 FAIL screenshots: $target is a link or not a plain file; nothing was copied # scripts/visual-plan-probe.sh FAIL line when a screenshot's name in the destination is taken by a link or a folder, read by a developer or a script
 FAIL screenshots: the copy into $DEST failed; nothing was copied # scripts/visual-plan-probe.sh FAIL line when copying the screenshots failed, read by a developer or a script
 screenshots: ${#shots[@]} copied to $DEST # scripts/visual-plan-probe.sh line after the five screenshots are copied, read by a developer or a script
+# CF-623: the invented infra diagram of --infra-diagram-probe stays English, like the rest of the sample board.
+The shop's web app, with the saved cart page # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
+The cart service that keeps carts per account # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
+Merges a guest cart into the account's on sign in # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
+Events sent when a cart changes # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
+A table for saved carts # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
+The old session cache that held guest carts # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
+A bucket for cart exports # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
+A stub of the payment provider # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
+DNS record for the cart API # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots
+IAM role of the session cache # --infra-diagram-probe's invented infra diagram on the sample plan, read only by the probe and its screenshots

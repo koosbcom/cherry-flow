@@ -137,9 +137,9 @@ enum Launch {
             args["reduceMotion"] = true
             UserDefaults.standard.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
         }
-        // `--visual-plan-probe`: Reduce Transparency on for this process only, so the feature flow is drawn without glass and
+        // `--visual-plan-probe` and `--infra-diagram-probe`: Reduce Transparency on for this process only, so the feature flow is drawn without glass and
         // the probe's screenshots, which AppKit draws again, show it. The system setting is left alone (CF-591).
-        if CommandLine.arguments.contains("--visual-plan-probe") {
+        if CommandLine.arguments.contains("--visual-plan-probe") || CommandLine.arguments.contains("--infra-diagram-probe") {
             var args = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
             args["reduceTransparency"] = true
             UserDefaults.standard.setVolatileDomain(args, forName: UserDefaults.argumentDomain)
