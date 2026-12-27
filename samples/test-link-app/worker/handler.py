@@ -11,6 +11,7 @@ A direct invoke with {"healthcheck": true} (from the service's /api/health) retu
 import json
 import logging
 import os
+import urllib.parse
 import urllib.request
 
 log = logging.getLogger()
@@ -22,7 +23,13 @@ REQUIRED = ("order_id", "harvest_id", "quantity", "total_cents")
 
 
 def http_pay(base_url, opener=urllib.request.urlopen):
-    """Returns pay(order_id, amount_cents) that POSTs to <base_url>/fake-external/payments."""
+    """Returns pay(order_id, amount_cents) that POSTs to <base_url>/fake-external/payments.
+
+    Raises ValueError at once for a URL that is not http(s) with a host, so the health probe shows it.
+    """
+    parts = urllib.parse.urlsplit(base_url or "")
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(f"FAKE_EXTERNAL_URL is not an http(s) URL with a host: {base_url!r}")
     url = base_url.rstrip("/") + "/fake-external/payments"
 
     def pay(order_id, amount_cents):

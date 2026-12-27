@@ -18,6 +18,7 @@ log = logging.getLogger("horta")
 CACHE_KEY = "horta:harvests"
 CACHE_SECONDS = 30
 MAX_QUANTITY = 20
+WORKER_FINAL = ("paid", "payment_declined")
 SAFE_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 
@@ -130,8 +131,10 @@ class Api:
         except Exception as put_error:  # noqa: BLE001
             if not _condition_failed(put_error):
                 raise
+            # Only a final status from the worker means the order went through. Anything else, including this
+            # same write retried by the SDK after its first reply was lost, is still a failed order.
             code, current = self.order(order_id)
-            if code == 200:
+            if code == 200 and current.get("status") in WORKER_FINAL:
                 return 201, current
             return 503, {"error": "the order could not be queued", "order_id": order_id, "status": status}
         return 503, {"error": "the order could not be queued", "order_id": order_id, "status": status}
