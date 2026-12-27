@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import uuid
@@ -53,9 +54,14 @@ PIN_PATTERN = re.compile(r"^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)@([0-9a-f]{7,64})
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 GOING = ("deleting", "deleted", "delete-failed")
 REASON_LIMIT = 500
+# The KVS ETag is shared by every link, so a put may lose to another link's write a few times.
+KVS_ATTEMPTS = 8
 
 _EMAIL = re.compile(r"[^\s@\"'<>()\[\],;:]+@[^\s@\"'<>()\[\],;:]+")
 _HASH = re.compile(r"\b[0-9a-fA-F]{32,}\b|[A-Za-z0-9+/]{40,}={0,2}")
+
+
+UNKNOWN_HISTORY = object()
 
 
 class BuildError(Exception):
@@ -183,7 +189,28 @@ def health_opener(*handlers):
 
 
 def http_get(url, timeout, opener=None):
-    """(status, body) of a GET to url itself; a redirect or an HTTP error status is an answer, not an exception."""
+    """(status, body) of a GET to url itself; a redirect or an HTTP error status is an answer, not an exception.
+    timeout bounds the whole request, not each socket read: an answer still arriving then raises TimeoutError.
+    The request runs in a daemon thread, which is left to finish on its own."""
+    outcome = {}
+
+    def fetch():
+        try:
+            outcome["answer"] = _http_get(url, timeout, opener)
+        except BaseException as exc:  # handed to the caller below
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=fetch, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise TimeoutError(f"no full answer within {timeout} s")
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["answer"]
+
+
+def _http_get(url, timeout, opener):
     request = urllib.request.Request(url, method="GET", headers={"User-Agent": "cherry-preview-builder"})
     try:
         with (opener or health_opener()).open(request, timeout=timeout) as reply:
@@ -284,8 +311,8 @@ class Builder:
         item = self.sandbox_item()
         self.stop_if_not_mine(item, "access")
         mode, expires = self.access_of(item)
-        self.write_access(mode, expires)
         try:
+            self.write_access(mode, expires)
             self.mark_ready()
         except Superseded:
             # The reaper claimed the link while the entry was written: it may already have removed access, so
@@ -356,6 +383,18 @@ class Builder:
     def update_sandbox(self, expression, values, names=None, own=True):
         """Only while the reaper has neither claimed the item since this build read it nor started deleting, and
         (own) while this build's token is still on it: a newer deploy's status is never replaced."""
+        names, values, condition = self.ownership(names, values, own)
+        try:
+            self.dynamodb.update_item(TableName=self.env["SANDBOXES_TABLE"], Key={"id": {"S": self.env_id}},
+                                      UpdateExpression=expression, ExpressionAttributeNames=names,
+                                      ExpressionAttributeValues=values, ConditionExpression=condition)
+        except Exception as exc:
+            if error_code(exc) == "ConditionalCheckFailedException":
+                raise Superseded("status") from exc
+            raise
+
+    def ownership(self, names, values, own=True):
+        """(names, values, condition) that hold while the item is still this build's to write."""
         names = {"#status": "status", "#del": "deleteRun", **(names or {})}
         values = dict(values)
         for n, status in enumerate(GOING):
@@ -370,14 +409,7 @@ class Builder:
             names["#build"] = "buildRun"
             values[":build"] = {"S": self.build_run}
             condition += " AND #build = :build"
-        try:
-            self.dynamodb.update_item(TableName=self.env["SANDBOXES_TABLE"], Key={"id": {"S": self.env_id}},
-                                      UpdateExpression=expression, ExpressionAttributeNames=names,
-                                      ExpressionAttributeValues=values, ConditionExpression=condition)
-        except Exception as exc:
-            if error_code(exc) == "ConditionalCheckFailedException":
-                raise Superseded("status") from exc
-            raise
+        return names, values, condition
 
     # Sources
 
@@ -515,16 +547,21 @@ class Builder:
 
     def latest_event(self, stack):
         """The newest stack event before this deploy, so its failure is never read from an older operation.
-        None when the stack has no event yet (or does not exist)."""
+        None when the stack has no event yet or does not exist; UNKNOWN_HISTORY when the lookup failed otherwise
+        (throttled, denied), and then no event is trusted."""
         try:
             events = self.cfn.describe_stack_events(StackName=stack).get("StackEvents", [])
-        except Exception:
-            return None
+        except Exception as exc:
+            if error_code(exc) == "ValidationError" and "does not exist" in str(exc):
+                return None
+            return UNKNOWN_HISTORY
         return events[0].get("EventId") if events else None
 
     def stack_failure(self, stack, marker):
         """The first resource failure among the events this deploy made (newest first, down to marker); "" when it
-        made none, so the CLI's own message is kept."""
+        made none, or when the events before the deploy could not be read, so the CLI's own message is kept."""
+        if marker is UNKNOWN_HISTORY:
+            return ""
         try:
             events = self.cfn.describe_stack_events(StackName=stack).get("StackEvents", [])
         except Exception:
@@ -619,20 +656,38 @@ class Builder:
     # Access and status
 
     def write_access(self, mode, expires):
-        """The access table gets SET mode, exp only: emailHashes and the gate's fields stay. Then the KVS entry."""
-        self.dynamodb.update_item(TableName=self.env["ACCESS_TABLE"], Key={"id": {"S": self.env_id}},
-                                  UpdateExpression="SET #mode = :mode, #exp = :exp",
-                                  ExpressionAttributeNames={"#mode": "mode", "#exp": "exp"},
-                                  ExpressionAttributeValues={":mode": {"S": mode}, ":exp": {"N": str(int(expires))}})
+        """The access table gets SET mode, exp only (emailHashes and the gate's fields stay), in one transaction with
+        a check that the sandbox item is still this build's. Then the KVS entry: the store's ETag is read first, then
+        ownership checked again, then the key put only if the store is unchanged. A newer build that publishes
+        after that read changes the ETag, so this put fails and the retry sees the item is no longer this build's;
+        one that claims before the check stops this build. Either way the newer build's entry is the one kept."""
+        names, values, condition = self.ownership({}, {":now": {"N": str(int(self.clock()))}})
+        try:
+            self.dynamodb.transact_write_items(TransactItems=[
+                {"Update": {"TableName": self.env["SANDBOXES_TABLE"], "Key": {"id": {"S": self.env_id}},
+                            "UpdateExpression": "SET accessAt = :now", "ConditionExpression": condition,
+                            "ExpressionAttributeNames": names, "ExpressionAttributeValues": values}},
+                {"Update": {"TableName": self.env["ACCESS_TABLE"], "Key": {"id": {"S": self.env_id}},
+                            "UpdateExpression": "SET #mode = :mode, #exp = :exp",
+                            "ExpressionAttributeNames": {"#mode": "mode", "#exp": "exp"},
+                            "ExpressionAttributeValues": {":mode": {"S": mode}, ":exp": {"N": str(int(expires))}}}},
+            ])
+        except Exception as exc:
+            reasons = getattr(exc, "response", {}).get("CancellationReasons") or []
+            if error_code(exc) == "TransactionCanceledException" and reasons \
+                    and reasons[0].get("Code") == "ConditionalCheckFailed":
+                raise Superseded("access") from exc
+            raise
         value = json.dumps({"mode": mode, "exp": int(expires)})
         arn = self.env["ACCESS_KVS_ARN"]
-        for attempt in range(5):
+        for attempt in range(KVS_ATTEMPTS):
             etag = self.kvs.describe_key_value_store(KvsARN=arn)["ETag"]
+            self.stop_if_not_mine(self.sandbox_item(), "access")
             try:
                 self.kvs.put_key(KvsARN=arn, Key=self.env_id, Value=value, IfMatch=etag)
                 break
             except Exception as exc:
-                if error_code(exc) in ("ConflictException", "PreconditionFailed") and attempt < 4:
+                if error_code(exc) in ("ConflictException", "PreconditionFailed") and attempt < KVS_ATTEMPTS - 1:
                     continue
                 raise
         self.log("access", id=self.env_id, mode=mode)
