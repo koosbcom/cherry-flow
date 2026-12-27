@@ -69,8 +69,8 @@ TRANSIENT = {"Throttling", "ThrottlingException", "TooManyRequestsException", "R
              "PreconditionFailed"}
 PROBE_HEADER = "x-cherry-probe"
 STACK_FAILED = "Failed to create/update the stack"
-# CloudFormation's clock and this build's may differ a little.
-EVENT_SKEW_SECONDS = 60
+# A stack whose state before the deploy could not be read: no event can be tied to the deploy.
+UNKNOWN = object()
 
 _EMAIL = re.compile(r"[^\s@\"'<>()\[\],;:]+@[^\s@\"'<>()\[\],;:]+")
 _HASH = re.compile(r"\b[0-9a-fA-F]{32,}\b|[A-Za-z0-9+/]{40,}={0,2}")
@@ -265,6 +265,7 @@ class Builder:
         self.seen_delete_run = None
         # Random per build; it lets health through the viewer before publication. Never logged.
         self.probe = None
+        self.reaper_seen = False
 
     def log(self, event, **fields):
         """One JSON line; every text field passes through scrub(). Manifest names are never logged."""
@@ -348,7 +349,10 @@ class Builder:
         return item.get("status") in GOING or item.get("deleteRun") != self.seen_delete_run
 
     def stop_if_not_mine(self, item, step):
-        if self.reaper_started(item) or item.get("buildRun") != self.build_run:
+        if self.reaper_started(item):
+            self.reaper_seen = True  # evidence for take_back, even if the item cannot be read again
+            raise Superseded(step)
+        if item.get("buildRun") != self.build_run:
             raise Superseded(step)
 
     def claim(self, item):
@@ -547,34 +551,53 @@ class Builder:
             argv += ["--s3-bucket", self.env["ARTIFACTS_BUCKET"], "--s3-prefix", f"{self.env_id}/template"]
         argv += ["--parameter-overrides"] + [f"{k}={v}" for k, v in sorted(params.items())]
         argv += ["--tags", f"{ID_TAG}={self.env_id}", f"{EXPIRES_TAG}={iso(expires)}"]
-        started = self.clock()
+        before = self.last_operation(stack)
         self.log("deploy", id=self.env_id)
         code, output = self.run_command(argv)
         if code != 0:
             # Only a failed stack operation has events of its own; any other refusal (a bad parameter, a
             # throttle, a denied call) is told by the CLI, and no event is read for it.
-            events = STACK_FAILED in output and self.stack_failure(stack, started)
+            events = STACK_FAILED in output and self.stack_failure(stack, before)
             reason = events or _last_line(output)
             raise BuildError(f"deploy of {stack} failed: {reason}")
         self.log("deployed", id=self.env_id)
 
-    def stack_failure(self, stack, started):
-        """The first resource failure of the stack's latest operation (newest first, down to its start), counting
-        only events stamped no earlier than this deploy began (less EVENT_SKEW_SECONDS); "" when there is none,
-        so the CLI's own message is kept."""
+    def last_operation(self, stack):
+        """When the stack's latest operation began, before this deploy (DescribeStacks, not its events): None when
+        the stack does not exist, UNKNOWN when it could not be read. Every event of this deploy's operation is
+        newer than this."""
+        try:
+            found = self.cfn.describe_stacks(StackName=stack)["Stacks"][0]
+        except Exception as exc:
+            if error_code(exc) == "ValidationError" and "does not exist" in str(exc):
+                return None
+            return UNKNOWN
+        stamp = found.get("LastUpdatedTime") or found.get("CreationTime")
+        return stamp if isinstance(stamp, datetime) else UNKNOWN
+
+    def stack_failure(self, stack, before):
+        """The first resource failure of the stack's latest operation, read only when that operation can be tied
+        to this deploy: its start event (a stack-level *_IN_PROGRESS) must be among the events and, when the stack
+        existed before, stamped after its last operation then. "" otherwise, so the CLI's own message is kept."""
+        if before is UNKNOWN:
+            return ""
         try:
             events = self.cfn.describe_stack_events(StackName=stack).get("StackEvents", [])
         except Exception:
             return ""
-        latest = []
+        latest, start_event = [], None
         for event in events:
-            stamp = event.get("Timestamp")
-            if isinstance(stamp, datetime) and stamp.timestamp() < started - EVENT_SKEW_SECONDS:
-                break  # older than this deploy: an earlier operation's
             if event.get("ResourceType") == "AWS::CloudFormation::Stack" and event.get("ResourceStatus") in (
                     "CREATE_IN_PROGRESS", "UPDATE_IN_PROGRESS", "IMPORT_IN_PROGRESS"):
+                start_event = event
                 break
             latest.append(event)
+        if start_event is None:
+            return ""  # this operation's start is not in the events read: nothing ties them to this deploy
+        if before is not None:
+            stamp = start_event.get("Timestamp")
+            if not isinstance(stamp, datetime) or stamp <= before:
+                return ""  # the latest operation began no later than the stack's last one before this deploy
         failed = [e for e in reversed(latest) if str(e.get("ResourceStatus", "")).endswith("_FAILED")
                   and e.get("ResourceStatusReason")
                   and "cancelled" not in e["ResourceStatusReason"]
@@ -732,6 +755,9 @@ class Builder:
         """After this build lost the item: if the reaper took it, remove what this build may have written, since
         the reaper may already have passed. A newer build owns the entry otherwise, and it stays."""
         if not self.wrote_kvs:
+            return
+        if self.reaper_seen:
+            self.remove_access()
             return
         try:
             item = self._retrying(self.sandbox_item)
