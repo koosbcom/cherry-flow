@@ -8,7 +8,10 @@ Runs in the CodeBuild project cherry-preview-builder (kits/test-link/shared-ops.
   4. zips each function folder to s3://<ARTIFACTS_BUCKET>/<id>/code-<digest>/<name>.zip; its parameter gets the prefix;
   5. runs `aws cloudformation deploy` of cherry-preview-<id> with the deploy role, the tags cherry-preview-id and
      cherry-preview-expires, the manifest's parameters, EnvId, PreviewDomain, RulePriority (and ArtifactsBucket when
-     the template takes it);
+     the template takes it), with --no-execute-changeset; runs the change set with execute-change-set and this
+     build's token as --client-request-token, then waits for the stack (no changes is a success). On a failure the
+     reason is the first resource failure among the stack events carrying that token, read over every page; with
+     none, the CLI's own message;
   6. puts the seed file's items in the stack's DynamoDB table;
   7. checks https://<id>.<PreviewDomain><health path> every HEALTH_POLL_SECONDS for up to HEALTH_TIMEOUT_SECONDS,
      sending x-cherry-probe: right after claiming the item, the build put this id's KVS entry with a random probe
@@ -69,9 +72,9 @@ TRANSIENT = {"Throttling", "ThrottlingException", "TooManyRequestsException", "R
              "InternalFailure", "ServiceUnavailable", "ServiceUnavailableException", "ConflictException",
              "PreconditionFailed"}
 PROBE_HEADER = "x-cherry-probe"
-STACK_FAILED = "Failed to create/update the stack"
-# A stack whose state before the deploy could not be read: no event can be tied to the deploy.
-UNKNOWN = object()
+# What `aws cloudformation deploy --no-execute-changeset` prints: the change set it made, or that nothing changed.
+CHANGE_SET_PATTERN = re.compile(r"arn:aws[a-z-]*:cloudformation:[a-z0-9-]+:\d{12}:changeSet/[A-Za-z0-9-]+/[A-Za-z0-9-]+")
+NO_CHANGES = "No changes to deploy"
 
 _EMAIL = re.compile(r"[^\s@\"'<>()\[\],;:]+@[^\s@\"'<>()\[\],;:]+")
 _HASH = re.compile(r"\b[0-9a-fA-F]{32,}\b|[A-Za-z0-9+/]{40,}={0,2}")
@@ -544,62 +547,62 @@ class Builder:
     # The stack
 
     def deploy(self, template, params, expires):
+        """Makes the change set (the CLI's deploy with --no-execute-changeset), runs it with this build's token as
+        its client request token and waits for the stack. Nothing to change is a success. A failure is told by the
+        stack events carrying that token, or, with none, by the CLI's own message."""
         stack = STACK_PREFIX + self.env_id
         argv = ["aws", "cloudformation", "deploy", "--stack-name", stack, "--template-file", str(template),
                 "--role-arn", self.env["DEPLOY_ROLE_ARN"], "--capabilities", "CAPABILITY_IAM",
-                "CAPABILITY_NAMED_IAM", "--no-fail-on-empty-changeset"]
+                "CAPABILITY_NAMED_IAM", "--no-execute-changeset", "--no-fail-on-empty-changeset"]
         if template.stat().st_size > TEMPLATE_BODY_LIMIT:
             argv += ["--s3-bucket", self.env["ARTIFACTS_BUCKET"], "--s3-prefix", f"{self.env_id}/template"]
         argv += ["--parameter-overrides"] + [f"{k}={v}" for k, v in sorted(params.items())]
         argv += ["--tags", f"{ID_TAG}={self.env_id}", f"{EXPIRES_TAG}={iso(expires)}"]
-        before = self.last_operation(stack)
         self.log("deploy", id=self.env_id)
         code, output = self.run_command(argv)
         if code != 0:
-            # Only a failed stack operation has events of its own; any other refusal (a bad parameter, a
-            # throttle, a denied call) is told by the CLI, and no event is read for it.
-            events = STACK_FAILED in output and self.stack_failure(stack, before)
-            reason = events or _last_line(output)
-            raise BuildError(f"deploy of {stack} failed: {reason}")
+            # No change set ran, so no stack event can be this deploy's: the CLI tells why.
+            raise BuildError(f"deploy of {stack} failed: {_last_line(output)}")
+        found = CHANGE_SET_PATTERN.search(output)
+        if found is None:
+            if NO_CHANGES in output:
+                self.log("deployed", id=self.env_id)
+                return
+            raise BuildError(f"deploy of {stack} failed: the CLI named no change set ({_last_line(output)})")
+        change_set = found.group(0)
+        try:
+            status = self._retrying(lambda: self.cfn.describe_stacks(StackName=stack))["Stacks"][0]["StackStatus"]
+        except Exception as exc:
+            raise BuildError(f"deploy of {stack} failed: the stack could not be read ({error_code(exc) or exc})")
+        waiter = "stack-create-complete" if status == "REVIEW_IN_PROGRESS" else "stack-update-complete"
+        steps = (["aws", "cloudformation", "execute-change-set", "--change-set-name", change_set,
+                  "--stack-name", stack, "--client-request-token", self.build_run],
+                 ["aws", "cloudformation", "wait", waiter, "--stack-name", stack])
+        for step in steps:
+            code, output = self.run_command(step)
+            if code != 0:
+                reason = self.stack_failure(stack) or _last_line(output)
+                raise BuildError(f"deploy of {stack} failed: {reason}")
         self.log("deployed", id=self.env_id)
 
-    def last_operation(self, stack):
-        """When the stack's latest operation began, before this deploy (DescribeStacks, not its events): None when
-        the stack does not exist, UNKNOWN when it could not be read. Every event of this deploy's operation is
-        newer than this."""
+    def stack_failure(self, stack):
+        """The first resource failure among the stack events whose ClientRequestToken is this build's token, read
+        over every page; "" when there is none or the events cannot be read, so the CLI's own message is kept."""
+        mine, token = [], None
         try:
-            found = self.cfn.describe_stacks(StackName=stack)["Stacks"][0]
-        except Exception as exc:
-            if error_code(exc) == "ValidationError" and "does not exist" in str(exc):
-                return None
-            return UNKNOWN
-        stamp = found.get("LastUpdatedTime") or found.get("CreationTime")
-        return stamp if isinstance(stamp, datetime) else UNKNOWN
-
-    def stack_failure(self, stack, before):
-        """The first resource failure of the stack's latest operation, read only when that operation can be tied
-        to this deploy: its start event (a stack-level *_IN_PROGRESS) must be among the events and, when the stack
-        existed before, stamped after its last operation then. "" otherwise, so the CLI's own message is kept."""
-        if before is UNKNOWN:
-            return ""
-        try:
-            events = self.cfn.describe_stack_events(StackName=stack).get("StackEvents", [])
+            while True:
+                kwargs = {"StackName": stack}
+                if token:
+                    kwargs["NextToken"] = token
+                page = self._retrying(lambda: self.cfn.describe_stack_events(**kwargs))
+                mine += [e for e in page.get("StackEvents", []) if e.get("ClientRequestToken") == self.build_run]
+                following = page.get("NextToken")
+                if not following or following == token:
+                    break
+                token = following
         except Exception:
             return ""
-        latest, start_event = [], None
-        for event in events:
-            if event.get("ResourceType") == "AWS::CloudFormation::Stack" and event.get("ResourceStatus") in (
-                    "CREATE_IN_PROGRESS", "UPDATE_IN_PROGRESS", "IMPORT_IN_PROGRESS"):
-                start_event = event
-                break
-            latest.append(event)
-        if start_event is None:
-            return ""  # this operation's start is not in the events read: nothing ties them to this deploy
-        if before is not None:
-            stamp = start_event.get("Timestamp")
-            if not isinstance(stamp, datetime) or stamp <= before:
-                return ""  # the latest operation began no later than the stack's last one before this deploy
-        failed = [e for e in reversed(latest) if str(e.get("ResourceStatus", "")).endswith("_FAILED")
+        failed = [e for e in reversed(mine) if str(e.get("ResourceStatus", "")).endswith("_FAILED")
                   and e.get("ResourceStatusReason")
                   and "cancelled" not in e["ResourceStatusReason"]
                   and e.get("ResourceType") != "AWS::CloudFormation::Stack"]

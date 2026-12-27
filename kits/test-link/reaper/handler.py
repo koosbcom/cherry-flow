@@ -13,8 +13,9 @@ Every step passes when its resource is already gone, so the sequence can run aga
 
 Input {"id": "<env id>", "buildRun": "<token>"} (a failed build, CF-629) runs the same sequence only while the item
 still names that build: buildRun is checked on every read and is part of the claim's condition, so a newer build
-that claimed first keeps its link, also when the claim is retried. When it differs or there is no item, the request
-is skipped and logged, and nothing is written or deleted.
+that claimed first keeps its link, also when the claim is retried. Its claim also writes status=deleting (step 2)
+in the same conditional write, before access is removed, so a newer build's claim is refused from then on. When
+buildRun differs or there is no item, the request is skipped and logged, and nothing is written or deleted.
 
 Input {"sweep": true} (every 15 min) runs that sequence for: items whose expiresAt is past; items left in deleting
 by a run that died; cherry-preview-* stacks with no item, or whose cherry-preview-expires tag is past; and
@@ -452,9 +453,11 @@ class Reaper:
 
     def claim(self, env_id, seen, run, build_run=None):
         """Puts this run's token on the item, only if the item is still as seen (raw attributes, {} for none) and,
-        with build_run, still names that build."""
+        with build_run, still names that build. With build_run the same write sets status deleting (and
+        deletingAt), before any access is removed, so from then on a newer build's claim is refused."""
         names = {"#id": "id", "#run": "deleteRun"}
         values = {":run": {"S": run}, ":now": _typed(self.clock())}
+        expression = "SET #run = :run, claimedAt = :now"
         if not seen:
             condition = "attribute_not_exists(#id)"
         else:
@@ -471,8 +474,11 @@ class Reaper:
             names["#build"] = "buildRun"
             values[":build"] = {"S": build_run}
             condition += " AND #build = :build"
+            names["#status"] = "status"
+            values[":status"] = {"S": "deleting"}
+            expression += ", #status = :status, deletingAt = :now"
         self.dynamodb.update_item(TableName=self.env["SANDBOXES_TABLE"], Key={"id": {"S": env_id}},
-                                  UpdateExpression="SET #run = :run, claimedAt = :now",
+                                  UpdateExpression=expression,
                                   ExpressionAttributeNames=names, ExpressionAttributeValues=values,
                                   ConditionExpression=condition)
 
