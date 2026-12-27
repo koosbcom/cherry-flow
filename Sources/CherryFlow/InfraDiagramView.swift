@@ -1,3 +1,4 @@
+import AppKit
 import CherryCore
 import SwiftUI
 
@@ -85,12 +86,27 @@ private struct InfraGrid {
 
     init(layout: InfraDiagramLayout) {
         let shown = layout.shownColumns
-        boxes = Dictionary(layout.boxes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(layout.boxes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        boxes = byID
         columnIndex = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($1, $0) })
         let columns = CGFloat(max(shown.count, 1)), rows = CGFloat(max(layout.rows, 1))
+        // A loop's label starts in the gap right of its box; on the last column nothing is there, so the canvas grows by
+        // what the widest such label needs beyond the side lane.
+        let lastColumn = shown.last
+        let loopLabels = layout.arrows.filter { $0.from == $0.to && byID[$0.from]?.column == lastColumn }.compactMap(\.label)
+        let widest = loopLabels.map { InfraGrid.labelSize($0).width }.max() ?? 0
+        let trail = max(0, widest - InfraDiagramView.side / 2 - 3)
         // A side lane left of the first column for row-skipping routes and one right of the last for loops.
-        size = CGSize(width: columns * InfraDiagramView.box.width + (columns - 1) * InfraDiagramView.columnGap + 2 * InfraDiagramView.side + 8,
+        size = CGSize(width: columns * InfraDiagramView.box.width + (columns - 1) * InfraDiagramView.columnGap + 2 * InfraDiagramView.side + 8 + trail,
                       height: rows * InfraDiagramView.box.height + rows * InfraDiagramView.rowGap + 8) // the last gap holds the lane under the bottom row
+    }
+
+    /// The label's size as the canvas draws it: caption2, wrapped at 120 pt.
+    static func labelSize(_ label: String) -> CGSize {
+        let font = NSFont.preferredFont(forTextStyle: .caption2)
+        let rect = (label as NSString).boundingRect(with: CGSize(width: 120, height: 30), options: [.usesLineFragmentOrigin],
+                                                    attributes: [.font: font])
+        return CGSize(width: ceil(rect.width), height: ceil(rect.height))
     }
 
     func center(_ box: InfraDiagramLayout.Box) -> CGPoint {
@@ -154,8 +170,11 @@ private struct InfraGrid {
             let text = context.resolve(Text(verbatim: label).font(.caption2).foregroundStyle(.secondary))
             let measured = text.measure(in: CGSize(width: 120, height: 30))
             // A loop's label sits over it in the gap; any other over its first stretch.
-            let at = loop ? CGPoint(x: start.x + side / 2 + measured.width / 2 - 4, y: start.y - 8)
+            var at = loop ? CGPoint(x: start.x + side / 2 + measured.width / 2 - 4, y: start.y - 8)
                 : CGPoint(x: (start.x + points[1].x) / 2, y: (start.y + points[1].y) / 2 - 9)
+            // Never past the canvas's edges, where it would be cut.
+            let halfPlate = measured.width / 2 + 3
+            at.x = min(max(at.x, halfPlate + 1), size.width - halfPlate - 1)
             let plate = CGRect(x: at.x - measured.width / 2 - 3, y: at.y - measured.height / 2 - 1, width: measured.width + 6, height: measured.height + 2)
             context.fill(Path(roundedRect: plate, cornerRadius: 3), with: .color(.panel))
             context.draw(text, at: at, anchor: .center)

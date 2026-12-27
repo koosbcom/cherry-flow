@@ -570,8 +570,8 @@ import SwiftUI
 // MARK: - CF-623: the infra diagram beside the user flow
 
 extension VisualPlanProbe {
-    /// Invented: one item of each of the 8 kinds, each change at least once, one fake, a link from an item to itself and
-    /// one that skips a row in its column, and 2 support items.
+    /// Invented: one item of each of the 8 kinds, each change at least once, one fake, a link from an item to itself (one
+    /// on the last column, with a long label), one that skips a row in its column, and 2 support items.
     static let infraSample = InfraDiagram(
         items: [
             .init(id: "web", kind: .web, label: "Storefront", detail: "The shop's web app, with the saved cart page", change: .changed),
@@ -584,7 +584,8 @@ extension VisualPlanProbe {
             .init(id: "pay", kind: .external, label: "Payments", detail: "A stub of the payment provider", change: .added, fake: true),
         ],
         links: [.init(from: "web", to: "api", label: "HTTPS"), .init(from: "api", to: "carts"), .init(from: "api", to: "events"),
-                .init(from: "events", to: "merge"), .init(from: "api", to: "pay"), .init(from: "events", to: "events", label: "retry")],
+                .init(from: "events", to: "merge"), .init(from: "api", to: "pay"), .init(from: "events", to: "events", label: "retry"),
+                .init(from: "pay", to: "pay", label: "Retry billing events")],
         support: [.init(label: "DNS record for the cart API", change: .added), .init(label: "IAM role of the session cache", change: .removed)])
 
     static func runInfra(model: AppModel) async throws {
