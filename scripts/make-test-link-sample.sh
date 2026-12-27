@@ -48,14 +48,28 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Tracked files plus new ones git does not ignore, so caches and local junk stay behind.
+# Tracked files only, so local scratch files, caches and stray links stay behind.
 list="$(mktemp)"
 trap 'rm -f "$list"; cleanup' EXIT
-git -C "$repo" ls-files -z --cached --others --exclude-standard -- "$app" > "$list"
+git -C "$repo" ls-files -z --cached -- "$app" > "$list"
+app_real="$(cd "$repo/$app" && pwd -P)"
 copied=0
 while IFS= read -r -d '' path; do
+  # A symlink could pull a file from outside the sample into the new repo, so the copy stops.
+  if [ -L "$repo/$path" ]; then
+    echo "make-test-link-sample: $path is a symlink; the sample must hold regular files only" >&2
+    exit 1
+  fi
   # A file deleted in the work tree but still in the index is skipped.
   [ -f "$repo/$path" ] || continue
+  parent_real="$(cd "$(dirname "$repo/$path")" && pwd -P)"
+  case "$parent_real/" in
+    "$app_real"/*) ;;
+    *)
+      echo "make-test-link-sample: $path resolves outside $app" >&2
+      exit 1
+      ;;
+  esac
   rel="${path#"$app"/}"
   mkdir -p "$target/$(dirname "$rel")"
   cp -p "$repo/$path" "$target/$rel"
