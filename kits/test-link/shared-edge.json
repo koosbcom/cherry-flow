@@ -13,7 +13,11 @@
     },
     "KitBucket": {
       "Type": "String",
-      "Description": "S3 bucket with the kit's code bundles; the email gate added by a later card reads its Lambda code from here."
+      "Description": "S3 bucket with the kit's code bundles; the e-mail gate Lambda reads its code from here."
+    },
+    "GateCodeKey": {
+      "Type": "String",
+      "Description": "S3 key in KitBucket of the gate's zip (kits/test-link/gate/handler.py at its root)."
     }
   },
   "Mappings": {
@@ -369,7 +373,7 @@
             }
           ]
         },
-        "FunctionCode": "// Viewer-request function for https://<id>.<preview domain> (CloudFront Functions, cloudfront-js-2.0).\n// The KeyValueStore maps id -> {\"mode\":\"link\"|\"emails\",\"exp\":<epoch seconds>} and holds the HMAC key under \"__hmac\".\n// Unknown id: 404. Link mode: pass. Emails mode: needs cookie cf_preview = hex HMAC-SHA256(key, \"<id>|<exp>\") before exp,\n// else 302 to /_cherry/login. /_cherry/* passes for a known id. The id is a bearer secret, so nothing here logs.\n// shared-edge.json inlines this file as FunctionCode; edge_template_test.py keeps the two equal.\nimport cf from 'cloudfront';\nimport crypto from 'crypto';\n\nconst kvs = cf.kvs();\nconst ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;\n\nfunction generated(statusCode, statusDescription, extraHeaders) {\n  const headers = {\n    'x-robots-tag': { value: 'noindex' },\n    'cache-control': { value: 'no-store' },\n  };\n  for (const name in extraHeaders) headers[name] = extraHeaders[name];\n  return { statusCode: statusCode, statusDescription: statusDescription, headers: headers };\n}\n\nfunction notFound() {\n  return generated(404, 'Not Found', { 'content-type': { value: 'text/plain' } });\n}\n\nfunction toLogin() {\n  return generated(302, 'Found', { location: { value: '/_cherry/login' } });\n}\n\nasync function lookup(key) {\n  try {\n    return await kvs.get(key);\n  } catch (e) {\n    return null;\n  }\n}\n\nfunction sameText(a, b) {\n  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;\n  let diff = 0;\n  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  return diff === 0;\n}\n\nasync function handler(event) {\n  const request = event.request;\n  const host = request.headers.host ? request.headers.host.value.toLowerCase() : '';\n  const id = host.split('.')[0];\n  if (host.indexOf('.') < 0 || !ID_PATTERN.test(id)) return notFound();\n\n  const raw = await lookup(id);\n  if (raw === null) return notFound();\n  let entry;\n  try {\n    entry = JSON.parse(raw);\n  } catch (e) {\n    return notFound();\n  }\n  if (!entry || typeof entry.exp !== 'number') return notFound();\n\n  if (entry.mode === 'link') return request;\n  if (entry.mode !== 'emails') return notFound();\n  if (request.uri.startsWith('/_cherry/')) return request;\n\n  const now = Math.floor(Date.now() / 1000);\n  const cookie = request.cookies && request.cookies.cf_preview ? request.cookies.cf_preview.value : '';\n  if (!cookie || now >= entry.exp) return toLogin();\n  const key = await lookup('__hmac');\n  if (!key) return toLogin();\n  const expected = crypto.createHmac('sha256', key).update(id + '|' + entry.exp).digest('hex');\n  return sameText(cookie, expected) ? request : toLogin();\n}\n"
+        "FunctionCode": "// Viewer-request function for https://<id>.<preview domain> (CloudFront Functions, cloudfront-js-2.0).\n// The KeyValueStore maps id -> {\"mode\":\"link\"|\"emails\",\"exp\":<epoch seconds>} and holds the HMAC key under \"__hmac\".\n// Unknown id: 404. Link mode: pass. Emails mode: needs cookie cf_preview = hex HMAC-SHA256(key, \"<id>|<exp>\") before exp,\n// else 302 to /_cherry/login. /_cherry/* passes for a known id; in emails mode it carries the id in x-cherry-id,\n// because the gate's function URL cannot see the viewer's Host. Any x-cherry-id the viewer sent is dropped first.\n// The id is a bearer secret, so nothing here logs.\n// shared-edge.json inlines this file as FunctionCode; edge_template_test.py keeps the two equal.\nimport cf from 'cloudfront';\nimport crypto from 'crypto';\n\nconst kvs = cf.kvs();\nconst ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;\n\nfunction generated(statusCode, statusDescription, extraHeaders) {\n  const headers = {\n    'x-robots-tag': { value: 'noindex' },\n    'cache-control': { value: 'no-store' },\n  };\n  for (const name in extraHeaders) headers[name] = extraHeaders[name];\n  return { statusCode: statusCode, statusDescription: statusDescription, headers: headers };\n}\n\nfunction notFound() {\n  return generated(404, 'Not Found', { 'content-type': { value: 'text/plain' } });\n}\n\nfunction toLogin() {\n  return generated(302, 'Found', { location: { value: '/_cherry/login' } });\n}\n\nasync function lookup(key) {\n  try {\n    return await kvs.get(key);\n  } catch (e) {\n    return null;\n  }\n}\n\nfunction sameText(a, b) {\n  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;\n  let diff = 0;\n  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  return diff === 0;\n}\n\nasync function handler(event) {\n  const request = event.request;\n  delete request.headers['x-cherry-id'];\n  const host = request.headers.host ? request.headers.host.value.toLowerCase() : '';\n  const id = host.split('.')[0];\n  if (host.indexOf('.') < 0 || !ID_PATTERN.test(id)) return notFound();\n\n  const raw = await lookup(id);\n  if (raw === null) return notFound();\n  let entry;\n  try {\n    entry = JSON.parse(raw);\n  } catch (e) {\n    return notFound();\n  }\n  if (!entry || typeof entry.exp !== 'number') return notFound();\n\n  if (entry.mode === 'link') return request;\n  if (entry.mode !== 'emails') return notFound();\n  if (request.uri.startsWith('/_cherry/')) {\n    request.headers['x-cherry-id'] = { value: id };\n    return request;\n  }\n\n  const now = Math.floor(Date.now() / 1000);\n  const cookie = request.cookies && request.cookies.cf_preview ? request.cookies.cf_preview.value : '';\n  if (!cookie || now >= entry.exp) return toLogin();\n  const key = await lookup('__hmac');\n  if (!key) return toLogin();\n  const expected = crypto.createHmac('sha256', key).update(id + '|' + entry.exp).digest('hex');\n  return sameText(cookie, expected) ? request : toLogin();\n}\n"
       }
     },
     "NoIndexHeaders": {
@@ -432,6 +436,38 @@
                   "TLSv1.2"
                 ]
               }
+            },
+            {
+              "Id": "gate",
+              "DomainName": {
+                "Fn::Select": [
+                  2,
+                  {
+                    "Fn::Split": [
+                      "/",
+                      {
+                        "Fn::GetAtt": [
+                          "GateFunctionUrl",
+                          "FunctionUrl"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "OriginAccessControlId": {
+                "Fn::GetAtt": [
+                  "GateOriginAccess",
+                  "Id"
+                ]
+              },
+              "CustomOriginConfig": {
+                "OriginProtocolPolicy": "https-only",
+                "HTTPSPort": 443,
+                "OriginSSLProtocols": [
+                  "TLSv1.2"
+                ]
+              }
             }
           ],
           "DefaultCacheBehavior": {
@@ -467,7 +503,44 @@
                 }
               }
             ]
-          }
+          },
+          "CacheBehaviors": [
+            {
+              "PathPattern": "/_cherry/*",
+              "TargetOriginId": "gate",
+              "ViewerProtocolPolicy": "redirect-to-https",
+              "AllowedMethods": [
+                "GET",
+                "HEAD",
+                "OPTIONS",
+                "PUT",
+                "PATCH",
+                "POST",
+                "DELETE"
+              ],
+              "CachedMethods": [
+                "GET",
+                "HEAD"
+              ],
+              "Compress": true,
+              "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
+              "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+              "ResponseHeadersPolicyId": {
+                "Ref": "NoIndexHeaders"
+              },
+              "FunctionAssociations": [
+                {
+                  "EventType": "viewer-request",
+                  "FunctionARN": {
+                    "Fn::GetAtt": [
+                      "ViewerFunction",
+                      "FunctionARN"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
         }
       }
     },
@@ -538,6 +611,506 @@
         "SSESpecification": {
           "SSEEnabled": true
         }
+      }
+    },
+    "GateSecret": {
+      "Type": "AWS::SecretsManager::Secret",
+      "Properties": {
+        "Description": "HMAC key for cf_preview cookies and sign-in codes; the gate copies it into the KeyValueStore as __hmac.",
+        "GenerateSecretString": {
+          "PasswordLength": 64,
+          "ExcludePunctuation": true,
+          "IncludeSpace": false
+        }
+      }
+    },
+    "GateRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "gate",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:UpdateItem"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "AccessTable",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Resource": {
+                    "Ref": "GateSecret"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudfront-keyvaluestore:DescribeKeyValueStore",
+                    "cloudfront-keyvaluestore:GetKey",
+                    "cloudfront-keyvaluestore:PutKey"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "AccessKvs",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ses:SendEmail",
+                    "ses:SendRawEmail"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${PreviewDomain}"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "lambda:InvokeFunction",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-gate"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "GateFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "${AWS::StackName}-gate"
+        },
+        "Description": "E-mail gate for test links: /_cherry/login; code requests run in an async invoke of itself",
+        "Runtime": "python3.12",
+        "Handler": "handler.handler",
+        "Timeout": 10,
+        "MemorySize": 256,
+        "Role": {
+          "Fn::GetAtt": [
+            "GateRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "KitBucket"
+          },
+          "S3Key": {
+            "Ref": "GateCodeKey"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "ACCESS_TABLE": {
+              "Ref": "AccessTable"
+            },
+            "KVS_ARN": {
+              "Fn::GetAtt": [
+                "AccessKvs",
+                "Arn"
+              ]
+            },
+            "SECRET_ARN": {
+              "Ref": "GateSecret"
+            },
+            "SENDER": {
+              "Fn::Sub": "no-reply@${PreviewDomain}"
+            }
+          }
+        }
+      },
+      "DependsOn": "PreviewIdentity"
+    },
+    "GateFunctionUrl": {
+      "Type": "AWS::Lambda::Url",
+      "Properties": {
+        "AuthType": "AWS_IAM",
+        "TargetFunctionArn": {
+          "Fn::GetAtt": [
+            "GateFunction",
+            "Arn"
+          ]
+        }
+      }
+    },
+    "GateUrlPermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunctionUrl",
+        "FunctionName": {
+          "Ref": "GateFunction"
+        },
+        "FunctionUrlAuthType": "AWS_IAM",
+        "Principal": "cloudfront.amazonaws.com",
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+        }
+      }
+    },
+    "GateInvokePermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "GateFunction"
+        },
+        "InvokedViaFunctionUrl": true,
+        "Principal": "cloudfront.amazonaws.com",
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}"
+        }
+      }
+    },
+    "GateOriginAccess": {
+      "Type": "AWS::CloudFront::OriginAccessControl",
+      "Properties": {
+        "OriginAccessControlConfig": {
+          "Name": {
+            "Fn::Sub": "${AWS::StackName}-gate"
+          },
+          "Description": "CloudFront signs requests to the gate's function URL",
+          "OriginAccessControlOriginType": "lambda",
+          "SigningBehavior": "always",
+          "SigningProtocol": "sigv4"
+        }
+      }
+    },
+    "PreviewIdentity": {
+      "Type": "AWS::SES::EmailIdentity",
+      "Properties": {
+        "EmailIdentity": {
+          "Ref": "PreviewDomain"
+        },
+        "DkimSigningAttributes": {
+          "NextSigningKeyLength": "RSA_2048_BIT"
+        }
+      }
+    },
+    "PreviewIdentityDkim1": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Fn::GetAtt": [
+            "PreviewIdentity",
+            "DkimDNSTokenName1"
+          ]
+        },
+        "Type": "CNAME",
+        "TTL": "1800",
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "PreviewIdentity",
+              "DkimDNSTokenValue1"
+            ]
+          }
+        ]
+      }
+    },
+    "PreviewIdentityDkim2": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Fn::GetAtt": [
+            "PreviewIdentity",
+            "DkimDNSTokenName2"
+          ]
+        },
+        "Type": "CNAME",
+        "TTL": "1800",
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "PreviewIdentity",
+              "DkimDNSTokenValue2"
+            ]
+          }
+        ]
+      }
+    },
+    "PreviewIdentityDkim3": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Fn::GetAtt": [
+            "PreviewIdentity",
+            "DkimDNSTokenName3"
+          ]
+        },
+        "Type": "CNAME",
+        "TTL": "1800",
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "PreviewIdentity",
+              "DkimDNSTokenValue3"
+            ]
+          }
+        ]
+      }
+    },
+    "InboxIdentity": {
+      "Type": "AWS::SES::EmailIdentity",
+      "Properties": {
+        "EmailIdentity": {
+          "Fn::Sub": "inbox.${PreviewDomain}"
+        },
+        "DkimSigningAttributes": {
+          "NextSigningKeyLength": "RSA_2048_BIT"
+        }
+      }
+    },
+    "InboxIdentityDkim1": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Fn::GetAtt": [
+            "InboxIdentity",
+            "DkimDNSTokenName1"
+          ]
+        },
+        "Type": "CNAME",
+        "TTL": "1800",
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "InboxIdentity",
+              "DkimDNSTokenValue1"
+            ]
+          }
+        ]
+      }
+    },
+    "InboxIdentityDkim2": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Fn::GetAtt": [
+            "InboxIdentity",
+            "DkimDNSTokenName2"
+          ]
+        },
+        "Type": "CNAME",
+        "TTL": "1800",
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "InboxIdentity",
+              "DkimDNSTokenValue2"
+            ]
+          }
+        ]
+      }
+    },
+    "InboxIdentityDkim3": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Fn::GetAtt": [
+            "InboxIdentity",
+            "DkimDNSTokenName3"
+          ]
+        },
+        "Type": "CNAME",
+        "TTL": "1800",
+        "ResourceRecords": [
+          {
+            "Fn::GetAtt": [
+              "InboxIdentity",
+              "DkimDNSTokenValue3"
+            ]
+          }
+        ]
+      }
+    },
+    "InboxMx": {
+      "Type": "AWS::Route53::RecordSet",
+      "Properties": {
+        "HostedZoneId": {
+          "Ref": "HostedZoneId"
+        },
+        "Name": {
+          "Fn::Sub": "inbox.${PreviewDomain}"
+        },
+        "Type": "MX",
+        "TTL": "300",
+        "ResourceRecords": [
+          {
+            "Fn::Sub": "10 inbound-smtp.${AWS::Region}.amazonaws.com"
+          }
+        ]
+      }
+    },
+    "InboxBucket": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "one-day",
+              "Status": "Enabled",
+              "ExpirationInDays": 1
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        }
+      }
+    },
+    "InboxBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {
+          "Ref": "InboxBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "SesReceiptOfThisAccount",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ses.amazonaws.com"
+              },
+              "Action": "s3:PutObject",
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:s3:::${InboxBucket}/*"
+              },
+              "Condition": {
+                "StringEquals": {
+                  "AWS:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnLike": {
+                  "AWS:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:receipt-rule-set/cherry-preview:receipt-rule/*"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "ReceiptRuleSet": {
+      "Type": "AWS::SES::ReceiptRuleSet",
+      "Properties": {
+        "RuleSetName": "cherry-preview"
+      }
+    },
+    "InboxReceiptRule": {
+      "Type": "AWS::SES::ReceiptRule",
+      "DependsOn": [
+        "InboxBucketPolicy"
+      ],
+      "Properties": {
+        "RuleSetName": {
+          "Ref": "ReceiptRuleSet"
+        },
+        "Rule": {
+          "Name": "inbox",
+          "Enabled": true,
+          "ScanEnabled": true,
+          "TlsPolicy": "Optional",
+          "Recipients": [
+            {
+              "Fn::Sub": "inbox.${PreviewDomain}"
+            }
+          ],
+          "Actions": [
+            {
+              "S3Action": {
+                "BucketName": {
+                  "Ref": "InboxBucket"
+                },
+                "ObjectKeyPrefix": "inbox/"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "GateTaskInvokeConfig": {
+      "Type": "AWS::Lambda::EventInvokeConfig",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "GateFunction"
+        },
+        "Qualifier": "$LATEST",
+        "MaximumRetryAttempts": 0,
+        "MaximumEventAgeInSeconds": 120
       }
     }
   },
@@ -628,6 +1201,33 @@
       },
       "Export": {
         "Name": "CherryPreview-DistributionId"
+      }
+    },
+    "InboxBucket": {
+      "Description": "Bucket where SES saves mail to inbox.<domain>; objects expire after 1 day",
+      "Value": {
+        "Ref": "InboxBucket"
+      },
+      "Export": {
+        "Name": "CherryPreview-InboxBucket"
+      }
+    },
+    "GateFunctionName": {
+      "Description": "E-mail gate Lambda behind /_cherry/*",
+      "Value": {
+        "Ref": "GateFunction"
+      },
+      "Export": {
+        "Name": "CherryPreview-GateFunctionName"
+      }
+    },
+    "ReceiptRuleSet": {
+      "Description": "SES receipt rule set; CloudFormation cannot activate it, cherry-flow env setup runs aws ses set-active-receipt-rule-set",
+      "Value": {
+        "Ref": "ReceiptRuleSet"
+      },
+      "Export": {
+        "Name": "CherryPreview-ReceiptRuleSet"
       }
     }
   }

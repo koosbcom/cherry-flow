@@ -157,3 +157,28 @@ test('responses the function makes carry noindex and no-store', async () => {
 test('viewer.js never logs (the id is a bearer secret)', () => {
   assert.doesNotMatch(source, /console\./);
 });
+
+// CF-624: CloudFront cannot forward Host to the gate's function URL, so the function names the id in x-cherry-id.
+test('/_cherry/ paths in emails mode carry the id to the gate in x-cherry-id', async () => {
+  const handler = load(baseStore(), beforeExp);
+  const result = await handler(request(vector.id, '/_cherry/login'));
+  assert.ok(isPassThrough(result));
+  assert.equal(result.headers['x-cherry-id'].value, vector.id);
+});
+
+test('an x-cherry-id sent by the viewer never reaches an origin', async () => {
+  const handler = load(baseStore(), beforeExp);
+  const forged = (id, uri, cookies) => {
+    const event = request(id, uri, cookies);
+    event.request.headers['x-cherry-id'] = { value: 'forged' };
+    return event;
+  };
+  const link = await handler(forged(linkId, '/_cherry/login'));
+  assert.ok(isPassThrough(link));
+  assert.equal(link.headers['x-cherry-id'], undefined);
+  const app = await handler(forged(vector.id, '/', { cf_preview: vector.cookie }));
+  assert.ok(isPassThrough(app));
+  assert.equal(app.headers['x-cherry-id'], undefined);
+  const gate = await handler(forged(vector.id, '/_cherry/login'));
+  assert.equal(gate.headers['x-cherry-id'].value, vector.id);
+});
