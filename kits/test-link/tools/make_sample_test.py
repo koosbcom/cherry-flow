@@ -259,5 +259,40 @@ class MakeSampleScriptTests(unittest.TestCase):
         self.assertFalse(os.access(target / "a.txt", os.X_OK))
 
 
+    def conflict(self, repo, path):
+        """Puts path in the index at stages 1, 2 and 3 only, as an unresolved merge leaves it."""
+        shas = []
+        for text in ("base", "ours", "theirs"):
+            shas.append(subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"], input=text + "\n",
+                                       capture_output=True, text=True, check=True, env=self.env).stdout.strip())
+        info = f"0 {'0' * 40}\t{path}\n" + "".join(f"100644 {sha} {stage}\t{path}\n"
+                                                        for stage, sha in enumerate(shas, start=1))
+        subprocess.run(["git", "-C", str(repo), "update-index", "--index-info"], input=info, text=True, check=True,
+                       env=self.env)
+        stages = subprocess.run(["git", "-C", str(repo), "ls-files", "-s", "--", path], capture_output=True,
+                                text=True, check=True, env=self.env).stdout
+        self.assertEqual(sorted(line.split()[2] for line in stages.splitlines()), ["1", "2", "3"])
+
+    def test_a_conflicted_manifest_is_refused_before_any_folder_is_made(self):
+        repo, _, _ = self.fake_repo()
+        self.conflict(repo, "samples/test-link-app/cherry-preview.json")
+        target = self.tmp / "horta"
+        result = self.run_fake(repo, target)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("samples/test-link-app/cherry-preview.json", result.stderr)
+        self.assertIn("conflict", result.stderr)
+        self.assertFalse(target.exists())
+
+    def test_a_conflicted_file_leaves_an_empty_existing_folder_empty(self):
+        repo, _, _ = self.fake_repo()
+        self.conflict(repo, "samples/test-link-app/a.txt")
+        target = self.tmp / "horta"
+        target.mkdir()
+        result = self.run_fake(repo, target)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("samples/test-link-app/a.txt", result.stderr)
+        self.assertEqual(list(target.iterdir()), [])
+
+
 if __name__ == "__main__":
     unittest.main()
