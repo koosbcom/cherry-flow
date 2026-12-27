@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "_note": "Read by the test-link builder. Paths are relative to this file. Each image is built from context with its dockerfile and pushed; its URI goes in param. Each function folder is zipped to s3://<ArtifactsBucket>/<CodePrefix>/<name>.zip; param names the template parameter that carries that prefix. The service loads seed at start. health is checked at https://<EnvId>.<PreviewDomain><path>.",
+  "template": "infra/template.json",
+  "images": [
+    {"name": "service", "context": ".", "dockerfile": "service/Dockerfile", "param": "ServiceImageUri"}
+  ],
+  "functions": [
+    {"name": "web-fn", "dir": "web", "param": "CodePrefix"},
+    {"name": "worker", "dir": "worker", "param": "CodePrefix"},
+    {"name": "fake-payments", "dir": "fake-payments", "param": "CodePrefix"}
+  ],
+  "seed": "seed/data.json",
+  "health": {"path": "/api/health", "status": 200}
+}

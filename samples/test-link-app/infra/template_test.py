@@ -33,8 +33,8 @@ NAME_KEYS = {
     "FunctionName", "QueueName", "TableName", "BucketName", "ClusterName", "ServiceName", "Family", "RoleName",
     "LogGroupName", "ServerlessCacheName", "GroupName", "Name",
 }
-# Name-like properties that are not resource names: an inline policy name lives inside its role.
-NOT_RESOURCE_NAMES = {"AWS::IAM::Role": {"PolicyName"}}
+# Properties that point to a resource named elsewhere in the template, not a name of their own.
+NOT_RESOURCE_NAMES = {"AWS::Lambda::Permission": {"FunctionName"}, "AWS::Lambda::EventSourceMapping": {"FunctionName"}}
 
 
 def of_type(kind):
@@ -112,6 +112,14 @@ class ParameterTests(unittest.TestCase):
         self.assertEqual(priority["MinValue"], 1)
         # Each environment uses <RulePriority>1..3; the listener allows priorities up to 50000.
         self.assertLessEqual(int(f"{priority['MaxValue']}3"), 50000)
+
+
+    def test_code_prefix_is_a_relative_key_prefix_without_an_empty_segment(self):
+        pattern = re.compile(PARAMETERS["CodePrefix"]["AllowedPattern"])
+        for good in ("env-a1b2/abc123", "build-7"):
+            self.assertTrue(pattern.fullmatch(good), good)
+        for bad in ("", "/abs", "trailing/", "a//b", "has space", "a/b c"):
+            self.assertIsNone(pattern.fullmatch(bad), bad)
 
 
 class FrontDoorTests(unittest.TestCase):

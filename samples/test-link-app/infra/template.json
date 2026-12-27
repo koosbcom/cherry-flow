@@ -1,0 +1,1261 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "cherry-preview-<EnvId>: one test link of the Horta do Bairro sample at https://<EnvId>.<PreviewDomain>. Deploy in the region of cherry-preview-edge, whose exports it imports. web-fn, the service on Fargate (public subnet, public IP, no NAT), the orders queue and its worker, fake-payments, DynamoDB on demand, Valkey Serverless and S3. No Lambda runs in a VPC and nothing is retained, so the stack deletes cleanly once its bucket is empty.",
+  "Parameters": {
+    "EnvId": {
+      "Type": "String",
+      "Description": "Environment id, also the link's host label: env- and 1 to 9 lowercase letters or digits. Names become cherry-preview-<EnvId>-..., inside the deploy role's cherry-preview-env-* and the 32-character target group limit.",
+      "AllowedPattern": "^env-[a-z0-9]{1,9}$",
+      "MinLength": 5,
+      "MaxLength": 13
+    },
+    "PreviewDomain": {
+      "Type": "String",
+      "Description": "Preview domain of cherry-preview-edge (its CherryPreview-Domain export).",
+      "AllowedPattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
+    },
+    "RulePriority": {
+      "Type": "Number",
+      "Description": "This environment's number from the rule priority counter; its listener rules use <RulePriority>1, 2 and 3.",
+      "MinValue": 1,
+      "MaxValue": 4999
+    },
+    "ServiceImageUri": {
+      "Type": "String",
+      "Description": "Image of service/ in the cherry-preview ECR repository, by tag or digest."
+    },
+    "ArtifactsBucket": {
+      "Type": "String",
+      "Description": "Bucket with the function zips (cherry-preview-ops' CherryPreview-ArtifactsBucket)."
+    },
+    "CodePrefix": {
+      "Type": "String",
+      "Description": "Key prefix of this build's zips: s3://<ArtifactsBucket>/<CodePrefix>/<function name>.zip.",
+      "AllowedPattern": "^[A-Za-z0-9!_.*'()-]+(/[A-Za-z0-9!_.*'()-]+)*$"
+    }
+  },
+  "Resources": {
+    "DataTable": {
+      "Type": "AWS::DynamoDB::Table",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "TableName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-data"
+        },
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "pk",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "pk",
+            "KeyType": "HASH"
+          }
+        ]
+      }
+    },
+    "FilesBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Delete",
+      "UpdateReplacePolicy": "Delete",
+      "Properties": {
+        "BucketName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-files-${AWS::AccountId}"
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "expire-after-8-days",
+              "Status": "Enabled",
+              "ExpirationInDays": 8,
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 1
+              }
+            }
+          ]
+        }
+      }
+    },
+    "FilesBucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {
+          "Ref": "FilesBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "TlsOnly",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "FilesBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${FilesBucket.Arn}/*"
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "OrdersDeadLetterQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "QueueName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-orders-dlq"
+        },
+        "MessageRetentionPeriod": 1209600,
+        "SqsManagedSseEnabled": true
+      }
+    },
+    "OrdersQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": {
+        "QueueName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-orders"
+        },
+        "VisibilityTimeout": 180,
+        "MessageRetentionPeriod": 345600,
+        "SqsManagedSseEnabled": true,
+        "RedrivePolicy": {
+          "deadLetterTargetArn": {
+            "Fn::GetAtt": [
+              "OrdersDeadLetterQueue",
+              "Arn"
+            ]
+          },
+          "maxReceiveCount": 5
+        }
+      }
+    },
+    "CacheSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-cache"
+        },
+        "GroupDescription": "Valkey of one preview environment: the app security group only",
+        "VpcId": {
+          "Fn::ImportValue": "CherryPreview-VpcId"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 6379,
+            "ToPort": 6380,
+            "SourceSecurityGroupId": {
+              "Fn::ImportValue": "CherryPreview-AppSecurityGroupId"
+            }
+          }
+        ]
+      }
+    },
+    "Cache": {
+      "Type": "AWS::ElastiCache::ServerlessCache",
+      "Properties": {
+        "ServerlessCacheName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-cache"
+        },
+        "Engine": "valkey",
+        "MajorEngineVersion": "8",
+        "Description": "Harvest list cache of one preview environment",
+        "SubnetIds": {
+          "Fn::Split": [
+            ",",
+            {
+              "Fn::ImportValue": "CherryPreview-PublicSubnetIds"
+            }
+          ]
+        },
+        "SecurityGroupIds": [
+          {
+            "Ref": "CacheSecurityGroup"
+          }
+        ],
+        "CacheUsageLimits": {
+          "DataStorage": {
+            "Maximum": 1,
+            "Unit": "GB"
+          },
+          "ECPUPerSecond": {
+            "Maximum": 5000
+          }
+        }
+      }
+    },
+    "FakePaymentsLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/cherry-preview-${EnvId}-fake-payments"
+        },
+        "RetentionInDays": 7
+      }
+    },
+    "FakePaymentsRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-fake-payments"
+        },
+        "Description": "fake-payments Lambda: writes its own logs only",
+        "PermissionsBoundary": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/cherry-preview-env-boundary"
+        },
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "fake-payments",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${FakePaymentsLogGroup.Arn}"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "FakePaymentsFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-fake-payments"
+        },
+        "Description": "Fake payments provider; invented approvals, no network",
+        "Runtime": "python3.12",
+        "Handler": "handler.handler",
+        "Architectures": [
+          "x86_64"
+        ],
+        "MemorySize": 256,
+        "Timeout": 10,
+        "Role": {
+          "Fn::GetAtt": [
+            "FakePaymentsRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactsBucket"
+          },
+          "S3Key": {
+            "Fn::Sub": "${CodePrefix}/fake-payments.zip"
+          }
+        },
+        "LoggingConfig": {
+          "LogGroup": {
+            "Ref": "FakePaymentsLogGroup"
+          }
+        }
+      }
+    },
+    "FakePaymentsUrl": {
+      "Type": "AWS::Lambda::Url",
+      "Properties": {
+        "TargetFunctionArn": {
+          "Fn::GetAtt": [
+            "FakePaymentsFunction",
+            "Arn"
+          ]
+        },
+        "AuthType": "NONE"
+      }
+    },
+    "FakePaymentsUrlPermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "FakePaymentsFunction",
+            "Arn"
+          ]
+        },
+        "Action": "lambda:InvokeFunctionUrl",
+        "Principal": "*",
+        "FunctionUrlAuthType": "NONE"
+      }
+    },
+    "FakePaymentsUrlInvokePermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "FakePaymentsFunction",
+            "Arn"
+          ]
+        },
+        "Action": "lambda:InvokeFunction",
+        "Principal": "*",
+        "InvokedViaFunctionUrl": true
+      }
+    },
+    "WebLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/cherry-preview-${EnvId}-web-fn"
+        },
+        "RetentionInDays": 7
+      }
+    },
+    "WebRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-web-fn"
+        },
+        "Description": "web-fn Lambda: writes its own logs only",
+        "PermissionsBoundary": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/cherry-preview-env-boundary"
+        },
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "web-fn",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${WebLogGroup.Arn}"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "WebFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-web-fn"
+        },
+        "Description": "Serves the Horta do Bairro page",
+        "Runtime": "python3.12",
+        "Handler": "handler.handler",
+        "Architectures": [
+          "x86_64"
+        ],
+        "MemorySize": 256,
+        "Timeout": 10,
+        "Role": {
+          "Fn::GetAtt": [
+            "WebRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactsBucket"
+          },
+          "S3Key": {
+            "Fn::Sub": "${CodePrefix}/web-fn.zip"
+          }
+        },
+        "LoggingConfig": {
+          "LogGroup": {
+            "Ref": "WebLogGroup"
+          }
+        }
+      }
+    },
+    "WorkerLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/cherry-preview-${EnvId}-worker"
+        },
+        "RetentionInDays": 7
+      }
+    },
+    "WorkerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-worker"
+        },
+        "Description": "worker Lambda: reads orders, writes the table",
+        "PermissionsBoundary": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/cherry-preview-env-boundary"
+        },
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "worker",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${WorkerLogGroup.Arn}"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sqs:ReceiveMessage",
+                    "sqs:DeleteMessage",
+                    "sqs:GetQueueAttributes",
+                    "sqs:ChangeMessageVisibility"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "OrdersQueue",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "DataTable",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "WorkerFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-worker"
+        },
+        "Description": "Pays queued orders through the fake external and records the result",
+        "Runtime": "python3.12",
+        "Handler": "handler.handler",
+        "Architectures": [
+          "x86_64"
+        ],
+        "MemorySize": 256,
+        "Timeout": 30,
+        "Role": {
+          "Fn::GetAtt": [
+            "WorkerRole",
+            "Arn"
+          ]
+        },
+        "Code": {
+          "S3Bucket": {
+            "Ref": "ArtifactsBucket"
+          },
+          "S3Key": {
+            "Fn::Sub": "${CodePrefix}/worker.zip"
+          }
+        },
+        "LoggingConfig": {
+          "LogGroup": {
+            "Ref": "WorkerLogGroup"
+          }
+        },
+        "Environment": {
+          "Variables": {
+            "TABLE_NAME": {
+              "Ref": "DataTable"
+            },
+            "FAKE_EXTERNAL_URL": {
+              "Fn::GetAtt": [
+                "FakePaymentsUrl",
+                "FunctionUrl"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "WorkerQueueMapping": {
+      "Type": "AWS::Lambda::EventSourceMapping",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "WorkerFunction"
+        },
+        "EventSourceArn": {
+          "Fn::GetAtt": [
+            "OrdersQueue",
+            "Arn"
+          ]
+        },
+        "BatchSize": 10,
+        "FunctionResponseTypes": [
+          "ReportBatchItemFailures"
+        ]
+      }
+    },
+    "ServiceLogGroup": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/ecs/cherry-preview-${EnvId}-service"
+        },
+        "RetentionInDays": 7
+      }
+    },
+    "ServiceExecutionRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-service-exec"
+        },
+        "Description": "Pulls the service image and writes its logs",
+        "PermissionsBoundary": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/cherry-preview-env-boundary"
+        },
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "service-exec",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ecr:GetAuthorizationToken"
+                  ],
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ecr:BatchGetImage",
+                    "ecr:GetDownloadUrlForLayer",
+                    "ecr:BatchCheckLayerAvailability"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/cherry-preview"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${ServiceLogGroup.Arn}"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "ServiceTaskRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-service-task"
+        },
+        "Description": "The /api service: its own table, queue, bucket and health probes",
+        "PermissionsBoundary": {
+          "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/cherry-preview-env-boundary"
+        },
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ecs-tasks.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "service-task",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:DescribeTable",
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:Scan",
+                    "dynamodb:BatchWriteItem"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "DataTable",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "sqs:GetQueueAttributes",
+                    "sqs:SendMessage"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "OrdersQueue",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:ListBucket"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "FilesBucket",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:PutObject",
+                    "s3:GetObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "${FilesBucket.Arn}/*"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:InvokeFunction"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "WebFunction",
+                        "Arn"
+                      ]
+                    },
+                    {
+                      "Fn::GetAtt": [
+                        "WorkerFunction",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "Cluster": {
+      "Type": "AWS::ECS::Cluster",
+      "Properties": {
+        "ClusterName": {
+          "Fn::Sub": "cherry-preview-${EnvId}"
+        }
+      }
+    },
+    "ServiceTaskDefinition": {
+      "Type": "AWS::ECS::TaskDefinition",
+      "Properties": {
+        "Family": {
+          "Fn::Sub": "cherry-preview-${EnvId}-service"
+        },
+        "RequiresCompatibilities": [
+          "FARGATE"
+        ],
+        "NetworkMode": "awsvpc",
+        "Cpu": "256",
+        "Memory": "512",
+        "RuntimePlatform": {
+          "OperatingSystemFamily": "LINUX",
+          "CpuArchitecture": "X86_64"
+        },
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "ServiceExecutionRole",
+            "Arn"
+          ]
+        },
+        "TaskRoleArn": {
+          "Fn::GetAtt": [
+            "ServiceTaskRole",
+            "Arn"
+          ]
+        },
+        "ContainerDefinitions": [
+          {
+            "Name": "service",
+            "Image": {
+              "Ref": "ServiceImageUri"
+            },
+            "Essential": true,
+            "PortMappings": [
+              {
+                "ContainerPort": 8080,
+                "Protocol": "tcp"
+              }
+            ],
+            "Environment": [
+              {
+                "Name": "PORT",
+                "Value": "8080"
+              },
+              {
+                "Name": "TABLE_NAME",
+                "Value": {
+                  "Ref": "DataTable"
+                }
+              },
+              {
+                "Name": "QUEUE_URL",
+                "Value": {
+                  "Ref": "OrdersQueue"
+                }
+              },
+              {
+                "Name": "BUCKET_NAME",
+                "Value": {
+                  "Ref": "FilesBucket"
+                }
+              },
+              {
+                "Name": "CACHE_HOST",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Cache",
+                    "Endpoint.Address"
+                  ]
+                }
+              },
+              {
+                "Name": "CACHE_PORT",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "Cache",
+                    "Endpoint.Port"
+                  ]
+                }
+              },
+              {
+                "Name": "CACHE_TLS",
+                "Value": "true"
+              },
+              {
+                "Name": "FAKE_EXTERNAL_URL",
+                "Value": {
+                  "Fn::GetAtt": [
+                    "FakePaymentsUrl",
+                    "FunctionUrl"
+                  ]
+                }
+              },
+              {
+                "Name": "WEB_FUNCTION_NAME",
+                "Value": {
+                  "Ref": "WebFunction"
+                }
+              },
+              {
+                "Name": "WORKER_FUNCTION_NAME",
+                "Value": {
+                  "Ref": "WorkerFunction"
+                }
+              },
+              {
+                "Name": "SEED_FILE",
+                "Value": "seed/data.json"
+              },
+              {
+                "Name": "AWS_DEFAULT_REGION",
+                "Value": {
+                  "Ref": "AWS::Region"
+                }
+              }
+            ],
+            "LogConfiguration": {
+              "LogDriver": "awslogs",
+              "Options": {
+                "awslogs-group": {
+                  "Ref": "ServiceLogGroup"
+                },
+                "awslogs-region": {
+                  "Ref": "AWS::Region"
+                },
+                "awslogs-stream-prefix": "service"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "ServiceTargetGroup": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "cherry-preview-${EnvId}-api"
+        },
+        "TargetType": "ip",
+        "Protocol": "HTTP",
+        "Port": 8080,
+        "VpcId": {
+          "Fn::ImportValue": "CherryPreview-VpcId"
+        },
+        "HealthCheckPath": "/api/health",
+        "Matcher": {
+          "HttpCode": "200,503"
+        },
+        "HealthCheckIntervalSeconds": 15,
+        "HealthyThresholdCount": 2,
+        "TargetGroupAttributes": [
+          {
+            "Key": "deregistration_delay.timeout_seconds",
+            "Value": "5"
+          }
+        ]
+      }
+    },
+    "ApiRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Fn::ImportValue": "CherryPreview-AlbListenerArn"
+        },
+        "Priority": {
+          "Fn::Sub": "${RulePriority}1"
+        },
+        "Conditions": [
+          {
+            "Field": "host-header",
+            "HostHeaderConfig": {
+              "Values": [
+                {
+                  "Fn::Sub": "${EnvId}.${PreviewDomain}"
+                }
+              ]
+            }
+          },
+          {
+            "Field": "path-pattern",
+            "PathPatternConfig": {
+              "Values": [
+                "/api/*"
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "ServiceTargetGroup"
+            }
+          }
+        ]
+      }
+    },
+    "Service": {
+      "Type": "AWS::ECS::Service",
+      "DependsOn": [
+        "ApiRule"
+      ],
+      "Properties": {
+        "ServiceName": {
+          "Fn::Sub": "cherry-preview-${EnvId}-service"
+        },
+        "Cluster": {
+          "Ref": "Cluster"
+        },
+        "TaskDefinition": {
+          "Ref": "ServiceTaskDefinition"
+        },
+        "LaunchType": "FARGATE",
+        "DesiredCount": 1,
+        "HealthCheckGracePeriodSeconds": 60,
+        "DeploymentConfiguration": {
+          "DeploymentCircuitBreaker": {
+            "Enable": true,
+            "Rollback": true
+          },
+          "MinimumHealthyPercent": 0,
+          "MaximumPercent": 200
+        },
+        "NetworkConfiguration": {
+          "AwsvpcConfiguration": {
+            "AssignPublicIp": "ENABLED",
+            "Subnets": {
+              "Fn::Split": [
+                ",",
+                {
+                  "Fn::ImportValue": "CherryPreview-PublicSubnetIds"
+                }
+              ]
+            },
+            "SecurityGroups": [
+              {
+                "Fn::ImportValue": "CherryPreview-AppSecurityGroupId"
+              }
+            ]
+          }
+        },
+        "LoadBalancers": [
+          {
+            "ContainerName": "service",
+            "ContainerPort": 8080,
+            "TargetGroupArn": {
+              "Ref": "ServiceTargetGroup"
+            }
+          }
+        ]
+      }
+    },
+    "FakePaymentsAlbPermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "FakePaymentsFunction",
+            "Arn"
+          ]
+        },
+        "Action": "lambda:InvokeFunction",
+        "Principal": "elasticloadbalancing.amazonaws.com",
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/cherry-preview-${EnvId}-ext/*"
+        }
+      }
+    },
+    "FakePaymentsTargetGroup": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "DependsOn": [
+        "FakePaymentsAlbPermission"
+      ],
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "cherry-preview-${EnvId}-ext"
+        },
+        "TargetType": "lambda",
+        "Targets": [
+          {
+            "Id": {
+              "Fn::GetAtt": [
+                "FakePaymentsFunction",
+                "Arn"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "FakeExternalRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Fn::ImportValue": "CherryPreview-AlbListenerArn"
+        },
+        "Priority": {
+          "Fn::Sub": "${RulePriority}2"
+        },
+        "Conditions": [
+          {
+            "Field": "host-header",
+            "HostHeaderConfig": {
+              "Values": [
+                {
+                  "Fn::Sub": "${EnvId}.${PreviewDomain}"
+                }
+              ]
+            }
+          },
+          {
+            "Field": "path-pattern",
+            "PathPatternConfig": {
+              "Values": [
+                "/fake-external/*"
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "FakePaymentsTargetGroup"
+            }
+          }
+        ]
+      }
+    },
+    "WebAlbPermission": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "WebFunction",
+            "Arn"
+          ]
+        },
+        "Action": "lambda:InvokeFunction",
+        "Principal": "elasticloadbalancing.amazonaws.com",
+        "SourceArn": {
+          "Fn::Sub": "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/cherry-preview-${EnvId}-web/*"
+        }
+      }
+    },
+    "WebTargetGroup": {
+      "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
+      "DependsOn": [
+        "WebAlbPermission"
+      ],
+      "Properties": {
+        "Name": {
+          "Fn::Sub": "cherry-preview-${EnvId}-web"
+        },
+        "TargetType": "lambda",
+        "Targets": [
+          {
+            "Id": {
+              "Fn::GetAtt": [
+                "WebFunction",
+                "Arn"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "WebRule": {
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
+      "Properties": {
+        "ListenerArn": {
+          "Fn::ImportValue": "CherryPreview-AlbListenerArn"
+        },
+        "Priority": {
+          "Fn::Sub": "${RulePriority}3"
+        },
+        "Conditions": [
+          {
+            "Field": "host-header",
+            "HostHeaderConfig": {
+              "Values": [
+                {
+                  "Fn::Sub": "${EnvId}.${PreviewDomain}"
+                }
+              ]
+            }
+          }
+        ],
+        "Actions": [
+          {
+            "Type": "forward",
+            "TargetGroupArn": {
+              "Ref": "WebTargetGroup"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "Url": {
+      "Description": "The test link",
+      "Value": {
+        "Fn::Sub": "https://${EnvId}.${PreviewDomain}"
+      }
+    },
+    "HealthUrl": {
+      "Description": "Where the builder checks the deploy",
+      "Value": {
+        "Fn::Sub": "https://${EnvId}.${PreviewDomain}/api/health"
+      }
+    },
+    "FrontDoorDomain": {
+      "Description": "The front door's domain; the builder checks it equals PreviewDomain",
+      "Value": {
+        "Fn::ImportValue": "CherryPreview-Domain"
+      }
+    },
+    "FakeExternalUrl": {
+      "Description": "Function URL of fake-payments",
+      "Value": {
+        "Fn::GetAtt": [
+          "FakePaymentsUrl",
+          "FunctionUrl"
+        ]
+      }
+    }
+  }
+}
