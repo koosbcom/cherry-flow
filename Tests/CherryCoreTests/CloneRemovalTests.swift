@@ -31,6 +31,16 @@ import Testing
         }
     }
 
+    @Test("an untracked folder keeps the clone and is reported once, not file by file") func untrackedFolder() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try FileManager.default.createDirectory(at: clone.appendingPathComponent("scratch"), withIntermediateDirectories: true)
+            for name in ["one.txt", "two.txt", "three.txt"] { try fixture.write("scratch/\(name)", in: clone) }
+            #expect(fixture.remove(clone) == .unsent(path: clone.path, files: ["?? scratch/"], commits: [], stashes: []))
+            #expect(fixture.exists(clone.appendingPathComponent("scratch/two.txt")))
+        }
+    }
+
     @Test("S3 unpushed commits keep the clone", arguments: ["main", "no-upstream", "other-branch"])
     func localCommit(branch: String) throws {
         try withClones { fixture in
@@ -162,6 +172,67 @@ import Testing
         }
     }
 
+    @Test("a merged PR whose branch was deleted does not keep the clone") func mergedPullRequest() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try fixture.git(["checkout", "-qb", "feature"], in: clone)
+            try fixture.commit(in: clone)
+            // GitHub keeps a PR's commits under refs/pull after the branch goes.
+            try fixture.git(["push", "origin", "feature", "feature:refs/pull/7/head"], in: clone)
+            try fixture.git(["branch", "-D", "feature"], in: fixture.remote)
+            #expect(fixture.remove(clone) == .removed(path: clone.path))
+        }
+    }
+
+    @Test("a commit made after the PR's last push still keeps the clone") func commitAfterPullRequest() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            try fixture.git(["checkout", "-qb", "feature"], in: clone)
+            try fixture.commit(in: clone)
+            try fixture.git(["push", "origin", "feature:refs/pull/7/head"], in: clone)
+            try fixture.commit(in: clone)
+            guard case .unsent(_, _, let commits, _, _) = fixture.remove(clone) else {
+                Issue.record("Expected the later commit to keep the clone")
+                return
+            }
+            #expect(commits.count == 1)
+            #expect(fixture.exists(clone))
+        }
+    }
+
+    @Test("a kept clone loses its ignored build output and nothing else") func keptCloneLosesBuildOutput() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            let outside = fixture.root.deletingLastPathComponent().appendingPathComponent("shared")
+            // `.build` is ignored; `dist` is not, so it could be the agent's work.
+            for folder in [outside, clone.appendingPathComponent(".build"), clone.appendingPathComponent("tool/.build"), clone.appendingPathComponent("dist")] {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try fixture.write("output.txt", in: folder)
+            }
+            try fixture.write(".env.local", in: clone)
+            try ".env.local\nnode_modules\n".write(to: clone.appendingPathComponent(".git/info/exclude"), atomically: true, encoding: .utf8)
+            try FileManager.default.createSymbolicLink(at: clone.appendingPathComponent("node_modules"), withDestinationURL: outside)
+            guard case .unsent = fixture.remove(clone) else {
+                Issue.record("Expected the untracked folder to keep the clone")
+                return
+            }
+            #expect(!fixture.exists(clone.appendingPathComponent(".build")))
+            #expect(!fixture.exists(clone.appendingPathComponent("tool/.build")))
+            #expect(fixture.exists(clone.appendingPathComponent("dist/output.txt")))
+            #expect(fixture.exists(clone.appendingPathComponent(".env.local")))
+            #expect(fixture.exists(outside.appendingPathComponent("output.txt")))
+        }
+    }
+
+    @Test("a sweep starts no new removal after its time is up") func sweepTimeLimit() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone("cf-task-old")
+            #expect(sweepClones(root: fixture.root.path, prefixes: taskClonePrefixes, tools: fixture.tools, runner: fixture.runner,
+                                active: [], until: .distantPast).isEmpty)
+            #expect(fixture.exists(clone))
+        }
+    }
+
     @Test("S3 detached HEAD commits keep the clone") func detachedCommit() throws {
         try withClones { fixture in
             let clone = try fixture.clone()
@@ -221,6 +292,43 @@ import Testing
         }
     }
 
+    @Test("a read-only clone goes without downloading its origin again", .serialized, arguments: ["cf-read-CARD-42-example-docs", "cf-chat-leftover"])
+    func readOnlyWithoutFetch(name: String) throws {
+        try withClones { fixture in
+            // Tags that came with the clone are not work of its own.
+            try fixture.git(["-c", "tag.gpgSign=false", "tag", "-a", "v1", "-m", "First"], in: fixture.remote)
+            let clone = try fixture.clone(name)
+            let runner = RecordingRunner(inner: fixture.runner)
+            let result = removeClone(path: clone.path, root: fixture.root.path, tools: fixture.tools, runner: runner)
+            #expect(result == .removed(path: clone.path))
+            #expect(!runner.commands.contains { $0.contains("fetch") })
+            #expect(!fixture.exists(clone))
+        }
+    }
+
+    @Test("a read-only clone with work of its own is kept", .serialized, arguments: ["file", "commit", "detached", "stash", "tag"])
+    func readOnlyWithWork(kind: String) throws {
+        try withClones { fixture in
+            let clone = try fixture.clone("cf-read-CARD-42-example-docs")
+            switch kind {
+            case "file": try fixture.write("draft.txt", in: clone)
+            case "commit": try fixture.commit(in: clone)
+            case "detached":
+                try fixture.git(["checkout", "--detach"], in: clone)
+                try fixture.commit(in: clone)
+            case "stash":
+                try fixture.write("draft.txt", in: clone)
+                try fixture.git(["stash", "push", "-u", "-m", "draft"], in: clone)
+            default: try fixture.git(["-c", "tag.gpgSign=false", "tag", "-a", "draft", "-m", "Draft"], in: clone)
+            }
+            guard case .unsent = fixture.remove(clone) else {
+                Issue.record("Expected the \(kind) to keep the clone")
+                return
+            }
+            #expect(fixture.exists(clone))
+        }
+    }
+
     @Test("a git fetch that never ends is stopped and keeps the clone") func hangingFetch() throws {
         try withClones { fixture in
             let clone = try fixture.clone()
@@ -275,6 +383,16 @@ private func withClones(_ body: (CloneFixture) throws -> Void) throws {
     try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: temp) }
     try body(CloneFixture(temp: temp))
+}
+
+private final class RecordingRunner: CommandRunner, @unchecked Sendable {
+    let inner: ProcessRunner
+    var commands: [[String]] = []
+    init(inner: ProcessRunner) { self.inner = inner }
+    func run(_ args: [String], in dir: URL) -> CommandResult {
+        commands.append(args)
+        return inner.run(args, in: dir)
+    }
 }
 
 private struct CloneFixture {

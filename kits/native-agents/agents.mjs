@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
@@ -48,6 +48,8 @@ export function agentCli({ bin = join(support(), "bin/cherry-flow") } = {}) {
   return {
     async start({ project, workspaceProject = project, clone, title, prompt, card, role, access, ...pick }) {
       const cwd = workingDirectory(clone, workspaceProject);
+      // A project without task clones yet may have no workspace, and CherryAgent refuses a missing folder.
+      if (clone == null) await mkdir(cwd, { recursive: true });
       const result = await withPrompt(prompt, (file) => agent([
         "new", "--cwd", cwd, "--prompt-file", file, ...selection(pick),
         ...flag("title", title), ...flag("card", card), ...flag("role", role), ...flag("access", access),

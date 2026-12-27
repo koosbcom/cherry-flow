@@ -16,6 +16,17 @@ struct PlanReviewView: View {
     @State private var panelShown = false
     @State private var panelWidth: CGFloat = 420
     @State private var dragStart: CGFloat?
+    /// Whether the waves and cards are unfolded (CF-588). Held here, not in the row, so it survives the review giving way to
+    /// the checklist during a revision; tied to the draft id, so another plan opens folded. Never saved.
+    @State private var expandedDraftID: String? = nil
+
+    private var listOpen: Binding<Bool> {
+        Binding(get: { expandedDraftID == draft.id }, set: { expandedDraftID = $0 ? draft.id : nil })
+    }
+
+    private func updateList() {
+        listOpen.wrappedValue = planListExpanded(was: listOpen.wrappedValue, editing: ui.editing, creating: ui.creating)
+    }
 
     private var reviewing: Bool { draft.plan != nil && (draft.phase == .review || draft.phase == .created) && !model.featureEstimating(draft.id) }
 
@@ -61,7 +72,11 @@ struct PlanReviewView: View {
         }
         .onChange(of: model.featureFocus[draft.id]) { _, card in if let card { ui.open(card) } }
         .onChange(of: ui.editing) { _, _ in ui.unsaved = false }
-        .onDisappear { ui.inspectorCollapsed = true }
+        .onChange(of: ui.editing) { _, _ in updateList() }
+        .onChange(of: ui.creating) { _, _ in updateList() }
+        // Another draft in the same view, from the notification too: it always starts folded.
+        .onChange(of: draft.id) { _, _ in expandedDraftID = nil }
+        .onDisappear { ui.inspectorCollapsed = true; expandedDraftID = nil }
         // Opens with the move animation; closes with none, so the panel is gone in the same update that closed it.
         .onChange(of: ui.editing != nil && reviewing, initial: true) { _, want in
             guard want != panelShown else { return }
@@ -120,6 +135,7 @@ struct PlanReviewView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 EstimateHeader(estimate: draft.estimate, after: landing)
+                if let flow = plan.userFlow { UserFlowDiagram(flow: flow) }
                 if !plan.objections.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("The check still objects", tableName: "Feature", bundle: .cherry).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.amber)
@@ -139,7 +155,9 @@ struct PlanReviewView: View {
                         ForEach(plan.checkChanges, id: \.self) { Text(verbatim: "• \($0)").font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                     }
                 }
-                WaveBoard(plan: plan, estimate: draft.estimate, problems: problems, armed: ui.creating, settleAfter: landing)
+                PlanList(summary: planListSummary(plan, problems: problems.count), expanded: listOpen) {
+                    WaveBoard(plan: plan, estimate: draft.estimate, problems: problems, armed: ui.creating, settleAfter: landing)
+                }
                 if !plan.research.isEmpty { ResearchNotes(notes: plan.research) }
             }
             .padding(.horizontal, 6).padding(.vertical, 8)
@@ -392,6 +410,51 @@ private struct DependencyLine: Shape, Identifiable {
         p.move(to: from)
         p.addCurve(to: to, control1: CGPoint(x: from.x, y: from.y + bend), control2: CGPoint(x: to.x, y: to.y - bend))
         return p
+    }
+}
+
+/// The waves and cards folded into one row, "3 waves, 7 cards ›", that opens with a click (CF-588). It starts folded each
+/// time the plan opens and is never saved. Editing a card or pressing Create opens it, so the board's card frames exist; from
+/// Create until the flow closes it can't be folded, so the cards stay on the board to fly from.
+private struct PlanList<Board: View>: View {
+    let summary: (waves: Int, cards: Int, problems: Int)
+    @Binding var expanded: Bool
+    @ViewBuilder let board: () -> Board
+    @Environment(FlowUI.self) private var ui
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    /// Create runs from the press until the flow closes: folding then would take away the cards that fly to the pill.
+    private var pinned: Bool { expanded && (ui.createLocked || ui.creating) }
+
+    private var counts: String {
+        let waves = String(localized: "\(summary.waves) waves", table: "Feature", bundle: .cherry)
+        let cards = String(localized: "\(summary.cards) cards", table: "Feature", bundle: .cherry)
+        return waves + ", " + cards
+    }
+
+    private var problems: String { String(localized: "\(summary.problems) problems", table: "Feature", bundle: .cherry) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Button { withAnimation(Motion.a(Motion.snap, still)) { expanded.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Text(verbatim: counts).foregroundStyle(.primary)
+                    if summary.problems > 0 { Text(verbatim: "· " + problems).foregroundStyle(Color.amber) }
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0)).accessibilityHidden(true)
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 14, weight: .semibold))
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(PlainButton())
+            .disabled(pinned)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(summary.problems > 0 ? counts + ", " + problems : counts)
+            .accessibilityValue(expanded ? String(localized: "expanded", table: "Feature", bundle: .cherry) : String(localized: "collapsed", table: "Feature", bundle: .cherry))
+            .accessibilityAddTraits(.isButton)
+            if expanded { board() }
+        }
     }
 }
 

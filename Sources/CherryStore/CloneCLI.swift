@@ -7,6 +7,9 @@ cherry-flow clone remove --card <id>
 cherry-flow clone sweep [--keep <id> ...]
 """
 
+/// The dispatcher waits for a sweep and stops it after 5 minutes. Ending sooner means no removal is cut off halfway.
+private let cloneSweepTime: TimeInterval = 120
+
 private enum CloneAction: String {
     case create, remove, sweep
 
@@ -116,12 +119,18 @@ private func cleanupTaskClones(root: URL, card: String?, keep: [String], tools: 
     let results: [CloneRemoval]
     do {
         if let card {
-            results = try taskCloneFolders(root: root, cards: [card]).map {
-                removeClone(path: $0, root: root.path, tools: tools, runner: runner)
+            // Read-only clones sort first. After a failure the card's own clone stays, because the dispatcher still sends its agent there.
+            var done: [CloneRemoval] = []
+            for path in try taskCloneFolders(root: root, cards: [card]) {
+                let result = removeClone(path: path, root: root.path, tools: tools, runner: runner)
+                done.append(result)
+                if cloneNext(result) == .retry { break }
             }
+            results = done
         } else {
             let active = Set(try taskCloneFolders(root: root, cards: keep))
-            results = sweepClones(root: root.path, prefixes: taskClonePrefixes, tools: tools, runner: runner, active: active)
+            results = sweepClones(root: root.path, prefixes: taskClonePrefixes, tools: tools, runner: runner, active: active,
+                                  until: Date().addingTimeInterval(cloneSweepTime))
         }
     } catch {
         results = [.failed(path: root.path, error: error.localizedDescription)]

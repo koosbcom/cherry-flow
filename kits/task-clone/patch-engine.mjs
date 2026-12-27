@@ -429,7 +429,7 @@ const ownPrEdits = [
   {
     name: "read a wait for the card's own PR as done",
     before: "  async function cloneCommand(args) {\n",
-    after: String.raw`  // task-clone kit revision 3
+    after: String.raw`  // task-clone kit revision 4
   // A builder that waits for its own pull request to merge has finished: only the review gets it merged. Parked, it would wait
   // forever, or ask for a merge nobody reviewed.
   async function builderResult(s, reply) {
@@ -457,10 +457,55 @@ const ownPrEdits = [
   },
 ];
 
+const createStart = "  async function createTaskClone(card, s, { correction = false } = {}) {\n";
+const sweepEdits = [
+  {
+    name: "sweep left-over task clones",
+    before: createStart,
+    after: String.raw`  // Removes the task clones no round will: a card moved by hand, a PR merged or closed during review, a clone once kept for work
+  // since sent. Every card waits for this, so no clone can be created while it runs.
+  async function sweepTaskClones() {
+    const hour = 60 * 60_000;
+    if (dry || now() - (state.cloneSweepAt ?? 0) < hour) return;
+    state.cloneSweepAt = now();
+    save();
+    const ended = (s) => s.phase === "done" || s.phase === "stopped";
+    const cards = Object.values(state.cards);
+    // An agent can still be at work in the clone of a card moved to Done by hand, so that clone waits a day.
+    const keep = cards.filter((s) => s.shortLink && (!ended(s) || (s.clone && now() - (s.phaseAt ?? 0) < 24 * hour)));
+    let results;
+    try {
+      const args = ["clone", "sweep", ...keep.flatMap((s) => ["--keep", s.shortLink])];
+      const { stdout } = await execClone(cloneCLI, args, { timeout: 5 * 60_000, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 })
+        .catch((error) => { if (error.killed || !error.stdout) throw error; return error; });
+      results = JSON.parse(stdout).results ?? [];
+    } catch (error) {
+      log({ note: "clone sweep failed: " + error.message.slice(0, 300) });
+      return;
+    }
+    const gone = new Set(results.filter((entry) => entry.status === "removed").map((entry) => entry.path));
+    for (const s of cards) if (gone.has(s.clone?.path)) delete s.clone;
+    save();
+    const count = (status) => results.filter((entry) => entry.status === status).length;
+    if (results.length) log({ note: "clone sweep: " + gone.size + " removed, " + count("unsent") + " kept, " + count("failed") + " failed" });
+  }
+
+` + createStart,
+  },
+];
+const sweepCall = "    await sweepTaskClones();\n";
+// Another kit adds lines at the top of the real tick, so the call follows a line of this kit.
+const tickStart = "    const removedRepos = removedReposForTick();\n";
+
 // Added after the kit first shipped, so each one is put into engines that already have the rest.
 // A new edit here needs a higher revision above: the app compares it to know that an installed engine is behind.
 function addLater(source) {
-  for (const edit of [...timeoutEdits, ...ownPrEdits]) {
+  source = source.replace("// task-clone kit revision 3\n", "// task-clone kit revision 4\n");
+  const call = source.includes("// Reduced from the dispatcher engine.")
+    ? { before: fixtureTick, after: fixtureTick.replace("{\n", "{\n" + sweepCall) }
+    : { before: tickStart, after: tickStart + sweepCall };
+  call.name = "sweep once an hour";
+  for (const edit of [...timeoutEdits, ...ownPrEdits, ...sweepEdits, call]) {
     source = replaceAnchors(source, [edit], source.includes(edit.after));
   }
   return source;

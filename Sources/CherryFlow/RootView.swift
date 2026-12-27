@@ -32,7 +32,7 @@ struct RootView: View {
                 if model.chatOpen {
                     ChatPanel()
                         .padding(10)
-                        .transition(still ? AnyTransition.opacity : AnyTransition.move(edge: .trailing).combined(with: .opacity))
+                        .transition(.sidePanel(still: still))
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { zone = $0 }
@@ -157,7 +157,15 @@ struct RootView: View {
 private struct SelectedCardPanel: View {
     @Environment(AppModel.self) private var model
 
+    @Environment(\.accessibilityReduceMotion) private var still
+
     var body: some View {
+        // CF-595: a container that stays, so opening and closing animate like the chat; switching cards does not.
+        ZStack(alignment: .trailing) { panel }
+            .animation(Motion.a(.cherrySpring, still), value: model.panelTask != nil)
+    }
+
+    @ViewBuilder private var panel: some View {
         if let task = model.panelTask {
             TaskDetail(task: task)
                 .frame(width: CardPanelLayout.width)
@@ -176,8 +184,8 @@ private struct SelectedCardPanel: View {
                 ) {
                     model.openTask = nil
                 }
-                .transition(.identity)
                 .padding(CGFloat(CardPanelLayout.inset))
+                .transition(.sidePanel(still: still))
         }
     }
 }
