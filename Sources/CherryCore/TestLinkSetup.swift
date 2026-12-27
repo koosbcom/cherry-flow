@@ -195,9 +195,14 @@ func testLinkStack(_ aws: TestLinkAWS, _ name: String) throws -> TestLinkStackSt
     return TestLinkStackState(status: stack["StackStatus"] as? String ?? "", outputs: outputs, parameters: parameters)
 }
 
-/// True when the stack's deployed (original) template is the same JSON as `local`. Any doubt answers false, so setup deploys.
-func deployedTemplateMatches(_ aws: TestLinkAWS, stack: String, local: Data) -> Bool {
-    let (_, object) = aws.json(["cloudformation", "get-template", "--stack-name", stack, "--template-stage", "Original"])
+/// True when the stack's deployed (original) template is the same JSON as `local`; a template that differs or does not
+/// parse answers false, so setup deploys. A template AWS will not give back throws: deploying blind would leave an
+/// empty change set behind whenever nothing changed.
+func deployedTemplateMatches(_ aws: TestLinkAWS, stack: String, local: Data) throws -> Bool {
+    let (result, object) = aws.json(["cloudformation", "get-template", "--stack-name", stack, "--template-stage", "Original"])
+    guard result.status == 0 else {
+        throw TestLinkSetupError(sentence: "Could not read the deployed template of the stack \(stack): \(awsMessage(result)) Setup stopped before deploying, so nothing changed. Give the profile cloudformation:GetTemplate, then run this again.")
+    }
     // The CLI prints a JSON template's body as an object; a YAML or older answer is a string.
     var body = object?["TemplateBody"]
     if let text = body as? String { body = try? JSONSerialization.jsonObject(with: Data(text.utf8)) }
@@ -295,7 +300,7 @@ func setUpTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: St
         if let current = try testLinkStack(aws, template.stack), current.isClean,
            wanted.allSatisfy({ current.parameters[$0.key] == $0.value }),
            let local = try? Data(contentsOf: kit.appendingPathComponent(template.name)),
-           deployedTemplateMatches(aws, stack: template.stack, local: local) {
+           try deployedTemplateMatches(aws, stack: template.stack, local: local) {
             outputs[template.stack] = current.outputs
             log.say("\(template.stack) is up to date.")
             continue
@@ -333,6 +338,11 @@ func setUpTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: St
         if awsAccessDenied(result) { throw TestLinkSetupError(sentence: costTagDeniedSentence(billing, result)) }
         guard let object else { throw TestLinkSetupError(sentence: "Could not turn on the cost tag \(testLinkCostTag): \(awsMessage(result))") }
         let errors = object["Errors"] as? [[String: Any]] ?? []
+        // Only "AWS has not seen this key yet" is a wait; any other per-tag error is a failure.
+        if let failure = errors.first(where: { ($0["Code"] as? String) != "TagKeysNotFoundException" }) {
+            let code = failure["Code"] as? String ?? "no error code"
+            throw TestLinkSetupError(sentence: "AWS did not turn on the cost tag \(testLinkCostTag): \(code): \(failure["Message"] as? String ?? "no message")")
+        }
         if errors.isEmpty {
             tagActive = true
             log.say("Turned on the cost tag \(testLinkCostTag).")
@@ -430,23 +440,14 @@ func checkTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: St
         let head = aws.call(["s3api", "head-bucket", "--bucket", bucket])
         if head.status == 0 {
             log.say("ok: bucket \(bucket)")
-            // The code the stacks run: every zip environment.json recorded must still be in the bucket.
-            if saved != nil {
-                let code = saved?["code"] as? [String: String] ?? [:]
-                for name in ["gate", "builder", "reaper"] {
-                    guard let key = code[name], !key.isEmpty else { lack("\(file.path) records no \(name) code (run env setup)"); continue }
-                    let object = aws.call(["s3api", "head-object", "--bucket", bucket, "--key", key])
-                    if object.status == 0 { log.say("ok: s3://\(bucket)/\(key)") } else {
-                        lack("s3://\(bucket)/\(key), the \(name) code (\(awsMessage(object))) (run env setup)")
-                    }
-                }
-            }
         } else {
             lack("bucket \(bucket) (\(awsMessage(head)))")
         }
         var ruleSet: String?
+        var deployed: [String: TestLinkStackState] = [:]
         for name in [testLinkEdgeStack, testLinkOpsStack] {
             guard let stack = try testLinkStack(aws, name) else { lack("stack \(name) (run env setup)"); continue }
+            deployed[name] = stack
             if stack.isClean {
                 log.say("ok: stack \(name) is \(stack.status)")
             } else {
@@ -459,6 +460,36 @@ func checkTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: St
             }
             let name = stack.outputs["ReceiptRuleSet"]?.trimmingCharacters(in: .whitespaces) ?? ""
             if name.isEmpty { lack("stack \(testLinkEdgeStack) has no ReceiptRuleSet output, so no e-mail rule set can be turned on") } else { ruleSet = name }
+        }
+        // The code the stacks run, read from their parameters: each zip must be in the bucket the stack names, and be the
+        // one environment.json recorded. A stack that is not deployed falls back to the recorded key.
+        let savedCode = saved?["code"] as? [String: String] ?? [:]
+        let savedBucket = saved?["kitBucket"] as? String
+        for (name, stackName, parameter) in [("gate", testLinkEdgeStack, "GateCodeKey"), ("builder", testLinkOpsStack, "BuilderCodeKey"),
+                                             ("reaper", testLinkOpsStack, "ReaperCodeKey")] {
+            let recorded = savedCode[name] ?? ""
+            var codeBucket = savedBucket ?? bucket
+            var key = recorded
+            if let stack = deployed[stackName] {
+                codeBucket = stack.parameters["KitBucket"] ?? ""
+                key = stack.parameters[parameter] ?? ""
+                if codeBucket.isEmpty || key.isEmpty { lack("stack \(stackName) names no \(name) code (\(parameter)) (run env setup)"); continue }
+                if saved != nil, key != recorded {
+                    lack("stack \(stackName) runs \(name) code \(key), but \(file.path) records \(recorded.isEmpty ? "none" : recorded) (run env setup)")
+                }
+                if let savedBucket, savedBucket != codeBucket {
+                    lack("stack \(stackName) reads code from \(codeBucket), but \(file.path) records \(savedBucket) (run env setup)")
+                }
+            } else if saved == nil {
+                continue
+            } else if recorded.isEmpty {
+                lack("\(file.path) records no \(name) code (run env setup)")
+                continue
+            }
+            let object = aws.call(["s3api", "head-object", "--bucket", codeBucket, "--key", key])
+            if object.status == 0 { log.say("ok: s3://\(codeBucket)/\(key), the \(name) code") } else {
+                lack("s3://\(codeBucket)/\(key), the \(name) code \(deployed[stackName] == nil ? "recorded" : "stack \(stackName) runs") (\(awsMessage(object))) (run env setup)")
+            }
         }
         if let ruleSet {
             if try activeRuleSet(aws) == ruleSet { log.say("ok: the e-mail rule set \(ruleSet) is active") } else {
