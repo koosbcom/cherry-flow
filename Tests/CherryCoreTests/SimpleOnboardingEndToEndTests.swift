@@ -12,8 +12,26 @@ import Testing
 // The real app on a clean Mac is checked in the feature's local stage, not here.
 
 private let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/simple-onboarding")
-private let inventedToken = (try? String(contentsOf: fixtures.appendingPathComponent("invented-token.txt"), encoding: .utf8))?
-    .trimmingCharacters(in: .whitespacesAndNewlines) ?? "missing invented token"
+
+/// The invented token from the fixtures. A missing, unreadable or short file fails the test: no stand-in value.
+private func requiredToken() throws -> String {
+    let token = try String(contentsOf: fixtures.appendingPathComponent("invented-token.txt"), encoding: .utf8)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    guard token.count >= 12, !token.contains(where: \.isWhitespace) else { throw FixtureProblem(file: "invented-token.txt") }
+    return token
+}
+
+private struct FixtureProblem: Error {
+    let file: String
+}
+
+/// The arguments each official sign-in takes, written out here and not read from the app, so a wrong command fails.
+private let officialSignIn: [ManagedTool: [String]] = [
+    .claude: ["auth", "login"],
+    .codex: ["login"],
+    .agy: ["login"],
+    .gh: ["auth", "login", "--hostname", "github.com", "--web", "--git-protocol", "https"],
+]
 
 @Suite struct SimpleOnboardingEndToEndTests {
     @Test("S1 Claude do zero sem Terminal")
@@ -48,6 +66,8 @@ private let inventedToken = (try? String(contentsOf: fixtures.appendingPathCompo
         #expect(mac.windowSteps == [.show(page), .close(.connected)])
         #expect(mac.loginCommands == [[mac.home.appendingPathComponent(".local/bin/claude").path, "auth", "login"]])
         #expect(onboarding.inspect(.agent(.claudeAgent)) == .connected)
+        // The page came through the app's BROWSER program, whose every line went through the forbidden-command check.
+        #expect(mac.browserHelpers == 1)
 
         mac.expectNothingTechnical()
     }
@@ -91,6 +111,8 @@ private let inventedToken = (try? String(contentsOf: fixtures.appendingPathCompo
         #expect(mac.windowSteps == [.show(page), .close(.connected)])
         #expect(mac.loginCommands == [[codex.path, "login"]])
         #expect(onboarding.inspect(.agent(.codex)) == .connected)
+        // Codex's status and sign-in output carried the invented token, which the checks below must not find anywhere.
+        #expect(mac.tokenFed(by: .codex) >= 2)
 
         mac.expectNothingTechnical()
     }
@@ -112,12 +134,19 @@ private let inventedToken = (try? String(contentsOf: fixtures.appendingPathCompo
         mac.shown(asked, .agent(.claudeAgent))
         #expect(asked == .needsFix([claudeIssue]))
         #expect(mac.loginCommands.isEmpty)
+        // At the question nothing has changed yet: same bytes, no copy.
+        try expectUntouched(mac, .claudeAgent, fixture: "claude-settings.json", file: claudeSettings)
+        // When the sign-in starts, the copy and the fix are already there.
+        mac.checkWhenLoginStarts(.claude) {
+            copiedAndFixed(mac, .claudeAgent, fixture: "claude-settings.json", file: claudeSettings, removed: "apiKeyHelper", kept: "theme")
+        }
         let fixed = await onboarding.applyFix(.agent(.claudeAgent)) { await mac.changed($0, .agent(.claudeAgent)) }
         await mac.closeWindows()
         mac.shown(fixed, .agent(.claudeAgent))
         #expect(fixed == .connected)
         try expectCopyAndFix(mac, .claudeAgent, fixture: "claude-settings.json", file: claudeSettings, removed: "apiKeyHelper", kept: "theme")
         #expect(mac.loginCommands == [[claude, "auth", "login"]])
+        #expect(mac.loginCheckResults(.claude) == [true])
 
         // Antigravity set to Gemini: optional first, then the same question and fix.
         #expect(onboarding.inspect(.agent(.antigravity)) == .needsConsent)
@@ -126,12 +155,17 @@ private let inventedToken = (try? String(contentsOf: fixtures.appendingPathCompo
         let agyAsked = await onboarding.connect(.agent(.antigravity), allowsAntigravity: true) { await mac.changed($0, .agent(.antigravity)) }
         mac.shown(agyAsked, .agent(.antigravity))
         #expect(agyAsked == .needsFix([agyIssue]))
+        try expectUntouched(mac, .antigravity, fixture: "antigravity-settings.json", file: agySettings)
+        mac.checkWhenLoginStarts(.agy) {
+            copiedAndFixed(mac, .antigravity, fixture: "antigravity-settings.json", file: agySettings, removed: "modelProvider", kept: "theme")
+        }
         let agyFixed = await onboarding.applyFix(.agent(.antigravity), allowsAntigravity: true) { await mac.changed($0, .agent(.antigravity)) }
         await mac.closeWindows()
         mac.shown(agyFixed, .agent(.antigravity))
         #expect(agyFixed == .connected)
         try expectCopyAndFix(mac, .antigravity, fixture: "antigravity-settings.json", file: agySettings, removed: "modelProvider", kept: "theme")
         #expect(mac.loginCommands == [[claude, "auth", "login"], [agy, "login"]])
+        #expect(mac.loginCheckResults(.agy) == [true])
 
         // Each fix ran, then the sign-in window opened and closed on Connected.
         let states = mac.states
@@ -218,7 +252,8 @@ private let inventedToken = (try? String(contentsOf: fixtures.appendingPathCompo
         ])
         #expect(try Data(contentsOf: URL(fileURLWithPath: gh)) == Data(contentsOf: fixtures.appendingPathComponent("gh_2.63.0_macOS_arm64/bin/gh")))
         // The one-time code in the app's panel, Connected, then git pointed at the login.
-        #expect(mac.loginCommands == [[gh] + GitHubOnboarding.loginArguments])
+        // Written out, not taken from the app: gh 2.40.0 knows every flag, and there is no --clipboard.
+        #expect(mac.loginCommands == [[gh, "auth", "login", "--hostname", "github.com", "--web", "--git-protocol", "https"]])
         let states = mac.states
         try #require(states.count == 3)
         #expect(states[0] == .waitingForAppleTools)
@@ -242,12 +277,21 @@ private let inventedToken = (try? String(contentsOf: fixtures.appendingPathCompo
         // Signed out, the picker says so plainly and offers Connect GitHub.
         mac.signOut(.gh)
         #expect(loadGitHubRepos(tools: tools, runner: mac, log: { mac.log($0) }) == .notLoggedIn)
-        for language in ["en", "pt-BR"] {
-            let hook = try catalogHook(language)
-            for key in ["GitHub is not connected yet.", "Connect GitHub"] {
-                let phrase = hook(key, "GitHubRepos")
-                #expect(language == "en" || phrase != key, "\(key) has no \(language)")
-                #expect(technicalWords(in: phrase) == [], "\(language): \(phrase)")
+        // The sign-in window's title, the code panel's title and instruction, and its Copy and Copied buttons, from
+        // the app's catalog.
+        let visible = [
+            ("GitHubRepos", ["GitHub is not connected yet.", "Connect GitHub"]),
+            ("LoginWindow", ["Sign in", "GitHub code", "Type this code on the GitHub page", "Copy", "Copied"]),
+        ]
+        let catalog = try catalogStrings()
+        for (table, keys) in visible {
+            for key in keys {
+                let entry = catalog[table]?[key]
+                for language in ["en", "pt-BR"] {
+                    let phrase = try #require(plainValue(entry, language) ?? (language == "en" ? key : nil), "\(table) \(key) has no \(language)")
+                    #expect(language == "en" || phrase != key, "\(key) is not translated")
+                    #expect(technicalWords(in: phrase) == [], "\(language): \(phrase)")
+                }
             }
         }
 
@@ -256,6 +300,23 @@ private let inventedToken = (try? String(contentsOf: fixtures.appendingPathCompo
 }
 
 private let oldHomebrewCodex = "/opt/homebrew/bin/codex"
+
+/// Before the person confirms: the settings hold the fixture's bytes and no copy was made.
+private func expectUntouched(_ mac: FakeMac, _ provider: AgentProvider, fixture: String, file: URL) throws {
+    #expect(try Data(contentsOf: file) == Data(contentsOf: fixtures.appendingPathComponent(fixture)))
+    #expect(!FileManager.default.fileExists(atPath: providerConfigBackupRoot(provider, home: mac.home).path))
+}
+
+/// True when one dated copy holds the original's bytes and the file has lost `removed` but kept `kept`.
+private func copiedAndFixed(_ mac: FakeMac, _ provider: AgentProvider, fixture: String, file: URL, removed: String, kept: String) -> Bool {
+    let root = providerConfigBackupRoot(provider, home: mac.home)
+    guard let folders = try? FileManager.default.contentsOfDirectory(atPath: root.path), folders.count == 1,
+          let copy = try? Data(contentsOf: root.appendingPathComponent(folders[0]).appendingPathComponent(file.lastPathComponent)),
+          let original = try? Data(contentsOf: fixtures.appendingPathComponent(fixture)), copy == original,
+          let data = try? Data(contentsOf: file),
+          let now = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+    return now[removed] == nil && now[kept] != nil
+}
 
 /// A dated copy of the settings with the very bytes of the original, and the file fixed in place.
 private func expectCopyAndFix(_ mac: FakeMac, _ provider: AgentProvider, fixture: String, file: URL, removed: String, kept: String) throws {
@@ -267,7 +328,7 @@ private func expectCopyAndFix(_ mac: FakeMac, _ provider: AgentProvider, fixture
     let now = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
     #expect(now[removed] == nil)
     #expect(now[kept] != nil)
-    #expect(try !String(contentsOf: file, encoding: .utf8).contains(inventedToken))
+    #expect(try !String(contentsOf: file, encoding: .utf8).contains(mac.token))
 }
 
 /// Time for Apple's window that moves only when the setup sleeps.
@@ -276,6 +337,14 @@ private final class InstantClock: Sendable {
     var clock: GitHubSetupClock {
         GitHubSetupClock(now: { [self] in time.withLock { $0 } }, sleep: { [self] seconds in time.withLock { $0 += seconds } })
     }
+}
+
+/// True when a command, or a line of a script, asks for the Terminal, AppleScript, `open` (by path or by name), npm,
+/// Homebrew or sudo.
+private func isForbidden(_ command: [String]) -> Bool {
+    let words = command.flatMap { $0.split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+    return command.contains { $0.contains("Terminal") || $0.contains("osascript") || $0.contains("/usr/bin/open") }
+        || words.contains { ["npm", "brew", "sudo", "open"].contains($0) }
 }
 
 /// What the person does in the sign-in window when a page or code shows up.
@@ -287,6 +356,7 @@ private enum WindowAction: Sendable {
 /// A Mac with nothing on it but a temporary home. Every command, download, sign-in and log line is recorded.
 private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, Sendable {
     let home: URL
+    let token: String
     private struct State {
         var commands: [[String]] = []
         var unexpected: [[String]] = []
@@ -308,11 +378,16 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
         var states: [OnboardingState] = []
         var shown: [String] = []
         var logins: [(tool: ManagedTool?, args: [String], process: FakeLoginProcess)] = []
+        var tokenFed: [ManagedTool] = []
+        var browserHelpers = 0
+        var loginChecks: [ManagedTool: @Sendable () -> Bool] = [:]
+        var loginCheckResults: [ManagedTool: [Bool]] = [:]
     }
     private let state = Mutex(State())
     private let real = ProcessRunner(environment: ["PATH": "/usr/bin:/bin"])
 
     init() throws {
+        token = try requiredToken()
         home = FileManager.default.temporaryDirectory.appendingPathComponent("cf-simple-onboarding-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
     }
@@ -328,6 +403,17 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
     var installScriptsRun: Int { state.withLock { $0.installScriptsRun } }
     var loginCommands: [[String]] { state.withLock { $0.logins.map(\.args) } }
     var loginExits: [Int32?] { state.withLock { $0.logins.map(\.process.exitStatus) } }
+    var browserHelpers: Int { state.withLock { $0.browserHelpers } }
+    func tokenFed(by tool: ManagedTool) -> Int { state.withLock { $0.tokenFed.filter { $0 == tool }.count } }
+    func loginCheckResults(_ tool: ManagedTool) -> [Bool] { state.withLock { $0.loginCheckResults[tool] ?? [] } }
+
+    /// Runs `check` the moment `tool`'s sign-in starts, before it can print anything.
+    func checkWhenLoginStarts(_ tool: ManagedTool, _ check: @escaping @Sendable () -> Bool) {
+        state.withLock { $0.loginChecks[tool] = check }
+    }
+
+    /// Notes that the invented token went out in `tool`'s output, so the leak checks below test something.
+    func fedToken(_ tool: ManagedTool) { state.withLock { $0.tokenFed.append(tool) } }
 
     func setOnline(_ online: Bool) { state.withLock { $0.online = online } }
     func setAppleTools(installed: Bool) { state.withLock { $0.appleTools = installed } }
@@ -443,12 +529,21 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
             state.withLock { $0.windowSteps.append(step) }
             let page: URL
             switch step {
-            case .show(let url): page = url
+            case .show(let url):
+                page = url
+                // The window's title, as `LoginWindow` sets it.
+                for language in ["en", "pt-BR"] {
+                    let title = screenHook(language)("Sign in", "LoginWindow")
+                    state.withLock { $0.shown.append(title) }
+                }
             case .showCode(let lines, let url):
                 page = url
+                // The code panel: its title, the instruction and the Copy and Copied buttons, as `LoginWindow` shows them.
                 for language in ["en", "pt-BR"] {
-                    let instruction = withCoreText(screenHook(language)) { deviceCodeLines(code: lines.code).instruction }
-                    state.withLock { $0.shown.append(instruction) }
+                    let hook = screenHook(language)
+                    let instruction = withCoreText(hook) { deviceCodeLines(code: lines.code).instruction }
+                    let labels = ["Sign in", "GitHub code", "Copy", "Copied"].map { hook($0, "LoginWindow") }
+                    state.withLock { $0.shown.append(contentsOf: [instruction] + labels) }
                 }
             case .close: continue
             }
@@ -493,9 +588,14 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
 
     func loginStarted(_ args: [String], process: FakeLoginProcess) -> ManagedTool? {
         let tool = args.first.flatMap { ManagedTool(rawValue: URL(fileURLWithPath: $0).lastPathComponent) }
-        state.withLock {
-            $0.commands.append(args)
-            $0.logins.append((tool, args, process))
+        let check = state.withLock { current -> (@Sendable () -> Bool)? in
+            current.commands.append(args)
+            current.logins.append((tool, args, process))
+            return tool.flatMap { current.loginChecks[$0] }
+        }
+        if let tool, let check {
+            let passed = check()
+            state.withLock { $0.loginCheckResults[tool, default: []].append(passed) }
         }
         return tool
     }
@@ -505,20 +605,32 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
     func expectNothingTechnical() {
         let (commands, unexpected, logs, shown, states) = state.withLock { ($0.commands, $0.unexpected, $0.logs, $0.shown, $0.states) }
         #expect(unexpected.isEmpty, "unexpected commands: \(unexpected)")
-        #expect(inventedToken.count > 8)
-        for command in commands {
-            let words = command.flatMap { $0.split { !$0.isLetter && !$0.isNumber }.map(String.init) }
-            #expect(!command.contains { $0.contains("Terminal") || $0.contains("osascript") || $0.contains("/usr/bin/open") }, "\(command)")
-            #expect(!words.contains { ["npm", "brew", "sudo"].contains($0) }, "\(command)")
-        }
+        #expect(state.withLock { !$0.tokenFed.isEmpty }, "the invented token never went out, so the leak checks tested nothing")
+        for command in commands { #expect(!isForbidden(command), "\(command)") }
         #expect(!shown.isEmpty)
         for phrase in shown {
             #expect(technicalWords(in: phrase) == [], "\(phrase)")
-            #expect(!phrase.contains(inventedToken))
+            #expect(!phrase.contains(token))
         }
         #expect(!logs.isEmpty)
-        for line in logs { #expect(!line.contains(inventedToken), "\(line)") }
-        #expect(!String(describing: states).contains(inventedToken))
+        for line in logs { #expect(!line.contains(token), "\(line)") }
+        #expect(!String(describing: states).contains(token))
+    }
+
+    /// Claude's sign-in calls the app's `BROWSER` program with the page. Every line of that program is recorded as a
+    /// command, so it falls under the same check; one that would ask for something forbidden is never run.
+    /// False when it was not run; the caller then hands the page over another way, so the test ends on the check.
+    func runBrowserHelper(_ helper: String, page: String) -> Bool {
+        let body = (try? String(contentsOfFile: helper, encoding: .utf8)) ?? ""
+        let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        let commands = [["/bin/sh", helper, page]] + lines.map { [$0] }
+        state.withLock {
+            $0.commands.append(contentsOf: commands)
+            $0.browserHelpers += 1
+        }
+        guard !lines.isEmpty, !commands.contains(where: isForbidden) else { return false }
+        return real.run(["/bin/sh", helper, page], in: home).status == 0
     }
 
     // MARK: Connectivity and downloads
@@ -577,6 +689,8 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
         default: return cli(program, rest)
         }
     }
+
+    func refused(_ args: [String]) { state.withLock { $0.unexpected.append(args) } }
 
     private func unexpected(_ args: [String]) -> CommandResult {
         state.withLock { $0.unexpected.append(args) }
@@ -663,6 +777,12 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
         guard exists(program), let tool = ManagedTool(rawValue: URL(fileURLWithPath: program).lastPathComponent) else {
             return unexpected([program] + rest)
         }
+        let result = answer(tool, program, rest)
+        if (result.out + result.err).contains(token) { fedToken(tool) }
+        return result
+    }
+
+    private func answer(_ tool: ManagedTool, _ program: String, _ rest: [String]) -> CommandResult {
         let signedIn = state.withLock { $0.signedIn.contains(tool) }
         switch (tool, rest) {
         case (.claude, ["--version"]): return CommandResult(status: 0, out: "2.1.400 (Claude Code)\n", err: "")
@@ -672,15 +792,17 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
         case (.gh, ["--version"]): return CommandResult(status: 0, out: "gh version 2.63.0 (2026-01-01)\n", err: "")
         case (.claude, ["auth", "status", "--json"]):
             return signedIn
-                ? CommandResult(status: 0, out: #"{"loggedIn":true,"authMethod":"claude.ai","orgId":"\#(inventedToken)"}"#, err: "")
+                ? CommandResult(status: 0, out: #"{"loggedIn":true,"authMethod":"claude.ai","orgId":"\#(token)"}"#, err: "")
                 : CommandResult(status: 1, out: #"{"loggedIn":false}"#, err: "")
         case (.codex, ["login", "status"]):
-            return signedIn ? CommandResult(status: 0, out: "", err: "Logged in using ChatGPT\n") : CommandResult(status: 1, out: "", err: "Not logged in\n")
+            return signedIn
+                ? CommandResult(status: 0, out: "", err: "Logged in using ChatGPT\nAccount: \(token)\n")
+                : CommandResult(status: 1, out: "", err: "Not logged in (session \(token))\n")
         case (.agy, ["login", "--status"]):
-            return CommandResult(status: signedIn ? 0 : 1, out: signedIn ? "Signed in (\(inventedToken))\n" : "", err: "")
+            return CommandResult(status: signedIn ? 0 : 1, out: signedIn ? "Signed in (\(token))\n" : "", err: "")
         case (.gh, ["auth", "status", "--hostname", "github.com"]):
             return signedIn
-                ? CommandResult(status: 0, out: "github.com\n  ✓ Logged in to github.com account invented-owner\n  - Token: \(inventedToken)\n", err: "")
+                ? CommandResult(status: 0, out: "github.com\n  ✓ Logged in to github.com account invented-owner\n  - Token: \(token)\n", err: "")
                 : CommandResult(status: 1, out: "", err: "You are not logged into any GitHub hosts.\n")
         case (.gh, ["api", "--paginate", "--include", "user/repos?per_page=100&affiliation=owner,collaborator,organization_member"]):
             guard signedIn else { return CommandResult(status: 4, out: "", err: "To get started with GitHub CLI, please run:  gh auth login\n") }
@@ -705,23 +827,31 @@ private final class FakeLoginProcess: LoginProcess {
     func start(_ args: [String], environment: [String: String]) -> AsyncStream<String> {
         let (lines, output) = AsyncStream<String>.makeStream()
         state.withLock { $0.output = output }
-        switch mac.loginStarted(args, process: self) {
-        case .claude?:
+        let tool = mac.loginStarted(args, process: self)
+        // A sign-in command other than the official one gets nothing: no page, no code.
+        guard let tool, let official = officialSignIn[tool], Array(args.dropFirst()) == official else {
+            mac.refused(args)
+            finish(exit: 2)
+            return lines
+        }
+        // Each CLI's output carries the invented token too; the app reads it and must drop it.
+        output.yield("Session \(mac.token)")
+        mac.fedToken(tool)
+        switch tool {
+        case .claude:
             let page = "https://claude.ai/oauth/authorize?client_id=invented&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback"
             // The page reaches the app's own BROWSER program, never a browser.
-            if let browser = environment["BROWSER"] {
-                _ = ProcessRunner(environment: ["PATH": "/usr/bin:/bin"]).run(["/bin/sh", browser, page], in: mac.home)
-            }
-        case .codex?:
+            if !(environment["BROWSER"].map { mac.runBrowserHelper($0, page: page) } ?? false) { output.yield(page) }
+        case .codex:
             output.yield("Starting local login server on http://localhost:1455.")
             output.yield("If your browser did not open, navigate to this URL to authenticate:")
             output.yield("https://auth.openai.com/oauth/authorize?client_id=invented&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback")
-        case .agy?:
+        case .agy:
             output.yield("Opening https://accounts.google.com/o/oauth2/auth?client_id=invented&redirect_uri=http%3A%2F%2Flocalhost%3A61000%2F")
-        case .gh?:
+        case .gh:
             output.yield("! First copy your one-time code: 1A2B-3C4D")
             output.yield("Open this URL to continue in your web browser: https://github.com/login/device")
-        default:
+        case .git:
             finish(exit: 127)
         }
         return lines
