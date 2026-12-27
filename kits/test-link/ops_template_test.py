@@ -204,13 +204,24 @@ def shared_reach(policy):
     return found
 
 
+INVOKE_ACTIONS = ("lambda:invokefunction", "lambda:invokeasync")
+
+
+def reaches_function(arn, pattern):
+    """True when the pattern grants the function itself or any version or alias of it (ARN plus :qualifier)."""
+    unqualified = ":".join(pattern.split(":")[:7])
+    return any(fnmatch.fnmatchcase(candidate, pattern) for candidate in (arn, arn + ":1", arn + ":$LATEST")) \
+        or (pattern.count(":") == 7 and fnmatch.fnmatchcase(arn, unqualified))
+
+
 def invoked_functions(statement):
-    """The shared functions an Allow statement lets its holder invoke, by any action that covers lambda:InvokeFunction."""
-    if statement["Effect"] != "Allow" or not any(fnmatch.fnmatchcase("lambda:InvokeFunction", action)
-                                                 for action in as_list(statement["Action"])):
+    """The shared functions an Allow statement lets its holder invoke. IAM reads actions in any letter case."""
+    actions = [action.lower() for action in as_list(statement["Action"])]
+    if statement["Effect"] != "Allow" or not any(fnmatch.fnmatchcase(invoke, action)
+                                                 for invoke in INVOKE_ACTIONS for action in actions):
         return set()
     return {name for pattern in resolved_patterns(statement["Resource"])
-            for name in ("reaper", "counter seed") if fnmatch.fnmatchcase(SHARED_ARNS[name], pattern)}
+            for name in ("reaper", "counter seed") if reaches_function(SHARED_ARNS[name], pattern)}
 
 
 def builder_shared_function_problems(policy):
