@@ -491,8 +491,79 @@ class RequestCodeTests(unittest.TestCase):
             self.assertEqual(ses.sent, [], address)
             self.assertEqual(kvs.puts, [], address)
             self.assertEqual(len(tasks.items), 1)
-            self.assertEqual(sorted(tasks.items[0]), ["cherryGateTask", "email", "id", "rid"])
+            self.assertEqual(sorted(tasks.items[0]), ["cherryGateTask", "email", "emailHash", "id", "rid"])
             self.assertEqual(waits.calls, [handler.HOLD_SECONDS])
+
+    def test_post_never_calls_ses_and_answers_alike_when_ses_takes_3_s(self):
+        # Decider, F1: the POST only normalises, hashes, makes a nonce, hands one task over and holds to 1.5 s.
+        answers = {}
+        for address in (LISTED, OUTSIDER):
+            clock = Clock()
+
+            class Slow(FakeSes):
+                def send_email(self, **kwargs):
+                    clock.now += 3
+                    return super().send_email(**kwargs)
+
+            tasks = Tasks(auto=False)
+            gate, table, ses, _, _, waits = build(ses=Slow(), clock=clock, tasks=tasks)
+            response = gate.handle(event("POST", form={"email": "  " + address.upper() + " "}))
+            self.assertEqual(ses.sent, [], address)
+            self.assertEqual(table.calls, [], address)
+            self.assertEqual(len(tasks.items), 1)
+            task = tasks.items[0]
+            self.assertEqual(task["email"], address)
+            self.assertEqual(task["emailHash"], email_hash(address))
+            self.assertRegex(task["rid"], r"^[0-9a-f]{32}$")
+            answers[address] = (response["statusCode"], response["body"], response["headers"], waits.calls, gate, ses)
+        listed, outsider = answers[LISTED], answers[OUTSIDER]
+        self.assertEqual(listed[:4], outsider[:4])
+        self.assertEqual(listed[3], [handler.HOLD_SECONDS])
+        listed[4].tasks.drain()
+        outsider[4].tasks.drain()
+        self.assertEqual(len(listed[5].sent), 1)
+        self.assertEqual(outsider[5].sent, [])
+
+    def test_quota_dedupe_and_code_are_one_conditional_update(self):
+        # Decider, F7: one UpdateItem charges the quota, records rid in reqIds and writes the code.
+        tasks = Tasks(auto=False)
+        gate, table, ses, *_ = build(tasks=tasks)
+        gate.handle(event("POST", form={"email": LISTED}))
+        rid = tasks.items[0]["rid"]
+        tasks.drain()
+        charges = [c for c in table.calls if c[0] == "update_item" and "gateSends" in c[3]]
+        self.assertEqual(len(charges), 1)
+        _, _, _, expression, names, values, condition = charges[0]
+        self.assertIn("gateCodes.#h", expression)
+        self.assertIn("reqIds", expression)
+        self.assertIn("NOT contains(reqIds, :rid)", condition)
+        self.assertIn("contains(emailHashes, :mh)", condition)
+        self.assertEqual(table.items[ID]["reqIds"], {rid})
+        self.assertEqual(len(ses.sent), 1)
+
+    def test_req_ids_are_cleared_when_the_hour_resets(self):
+        tasks = Tasks(auto=False)
+        gate, table, ses, _, clock, _ = build(tasks=tasks)
+        for _ in range(2):
+            gate.handle(event("POST", form={"email": LISTED}))
+        tasks.drain()
+        self.assertEqual(len(table.items[ID]["reqIds"]), 2)
+        clock.now += 3600
+        gate.handle(event("POST", form={"email": LISTED}))
+        rid = tasks.items[0]["rid"]
+        tasks.drain()
+        self.assertEqual(table.items[ID]["reqIds"], {rid})
+        self.assertEqual(table.items[ID]["gateSends"], 1)
+        self.assertEqual(len(ses.sent), 3)
+
+    def test_a_task_whose_hash_does_not_match_its_email_does_nothing(self):
+        tasks = Tasks(auto=False)
+        gate, table, ses, *_ = build(tasks=tasks)
+        gate.handle(event("POST", form={"email": LISTED}))
+        tasks.items[0]["emailHash"] = email_hash(OUTSIDER)
+        tasks.drain()
+        self.assertEqual(ses.sent, [])
+        self.assertNotIn("gateSends", table.items[ID])
 
     def test_a_task_delivered_twice_sends_once_and_counts_once(self):
         # F7: Lambda may deliver one async event more than once. The second delivery must change nothing.
@@ -573,7 +644,7 @@ class RequestCodeTests(unittest.TestCase):
         )
         for change in changes:
             gate, table, ses, *_ = build()
-            table.after("update_item", "gateSends", lambda: change(table))
+            table.after("get_item", "", lambda: change(table))
             gate.handle(event("POST", form={"email": LISTED}))
             self.assertEqual(ses.sent, [])
             self.assertNotIn(email_hash(LISTED), (table.items.get(ID) or {}).get("gateCodes", {}))
@@ -1010,7 +1081,7 @@ class EntryPointTests(unittest.TestCase):
     def test_handler_imports_only_the_standard_library_and_boto3(self):
         source = (HERE / "handler.py").read_text(encoding="utf-8")
         modules = set(re.findall(r"^\s*(?:import|from)\s+([a-zA-Z_][\w]*)", source, re.M))
-        allowed = {"base64", "hashlib", "hmac", "html", "json", "logging", "os", "secrets", "time", "urllib",
+        allowed = {"base64", "hashlib", "hmac", "html", "json", "logging", "os", "secrets", "time", "urllib", "uuid",
                    "email", "boto3", "botocore", "datetime"}
         self.assertLessEqual(modules, allowed)
 
