@@ -1,7 +1,8 @@
 """The /api/* logic of Horta do Bairro, written against injected clients so the tests use fakes.
 
 - GET  /api/harvests        the harvests, from the cache (Valkey) or else DynamoDB
-- POST /api/orders          writes the order to DynamoDB, its receipt to S3, and puts it on the SQS queue `orders`
+- POST /api/orders          writes the order to DynamoDB, its receipt to S3, and puts it on the SQS queue `orders`;
+                            when S3 fails it is `not_queued`, when SQS fails `queue_unknown` (a final worker status wins)
 - GET  /api/orders/<id>     one order, with the status the worker wrote
 """
 
@@ -29,6 +30,10 @@ def plain(value):
     if isinstance(value, list):
         return [plain(v) for v in value]
     return value
+
+
+def _condition_failed(error):
+    return getattr(error, "response", {}).get("Error", {}).get("Code") == "ConditionalCheckFailedException"
 
 
 def now_iso():
@@ -95,23 +100,47 @@ class Api:
             "order_id": order_id, "harvest_id": harvest_id, "customer": customer, "quantity": quantity,
             "total_cents": quantity * harvest["price_cents"], "created_at": self.clock(),
         }
+        for value, variable in ((self.bucket, "BUCKET_NAME"), (self.queue_url, "QUEUE_URL")):
+            if not value:
+                raise RuntimeError(f"{variable} is not set")
         self.table.put_item(Item=dict(order, pk=f"order#{order_id}", status="queued"))
         try:
             self.s3.put_object(Bucket=self.bucket, Key=f"orders/{order_id}.json",
                                Body=json.dumps(order).encode(), ContentType="application/json")
+        except Exception as error:  # noqa: BLE001
+            # Nothing was sent, so the worker will never see this order.
+            return self._not_queued(order, "not_queued", error)
+        try:
             self.sqs.send_message(QueueUrl=self.queue_url, MessageBody=json.dumps(order))
         except Exception as error:  # noqa: BLE001
-            # The worker never sees this order, so it must not stay "queued".
-            log.error("order %s not queued: %s", order_id, error)
-            self.table.put_item(Item=dict(order, pk=f"order#{order_id}", status="not_queued",
-                                          error=f"{type(error).__name__}: {error}"))
-            return 503, {"error": "the order could not be queued", "order_id": order_id}
+            # A timeout can come after SQS took the message, so the worker may still process it.
+            return self._not_queued(order, "queue_unknown", error)
         return 201, dict(order, status="queued")
+
+    def _not_queued(self, order, status, error):
+        """Marks the order, unless the worker already wrote its own status, which always wins."""
+        order_id = order["order_id"]
+        log.error("order %s %s: %s", order_id, status, error)
+        try:
+            self.table.put_item(
+                Item=dict(order, pk=f"order#{order_id}", status=status, error=f"{type(error).__name__}: {error}"),
+                ConditionExpression="#s = :expected", ExpressionAttributeNames={"#s": "status"},
+                ExpressionAttributeValues={":expected": "queued"},
+            )
+        except Exception as put_error:  # noqa: BLE001
+            if not _condition_failed(put_error):
+                raise
+            code, current = self.order(order_id)
+            if code == 200:
+                return 201, current
+            return 503, {"error": "the order could not be queued", "order_id": order_id, "status": status}
+        return 503, {"error": "the order could not be queued", "order_id": order_id, "status": status}
 
     def order(self, order_id):
         if not SAFE_ID.match(order_id):
             return 404, {"error": "no such order"}
-        item = self.table.get_item(Key={"pk": f"order#{order_id}"}).get("Item")
+        # A strong read: the page asks right after the order is written and right after the worker writes.
+        item = self.table.get_item(Key={"pk": f"order#{order_id}"}, ConsistentRead=True).get("Item")
         if not item:
             return 404, {"error": "no such order"}
         item = plain(item)

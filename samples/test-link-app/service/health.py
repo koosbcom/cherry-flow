@@ -20,12 +20,25 @@ def _need(env, name):
 def build_checks(env, *, lambda_client, sqs, dynamodb, s3, cache, http_get):
     """Returns {component: check}. A check returns on success and raises with the reason on failure."""
 
-    def function_active(variable):
+    def probe(variable):
+        # Invokes the Lambda with {"healthcheck": true}: it runs its real code path without side effects, so a
+        # missing page, a missing variable or a crash in the handler shows here, not just the function's state.
         def check():
             name = _need(env, variable)
-            state = lambda_client.get_function_configuration(FunctionName=name).get("State")
-            if state != "Active":
-                raise RuntimeError(f"{name} is {state}")
+            reply = lambda_client.invoke(FunctionName=name, InvocationType="RequestResponse",
+                                         Payload=json.dumps({"healthcheck": True}).encode())
+            try:
+                payload = json.loads(reply["Payload"].read())
+            except ValueError:
+                payload = None
+            if reply.get("FunctionError"):
+                detail = payload if isinstance(payload, dict) else {}
+                raise RuntimeError(f"{name}: {detail.get('errorType', reply['FunctionError'])}: "
+                                   f"{detail.get('errorMessage', '')}")
+            if not isinstance(payload, dict) or "ok" not in payload:
+                raise RuntimeError(f"{name}: unexpected reply")
+            if payload["ok"] is not True:
+                raise RuntimeError(f"{name}: {payload.get('error', 'not ok')}")
         return check
 
     def queue():
@@ -51,10 +64,10 @@ def build_checks(env, *, lambda_client, sqs, dynamodb, s3, cache, http_get):
             raise RuntimeError("fake external is not ok")
 
     return {
-        "web": function_active("WEB_FUNCTION_NAME"),
+        "web": probe("WEB_FUNCTION_NAME"),
         # The service is the process answering this request.
         "service": lambda: None,
-        "function": function_active("WORKER_FUNCTION_NAME"),
+        "function": probe("WORKER_FUNCTION_NAME"),
         "queue": queue,
         "database": database,
         "cache": cache_check,

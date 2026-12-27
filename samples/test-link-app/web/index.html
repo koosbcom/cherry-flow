@@ -73,14 +73,28 @@ async function loadHealth() {
   }
 }
 
-async function watchOrder(id, status) {
-  for (let i = 0; i < 10; i++) {
-    await new Promise(r => setTimeout(r, 1500));
-    const order = await (await fetch("/api/orders/" + encodeURIComponent(id))).json();
-    status.textContent = "Pedido " + id + ": " + order.status;
-    if (order.status !== "queued") return;
+// watch-order:begin
+// Polls the order until the worker writes a final status. A failed or odd reply is skipped, never shown.
+const FINAL = ["paid", "payment_declined", "not_queued"];
+async function watchOrder(id, show, { fetch = globalThis.fetch, wait = ms => new Promise(r => setTimeout(r, ms)), tries = 20 } = {}) {
+  for (let i = 0; i < tries; i++) {
+    await wait(1500);
+    let order;
+    try {
+      const reply = await fetch("/api/orders/" + encodeURIComponent(id));
+      if (!reply.ok) continue;
+      order = await reply.json();
+    } catch (error) {
+      continue;
+    }
+    if (!order || typeof order.status !== "string") continue;
+    show("Pedido " + id + ": " + order.status);
+    if (FINAL.includes(order.status)) return order.status;
   }
+  show("Pedido " + id + ": ainda em processamento; recarregue mais tarde.");
+  return null;
 }
+// watch-order:end
 
 document.getElementById("order").addEventListener("submit", async event => {
   event.preventDefault();
@@ -94,9 +108,13 @@ document.getElementById("order").addEventListener("submit", async event => {
     }),
   });
   const order = await reply.json();
-  if (!reply.ok) { status.textContent = order.error; return; }
+  if (!reply.ok) {
+    status.textContent = order.error || "Não deu para fazer o pedido.";
+    if (order.status === "queue_unknown") watchOrder(order.order_id, text => { status.textContent = text; });
+    return;
+  }
   status.textContent = "Pedido " + order.order_id + ": " + order.status + " (" + money(order.total_cents) + ")";
-  watchOrder(order.order_id, status);
+  watchOrder(order.order_id, text => { status.textContent = text; });
 });
 
 loadHarvests();

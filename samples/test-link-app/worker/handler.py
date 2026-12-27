@@ -5,6 +5,7 @@ payment result to DynamoDB (one item per order, pk `order#<id>`).
 
 Environment: TABLE_NAME (DynamoDB table), FAKE_EXTERNAL_URL (base URL that serves /fake-external/*).
 The event source mapping must turn on ReportBatchItemFailures, so only the failed messages come back.
+A direct invoke with {"healthcheck": true} (from the service's /api/health) returns {"ok": true} or the error.
 """
 
 import json
@@ -82,11 +83,28 @@ def make_pay(url):
 _deps = {}
 
 
+def _need(name):
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(f"{name} is not set")
+    return value
+
+
 def handler(event, context):
-    table_name, url = os.environ["TABLE_NAME"], os.environ["FAKE_EXTERNAL_URL"]
+    if event.get("healthcheck") is True:
+        # The service's /api/health invokes this directly: build what a real batch needs, touch nothing.
+        try:
+            _deps_for(_need("TABLE_NAME"), _need("FAKE_EXTERNAL_URL"))
+        except Exception as error:  # noqa: BLE001 - the probe reports any failure
+            return {"ok": False, "error": f"{type(error).__name__}: {error}"}
+        return {"ok": True}
+    table, pay = _deps_for(os.environ["TABLE_NAME"], os.environ["FAKE_EXTERNAL_URL"])
+    return process(event, table, pay)
+
+
+def _deps_for(table_name, url):
     key = (table_name, url)
     if key not in _deps:
         _deps.clear()
         _deps[key] = (make_table(table_name), make_pay(url))
-    table, pay = _deps[key]
-    return process(event, table, pay)
+    return _deps[key]

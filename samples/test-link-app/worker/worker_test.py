@@ -54,6 +54,10 @@ def event(*bodies):
 
 
 class WorkerTests(unittest.TestCase):
+    def setUp(self):
+        # The handler keeps its clients between invocations, as a warm Lambda does; each test starts cold.
+        handler._deps.clear()
+
     def test_writes_the_order_and_calls_the_fake_external(self):
         table, pay = FakeTable(), FakePay()
         result = handler.process(event(order()), table, pay)

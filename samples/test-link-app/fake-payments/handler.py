@@ -24,7 +24,9 @@ def _request(event):
 
 
 def _reply(status, body):
-    return {"statusCode": status, "headers": {"content-type": "application/json"}, "body": json.dumps(body)}
+    # isBase64Encoded is required in every reply to the ALB.
+    return {"statusCode": status, "headers": {"content-type": "application/json"}, "body": json.dumps(body),
+            "isBase64Encoded": False}
 
 
 def decide(order_id, amount_cents):

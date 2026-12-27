@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -99,26 +100,85 @@ def make_handler(api, checks):
     return Handler
 
 
+class ThreadLocalTable:
+    """A boto3 Table per thread: resources must not be shared between the server's threads."""
+
+    def __init__(self, make):
+        self.make, self.local = make, threading.local()
+
+    def __getattr__(self, name):
+        table = getattr(self.local, "table", None)
+        if table is None:
+            table = self.local.table = self.make()
+        return getattr(table, name)
+
+
+class Missing:
+    """Stands in for a part whose variable is not set: every call raises, naming the variable."""
+
+    def __init__(self, variable):
+        self.variable = variable
+
+    def __getattr__(self, name):
+        def fail(*args, **kwargs):
+            raise RuntimeError(f"{self.variable} is not set")
+        return fail
+
+
+class Boto3:
+    """The real AWS side: clients are safe to share between threads, resources are not."""
+
+    def __init__(self):
+        import boto3
+        from botocore.config import Config
+
+        self.boto3 = boto3
+        self.config = Config(connect_timeout=2, read_timeout=3, retries={"max_attempts": 2})
+
+    def client(self, name):
+        return self.boto3.client(name, config=self.config)
+
+    def table(self, name):
+        # A session per thread too: sessions are not thread safe either.
+        return ThreadLocalTable(lambda: self.boto3.session.Session().resource("dynamodb", config=self.config).Table(name))
+
+
+class Built:
+    def __init__(self, handler, table, cache):
+        self.handler, self.table, self.cache = handler, table, cache
+
+    def seed(self, path):
+        if isinstance(self.table, Missing):
+            log.info("no table, so no seed")
+            return 0
+        return seed(self.table, path)
+
+
+def build(env, aws, make_cache=Valkey, get=None):
+    """Wires the app from the environment. A missing variable never stops the server: /api/health names it."""
+    get = get or http_get
+    table = aws.table(env["TABLE_NAME"]) if env.get("TABLE_NAME") else Missing("TABLE_NAME")
+    if env.get("CACHE_HOST"):
+        cache = make_cache(env["CACHE_HOST"], env.get("CACHE_PORT", 6379), tls=env.get("CACHE_TLS", "true") == "true")
+    else:
+        cache = Missing("CACHE_HOST")
+    sqs, s3 = aws.client("sqs"), aws.client("s3")
+    api = Api(table=table, sqs=sqs, queue_url=env.get("QUEUE_URL", ""), s3=s3, bucket=env.get("BUCKET_NAME", ""),
+              cache=cache)
+    checks = health.build_checks(env, lambda_client=aws.client("lambda"), sqs=sqs, dynamodb=aws.client("dynamodb"),
+                                 s3=s3, cache=cache, http_get=get)
+    return Built(make_handler(api, checks), table, cache)
+
+
 def main():
     logging.basicConfig(level=logging.INFO, stream=sys.stdout)
-    import boto3
-    from botocore.config import Config
-
     env = os.environ
-    config = Config(connect_timeout=2, read_timeout=3, retries={"max_attempts": 2})
-    table = boto3.resource("dynamodb", config=config).Table(env["TABLE_NAME"])
-    sqs, s3 = boto3.client("sqs", config=config), boto3.client("s3", config=config)
-    cache = Valkey(env["CACHE_HOST"], env.get("CACHE_PORT", 6379), tls=env.get("CACHE_TLS", "true") == "true")
-    api = Api(table=table, sqs=sqs, queue_url=env["QUEUE_URL"], s3=s3, bucket=env["BUCKET_NAME"], cache=cache)
-    checks = health.build_checks(
-        env, lambda_client=boto3.client("lambda", config=config), sqs=sqs,
-        dynamodb=boto3.client("dynamodb", config=config), s3=s3, cache=cache, http_get=http_get,
-    )
+    built = build(env, Boto3())
     try:
-        log.info("seeded %d items", seed(table, env.get("SEED_FILE", "seed/data.json")))
+        log.info("seeded %d items", built.seed(env.get("SEED_FILE", "seed/data.json")))
     except Exception:  # noqa: BLE001 - the app still serves; /api/health shows what is wrong
         log.exception("seed failed")
-    server = ThreadingHTTPServer(("0.0.0.0", int(env.get("PORT", "8080"))), make_handler(api, checks))  # noqa: S104
+    server = ThreadingHTTPServer(("0.0.0.0", int(env.get("PORT", "8080"))), built.handler)  # noqa: S104
     server.serve_forever()
 
 

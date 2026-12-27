@@ -395,15 +395,38 @@ class StartupTests(unittest.TestCase):
         self.assertEqual((status, body["error"]), (500, "RuntimeError: TABLE_NAME is not set"))
         self.assertEqual(built.seed(SEED), 0)
 
-    def test_a_full_environment_starts_healthy_but_for_the_cache(self):
-        built = app.build(FULL_ENV, FakeAws())
-        with mock.patch.object(built.cache, "ping", return_value=True), \
-                mock.patch.object(app, "http_get", lambda url: (200, b'{"status": "ok"}')):
-            built = app.build(FULL_ENV, FakeAws())
-            built.cache.ping = lambda: True
-            status, body = serve(built.handler, b"GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n")
+    def test_a_full_environment_starts_healthy(self):
+        class Cache:
+            def __init__(self, host, port, tls):
+                self.where = (host, port, tls)
+
+            def ping(self):
+                return True
+
+        built = app.build(FULL_ENV, FakeAws(), make_cache=Cache, get=lambda url: (200, b'{"status": "ok"}'))
+        self.assertEqual(built.cache.where, ("cache.example.test", 6379, True))
+        status, body = serve(built.handler, b"GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n")
         self.assertEqual((status, set(body.values())), (200, {"ok"}), body)
         self.assertGreater(built.seed(SEED), 0)
+
+    def test_main_serves_even_when_the_environment_is_empty(self):
+        served = {}
+
+        class Server:
+            def __init__(self, address, handler):
+                served["address"], served["handler"] = address, handler
+
+            def serve_forever(self):
+                served["running"] = True
+
+        with mock.patch.dict(app.os.environ, {}, clear=True), mock.patch.object(app, "Boto3", FakeAws), \
+                mock.patch.object(app, "ThreadingHTTPServer", Server):
+            app.main()
+        self.assertEqual((served["address"], served["running"]), (("0.0.0.0", 8080), True))
+        status, body = serve(served["handler"], b"GET /api/health HTTP/1.1\r\nHost: x\r\n\r\n")
+        self.assertEqual(status, 503)
+        self.assertEqual(body["database"], "RuntimeError: TABLE_NAME is not set")
+        self.assertEqual(body["web"], "RuntimeError: WEB_FUNCTION_NAME is not set")
 
 
 class ThreadTableTests(unittest.TestCase):
