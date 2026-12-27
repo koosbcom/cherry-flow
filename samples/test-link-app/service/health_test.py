@@ -135,6 +135,34 @@ class HealthTests(unittest.TestCase):
         _, body = health.report(checks(http_get=lambda url: (500, b"boom")))
         self.assertEqual(body["external"], "RuntimeError: fake external answered 500")
 
+    def test_an_external_url_with_a_query_or_fragment_is_an_error(self):
+        asked = []
+
+        def get(url):
+            asked.append(url)
+            return 200, b'{"status": "ok"}'
+
+        for url in ("https://example.test/fake-external/health#preview", "https://example.test/?x=1", "not-a-url"):
+            env = dict(ENV, FAKE_EXTERNAL_URL=url)
+            code, body = health.report(checks(env=env, http_get=get))
+            self.assertEqual(code, 503, url)
+            self.assertRegex(body["external"], r"^ValueError: FAKE_EXTERNAL_URL ", url)
+        self.assertEqual(asked, [])
+
+    def test_the_external_health_route_keeps_the_base_path(self):
+        asked = []
+
+        def get(url):
+            asked.append(url)
+            return 200, b'{"status": "ok"}'
+
+        health.report(checks(env=dict(ENV, FAKE_EXTERNAL_URL="https://example.test/base//"), http_get=get))
+        self.assertEqual(asked, ["https://example.test/base/fake-external/health"])
+
+    def test_an_external_redirect_is_an_error(self):
+        _, body = health.report(checks(http_get=lambda url: (302, b"")))
+        self.assertEqual(body["external"], "RuntimeError: fake external answered 302")
+
     def test_a_missing_variable_names_the_variable(self):
         env = dict(ENV)
         del env["TABLE_NAME"]

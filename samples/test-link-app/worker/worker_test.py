@@ -3,12 +3,28 @@
 Run from this folder: python3 -m unittest -v worker_test
 """
 
+import io
 import json
 import os
 import unittest
+import urllib.error
 from unittest import mock
 
 import handler
+
+
+class Reply:
+    def __init__(self, status, data):
+        self.status, self.data = status, data
+
+    def read(self):
+        return self.data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
 
 
 class FakeTable:
@@ -159,17 +175,54 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual((table.items, pay.calls), ({}, []))
 
     def test_a_fake_external_url_that_is_not_http_is_refused(self):
-        for url in ("not-a-url", "ftp://example.test", "https://", "file:///etc/hosts", "http:///x"):
-            with self.assertRaisesRegex(ValueError, "FAKE_EXTERNAL_URL"):
+        bad = ("not-a-url", "ftp://example.test", "https://", "file:///etc/hosts", "http:///x",
+               "https://example.test/fake-external/health#preview", "https://example.test?x=1",
+               "https://example.test/base/?x=1", "https://example.test/#")
+        for url in bad:
+            with self.assertRaisesRegex(ValueError, "FAKE_EXTERNAL_URL", msg=url):
                 handler.http_pay(url)
-        handler.http_pay("http://example.test:8080/base")
+
+    def test_the_route_is_added_after_the_path_without_its_trailing_slash(self):
+        for base, expected in (
+            ("http://example.test:8080", "http://example.test:8080/fake-external/payments"),
+            ("https://example.test/", "https://example.test/fake-external/payments"),
+            ("https://example.test/base//", "https://example.test/base/fake-external/payments"),
+        ):
+            seen = {}
+
+            def opener(request, timeout, seen=seen):
+                seen["url"] = request.full_url
+                return Reply(200, b'{"status": "approved", "payment_id": "pay_a"}')
+
+            handler.http_pay(base, opener=opener)("o-1", 1)
+            self.assertEqual(seen["url"], expected)
+
+    def test_a_non_2xx_reply_from_the_fake_external_is_a_failure(self):
+        for status in (301, 404, 500):
+            pay = handler.http_pay("https://example.test", opener=lambda request, timeout, s=status: Reply(s, b"{}"))
+            with self.assertRaisesRegex(RuntimeError, f"fake external answered {status}"):
+                pay("o-1", 900)
+            table = FakeTable()
+            result = handler.process(event(order()), table, pay)
+            self.assertEqual(result, {"batchItemFailures": [{"itemIdentifier": "m-0"}]})
+            self.assertEqual(table.items, {})
+
+    def test_an_http_error_from_urlopen_is_a_failure_too(self):
+        def opener(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 503, "down", {}, io.BytesIO(b""))
+
+        table = FakeTable()
+        result = handler.process(event(order()), table, handler.http_pay("https://example.test", opener=opener))
+        self.assertEqual((result, table.items), ({"batchItemFailures": [{"itemIdentifier": "m-0"}]}, {}))
 
     def test_a_health_probe_reports_a_bad_fake_external_url(self):
-        env = {"TABLE_NAME": "horta-orders", "FAKE_EXTERNAL_URL": "not-a-url"}
-        with mock.patch.dict(os.environ, env), mock.patch.object(handler, "make_table", lambda name: FakeTable()):
-            reply = handler.handler({"healthcheck": True}, None)
-        self.assertEqual(reply["ok"], False)
-        self.assertIn("ValueError: FAKE_EXTERNAL_URL", reply["error"])
+        for url in ("not-a-url", "https://example.test/fake-external/health#preview", "https://example.test/?x=1"):
+            handler._deps.clear()
+            env = {"TABLE_NAME": "horta-orders", "FAKE_EXTERNAL_URL": url}
+            with mock.patch.dict(os.environ, env), mock.patch.object(handler, "make_table", lambda name: FakeTable()):
+                reply = handler.handler({"healthcheck": True}, None)
+            self.assertEqual(reply["ok"], False, url)
+            self.assertIn("ValueError: FAKE_EXTERNAL_URL", reply["error"])
 
     def test_a_health_probe_reports_a_missing_variable(self):
         with mock.patch.dict(os.environ, {"FAKE_EXTERNAL_URL": "https://example.test"}, clear=True):

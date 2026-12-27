@@ -30,10 +30,14 @@ class WebFnTests(unittest.TestCase):
 
     def test_every_reply_has_the_alb_response_shape(self):
         events = [url_event("GET", "/"), {"httpMethod": "GET", "path": "/"}, url_event("GET", "/nope"),
-                  url_event("POST", "/"), url_event("HEAD", "/")]
+                  url_event("POST", "/"), url_event("HEAD", "/"), {"httpMethod": "GET", "path": "/nope"},
+                  {"httpMethod": "DELETE", "path": "/"}]
         for event in events:
             reply = handler.handler(event, None)
             self.assertEqual(set(reply), {"statusCode", "headers", "body", "isBase64Encoded"}, event)
+            self.assertIs(type(reply["statusCode"]), int)
+            self.assertIsInstance(reply["headers"], dict)
+            self.assertIsInstance(reply["body"], str)
             self.assertIs(reply["isBase64Encoded"], False)
             self.assertIsInstance(reply["body"], str)
 
@@ -60,7 +64,9 @@ class WebFnTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, \
                 mock.patch.object(handler, "PAGE", Path(folder) / "index.html"):
             reply = handler.handler(url_event("GET", "/"), None)
+            alb = handler.handler({"httpMethod": "GET", "path": "/"}, None)
         self.assertEqual(reply["statusCode"], 500)
+        self.assertEqual((alb["statusCode"], alb["isBase64Encoded"]), (500, False))
         self.assertIn("FileNotFoundError", reply["body"])
 
 
