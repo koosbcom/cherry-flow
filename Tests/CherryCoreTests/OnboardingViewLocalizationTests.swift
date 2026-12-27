@@ -78,7 +78,11 @@ import Testing
         let text = lines.joined(separator: "\n")
         #expect(text.contains("ForEach(OnboardingTarget.all"))
         #expect(!text.contains("AgentProvider.allCases"))
-        #expect(text.contains(".frame(width: 1000)"))
+        // Four buttons at the three-button size (236) and gap (16) in one row: 4 × 236 + 3 × 16 + 2 × 30 = 1052.
+        #expect(text.contains("buttonWidth: CGFloat = 236") && text.contains("buttonSpacing: CGFloat = 16"))
+        #expect(text.contains("HStack(alignment: .top, spacing: Self.buttonSpacing)"))
+        #expect(text.contains(".frame(width: Self.windowWidth)"))
+        #expect(!text.contains(".lineLimit(1)"))
         let terminal = lines.filter { $0.contains("Terminal") }
         #expect(terminal.allSatisfy { line in Self.termsKeys.contains { line.contains($0) } }, "\(terminal)")
         #expect(OnboardingTarget.all.count == 4 && OnboardingTarget.all.last == .github)

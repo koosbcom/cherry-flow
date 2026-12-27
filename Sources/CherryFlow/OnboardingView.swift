@@ -7,6 +7,17 @@ struct OnboardingView: View {
     @State private var showsAntigravityTerms = false
     /// The fix question each target was last answered for (Fix, Not now or Esc), so the alert asks once per click.
     @State private var answeredFix: [OnboardingTarget: [ConfigIssue]] = [:]
+    /// The fix question on screen. Its answer is tied to this target, so dismissing it never answers the next one.
+    @State private var shownFix: PendingFix?
+
+    /// The button size and gap from the three-button screen; the window grows to fit four of them in one row.
+    private static let buttonWidth: CGFloat = 236
+    private static let buttonSpacing: CGFloat = 16
+    private static let padding: CGFloat = 30
+    private static var windowWidth: CGFloat {
+        let count = CGFloat(OnboardingTarget.all.count)
+        return count * buttonWidth + (count - 1) * buttonSpacing + 2 * padding
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -19,9 +30,10 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
             }
 
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: Self.buttonSpacing) {
                 ForEach(OnboardingTarget.all, id: \.self) { target in
                     targetButton(target)
+                        .frame(width: Self.buttonWidth)
                 }
             }
 
@@ -66,8 +78,8 @@ struct OnboardingView: View {
                 .disabled(session.connected.isEmpty)
             }
         }
-        .padding(30)
-        .frame(width: 1000)
+        .padding(Self.padding)
+        .frame(width: Self.windowWidth)
         .background {
             LinearGradient(colors: [Color(nsColor: .controlBackgroundColor), Color(nsColor: .windowBackgroundColor)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -85,10 +97,12 @@ struct OnboardingView: View {
             Text("Antigravity is optional. Third-party use may be restricted by its terms. Cherry Flow uses the official CLI through ACP.",
                  tableName: "Onboarding", bundle: .cherry)
         }
-        .alert(fixTitle, isPresented: showsFix, presenting: pendingFix) { pending in
+        .onAppear { showNextFix() }
+        .onChange(of: pendingFix) { showNextFix() }
+        .alert(fixTitle, isPresented: showsFix, presenting: shownFix) { pending in
             Button {
                 answeredFix[pending.target] = pending.issues
-                session.applyFix(pending.target)
+                if session.states[pending.target] == .needsFix(pending.issues) { session.applyFix(pending.target) }
             } label: {
                 Text("Fix", tableName: "Onboarding", bundle: .cherry)
             }
@@ -114,15 +128,24 @@ struct OnboardingView: View {
 
     private var showsFix: Binding<Bool> {
         Binding {
-            pendingFix != nil
+            shownFix != nil
         } set: { shown in
-            // Esc or a click outside counts as Not now.
-            if !shown, let pending = pendingFix { answeredFix[pending.target] = pending.issues }
+            guard !shown, let pending = shownFix else { return }
+            // Esc or a click outside counts as Not now, for the target this alert showed and no other.
+            answeredFix[pending.target] = pending.issues
+            shownFix = nil
+            // The next target's question waits until this alert has gone.
+            DispatchQueue.main.async { showNextFix() }
         }
     }
 
+    /// Only fills an empty slot: while an alert is up its question stays, and only its dismissal clears it.
+    private func showNextFix() {
+        if shownFix == nil { shownFix = pendingFix }
+    }
+
     private var fixTitle: Text {
-        guard let pending = pendingFix else { return Text(verbatim: "") }
+        guard let pending = shownFix else { return Text(verbatim: "") }
         return Text("\(pending.target.displayName) needs a quick fix", tableName: "Onboarding", bundle: .cherry)
     }
 
@@ -163,8 +186,11 @@ struct OnboardingView: View {
                         ProgressView().controlSize(.mini).tint(.white).accessibilityHidden(true)
                     }
                     status(state, isBusy: isBusy)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.horizontal, 12)
                 .font(.callout.weight(.medium))
                 .foregroundStyle(.white.opacity(0.9))
             }
@@ -197,7 +223,7 @@ struct OnboardingView: View {
 }
 
 /// The fix question shown in the alert: whose settings, and the issues found.
-private struct PendingFix {
+private struct PendingFix: Equatable {
     let target: OnboardingTarget
     let issues: [ConfigIssue]
 }
