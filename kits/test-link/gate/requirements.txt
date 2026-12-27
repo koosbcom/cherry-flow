@@ -1,0 +1,5 @@
+# Bundled into the gate's zip next to handler.py (pip install -r requirements.txt -t <zip folder>).
+# The CloudFront KeyValueStore API signs with SigV4A, which botocore does only with awscrt, and the boto3 in
+# Lambda's python3.12 runtime has no awscrt. Same versions as the local tests' environment.
+boto3==1.43.125
+botocore[crt]==1.43.125
