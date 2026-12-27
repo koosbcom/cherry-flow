@@ -1,0 +1,483 @@
+"""cherry-preview-reaper: deletes a test link's environment, by request or on its expiry, and sweeps what is left.
+
+Input {"id": "<env id>"} (the app, or the per-link schedule cherry-preview-<id>) runs the delete sequence:
+  1. remove the access entry from the KeyValueStore and the access table, so the link answers 404 at once;
+  2. write status=deleting in cherry-preview-sandboxes;
+  3. empty every bucket tagged with the id, or in its stack (all versions and delete markers), and its artifacts;
+  4. delete the stack cherry-preview-<id> with the deploy role and wait for it;
+  5. delete the id's images in ECR and the schedule cherry-preview-<id>;
+  6. write status=deleted, or status=delete-failed with reason, failedAt (first failure) and deleteAttempts.
+Every step passes when its resource is already gone, so the sequence can run again from the top.
+
+Input {"sweep": true} (every 15 min) runs that sequence for: items whose expiresAt is past; items left in deleting
+by a run that died; cherry-preview-* stacks with no item, or whose cherry-preview-expires tag is past when the item
+has no readable expiry; and delete-failed items whose first failure is under 24 h old. Older failures are skipped,
+stay delete-failed and get one log line with the id and reason.
+
+Log lines are JSON with ids, statuses and reasons only; reasons are scrubbed of e-mails and hashes before they are
+logged or stored. AWS clients, the clock and sleep are injected (see Reaper); handler() builds the real ones.
+"""
+import json
+import os
+import re
+import time
+from datetime import datetime, timezone
+
+STACK_PREFIX = "cherry-preview-"
+ID_TAG = "cherry-preview-id"
+EXPIRES_TAG = "cherry-preview-expires"
+# Names under the prefix that are not environments: the shared stacks and the sweep schedule.
+RESERVED_IDS = {"edge", "ops", "sweep"}
+ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+RETRY_WINDOW = 24 * 3600
+# A deleting item older than this was left by a run that died (Lambda stops at 15 min).
+STUCK_DELETING = 20 * 60
+POLL_SECONDS = 10
+# Seconds kept back from the Lambda's remaining time to record the outcome.
+MARGIN_SECONDS = 60
+DEFAULT_BUDGET = 780
+REASON_LIMIT = 500
+LIVE_STACK_STATUSES = [
+    "CREATE_IN_PROGRESS", "CREATE_FAILED", "CREATE_COMPLETE", "ROLLBACK_IN_PROGRESS", "ROLLBACK_FAILED",
+    "ROLLBACK_COMPLETE", "DELETE_IN_PROGRESS", "DELETE_FAILED", "UPDATE_IN_PROGRESS",
+    "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS", "UPDATE_COMPLETE", "UPDATE_FAILED", "UPDATE_ROLLBACK_IN_PROGRESS",
+    "UPDATE_ROLLBACK_FAILED", "UPDATE_ROLLBACK_COMPLETE_CLEANUP_IN_PROGRESS", "UPDATE_ROLLBACK_COMPLETE",
+    "REVIEW_IN_PROGRESS", "IMPORT_IN_PROGRESS", "IMPORT_COMPLETE", "IMPORT_ROLLBACK_IN_PROGRESS",
+    "IMPORT_ROLLBACK_FAILED", "IMPORT_ROLLBACK_COMPLETE",
+]
+
+_EMAIL = re.compile(r"[^\s@\"'<>()\[\],;:]+@[^\s@\"'<>()\[\],;:]+")
+_HASH = re.compile(r"\b[0-9a-fA-F]{32,}\b|[A-Za-z0-9+/]{40,}={0,2}")
+
+
+class DeleteError(Exception):
+    """A step failed; the message is the reason recorded on the item."""
+
+
+def scrub(text):
+    """Removes e-mails and anything shaped like a hash, then caps the length."""
+    text = _EMAIL.sub("[e-mail]", str(text))
+    text = _HASH.sub("[hash]", text)
+    return text[:REASON_LIMIT]
+
+
+def error_code(exc):
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        return response.get("Error", {}).get("Code", "")
+    return ""
+
+
+def parse_time(value):
+    """Epoch seconds (milliseconds when huge) or ISO 8601 text to epoch seconds; None when unreadable."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) / 1000 if value > 1e11 else float(value)
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            return parse_time(float(text))
+        except ValueError:
+            pass
+        try:
+            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    return None
+
+
+def _plain(attr):
+    (kind, value), = attr.items()
+    if kind == "N":
+        return float(value)
+    if kind in ("L",):
+        return [_plain(v) for v in value]
+    if kind == "M":
+        return {k: _plain(v) for k, v in value.items()}
+    if kind == "NULL":
+        return None
+    return value
+
+
+def _typed(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return {"N": repr(float(value)) if isinstance(value, float) else str(value)}
+    return {"S": str(value)}
+
+
+def valid_id(env_id):
+    return isinstance(env_id, str) and bool(ID_PATTERN.match(env_id)) and env_id not in RESERVED_IDS
+
+
+class Reaper:
+    """clients: dynamodb, kvs (cloudfront-keyvaluestore), s3, tagging (resourcegroupstaggingapi), cloudformation,
+    ecr and scheduler. env: the Lambda's environment variables. clock() returns epoch seconds; budget is the
+    seconds one run may spend waiting on stack deletes."""
+
+    def __init__(self, clients, env, clock=time.time, sleep=time.sleep, log=print, budget=DEFAULT_BUDGET):
+        self.dynamodb = clients["dynamodb"]
+        self.kvs = clients["kvs"]
+        self.s3 = clients["s3"]
+        self.tagging = clients["tagging"]
+        self.cfn = clients["cloudformation"]
+        self.ecr = clients["ecr"]
+        self.scheduler = clients["scheduler"]
+        self.env = env
+        self.clock = clock
+        self.sleep = sleep
+        self._log = log
+        self.deadline = clock() + budget
+
+    def log(self, event, **fields):
+        """One JSON line; reasons pass through scrub(), ids are checked ids."""
+        if "reason" in fields:
+            fields["reason"] = scrub(fields["reason"])
+        self._log(json.dumps({"event": event, **fields}, sort_keys=False))
+
+    def run(self, event):
+        if not isinstance(event, dict):
+            raise ValueError("event must be {\"id\": ...} or {\"sweep\": true}")
+        if "id" in event:
+            if not valid_id(event["id"]):
+                raise ValueError("id is not an environment id")
+            result = {"deleted": [], "failed": [], "skipped": []}
+            self._record(result, event["id"], self.delete(event["id"]))
+            return result
+        if event.get("sweep") is True:
+            return self.sweep()
+        raise ValueError("event must be {\"id\": ...} or {\"sweep\": true}")
+
+    @staticmethod
+    def _record(result, env_id, ok):
+        result["deleted" if ok else "failed"].append(env_id)
+
+    # The delete sequence
+
+    def delete(self, env_id):
+        """Runs the whole sequence; True when the environment is gone, False when delete-failed was written."""
+        try:
+            self.remove_access(env_id)
+            self.mark_deleting(env_id)
+            self.empty_buckets(env_id)
+            self.delete_stack(env_id)
+            self.delete_images(env_id)
+            self.delete_schedule(env_id)
+        except Exception as exc:  # every failure is recorded, then the sweep moves on
+            reason = scrub(exc if isinstance(exc, DeleteError) else f"{type(exc).__name__}: {exc}")
+            self.log("delete-failed", id=env_id, reason=reason)
+            self.mark_failed(env_id, reason)
+            return False
+        self.mark_deleted(env_id)
+        self.log("deleted", id=env_id)
+        return True
+
+    def remove_access(self, env_id):
+        arn = self.env["ACCESS_KVS_ARN"]
+        for attempt in range(5):
+            etag = self.kvs.describe_key_value_store(KvsARN=arn)["ETag"]
+            try:
+                self.kvs.delete_key(KvsARN=arn, Key=env_id, IfMatch=etag)
+                break
+            except Exception as exc:
+                code = error_code(exc)
+                if code == "ResourceNotFoundException":
+                    break
+                if code in ("ConflictException", "PreconditionFailed") and attempt < 4:
+                    continue
+                raise
+        self.dynamodb.delete_item(TableName=self.env["ACCESS_TABLE"], Key={"id": {"S": env_id}})
+
+    def empty_buckets(self, env_id):
+        for bucket in sorted(self.buckets_of(env_id)):
+            self.empty_bucket(bucket)
+        self.delete_artifacts(env_id)
+
+    def buckets_of(self, env_id):
+        names = set()
+        token = ""
+        while True:
+            page = self.tagging.get_resources(TagFilters=[{"Key": ID_TAG, "Values": [env_id]}],
+                                              ResourceTypeFilters=["s3"], PaginationToken=token)
+            for mapping in page.get("ResourceTagMappingList", []):
+                arn = mapping["ResourceARN"]
+                if arn.startswith("arn:") and ":s3:::" in arn:
+                    names.add(arn.split(":::", 1)[1].split("/", 1)[0])
+            token = page.get("PaginationToken") or ""
+            if not token:
+                break
+        # The tagging index lags; the stack's own list catches a bucket it has not seen yet.
+        try:
+            resources = self.cfn.describe_stack_resources(StackName=STACK_PREFIX + env_id)["StackResources"]
+        except Exception as exc:
+            if not self._stack_missing(exc):
+                raise
+            resources = []
+        for resource in resources:
+            if resource.get("ResourceType") == "AWS::S3::Bucket" and resource.get("PhysicalResourceId"):
+                names.add(resource["PhysicalResourceId"])
+        return names
+
+    def empty_bucket(self, bucket):
+        key_marker = version_marker = None
+        while True:
+            kwargs = {"Bucket": bucket}
+            if key_marker is not None:
+                kwargs["KeyMarker"] = key_marker
+                if version_marker:
+                    kwargs["VersionIdMarker"] = version_marker
+            try:
+                page = self.s3.list_object_versions(**kwargs)
+            except Exception as exc:
+                if error_code(exc) == "NoSuchBucket":
+                    return
+                raise DeleteError(f"could not list bucket {bucket}: {error_code(exc) or exc}") from exc
+            objects = [{"Key": v["Key"], "VersionId": v["VersionId"]}
+                       for v in page.get("Versions", []) + page.get("DeleteMarkers", [])]
+            self._delete_objects(bucket, objects)
+            if not page.get("IsTruncated"):
+                return
+            key_marker = page.get("NextKeyMarker")
+            version_marker = page.get("NextVersionIdMarker")
+
+    def delete_artifacts(self, env_id):
+        bucket = self.env["ARTIFACTS_BUCKET"]
+        token = None
+        while True:
+            kwargs = {"Bucket": bucket, "Prefix": f"{env_id}/"}
+            if token:
+                kwargs["ContinuationToken"] = token
+            page = self.s3.list_objects_v2(**kwargs)
+            self._delete_objects(bucket, [{"Key": o["Key"]} for o in page.get("Contents", [])])
+            if not page.get("IsTruncated"):
+                return
+            token = page.get("NextContinuationToken")
+
+    def _delete_objects(self, bucket, objects):
+        for start in range(0, len(objects), 1000):
+            try:
+                response = self.s3.delete_objects(Bucket=bucket,
+                                                  Delete={"Objects": objects[start:start + 1000], "Quiet": True})
+            except Exception as exc:
+                if error_code(exc) == "NoSuchBucket":
+                    return
+                raise DeleteError(f"could not empty bucket {bucket}: {error_code(exc) or exc}") from exc
+            errors = [e for e in response.get("Errors", []) if e.get("Code") != "NoSuchKey"]
+            if errors:
+                first = errors[0]
+                raise DeleteError(f"could not empty bucket {bucket}: {len(errors)} object(s) left, "
+                                  f"{first.get('Code', '')} {first.get('Message', '')}".strip())
+
+    @staticmethod
+    def _stack_missing(exc):
+        return error_code(exc) == "ValidationError" and "does not exist" in str(exc)
+
+    def delete_stack(self, env_id):
+        name = STACK_PREFIX + env_id
+        try:
+            stack = self.cfn.describe_stacks(StackName=name)["Stacks"][0]
+        except Exception as exc:
+            if self._stack_missing(exc):
+                return
+            raise
+        if stack["StackStatus"] == "DELETE_COMPLETE":
+            return
+        stack_id = stack["StackId"]
+        if stack["StackStatus"] != "DELETE_IN_PROGRESS":
+            self.cfn.delete_stack(StackName=name, RoleARN=self.env["DEPLOY_ROLE_ARN"])
+        while True:
+            status = self.cfn.describe_stacks(StackName=stack_id)["Stacks"][0]["StackStatus"]
+            if status == "DELETE_COMPLETE":
+                return
+            if status == "DELETE_FAILED":
+                raise DeleteError(f"stack {name} DELETE_FAILED: {self._failure_reason(stack_id)}")
+            if self.clock() + POLL_SECONDS > self.deadline:
+                raise DeleteError(f"stack {name} still deleting ({status}) when this run ran out of time")
+            self.sleep(POLL_SECONDS)
+
+    def _failure_reason(self, stack_id):
+        try:
+            events = self.cfn.describe_stack_events(StackName=stack_id).get("StackEvents", [])
+        except Exception:
+            return "no stack events readable"
+        failed = [e for e in events if e.get("ResourceStatus") == "DELETE_FAILED" and e.get("LogicalResourceId")]
+        resources = [e for e in failed if e.get("ResourceStatusReason")]
+        if not resources:
+            return "no resource reason in the stack events"
+        event = resources[0]
+        return f"{event['LogicalResourceId']}: {event['ResourceStatusReason']}"
+
+    def delete_images(self, env_id):
+        repository = self.env["ECR_REPOSITORY"]
+        ids = []
+        token = None
+        while True:
+            kwargs = {"repositoryName": repository, "filter": {"tagStatus": "TAGGED"}}
+            if token:
+                kwargs["nextToken"] = token
+            try:
+                page = self.ecr.list_images(**kwargs)
+            except Exception as exc:
+                if error_code(exc) == "RepositoryNotFoundException":
+                    return
+                raise
+            for image in page.get("imageIds", []):
+                tag = image.get("imageTag") or ""
+                if tag == env_id or tag.startswith(env_id + "-"):
+                    ids.append({"imageTag": tag})
+            token = page.get("nextToken")
+            if not token:
+                break
+        for start in range(0, len(ids), 100):
+            response = self.ecr.batch_delete_image(repositoryName=repository, imageIds=ids[start:start + 100])
+            failures = [f for f in response.get("failures", []) if f.get("failureCode") != "ImageNotFound"]
+            if failures:
+                raise DeleteError(f"could not delete {len(failures)} image(s): {failures[0].get('failureCode', '')}")
+
+    def delete_schedule(self, env_id):
+        try:
+            self.scheduler.delete_schedule(Name=STACK_PREFIX + env_id, GroupName=self.env["SCHEDULE_GROUP"])
+        except Exception as exc:
+            if error_code(exc) != "ResourceNotFoundException":
+                raise
+
+    # The sandboxes list
+
+    def _update(self, env_id, expression, values, names=None):
+        kwargs = {"TableName": self.env["SANDBOXES_TABLE"], "Key": {"id": {"S": env_id}},
+                  "UpdateExpression": expression,
+                  "ExpressionAttributeValues": {k: _typed(v) for k, v in values.items()}}
+        kwargs["ExpressionAttributeNames"] = {"#status": "status", **(names or {})}
+        self.dynamodb.update_item(**kwargs)
+
+    def mark_deleting(self, env_id):
+        self._update(env_id, "SET #status = :status, deletingAt = :now", {":status": "deleting", ":now": self.clock()})
+
+    def mark_deleted(self, env_id):
+        self._update(env_id, "SET #status = :status, deletedAt = :now REMOVE #reason",
+                     {":status": "deleted", ":now": self.clock()}, {"#reason": "reason"})
+
+    def mark_failed(self, env_id, reason):
+        self._update(env_id, "SET #status = :status, #reason = :reason, failedAt = if_not_exists(failedAt, :now), "
+                     "deleteAttempts = if_not_exists(deleteAttempts, :zero) + :one",
+                     {":status": "delete-failed", ":reason": reason, ":now": self.clock(), ":zero": 0, ":one": 1},
+                     {"#reason": "reason"})
+
+    def items(self):
+        found = {}
+        start = None
+        while True:
+            kwargs = {"TableName": self.env["SANDBOXES_TABLE"], "ConsistentRead": True}
+            if start:
+                kwargs["ExclusiveStartKey"] = start
+            page = self.dynamodb.scan(**kwargs)
+            for raw in page.get("Items", []):
+                item = {k: _plain(v) for k, v in raw.items()}
+                if valid_id(item.get("id")):
+                    found[item["id"]] = item
+            start = page.get("LastEvaluatedKey")
+            if not start:
+                return found
+
+    # The sweep
+
+    def sweep(self):
+        now = self.clock()
+        items = self.items()
+        targets, skipped = [], []
+
+        def add(env_id):
+            if env_id not in targets:
+                targets.append(env_id)
+
+        for env_id, item in sorted(items.items()):
+            status = item.get("status")
+            if status == "deleted":
+                continue
+            if status == "delete-failed":
+                failed_at = parse_time(item.get("failedAt"))
+                if failed_at is not None and now - failed_at >= RETRY_WINDOW:
+                    skipped.append(env_id)
+                    self.log("delete-failed-skipped", id=env_id, reason=item.get("reason", ""))
+                else:
+                    add(env_id)
+                continue
+            if status == "deleting":
+                started = parse_time(item.get("deletingAt"))
+                if started is None or now - started >= STUCK_DELETING:
+                    add(env_id)
+                continue
+            expires = parse_time(item.get("expiresAt"))
+            if expires is not None and expires <= now:
+                add(env_id)
+
+        for env_id, tags in self.environment_stacks():
+            if env_id in targets or env_id in skipped:
+                continue
+            item = items.get(env_id)
+            if item is None:
+                add(env_id)
+                continue
+            if item.get("status") in ("deleting", "delete-failed"):
+                continue  # decided above from the item
+            # The item's expiry wins (an extension does not re-tag the stack); the tag speaks when it cannot.
+            if parse_time(item.get("expiresAt")) is None:
+                tag_expires = parse_time(tags.get(EXPIRES_TAG))
+                if tag_expires is not None and tag_expires <= now:
+                    add(env_id)
+            elif item.get("status") == "deleted":
+                add(env_id)  # deleted, yet its stack is back or never went
+
+        result = {"deleted": [], "failed": [], "skipped": skipped}
+        for env_id in targets:
+            self._record(result, env_id, self.delete(env_id))
+        self.log("sweep", deleted=len(result["deleted"]), failed=len(result["failed"]), skipped=len(skipped))
+        return result
+
+    def environment_stacks(self):
+        """(id, tags) for every live cherry-preview-<id> stack."""
+        found = []
+        token = None
+        while True:
+            kwargs = {"StackStatusFilter": LIVE_STACK_STATUSES}
+            if token:
+                kwargs["NextToken"] = token
+            page = self.cfn.list_stacks(**kwargs)
+            for summary in page.get("StackSummaries", []):
+                name = summary.get("StackName", "")
+                env_id = name[len(STACK_PREFIX):] if name.startswith(STACK_PREFIX) else None
+                if not valid_id(env_id):
+                    continue
+                try:
+                    stack = self.cfn.describe_stacks(StackName=summary.get("StackId") or name)["Stacks"][0]
+                except Exception as exc:
+                    if self._stack_missing(exc):
+                        continue
+                    raise
+                if stack.get("StackStatus") == "DELETE_COMPLETE":
+                    continue
+                found.append((env_id, {t["Key"]: t["Value"] for t in stack.get("Tags", [])}))
+            token = page.get("NextToken")
+            if not token:
+                return sorted(found)
+
+
+def handler(event, context=None):
+    import boto3  # only in Lambda; tests inject fakes
+
+    budget = DEFAULT_BUDGET
+    if context is not None and hasattr(context, "get_remaining_time_in_millis"):
+        budget = max(0, context.get_remaining_time_in_millis() / 1000 - MARGIN_SECONDS)
+    clients = {
+        "dynamodb": boto3.client("dynamodb"),
+        "kvs": boto3.client("cloudfront-keyvaluestore", region_name="us-east-1"),
+        "s3": boto3.client("s3"),
+        "tagging": boto3.client("resourcegroupstaggingapi"),
+        "cloudformation": boto3.client("cloudformation"),
+        "ecr": boto3.client("ecr"),
+        "scheduler": boto3.client("scheduler"),
+    }
+    return Reaper(clients, dict(os.environ), budget=budget).run(event)
