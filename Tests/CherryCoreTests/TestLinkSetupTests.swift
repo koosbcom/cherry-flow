@@ -27,6 +27,11 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
     var costTagActive = false
     var pipFails = false
     var costTagUnknown = false
+    /// A per-tag error code other than "not seen yet", returned in a successful UpdateCostAllocationTagsStatus answer.
+    var costTagErrorCode: String?
+    /// Reading the tags works, but turning one on is refused (a role that may only read billing data).
+    var costTagUpdateDenied = false
+    var getTemplateDenied = false
 
     func run(_ args: [String], in dir: URL) -> CommandResult {
         commands.append(args)
@@ -92,6 +97,9 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
             return ok(#"{"Stacks":[{"StackName":"\#(stack)","StackStatus":"\#(found.status)","Parameters":[\#(parameters.joined(separator: ","))],"Outputs":\#(outputs)}]}"#)
         case ("cloudformation", "get-template"):
             let stack = value("--stack-name") ?? ""
+            if getTemplateDenied {
+                return CommandResult(status: 254, out: "", err: "An error occurred (AccessDenied) when calling the GetTemplate operation: User is not authorized to perform: cloudformation:GetTemplate")
+            }
             guard let found = stacks[stack] else { return CommandResult(status: 254, out: "", err: "An error occurred (ValidationError) when calling the GetTemplate operation: Stack with id \(stack) does not exist") }
             // The CLI prints a JSON template's body as an object, not a string.
             return ok(#"{"TemplateBody":\#(found.template),"StagesAvailable":["Original","Processed"]}"#)
@@ -107,6 +115,10 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
             let status = costTagActive ? "Active" : "Inactive"
             return ok(#"{"CostAllocationTags":[{"TagKey":"cherry-preview-id","Type":"UserDefined","Status":"\#(status)"}]}"#)
         case ("ce", "update-cost-allocation-tags-status"):
+            if costTagUpdateDenied {
+                return CommandResult(status: 254, out: "", err: "An error occurred (AccessDeniedException) when calling the UpdateCostAllocationTagsStatus operation: User is not authorized to perform: ce:UpdateCostAllocationTagsStatus")
+            }
+            if let code = costTagErrorCode { return ok(#"{"Errors":[{"TagKey":"cherry-preview-id","Code":"\#(code)","Message":"Tag status could not be changed"}]}"#) }
             if costTagUnknown { return ok(#"{"Errors":[{"TagKey":"cherry-preview-id","Code":"TagKeysNotFoundException","Message":"Tag key not found"}]}"#) }
             costTagActive = true
             return ok(#"{"Errors":[]}"#)
@@ -391,6 +403,68 @@ private struct Sandbox {
         #expect(try Data(contentsOf: box.environment) == first)
         let secondDate = try FileManager.default.attributesOfItem(atPath: box.environment.path)[.modificationDate] as? Date
         #expect(firstDate == secondDate)
+    }
+
+    @Test("CF-630 F2 a deployed stack whose template cannot be read stops setup before any deploy")
+    func getTemplateDeniedStops() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        aws.getTemplateDenied = true
+        aws.commands = []
+        let result = box.setup(aws)
+        #expect(result.code == 1)
+        #expect(result.output.contains("cherry-preview-edge"))
+        #expect(result.output.contains("cloudformation:GetTemplate"))
+        #expect(!aws.ran("cloudformation deploy"))
+        #expect(aws.emptyChangeSets == 0)
+    }
+
+    @Test("CF-630 F1 a billing profile that may read but not turn on the cost tag fails with the --billing-profile sentence")
+    func costTagUpdateDenied() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        aws.costTagUpdateDenied = true
+        let result = box.setup(aws)
+        #expect(result.code == 1)
+        #expect(result.output.contains("--billing-profile"))
+        #expect(!result.output.contains("not on yet"))
+        #expect(!FileManager.default.fileExists(atPath: box.environment.path))
+    }
+
+    @Test("CF-630 F7 a per-tag failure other than TagKeysNotFoundException fails setup")
+    func costTagOtherError() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        aws.costTagErrorCode = "TooManyTagsException"
+        let result = box.setup(aws)
+        #expect(result.code == 1)
+        #expect(result.output.contains("TooManyTagsException"))
+        #expect(!result.output.contains("is ready"))
+        #expect(!FileManager.default.fileExists(atPath: box.environment.path))
+    }
+
+    @Test("CF-630 F6 --check verifies the code the deployed stacks name, and a key that differs from environment.json")
+    func checkDeployedCode() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        let missing = "builder/0000000000000000000000000000000000000000000000000000000000000000.zip"
+        aws.stacks["cherry-preview-ops"]?.parameters["BuilderCodeKey"] = missing
+        let result = runEnvCommand(["env", "setup", "--check"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(result.code == 1)
+        #expect(result.output.contains(missing))
+        #expect(result.output.contains("cherry-preview-ops"))
+        // A deployed key that exists but is not the one environment.json recorded is still a mismatch.
+        aws.objects.insert(missing)
+        let differs = runEnvCommand(["env", "setup", "--check"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(differs.code == 1)
+        #expect(differs.output.contains(missing))
+        #expect(differs.output.contains("environment.json"))
     }
 
     @Test("CF-630 F2 a changed template or parameter deploys only that stack; a stack whose last update rolled back deploys again")
