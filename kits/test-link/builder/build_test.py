@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import time
 import unittest
 import urllib.request
 import urllib.response
@@ -206,6 +207,32 @@ class FakeDynamo:
         self.world.note(("update", TableName, tuple(sorted(updated))))
         return {"Attributes": updated} if ReturnValues else {}
 
+    before_transact = None
+
+    def transact_write_items(self, TransactItems):
+        """All or nothing: every condition is checked first, then every update applied."""
+        if self.before_transact:
+            hook, self.before_transact = self.before_transact, None
+            hook()
+        self.calls.append(("TransactWriteItems", tuple(t["Update"]["TableName"] for t in TransactItems)))
+        reasons = []
+        for entry in TransactItems:
+            update = entry["Update"]
+            item = self.tables[update["TableName"]].get(update["Key"]["id"]["S"], {})
+            condition = update.get("ConditionExpression")
+            ok = not condition or evaluate(condition, item, update.get("ExpressionAttributeNames", {}),
+                                           update.get("ExpressionAttributeValues", {}))
+            reasons.append({"Code": "None" if ok else "ConditionalCheckFailed"})
+        if any(r["Code"] != "None" for r in reasons):
+            error = FakeClientError("TransactionCanceledException", "Transaction cancelled")
+            error.response["CancellationReasons"] = reasons
+            raise error
+        for entry in TransactItems:
+            update = dict(entry["Update"])
+            update.pop("ConditionExpression", None)
+            self.update_item(**update)
+        return {}
+
     def delete_item(self, TableName, Key, **kwargs):
         self.calls.append(("DeleteItem", TableName))
         self.tables[TableName].pop(Key["id"]["S"], None)
@@ -230,8 +257,14 @@ class FakeKvs:
         self.entries = {}
         self.etag = 1
 
+    after_describe = None
+
     def describe_key_value_store(self, KvsARN):
-        return {"ETag": f"etag-{self.etag}"}
+        answer = {"ETag": f"etag-{self.etag}"}
+        if self.after_describe:
+            hook, self.after_describe = self.after_describe, None
+            hook()
+        return answer
 
     before_put = None
 
@@ -289,7 +322,12 @@ class FakeCfn:
              "PhysicalResourceId": f"cherry-preview-{ENV_ID}-files"},
         ]}
 
+    lookup_errors = 0
+
     def describe_stack_events(self, StackName):
+        if self.lookup_errors:
+            self.lookup_errors -= 1
+            raise FakeClientError("Throttling", "Rate exceeded")
         if self.events is None:
             raise FakeClientError("ValidationError", f"Stack with id {StackName} does not exist")
         for n, event in enumerate(self.events):
@@ -910,6 +948,78 @@ class ManifestTests(unittest.TestCase):
         self.assertTrue(builder.run())
         self.assertEqual(dynamo.item(DATA_TABLE, "harvest#rabanete"),
                          {"pk": "harvest#rabanete", "_id": "r-1", "name": "Rabanete"})
+
+
+class TakeoverTests(unittest.TestCase):
+    """F6 round 2: an older build never overwrites a newer build's access entry, even with other values."""
+
+    def newer_publishes(self, dynamo, kvs, bump=True):
+        def publish():
+            item = dynamo.tables[ENV["SANDBOXES_TABLE"]][ENV_ID]
+            item.update({"buildRun": {"S": "newer-build"}, "mode": {"S": "link"}, "status": {"S": "ready"},
+                         "readyAt": {"N": str(NOW + 5)}})
+            access = dynamo.tables[ENV["ACCESS_TABLE"]].setdefault(ENV_ID, {"id": {"S": ENV_ID}})
+            access.update({"mode": {"S": "link"}, "exp": {"N": str(EXPIRES)}})
+            kvs.entries[ENV_ID] = json.dumps({"mode": "link", "exp": EXPIRES})
+            if bump:
+                kvs.etag += 1
+        return publish
+
+    def assert_newer_kept(self, builder, dynamo, kvs, lam):
+        self.assertFalse(builder.run())
+        self.assertEqual(json.loads(kvs.entries[ENV_ID]), {"mode": "link", "exp": EXPIRES})
+        self.assertEqual(dynamo.item(ENV["ACCESS_TABLE"], ENV_ID)["mode"], "link")
+        item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
+        self.assertEqual((item["status"], item["readyAt"], item["buildRun"]), ("ready", NOW + 5, "newer-build"))
+        self.assertEqual(lam.invokes, [])
+
+    def test_a_newer_publication_before_the_older_kvs_put_is_kept_through_the_retry(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()  # the older build is in emails mode
+        kvs.before_put = self.newer_publishes(dynamo, kvs)
+        self.assert_newer_kept(builder, dynamo, kvs, lam)
+
+    def test_a_newer_publication_right_after_the_older_reads_the_etag_is_kept(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        kvs.after_describe = self.newer_publishes(dynamo, kvs)
+        self.assert_newer_kept(builder, dynamo, kvs, lam)
+
+    def test_a_newer_publication_before_the_older_table_write_is_kept(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        dynamo.before_transact = self.newer_publishes(dynamo, kvs)
+        self.assert_newer_kept(builder, dynamo, kvs, lam)
+        self.assertNotIn(("UpdateItem", ENV["ACCESS_TABLE"]), dynamo.calls)
+
+
+class WholeRequestDeadlineTests(unittest.TestCase):
+    """F3 round 2: a probe that trickles its answer is cut at its deadline, not at each read's timeout."""
+
+    class SlowHttps(urllib.request.HTTPSHandler):
+        def https_open(self, request):
+            time.sleep(2)
+            response = urllib.response.addinfourl(io.BytesIO(b"{}"), email.message.Message(), request.full_url, 200)
+            response.msg = "OK"
+            return response
+
+    def test_a_slow_answer_is_cut_at_the_deadline(self):
+        started = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            build.http_get("https://x.exemplo.invalid/api/health", 0.3, opener=build.health_opener(self.SlowHttps()))
+        self.assertLess(time.monotonic() - started, 1.5)
+
+
+class EventOwnershipTests(unittest.TestCase):
+    """F7 round 2: when the events before the deploy cannot be read, no event is trusted."""
+
+    def test_an_unreadable_event_history_keeps_the_cli_reason(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn.events = [{"LogicalResourceId": "Cache", "ResourceType": "AWS::ElastiCache::ServerlessCache",
+                       "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Quota reached"}]
+        cfn.lookup_errors = 1  # the lookup before the deploy is throttled
+        runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
+        self.assertFalse(builder.run())
+        failure = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
+        self.assertIn("Parameter RulePriority is invalid", failure)
+        self.assertNotIn("Quota", failure)
 
 
 class LogTests(unittest.TestCase):
