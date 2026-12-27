@@ -10,13 +10,14 @@ struct OnboardingView: View {
     /// The fix question on screen. Its answer is tied to this target, so dismissing it never answers the next one.
     @State private var shownFix: PendingFix?
 
-    /// The button size and gap from the three-button screen; the window grows to fit four of them in one row.
+    /// The button size and gap from the three-button screen, four in one row in the 1000-point window (decided).
     private static let buttonWidth: CGFloat = 236
     private static let buttonSpacing: CGFloat = 16
     private static let padding: CGFloat = 30
-    private static var windowWidth: CGFloat {
+    /// 4 × 236 + 3 × 16 = 992 points, so the row reaches past the 30-point padding to 4 points from each edge.
+    private static var rowInset: CGFloat {
         let count = CGFloat(OnboardingTarget.all.count)
-        return count * buttonWidth + (count - 1) * buttonSpacing + 2 * padding
+        return padding - (1000 - count * buttonWidth - (count - 1) * buttonSpacing) / 2
     }
 
     var body: some View {
@@ -36,6 +37,7 @@ struct OnboardingView: View {
                         .frame(width: Self.buttonWidth)
                 }
             }
+            .padding(.horizontal, -Self.rowInset)
 
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(OnboardingTarget.all, id: \.self) { target in
@@ -79,7 +81,7 @@ struct OnboardingView: View {
             }
         }
         .padding(Self.padding)
-        .frame(width: Self.windowWidth)
+        .frame(width: 1000)
         .background {
             LinearGradient(colors: [Color(nsColor: .controlBackgroundColor), Color(nsColor: .windowBackgroundColor)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
