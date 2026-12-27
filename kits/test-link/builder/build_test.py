@@ -312,7 +312,7 @@ class FakeKvs:
             raise FakeClientError("ConflictException", "stale etag")
         self.entries[Key] = Value
         self.etag += 1
-        self.world.note(("kvs", Key))
+        self.world.note(("kvs-probe" if probe else "kvs", Key))
         return {"ETag": f"etag-{self.etag}"}
 
 
@@ -635,7 +635,7 @@ class FailureTests(unittest.TestCase):
         self.assertIn(contains, item["failure"])
         self.assertNotIn("readyAt", item)
         self.assertEqual(lam.invokes, [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID})])
-        self.assertEqual(kvs.entries, {})
+        self.assertTrue(all("probe" in put for put in kvs.puts), kvs.puts)  # never published
         self.assertNotIn(("UpdateItem", ENV["ACCESS_TABLE"]), dynamo.calls)
         self.assertNotIn(("PutItem", ENV["ACCESS_TABLE"]), dynamo.calls)
 
@@ -839,7 +839,7 @@ class HealthDeadlineTests(unittest.TestCase):
         item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
         self.assertEqual(item["status"], "failed")
         self.assertNotIn("readyAt", item)
-        self.assertEqual(kvs.entries, {})
+        self.assertTrue(all("probe" in put for put in kvs.puts), kvs.puts)  # never published
         self.assertNotIn(("UpdateItem", ENV["ACCESS_TABLE"]), dynamo.calls)
         self.assertEqual(lam.invokes, [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID})])
 
@@ -894,7 +894,7 @@ class RaceTests(unittest.TestCase):
         item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
         self.assertEqual(item["status"], "building")
         self.assertEqual(item["buildRun"], "newer-build")
-        self.assertEqual(kvs.entries, {})
+        self.assertTrue(all("probe" in put for put in kvs.puts), kvs.puts)  # never published
         self.assertEqual(lam.invokes, [])
 
     def test_a_newer_build_that_takes_over_while_the_older_publishes_keeps_its_ready(self):
@@ -1089,7 +1089,7 @@ class ProbeTests(unittest.TestCase):
         self.assertTrue(builder.run())
         order = [e for e, _ in world.events]
         claim = next(i for i, e in enumerate(order) if e[0] == "update" and "buildRun" in e[2])
-        probe = order.index(("kvs", ENV_ID))
+        probe = order.index(("kvs-probe", ENV_ID))
         self.assertLess(claim, probe)
         self.assertLess(probe, order.index(("deploy",)))
 

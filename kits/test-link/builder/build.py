@@ -10,9 +10,14 @@ Runs in the CodeBuild project cherry-preview-builder (kits/test-link/shared-ops.
      cherry-preview-expires, the manifest's parameters, EnvId, PreviewDomain, RulePriority (and ArtifactsBucket when
      the template takes it);
   6. puts the seed file's items in the stack's DynamoDB table;
-  7. checks https://<id>.<PreviewDomain><health path> every HEALTH_POLL_SECONDS for up to HEALTH_TIMEOUT_SECONDS;
+  7. checks https://<id>.<PreviewDomain><health path> every HEALTH_POLL_SECONDS for up to HEALTH_TIMEOUT_SECONDS,
+     sending x-cherry-probe: right after claiming the item, the build put this id's KVS entry with a random probe
+     (keeping an existing mode and exp, else mode "building"), and the viewer passes only that probe to a building
+     link. The probe is never logged;
   8. only then writes the access entry: in the access table a partial UpdateItem SET mode, exp (never PutItem, so
-     the emailHashes the app wrote stay), in the KeyValueStore {mode, exp}; then status=ready with readyAt.
+     the emailHashes the app wrote stay), in the KeyValueStore {mode, exp} without the probe; then status=ready
+     with readyAt. Every KVS put reads the ETag, checks the item is still this build's, puts with IfMatch and
+     checks again; a build that loses the item to the reaper takes back what it wrote.
 Any failure writes status=failed with a readable failure and invokes the reaper with {"id": <id>}, so nothing is
 left behind. A link the reaper is already deleting is left alone: nothing is written and the reaper is not called.
 
@@ -24,6 +29,7 @@ import io
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -56,6 +62,13 @@ GOING = ("deleting", "deleted", "delete-failed")
 REASON_LIMIT = 500
 # The KVS ETag is shared by every link, so a put may lose to another link's write a few times.
 KVS_ATTEMPTS = 8
+REMOVE_ATTEMPTS = 6
+TRANSIENT = {"Throttling", "ThrottlingException", "TooManyRequestsException", "RequestLimitExceeded",
+             "ProvisionedThroughputExceededException", "InternalServerError", "InternalServerException",
+             "InternalFailure", "ServiceUnavailable", "ServiceUnavailableException", "ConflictException",
+             "PreconditionFailed"}
+PROBE_HEADER = "x-cherry-probe"
+STACK_FAILED = "Failed to create/update the stack"
 
 _EMAIL = re.compile(r"[^\s@\"'<>()\[\],;:]+@[^\s@\"'<>()\[\],;:]+")
 _HASH = re.compile(r"\b[0-9a-fA-F]{32,}\b|[A-Za-z0-9+/]{40,}={0,2}")
@@ -188,7 +201,7 @@ def health_opener(*handlers):
     return urllib.request.build_opener(_NoRedirect, *handlers)
 
 
-def http_get(url, timeout, opener=None):
+def http_get(url, timeout, opener=None, headers=None):
     """(status, body) of a GET to url itself; a redirect or an HTTP error status is an answer, not an exception.
     timeout bounds the whole request, not each socket read: an answer still arriving then raises TimeoutError.
     The request runs in a daemon thread, which is left to finish on its own."""
@@ -196,7 +209,7 @@ def http_get(url, timeout, opener=None):
 
     def fetch():
         try:
-            outcome["answer"] = _http_get(url, timeout, opener)
+            outcome["answer"] = _http_get(url, timeout, opener, headers)
         except BaseException as exc:  # handed to the caller below
             outcome["error"] = exc
 
@@ -210,8 +223,9 @@ def http_get(url, timeout, opener=None):
     return outcome["answer"]
 
 
-def _http_get(url, timeout, opener):
-    request = urllib.request.Request(url, method="GET", headers={"User-Agent": "cherry-preview-builder"})
+def _http_get(url, timeout, opener, headers):
+    request = urllib.request.Request(url, method="GET",
+                                     headers={"User-Agent": "cherry-preview-builder", **(headers or {})})
     try:
         with (opener or health_opener()).open(request, timeout=timeout) as reply:
             return reply.status, reply.read(65536)
@@ -250,6 +264,8 @@ class Builder:
         self.env_id = None
         self.build_run = None
         self.seen_delete_run = None
+        # Random per build; it lets health through the viewer before publication. Never logged.
+        self.probe = None
 
     def log(self, event, **fields):
         """One JSON line; every text field passes through scrub(). Manifest names are never logged."""
@@ -272,6 +288,7 @@ class Builder:
             return True
         except Superseded as exc:
             self.log("superseded", id=env_id, step=str(exc))
+            self.take_back()
             return False
         except Exception as exc:  # every failure is recorded, then the reaper removes what was made
             reason = scrub(exc if isinstance(exc, BuildError) else f"{type(exc).__name__}: {exc}")
@@ -291,6 +308,7 @@ class Builder:
         pins = parse_pins(self.env.get("PINS", ""))
         mode, expires = self.access_of(item)
         domain = self.preview_domain(item)
+        self.put_probe(expires)
         root, manifest = self.fetch(pins, work)
         self.log("fetched", id=env_id, pins=len(pins))
         params = {}
@@ -311,15 +329,8 @@ class Builder:
         item = self.sandbox_item()
         self.stop_if_not_mine(item, "access")
         mode, expires = self.access_of(item)
-        try:
-            self.write_access(mode, expires)
-            self.mark_ready()
-        except Superseded:
-            # The reaper claimed the link while the entry was written: it may already have removed access, so
-            # take back what this build wrote. A newer build's entry carries the same values and stays.
-            if self.reaper_started(self.sandbox_item()):
-                self.remove_access()
-            raise
+        self.write_access(mode, expires)
+        self.mark_ready()
 
     # The sandbox item
 
@@ -541,7 +552,10 @@ class Builder:
         self.log("deploy", id=self.env_id)
         code, output = self.run_command(argv)
         if code != 0:
-            reason = self.stack_failure(stack, marker) or _last_line(output)
+            # Only a failed stack operation has events of its own; any other refusal (a bad parameter, a
+            # throttle, a denied call) is told by the CLI, and older events would only mislead.
+            events = STACK_FAILED in output and self.stack_failure(stack, marker)
+            reason = events or _last_line(output)
             raise BuildError(f"deploy of {stack} failed: {reason}")
         self.log("deployed", id=self.env_id)
 
@@ -639,7 +653,8 @@ class Builder:
                 raise BuildError(f"health check {spec['path']} did not answer within {within} (last: {last})")
             try:
                 # No probe outlives the limit, and an answer that arrives after it does not count.
-                status, body = self.http_get(url, min(HEALTH_REQUEST_SECONDS, left))
+                status, body = self.http_get(url, min(HEALTH_REQUEST_SECONDS, left),
+                                             headers={PROBE_HEADER: self.probe})
                 if self.clock() - started > limit:
                     last = "an answer after the limit"
                     continue
@@ -678,37 +693,88 @@ class Builder:
                     and reasons[0].get("Code") == "ConditionalCheckFailed":
                 raise Superseded("access") from exc
             raise
-        value = json.dumps({"mode": mode, "exp": int(expires)})
+        # The last put: mode and exp only, so the probe stops working.
+        self.fenced_put({"mode": mode, "exp": int(expires)}, "access")
+        self.log("access", id=self.env_id, mode=mode)
+
+    def put_probe(self, expires):
+        """Puts this id's KVS entry with a fresh probe: an existing entry keeps its mode and exp (a redeployed link
+        stays as it was), else mode "building", which the viewer answers 404 to all but the probe. From here the key
+        exists, so a reaper delete changes the store's ETag and fails every later put of this build."""
+        current = None
+        try:
+            current = json.loads(self.kvs.get_key(KvsARN=self.env["ACCESS_KVS_ARN"], Key=self.env_id)["Value"])
+        except Exception as exc:
+            if error_code(exc) != "ResourceNotFoundException" and not isinstance(exc, ValueError):
+                raise
+        current = current if isinstance(current, dict) else {}
+        mode = current.get("mode") if current.get("mode") in ("link", "emails") else "building"
+        exp = current.get("exp") if isinstance(current.get("exp"), int) and mode != "building" else int(expires)
+        self.probe = secrets.token_urlsafe(24)
+        self.fenced_put({"mode": mode, "exp": exp, "probe": self.probe}, "probe")
+        self.log("probe-ready", id=self.env_id)
+
+    def fenced_put(self, entry, step):
+        """Reads the store's ETag, checks the item is still this build's, puts with IfMatch, then checks again.
+        A write between the ETag read and the put fails the put (and the retry rechecks); the check after the put
+        catches a reaper that finished while the key was still absent, whose delete left the ETag unchanged."""
         arn = self.env["ACCESS_KVS_ARN"]
+        value = json.dumps(entry)
         for attempt in range(KVS_ATTEMPTS):
             etag = self.kvs.describe_key_value_store(KvsARN=arn)["ETag"]
-            self.stop_if_not_mine(self.sandbox_item(), "access")
+            self.stop_if_not_mine(self.sandbox_item(), step)
             try:
                 self.kvs.put_key(KvsARN=arn, Key=self.env_id, Value=value, IfMatch=etag)
+                self.wrote_kvs = True
                 break
             except Exception as exc:
                 if error_code(exc) in ("ConflictException", "PreconditionFailed") and attempt < KVS_ATTEMPTS - 1:
                     continue
                 raise
-        self.log("access", id=self.env_id, mode=mode)
+        self.stop_if_not_mine(self.sandbox_item(), step)
+
+    wrote_kvs = False
+
+    def take_back(self):
+        """After this build lost the item: if the reaper took it, remove what this build may have written, since
+        the reaper may already have passed. A newer build owns the entry otherwise, and it stays."""
+        if not self.wrote_kvs:
+            return
+        try:
+            started = self.reaper_started(self.sandbox_item())
+        except Exception as exc:
+            self.log("take-back-unknown", id=self.env_id, reason=f"{type(exc).__name__}: {exc}")
+            started = True  # the item cannot be read: an entry with no owner is the worse outcome
+        if started:
+            self.remove_access()
+
+    def _retrying(self, call):
+        """call(), again after a short wait on a throttle, a 5xx-like error or a stale ETag."""
+        for attempt in range(REMOVE_ATTEMPTS):
+            try:
+                return call()
+            except Exception as exc:
+                if error_code(exc) not in TRANSIENT or attempt == REMOVE_ATTEMPTS - 1:
+                    raise
+                self.sleep(min(2 ** attempt, 8))
 
     def remove_access(self):
-        """Takes back the access entry: the KVS key, then the table item, as the reaper does."""
+        """Takes back the access entry: the KVS key, then the table item, as the reaper does. Transient errors
+        are retried, so one throttle does not leave the entry in place."""
         arn = self.env["ACCESS_KVS_ARN"]
-        try:
-            for attempt in range(5):
-                etag = self.kvs.describe_key_value_store(KvsARN=arn)["ETag"]
-                try:
-                    self.kvs.delete_key(KvsARN=arn, Key=self.env_id, IfMatch=etag)
-                    break
-                except Exception as exc:
-                    code = error_code(exc)
-                    if code == "ResourceNotFoundException":
-                        break
-                    if code in ("ConflictException", "PreconditionFailed") and attempt < 4:
-                        continue
+
+        def delete_key():
+            etag = self.kvs.describe_key_value_store(KvsARN=arn)["ETag"]
+            try:
+                self.kvs.delete_key(KvsARN=arn, Key=self.env_id, IfMatch=etag)
+            except Exception as exc:
+                if error_code(exc) != "ResourceNotFoundException":
                     raise
-            self.dynamodb.delete_item(TableName=self.env["ACCESS_TABLE"], Key={"id": {"S": self.env_id}})
+
+        try:
+            self._retrying(delete_key)
+            self._retrying(lambda: self.dynamodb.delete_item(TableName=self.env["ACCESS_TABLE"],
+                                                             Key={"id": {"S": self.env_id}}))
             self.log("access-removed", id=self.env_id)
         except Exception as exc:  # the reaper removes it too; this only closes the gap sooner
             self.log("access-remove-failed", id=self.env_id, reason=f"{type(exc).__name__}: {exc}")
