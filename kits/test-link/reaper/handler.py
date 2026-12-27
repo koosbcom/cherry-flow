@@ -176,13 +176,17 @@ class Reaper:
     def delete(self, env_id, observed=None, retries=2):
         """Runs the whole sequence. observed is the raw item this decision was made on ({} for no item); without it
         the item is read here and a claim lost to a concurrent change is retried with a fresh read, as the app or
-        the schedule asked for this delete. Returns "deleted", "failed" or "superseded" (another run, or a change
+        the schedule asked for this delete, unless that read shows deleted: then nothing is claimed or written. Returns "deleted", "failed" or "superseded" (another run, or a change
         to the item, took over). Never raises: a failed status write is logged, and an item left in deleting is
         picked up again by the sweep after STUCK_DELETING."""
         run = uuid.uuid4().hex[:12]
         for attempt in range(retries + 1):
             try:
                 seen = self.read(env_id) if observed is None else observed
+                if attempt > 0 and _plain(seen.get("status", {"NULL": True})) == "deleted":
+                    # Lost the claim to a run that has finished: its deleted stands, so claim and write nothing.
+                    self.log("delete-superseded", id=env_id, step="claim")
+                    return "superseded"
                 self.claim(env_id, seen, run)
                 break
             except Exception as exc:

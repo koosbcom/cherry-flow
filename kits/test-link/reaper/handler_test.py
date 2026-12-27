@@ -582,6 +582,32 @@ class DeleteOneTests(unittest.TestCase):
         self.assertIn({"event": "delete-superseded", "id": ID_A, "step": "deleting"},
                       [json.loads(line) for line in w.logs])
 
+    def test_an_older_request_that_loses_its_claim_to_a_finished_delete_stops_and_writes_nothing(self):
+        w = World()
+        w.add_env(ID_A)
+        older, _ = make(w)
+        newer, _ = make(w)
+
+        def newer_request_deletes_first():
+            self.assertEqual(newer.run({"id": ID_A})["deleted"], [ID_A])
+            w.hooks[("ecr", "list_images")] = lambda: (_ for _ in ()).throw(
+                FakeClientError("ThrottlingException", "slow down"))  # fails if the older request goes on
+
+        # The older request has read the row; its claim reaches the table only after the newer request is done.
+        w.hooks[("dynamodb", "update_item")] = newer_request_deletes_first
+        result = older.run({"id": ID_A})
+        self.assertEqual(result, {"deleted": [], "failed": [], "skipped": [ID_A]})
+        item = w.item(ID_A)
+        self.assertEqual(item["status"], "deleted", "the row stays deleted")
+        self.assertNotIn("reason", item)
+        self.assertNotIn("failedAt", item)
+        writes = w.ops("dynamodb", "update_item")
+        self.assertEqual(len(writes), 4, "the older claim (refused) and the newer claim, deleting and deleted")
+        self.assertEqual(len(w.ops("kvs", "delete_key")), 1, "only the newer request revoked access")
+        self.assertEqual(len(w.ops("ecr", "list_images")), 1, "only the newer request reached ECR")
+        self.assertIn({"event": "delete-superseded", "id": ID_A, "step": "claim"},
+                      [json.loads(line) for line in w.logs])
+
     def test_a_request_retries_its_claim_when_the_item_changes_under_it(self):
         w = World()
         w.add_env(ID_A)
@@ -765,7 +791,9 @@ class SweepTests(unittest.TestCase):
         result = reaper.run({"sweep": True})
         self.assertEqual(result, {"deleted": [], "failed": [], "skipped": []})
         self.assertIn(ID_A, w.kvs, "its access stays")
+        self.assertIn(ID_A, w.access)
         self.assertEqual(w.ops("cfn", "delete_stack"), [])
+        self.assertEqual(w.stacks[f"cherry-preview-{ID_A}"]["StackStatus"], "CREATE_COMPLETE")
         self.assertEqual(w.item(ID_A)["status"], "ready")
 
     def test_a_link_created_right_after_the_sweeps_fresh_read_keeps_its_access(self):
@@ -780,6 +808,7 @@ class SweepTests(unittest.TestCase):
         self.assertIn(ID_A, w.access)
         self.assertEqual(w.ops("kvs", "delete_key"), [])
         self.assertEqual(w.ops("cfn", "delete_stack"), [])
+        self.assertEqual(w.stacks[f"cherry-preview-{ID_A}"]["StackStatus"], "CREATE_COMPLETE")
         self.assertEqual(w.item(ID_A)["status"], "ready")
 
     def test_a_link_extended_right_after_the_sweeps_fresh_read_keeps_its_access(self):
@@ -789,7 +818,10 @@ class SweepTests(unittest.TestCase):
         reaper, _ = make(w)
         self.assertEqual(reaper.run({"sweep": True}), {"deleted": [], "failed": [], "skipped": [ID_A]})
         self.assertIn(ID_A, w.kvs)
+        self.assertIn(ID_A, w.access)
         self.assertEqual(w.ops("kvs", "delete_key"), [])
+        self.assertEqual(w.ops("cfn", "delete_stack"), [])
+        self.assertEqual(w.stacks[f"cherry-preview-{ID_A}"]["StackStatus"], "CREATE_COMPLETE")
         self.assertEqual(w.item(ID_A)["status"], "ready")
 
     def test_an_orphan_claimed_by_a_run_that_died_is_still_an_orphan(self):
@@ -804,8 +836,11 @@ class SweepTests(unittest.TestCase):
         w.add_env(ID_A, expires=NOW - 60, tag=False)  # expired at the scan
         w.hooks[("cfn", "list_stacks")] = lambda: w.put(ID_A, status="ready", expiresAt=NOW + HOUR)
         reaper, _ = make(w)
-        self.assertEqual(reaper.run({"sweep": True})["deleted"], [])
+        self.assertEqual(reaper.run({"sweep": True}), {"deleted": [], "failed": [], "skipped": []})
         self.assertIn(ID_A, w.kvs)
+        self.assertIn(ID_A, w.access)
+        self.assertEqual(w.ops("cfn", "delete_stack"), [])
+        self.assertEqual(w.stacks[f"cherry-preview-{ID_A}"]["StackStatus"], "CREATE_COMPLETE")
         self.assertEqual(w.item(ID_A)["status"], "ready")
 
     def test_a_deleting_item_left_by_a_crashed_run_is_picked_up(self):
