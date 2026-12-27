@@ -1,0 +1,369 @@
+"""Reads shared-ops.json and checks the promises of the cherry-preview-ops stack.
+
+Run from this folder: python3 -m unittest -v ops_template_test
+"""
+
+import io
+import json
+import re
+import sys
+import types
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TEMPLATE_PATH = HERE / "shared-ops.json"
+TEMPLATE = json.loads(TEMPLATE_PATH.read_text(encoding="utf-8"))
+RESOURCES = TEMPLATE["Resources"]
+
+sys.path.insert(0, str(HERE / "tools"))
+import cfn_check  # noqa: E402
+
+CONTRACT_EXPORTS = {
+    "CherryPreview-ArtifactsBucket", "CherryPreview-SandboxesTable", "CherryPreview-ReaperArn",
+    "CherryPreview-SchedulerRoleArn", "CherryPreview-BuilderProject",
+}
+# The only actions that may run on Resource "*": reads that IAM cannot scope to a resource.
+STAR_ACTIONS = {"cloudformation:ListStacks", "tag:GetResources", "ce:GetCostAndUsage", "ecr:GetAuthorizationToken"}
+
+
+def of_type(kind):
+    return {name: r for name, r in RESOURCES.items() if r["Type"] == kind}
+
+
+def only(kind):
+    found = of_type(kind)
+    assert len(found) == 1, f"expected one {kind}, found {sorted(found)}"
+    return next(iter(found.items()))
+
+
+def as_list(value):
+    return value if isinstance(value, list) else [value]
+
+
+def statements():
+    """Yields (where, statement) for every statement of every IAM policy in the template."""
+    for name, resource in RESOURCES.items():
+        props = resource.get("Properties", {})
+        if resource["Type"] == "AWS::IAM::Role":
+            for policy in props.get("Policies", []):
+                for index, statement in enumerate(policy["PolicyDocument"]["Statement"]):
+                    yield f"{name}.{policy['PolicyName']}[{index}]", statement
+        elif resource["Type"] in ("AWS::IAM::ManagedPolicy", "AWS::IAM::Policy"):
+            for index, statement in enumerate(props["PolicyDocument"]["Statement"]):
+                yield f"{name}[{index}]", statement
+
+
+def role_statements(role):
+    return [s for p in RESOURCES[role]["Properties"]["Policies"] for s in p["PolicyDocument"]["Statement"]]
+
+
+def actions_of(role):
+    return {a for s in role_statements(role) if s["Effect"] == "Allow" for a in as_list(s["Action"])}
+
+
+def trusted_services(role):
+    statement, = RESOURCES[role]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
+    return set(as_list(statement["Principal"]["Service"]))
+
+
+class OpsTemplateTests(unittest.TestCase):
+    def test_cfn_check_passes_with_imports_resolved_against_the_edge(self):
+        self.assertEqual(cfn_check.check([str(TEMPLATE_PATH)]), [])
+        imports = {cfn_check.constant_string(arg) for _, fn, arg in cfn_check.walk(RESOURCES, "") if fn == "Fn::ImportValue"}
+        self.assertEqual(imports, {"CherryPreview-AccessKvsArn", "CherryPreview-AccessTableName",
+                                   "CherryPreview-AlbListenerArn"})
+
+    def test_description_names_the_stack(self):
+        self.assertTrue(TEMPLATE["Description"].startswith("cherry-preview-ops:"))
+
+    def test_parameters(self):
+        self.assertEqual(set(TEMPLATE["Parameters"]), {"KitBucket", "BuilderCodeKey", "ReaperCodeKey"})
+
+    def test_resources_name_no_fixed_region_or_account(self):
+        text = json.dumps(RESOURCES)
+        self.assertNotIn("us-east-1", text)
+        self.assertIsNone(re.search(r"\b\d{12}\b", text))
+
+    def test_nothing_is_retained(self):
+        for name, resource in RESOURCES.items():
+            self.assertNotIn("DeletionPolicy", resource, name)
+            self.assertNotIn("UpdateReplacePolicy", resource, name)
+
+    # Contract names
+
+    def test_sandboxes_table(self):
+        _, table = only("AWS::DynamoDB::Table")
+        props = table["Properties"]
+        self.assertEqual(props["TableName"], "cherry-preview-sandboxes")
+        self.assertEqual(props["KeySchema"], [{"AttributeName": "id", "KeyType": "HASH"}])
+        self.assertEqual(props["AttributeDefinitions"], [{"AttributeName": "id", "AttributeType": "S"}])
+        self.assertEqual(props["BillingMode"], "PAY_PER_REQUEST")
+
+    def test_rule_priority_counter_item_is_seeded_in_the_table(self):
+        name, counter = only("AWS::CloudFormation::CustomResource")
+        props = counter["Properties"]
+        table_name, _ = only("AWS::DynamoDB::Table")
+        self.assertEqual(props["TableName"], {"Ref": table_name})
+        self.assertEqual(props["CounterId"], "counter#rulePriority")
+        self.assertEqual(props["ServiceToken"], {"Fn::GetAtt": ["CounterSeedFunction", "Arn"]})
+        self.assertLessEqual(props["ServiceTimeout"], 600)
+
+    def test_ecr_repository(self):
+        _, repo = only("AWS::ECR::Repository")
+        self.assertEqual(repo["Properties"]["RepositoryName"], "cherry-preview")
+        self.assertTrue(repo["Properties"]["EmptyOnDelete"])
+
+    def test_builder_project_runs_build_py_from_the_kit_bucket(self):
+        _, project = only("AWS::CodeBuild::Project")
+        props = project["Properties"]
+        self.assertEqual(props["Name"], "cherry-preview-builder")
+        self.assertEqual(props["Source"]["Type"], "NO_SOURCE")
+        self.assertEqual(props["Artifacts"], {"Type": "NO_ARTIFACTS"})
+        variables = {v["Name"]: v for v in props["Environment"]["EnvironmentVariables"]}
+        self.assertTrue({"ENV_ID", "PINS"} <= set(variables))
+        self.assertEqual(variables["KIT_BUCKET"]["Value"], {"Ref": "KitBucket"})
+        self.assertEqual(variables["BUILDER_CODE_KEY"]["Value"], {"Ref": "BuilderCodeKey"})
+        buildspec = props["Source"]["BuildSpec"]
+        self.assertIn('aws s3 cp "s3://$KIT_BUCKET/$BUILDER_CODE_KEY"', buildspec)
+        self.assertIn("python3 build.py", buildspec)
+
+    def test_builder_is_privileged(self):
+        _, project = only("AWS::CodeBuild::Project")
+        self.assertIs(project["Properties"]["Environment"]["PrivilegedMode"], True)
+
+    def test_reaper_runs_the_kit_bucket_code(self):
+        functions = of_type("AWS::Lambda::Function")
+        reaper = functions["ReaperFunction"]["Properties"]
+        self.assertEqual(reaper["FunctionName"], "cherry-preview-reaper")
+        self.assertEqual(reaper["Code"], {"S3Bucket": {"Ref": "KitBucket"}, "S3Key": {"Ref": "ReaperCodeKey"}})
+
+    def test_schedule_group(self):
+        _, group = only("AWS::Scheduler::ScheduleGroup")
+        self.assertEqual(group["Properties"]["Name"], "cherry-preview")
+
+    # Sweep schedule
+
+    def test_sweep_every_15_minutes_with_sweep_input(self):
+        _, schedule = only("AWS::Scheduler::Schedule")
+        props = schedule["Properties"]
+        self.assertEqual(props["ScheduleExpression"], "rate(15 minutes)")
+        self.assertEqual(props["State"], "ENABLED")
+        self.assertEqual(props["GroupName"], {"Ref": "ScheduleGroup"})
+        target = props["Target"]
+        self.assertEqual(json.loads(target["Input"]), {"sweep": True})
+        self.assertEqual(target["Arn"], {"Fn::GetAtt": ["ReaperFunction", "Arn"]})
+        self.assertEqual(target["RoleArn"], {"Fn::GetAtt": ["SchedulerRole", "Arn"]})
+
+    def test_scheduler_role_only_invokes_the_reaper(self):
+        self.assertEqual(trusted_services("SchedulerRole"), {"scheduler.amazonaws.com"})
+        statement, = role_statements("SchedulerRole")
+        self.assertEqual(as_list(statement["Action"]), ["lambda:InvokeFunction"])
+        self.assertEqual(statement["Resource"], [{"Fn::GetAtt": ["ReaperFunction", "Arn"]},
+                                                 {"Fn::Sub": "${ReaperFunction.Arn}:*"}])
+
+    # Lifecycles
+
+    def test_artifacts_expire_after_8_days_and_stay_private(self):
+        _, bucket = only("AWS::S3::Bucket")
+        props = bucket["Properties"]
+        rules = props["LifecycleConfiguration"]["Rules"]
+        self.assertIn(8, [r.get("ExpirationInDays") for r in rules if r["Status"] == "Enabled"])
+        self.assertEqual(props["PublicAccessBlockConfiguration"], {
+            "BlockPublicAcls": True, "BlockPublicPolicy": True, "IgnorePublicAcls": True,
+            "RestrictPublicBuckets": True})
+        self.assertTrue(props["BucketName"]["Fn::Sub"].startswith("cherry-preview-"))
+
+    def test_ecr_lifecycle_rules(self):
+        _, repo = only("AWS::ECR::Repository")
+        policy = json.loads(repo["Properties"]["LifecyclePolicy"]["LifecyclePolicyText"])
+        self.assertEqual(policy["rules"], [
+            {"rulePriority": 1, "description": "Expire untagged images after 1 day",
+             "selection": {"tagStatus": "untagged", "countType": "sinceImagePushed", "countUnit": "days",
+                           "countNumber": 1},
+             "action": {"type": "expire"}},
+            {"rulePriority": 2, "description": "Keep the newest 50 images",
+             "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 50},
+             "action": {"type": "expire"}},
+        ])
+
+    # IAM
+
+    def test_no_resource_star_outside_the_listed_reads(self):
+        found = 0
+        for where, statement in statements():
+            if "*" in as_list(statement.get("Resource", [])):
+                found += 1
+                self.assertEqual(statement["Effect"], "Allow", where)
+                self.assertTrue(set(as_list(statement["Action"])) <= STAR_ACTIONS, where)
+                self.assertEqual(as_list(statement["Resource"]), ["*"], where)
+            self.assertNotIn("NotResource", statement, where)
+            self.assertNotIn("NotAction", statement, where)
+        self.assertGreater(found, 0)
+
+    def test_no_action_is_a_bare_star(self):
+        for where, statement in statements():
+            for action in as_list(statement["Action"]):
+                self.assertNotEqual(action, "*", where)
+                self.assertFalse(action.startswith("iam:*"), where)
+
+    def test_wildcard_resources_stay_inside_cherry_preview(self):
+        # A pattern with * must name cherry-preview or hang off a resource of this stack or an imported one.
+        own = set(RESOURCES) | {"ListenerPath", "AccessTableName"}
+        for where, statement in statements():
+            for resource in as_list(statement.get("Resource", [])):
+                if resource == "*":
+                    continue
+                text = resource["Fn::Sub"] if isinstance(resource, dict) and "Fn::Sub" in resource else resource
+                if isinstance(text, list):
+                    text = text[0]
+                if not isinstance(text, str) or "*" not in text:
+                    continue
+                variables = {v.split(".")[0] for v in re.findall(r"\$\{([^}]*)\}", text)}
+                self.assertTrue("cherry-preview" in text or variables & own, f"{where}: {text}")
+
+    def test_roles_are_named_cherry_preview(self):
+        for name, role in of_type("AWS::IAM::Role").items():
+            self.assertTrue(role["Properties"]["RoleName"].startswith("cherry-preview-"), name)
+
+    def test_builder_role(self):
+        self.assertEqual(trusted_services("BuilderRole"), {"codebuild.amazonaws.com"})
+        _, project = only("AWS::CodeBuild::Project")
+        self.assertEqual(project["Properties"]["ServiceRole"], {"Fn::GetAtt": ["BuilderRole", "Arn"]})
+        actions = actions_of("BuilderRole")
+        for action in ("ecr:GetAuthorizationToken", "ecr:PutImage", "s3:PutObject", "dynamodb:UpdateItem",
+                       "cloudformation:CreateStack", "elasticloadbalancing:CreateRule", "scheduler:CreateSchedule",
+                       "cloudfront-keyvaluestore:PutKey", "iam:PassRole"):
+            self.assertIn(action, actions)
+
+    def test_reaper_role(self):
+        self.assertEqual(trusted_services("ReaperRole"), {"lambda.amazonaws.com"})
+        actions = actions_of("ReaperRole")
+        for action in ("cloudformation:DeleteStack", "cloudformation:ListStacks", "tag:GetResources",
+                       "ce:GetCostAndUsage", "dynamodb:Scan", "scheduler:DeleteSchedule", "s3:DeleteObject",
+                       "ecr:BatchDeleteImage", "cloudfront-keyvaluestore:DeleteKey"):
+            self.assertIn(action, actions)
+
+    def test_pass_role_goes_only_to_the_named_service(self):
+        for where, statement in statements():
+            if "iam:PassRole" in as_list(statement["Action"]):
+                self.assertEqual(as_list(statement["Action"]), ["iam:PassRole"], where)
+                self.assertIn("iam:PassedToService", statement["Condition"]["StringEquals"], where)
+
+    def test_environment_roles_need_the_boundary(self):
+        # The deploy role may create roles for an environment only with the boundary attached.
+        boundary, _ = only("AWS::IAM::ManagedPolicy")
+        for where, statement in statements():
+            actions = set(as_list(statement["Action"]))
+            if actions & {"iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:PutRolePermissionsBoundary"}:
+                self.assertEqual(statement["Condition"]["StringEquals"]["iam:PermissionsBoundary"], {"Ref": boundary},
+                                 where)
+            self.assertNotIn("iam:DeleteRolePermissionsBoundary", actions, where)
+
+    # Exports
+
+    def test_exports_are_exactly_the_contract(self):
+        names = [o["Export"]["Name"] for o in TEMPLATE["Outputs"].values() if "Export" in o]
+        self.assertEqual(len(names), 5)
+        self.assertEqual(set(names), CONTRACT_EXPORTS)
+
+    def test_exports_point_at_the_right_resources(self):
+        outputs = {o["Export"]["Name"]: o["Value"] for o in TEMPLATE["Outputs"].values()}
+        self.assertEqual(outputs["CherryPreview-ArtifactsBucket"], {"Ref": "ArtifactsBucket"})
+        self.assertEqual(outputs["CherryPreview-SandboxesTable"], {"Ref": "SandboxesTable"})
+        self.assertEqual(outputs["CherryPreview-ReaperArn"], {"Fn::GetAtt": ["ReaperFunction", "Arn"]})
+        self.assertEqual(outputs["CherryPreview-SchedulerRoleArn"], {"Fn::GetAtt": ["SchedulerRole", "Arn"]})
+        self.assertEqual(outputs["CherryPreview-BuilderProject"], {"Ref": "BuilderProject"})
+
+
+class FakeClientError(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.response = {"Error": {"Code": code}}
+
+
+class CounterSeedTests(unittest.TestCase):
+    """Runs the inline counter-seed code with boto3 and urllib faked, so no AWS call is made."""
+
+    def load(self, put_item):
+        self.sent = []
+        boto3 = types.ModuleType("boto3")
+        boto3.client = lambda service: types.SimpleNamespace(put_item=put_item)
+        botocore = types.ModuleType("botocore")
+        exceptions = types.ModuleType("botocore.exceptions")
+        exceptions.ClientError = FakeClientError
+        botocore.exceptions = exceptions
+        saved = {k: sys.modules.get(k) for k in ("boto3", "botocore", "botocore.exceptions")}
+        sys.modules.update({"boto3": boto3, "botocore": botocore, "botocore.exceptions": exceptions})
+        try:
+            namespace = {}
+            code = RESOURCES["CounterSeedFunction"]["Properties"]["Code"]["ZipFile"]
+            exec(compile(code, "counter_seed", "exec"), namespace)
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    sys.modules.pop(key, None)
+                else:
+                    sys.modules[key] = value
+
+        def urlopen(request, timeout):
+            self.sent.append((request.get_method(), request.full_url, json.loads(request.data)))
+            return io.BytesIO(b"")
+        namespace["urllib"].request.urlopen = urlopen
+        self.addCleanup(lambda: setattr(namespace["urllib"].request, "urlopen", ORIGINAL_URLOPEN))
+        return namespace["handler"]
+
+    def event(self, kind):
+        return {"RequestType": kind, "ResponseURL": "https://example.invalid/r", "StackId": "stack",
+                "RequestId": "req", "LogicalResourceId": "RulePriorityCounter",
+                "ResourceProperties": {"TableName": "cherry-preview-sandboxes", "CounterId": "counter#rulePriority"}}
+
+    def test_create_puts_the_counter_once(self):
+        calls = []
+        handler = self.load(lambda **kw: calls.append(kw))
+        handler(self.event("Create"), None)
+        self.assertEqual(calls, [{"TableName": "cherry-preview-sandboxes",
+                                  "Item": {"id": {"S": "counter#rulePriority"}, "rulePriority": {"N": "0"}},
+                                  "ConditionExpression": "attribute_not_exists(id)"}])
+        method, url, body = self.sent[0]
+        self.assertEqual((method, url, body["Status"], body["PhysicalResourceId"]),
+                         ("PUT", "https://example.invalid/r", "SUCCESS", "counter#rulePriority"))
+
+    def test_an_existing_counter_is_kept(self):
+        def put_item(**_):
+            raise FakeClientError("ConditionalCheckFailedException")
+        handler = self.load(put_item)
+        handler(self.event("Update"), None)
+        self.assertEqual(self.sent[0][2]["Status"], "SUCCESS")
+
+    def test_a_failed_write_still_answers_cloudformation(self):
+        def put_item(**_):
+            raise FakeClientError("AccessDeniedException")
+        handler = self.load(put_item)
+        handler(self.event("Create"), None)
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.sent[0][2]["Status"], "FAILED")
+        self.assertIn("AccessDeniedException", self.sent[0][2]["Reason"])
+
+    def test_a_bad_event_still_answers_cloudformation(self):
+        handler = self.load(lambda **kw: None)
+        event = self.event("Create")
+        del event["ResourceProperties"]["TableName"]
+        handler(event, None)
+        self.assertEqual(self.sent[0][2]["Status"], "FAILED")
+
+    def test_delete_leaves_the_table_alone(self):
+        calls = []
+        handler = self.load(lambda **kw: calls.append(kw))
+        handler(self.event("Delete"), None)
+        self.assertEqual(calls, [])
+        self.assertEqual(self.sent[0][2]["Status"], "SUCCESS")
+
+
+import urllib.request  # noqa: E402
+
+ORIGINAL_URLOPEN = urllib.request.urlopen
+
+
+if __name__ == "__main__":
+    unittest.main()
