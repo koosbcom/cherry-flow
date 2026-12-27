@@ -196,6 +196,34 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(parts["sqs"].sent, [])
         self.assertEqual(parts["table"].items["order#o-1"]["status"], "not_queued")
 
+    def test_a_retried_not_queued_write_still_answers_503(self):
+        # The first conditional write lands, its reply is lost, the SDK retries and the condition now fails.
+        api, parts = make_api(s3=FakeS3(error=RuntimeError("no bucket")))
+        table, real_put = parts["table"], parts["table"].put_item
+
+        def put_twice(**kwargs):
+            real_put(**kwargs)
+            if "ConditionExpression" in kwargs:
+                real_put(**kwargs)
+
+        table.put_item = put_twice
+        status, body = self.post(api, {"harvest_id": "alface", "quantity": 1, "customer": "Ana"})
+        self.assertEqual((status, body["status"]), (503, "not_queued"))
+        self.assertEqual(parts["sqs"].sent, [])
+
+    def test_a_retried_queue_unknown_write_still_answers_503(self):
+        api, parts = make_api(sqs=FakeSqs(error=TimeoutError("read timed out")))
+        table, real_put = parts["table"], parts["table"].put_item
+
+        def put_twice(**kwargs):
+            real_put(**kwargs)
+            if "ConditionExpression" in kwargs:
+                real_put(**kwargs)
+
+        table.put_item = put_twice
+        status, body = self.post(api, {"harvest_id": "alface", "quantity": 1, "customer": "Ana"})
+        self.assertEqual((status, body["status"]), (503, "queue_unknown"))
+
     def test_a_storage_failure_never_overwrites_a_final_status(self):
         api, parts = make_api()
 

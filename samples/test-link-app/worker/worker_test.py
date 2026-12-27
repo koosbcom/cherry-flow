@@ -158,6 +158,19 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(handler.handler({"healthcheck": True}, None), {"ok": True})
         self.assertEqual((table.items, pay.calls), ({}, []))
 
+    def test_a_fake_external_url_that_is_not_http_is_refused(self):
+        for url in ("not-a-url", "ftp://example.test", "https://", "file:///etc/hosts", "http:///x"):
+            with self.assertRaisesRegex(ValueError, "FAKE_EXTERNAL_URL"):
+                handler.http_pay(url)
+        handler.http_pay("http://example.test:8080/base")
+
+    def test_a_health_probe_reports_a_bad_fake_external_url(self):
+        env = {"TABLE_NAME": "horta-orders", "FAKE_EXTERNAL_URL": "not-a-url"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(handler, "make_table", lambda name: FakeTable()):
+            reply = handler.handler({"healthcheck": True}, None)
+        self.assertEqual(reply["ok"], False)
+        self.assertIn("ValueError: FAKE_EXTERNAL_URL", reply["error"])
+
     def test_a_health_probe_reports_a_missing_variable(self):
         with mock.patch.dict(os.environ, {"FAKE_EXTERNAL_URL": "https://example.test"}, clear=True):
             reply = handler.handler({"healthcheck": True}, None)
