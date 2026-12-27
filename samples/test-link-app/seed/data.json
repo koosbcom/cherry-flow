@@ -1,0 +1,73 @@
+{
+  "_note": "Dados inventados para o app de exemplo Horta do Bairro.",
+  "items": [
+    {
+      "pk": "harvest#alface-crespa",
+      "harvest_id": "alface-crespa",
+      "name": "Alface crespa",
+      "unit": "maço",
+      "price_cents": 450,
+      "stock": 30,
+      "bed": "Canteiro 1"
+    },
+    {
+      "pk": "harvest#tomate-cereja",
+      "harvest_id": "tomate-cereja",
+      "name": "Tomate-cereja",
+      "unit": "caixinha 300 g",
+      "price_cents": 800,
+      "stock": 18,
+      "bed": "Canteiro 2"
+    },
+    {
+      "pk": "harvest#couve-manteiga",
+      "harvest_id": "couve-manteiga",
+      "name": "Couve-manteiga",
+      "unit": "maço",
+      "price_cents": 500,
+      "stock": 25,
+      "bed": "Canteiro 1"
+    },
+    {
+      "pk": "harvest#cenoura",
+      "harvest_id": "cenoura",
+      "name": "Cenoura",
+      "unit": "kg",
+      "price_cents": 650,
+      "stock": 12,
+      "bed": "Canteiro 3"
+    },
+    {
+      "pk": "harvest#manjericao",
+      "harvest_id": "manjericao",
+      "name": "Manjericão",
+      "unit": "vaso",
+      "price_cents": 900,
+      "stock": 8,
+      "bed": "Estufa"
+    },
+    {
+      "pk": "harvest#abobrinha",
+      "harvest_id": "abobrinha",
+      "name": "Abobrinha",
+      "unit": "kg",
+      "price_cents": 700,
+      "stock": 10,
+      "bed": "Canteiro 4"
+    },
+    {
+      "pk": "order#exemplo-0001",
+      "order_id": "exemplo-0001",
+      "harvest_id": "alface-crespa",
+      "customer": "Vizinho do 7",
+      "quantity": 2,
+      "total_cents": 900,
+      "created_at": "2026-12-20T09:00:00Z",
+      "status": "paid",
+      "payment": {
+        "status": "approved",
+        "payment_id": "pay_exemplo0001"
+      }
+    }
+  ]
+}

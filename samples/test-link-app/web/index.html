@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Horta do Bairro</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #1f2a1f; }
+  h1 { color: #2f6b2f; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .4rem; border-bottom: 1px solid #dde5dd; }
+  .ok { color: #2f6b2f; } .bad { color: #a12b2b; }
+  form { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
+  #health li { font-family: ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<h1>Horta do Bairro</h1>
+<p>Colheitas da semana e pedidos. Tudo aqui é inventado: um app de exemplo.</p>
+
+<h2>Colheitas</h2>
+<table>
+  <thead><tr><th>Item</th><th>Unidade</th><th>Preço</th><th>Estoque</th></tr></thead>
+  <tbody id="harvests"><tr><td colspan="4">Carregando…</td></tr></tbody>
+</table>
+
+<h2>Fazer um pedido</h2>
+<form id="order">
+  <select name="harvest_id" id="harvest-select" required></select>
+  <input name="quantity" type="number" min="1" max="20" value="1" required>
+  <input name="customer" placeholder="Seu apelido" maxlength="60" required>
+  <button type="submit">Pedir</button>
+</form>
+<p id="order-status"></p>
+
+<h2>Componentes</h2>
+<ul id="health"><li>Verificando…</li></ul>
+
+<script>
+const money = cents => (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+
+async function loadHarvests() {
+  const body = document.getElementById("harvests");
+  const select = document.getElementById("harvest-select");
+  try {
+    const reply = await fetch("/api/harvests");
+    const { harvests } = await reply.json();
+    body.replaceChildren(); select.replaceChildren();
+    for (const h of harvests) {
+      const row = document.createElement("tr");
+      [h.name, h.unit, money(h.price_cents), String(h.stock)].forEach(t => row.append(el("td", t)));
+      body.append(row);
+      const option = el("option", h.name); option.value = h.harvest_id; select.append(option);
+    }
+  } catch (error) {
+    const row = document.createElement("tr");
+    row.append(el("td", "Não deu para carregar: " + error, "bad"));
+    body.replaceChildren(row);
+  }
+}
+
+async function loadHealth() {
+  const list = document.getElementById("health");
+  try {
+    const reply = await fetch("/api/health");
+    const report = await reply.json();
+    list.replaceChildren(...Object.entries(report).map(([name, value]) =>
+      el("li", name + ": " + value, value === "ok" ? "ok" : "bad")));
+  } catch (error) {
+    list.replaceChildren(el("li", "service: " + error, "bad"));
+  }
+}
+
+async function watchOrder(id, status) {
+  for (let i = 0; i < 10; i++) {
+    await new Promise(r => setTimeout(r, 1500));
+    const order = await (await fetch("/api/orders/" + encodeURIComponent(id))).json();
+    status.textContent = "Pedido " + id + ": " + order.status;
+    if (order.status !== "queued") return;
+  }
+}
+
+document.getElementById("order").addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = new FormData(event.target);
+  const status = document.getElementById("order-status");
+  const reply = await fetch("/api/orders", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      harvest_id: form.get("harvest_id"), quantity: Number(form.get("quantity")), customer: form.get("customer"),
+    }),
+  });
+  const order = await reply.json();
+  if (!reply.ok) { status.textContent = order.error; return; }
+  status.textContent = "Pedido " + order.order_id + ": " + order.status + " (" + money(order.total_cents) + ")";
+  watchOrder(order.order_id, status);
+});
+
+loadHarvests();
+loadHealth();
+</script>
+</body>
+</html>
