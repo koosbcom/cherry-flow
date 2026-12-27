@@ -67,7 +67,7 @@ extension AppModel {
         chat.clonePaths = clonePaths
         let inputs = chatInputs(project: project, selected: context.card ?? context.decisionCard,
                                 claude: URL(fileURLWithPath: claude), clonePaths: clonePaths)
-        let reader = try? await trelloAccess().reader
+        let reader = try? await boardAccess().reader
         var material = await Task.detached { await assembleChatMaterial(inputs, reader: reader) }.value
         guard epoch == chatEpoch else { return }
         material.projectRules = projectRulesText(project)
@@ -176,7 +176,7 @@ extension AppModel {
     private func chatInputs(project: String, selected: String?, claude: URL, clonePaths: [SessionClone]) -> ChatInputs {
         let othersAdded = step9ByProject.keys.filter { !sameName($0, project) }.reduce(into: Set<String>()) { $0.formUnion(addedRepoNames($1)) }
         return ChatInputs(
-            project: project, tasks: snapshot.tasks, lists: trello.value ?? [],
+            project: project, tasks: snapshot.tasks, lists: boardLists.value ?? [],
             details: details.mapValues(\.comments), cached: comments,
             served: repos ?? [], businesses: repoBusinesses, configBusinesses: configBusinesses, added: addedRepoNames(project), addedByOthers: othersAdded,
             keptBusiness: step9(project).business, configuredRepos: Set(sessionCloneRepos(step: step9(project))), clonePaths: clonePaths,
@@ -264,7 +264,7 @@ extension AppModel {
             let r = await Web.load(request, store: board)
             let ok = r.status == 200
             say(ok ? String(localized: "Changed as you asked", table: "AppMessages", bundle: .cherry) : String(localized: "Not changed. \(agentError(r))", table: "AppMessages", bundle: .cherry))
-            hurryTrello()
+            hurryBoard()
             guard epoch == chatEpoch else { return } // another conversation may use this proposal id now
             chat.finished(id, ok: ok, message: ok ? "" : agentError(r))
         }
@@ -275,7 +275,7 @@ extension AppModel {
 
     /// The card as the board has it now, read from `board`.
     private func chatFreshCard(_ task: TaskItem, on board: CardStore) async -> ChatFreshCard {
-        guard let reader = try? await trelloAccess().reader else { return .unreadable }
+        guard let reader = try? await boardAccess().reader else { return .unreadable }
         let r = await Web.load(reader.board(), store: board)
         guard r.status == 200, let read = try? decodeLists(r.data) else { return .unreadable }
         for list in read {
@@ -333,7 +333,7 @@ extension AppModel {
 
     /// The card as it is now, through `cardSnapshot`.
     private func chatCardSnapshot(_ task: TaskItem?) -> CardSnapshot? {
-        cardSnapshot(task: task, desc: task.flatMap { trelloCard($0.id)?.desc } ?? "", decision: task.flatMap { t in snapshot.decisions.first { $0.card?.id == t.id } })
+        cardSnapshot(task: task, desc: task.flatMap { boardCard($0.id)?.desc } ?? "", decision: task.flatMap { t in snapshot.decisions.first { $0.card?.id == t.id } })
     }
 }
 
@@ -341,9 +341,9 @@ extension AppModel {
 struct ChatInputs: Sendable {
     var project: String
     var tasks: [TaskItem]
-    var lists: [TrelloList] // the board read, for each card's text
-    var details: [String: [TrelloComment]] // comments of cards opened in the app
-    var cached: [String: [TrelloComment]] // comments read with the questions
+    var lists: [CardList] // the board read, for each card's text
+    var details: [String: [CardComment]] // comments of cards opened in the app
+    var cached: [String: [CardComment]] // comments read with the questions
     var served: Set<String>
     var businesses: [String: String]
     var configBusinesses: Set<String> // config.json's businesses (`wip`)
@@ -360,7 +360,7 @@ struct ChatInputs: Sendable {
 
 /// Off the main actor: picks the project's cards and their text, reads comments as `loadDetails` does, runs `git log`
 /// in the clones `chatMaterial` keeps, and builds the material.
-private func assembleChatMaterial(_ i: ChatInputs, reader: TrelloReader?) async -> ChatMaterial {
+private func assembleChatMaterial(_ i: ChatInputs, reader: BoardReader?) async -> ChatMaterial {
     let own = i.tasks.filter { $0.project == i.project }
     let cardsByID = Dictionary(i.lists.flatMap(\.cards).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     let descs = Dictionary(own.map { ($0.id, cardsByID[$0.id]?.desc ?? "") }, uniquingKeysWith: { a, _ in a })

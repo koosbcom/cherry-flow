@@ -5,7 +5,7 @@ import Testing
 @testable import CherryCore
 
 @Suite struct BoardRefreshTests {
-    private func inputs(_ lists: [TrelloList], dispatcher: DispatcherData = DispatcherData(), activity: T3Activity? = nil) -> BoardRefreshInputs {
+    private func inputs(_ lists: [CardList], dispatcher: DispatcherData = DispatcherData(), activity: T3Activity? = nil) -> BoardRefreshInputs {
         BoardRefreshInputs(lists: lists, dispatcher: dispatcher, activity: activity, comments: [:], unread: [],
                            repos: nil, features: [:], resolved: [], verdicts: [:])
     }
@@ -13,16 +13,16 @@ import Testing
     @Test func equivalentTicksAndExternalMoves() throws {
         var refresh = BoardRefresh()
         let task = card("fixture")
-        let ready = [TrelloList(name: ListKind.ready.rawValue, cards: [task])]
+        let ready = [CardList(name: ListKind.ready.rawValue, cards: [task])]
         let firstUpdate = refresh.refresh(inputs(ready), now: noon)
         let first = try #require(firstUpdate)
         #expect(first.snapshot.columns().first { $0.kind == .ready }?.tasks.map(\.id) == [task.id])
         for seconds in stride(from: 10, through: 60, by: 10) {
-            let nextRead = inputs([TrelloList(name: "Ready", cards: [card("fixture")])])
+            let nextRead = inputs([CardList(name: "Ready", cards: [card("fixture")])])
             #expect((refresh.refresh(nextRead, now: noon.addingTimeInterval(Double(seconds)))) == nil)
         }
 
-        let building = [TrelloList(name: ListKind.building.rawValue, cards: [task])]
+        let building = [CardList(name: ListKind.building.rawValue, cards: [task])]
         let afterMoveUpdate = refresh.refresh(inputs(building), now: noon.addingTimeInterval(70))
         let afterMove = try #require(afterMoveUpdate)
         #expect(afterMove.snapshot.tasks(in: .ready).isEmpty)
@@ -39,7 +39,7 @@ import Testing
         var refresh = BoardRefresh()
         let live = card("live")
         let finished = card("finished", active: noon.addingTimeInterval(-7 * 86_400))
-        let lists = [TrelloList(name: "Building", cards: [live]), TrelloList(name: "Done", cards: [finished])]
+        let lists = [CardList(name: "Building", cards: [live]), CardList(name: "Done", cards: [finished])]
         let data = DispatcherData(cards: [live.id: CardState(shortLink: live.shortLink, phase: .building, builder: "fixture")])
         let activity = T3Activity([T3Thread(id: "fixture", updatedAt: ago(30), active: true)])
         let read = inputs(lists, dispatcher: data, activity: activity)
@@ -75,7 +75,7 @@ import Testing
             PhaseEvent(at: completed.addingTimeInterval(-60), card: task.shortLink, to: .building),
             PhaseEvent(at: completed, card: task.shortLink, to: .done)
         ])
-        let read = inputs([TrelloList(name: "Done", cards: [task])], dispatcher: data)
+        let read = inputs([CardList(name: "Done", cards: [task])], dispatcher: data)
         let firstUpdate = refresh.refresh(read, now: noon)
         let first = try #require(firstUpdate)
         #expect(first.cycles[""]?.tasks == 1)
@@ -90,8 +90,8 @@ import Testing
     @Test func commentIdentityAndUnreadQuestionsInvalidateTheBoard() throws {
         var refresh = BoardRefresh()
         let task = card("question")
-        var read = inputs([TrelloList(name: "Needs you", cards: [task])])
-        read.comments[task.id] = [TrelloComment(at: noon, text: "Dispatcher | Sergio ask: Fixture question", id: "first")]
+        var read = inputs([CardList(name: "Needs you", cards: [task])])
+        read.comments[task.id] = [CardComment(at: noon, text: "Dispatcher | Sergio ask: Fixture question", id: "first")]
         let firstUpdate = refresh.refresh(read, now: noon)
         let first = try #require(firstUpdate)
         read.comments[task.id]?[0].id = "second"
@@ -106,8 +106,8 @@ import Testing
     }
 
     @Test func equivalentReadsErrorsAndRecovery() throws {
-        let source = BoardSource<[TrelloList]>()
-        let lists = [TrelloList(name: "Ready", cards: [card("fixture")])]
+        let source = BoardSource<[CardList]>()
+        let lists = [CardList(name: "Ready", cards: [card("fixture")])]
         source.state = Source(value: lists, lastGood: noon)
         var refresh = BoardRefresh()
         #expect((refresh.refresh(inputs(lists), now: noon)) != nil)
@@ -143,7 +143,7 @@ import Testing
     @Test func deliverableCardsUpdateWhenTheirInputsChange() {
         var refresh = BoardFeatureRefresh()
         let task = card("fixture", desc: "Topic: Original")
-        let lists = [TrelloList(name: "Ready", cards: [task])]
+        let lists = [CardList(name: "Ready", cards: [task])]
         var data = DispatcherData()
         let initial = refresh.refresh(lists: lists, dispatcher: data, repos: nil, features: [:])
         #expect(initial?.first?.feature == "Original")

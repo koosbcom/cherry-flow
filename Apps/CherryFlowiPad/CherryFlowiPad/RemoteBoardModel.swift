@@ -20,7 +20,7 @@ final class RemoteBoardModel {
     /// The latest outcome per card ("Moved to …", "Not moved. …"), and the latest of all for the board.
     private(set) var notices: [String: String] = [:]
     private(set) var notice: String?
-    private(set) var comments: [String: [TrelloComment]] = [:]
+    private(set) var comments: [String: [CardComment]] = [:]
     private(set) var commentsProblem: [String: String] = [:]
     var commentDrafts: [String: String] = [:]
 
@@ -204,7 +204,7 @@ final class RemoteBoardModel {
                 commentReads[card, default: 0] += 1 // a read still on its way started before this comment
                 // Only the text that was sent is cleared; anything typed since stays.
                 if commentDrafts[card] == text { commentDrafts[card] = nil }
-                comments[card, default: []].insert(TrelloComment(at: Date(), text: text.trimmingCharacters(in: .whitespacesAndNewlines)), at: 0)
+                comments[card, default: []].insert(CardComment(at: Date(), text: text.trimmingCharacters(in: .whitespacesAndNewlines)), at: 0)
             }
             busyCards.remove(card)
             say(RemoteBoard.commentMessage(status: r.status, data: r.data), card: card)

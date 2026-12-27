@@ -59,7 +59,7 @@ private final class ChatHub: @unchecked Sendable {
     var db: String { home.appendingPathComponent("db.sqlite").path }
     var socket: String { home.appendingPathComponent("agent.sock").path }
     var support: URL { home.appendingPathComponent("Library/Application Support/Cherry Flow") }
-    let reader = TrelloReader(boardID: "b-chat-e2e")
+    let reader = BoardReader(boardID: "b-chat-e2e")
 
     private let served = Process()
     private let pipe = Pipe()
@@ -196,7 +196,7 @@ private final class ChatHub: @unchecked Sendable {
     func answerSender() -> AnswerSender {
         AnswerSender(
             reader: reader,
-            writer: TrelloWriter(),
+            writer: CommentWriter(),
             dispatcher: { [self] in try? loadDispatcherData() },
             web: { [self] request in
                 guard let route = agentRoute(request) else { return (nil, Data()) }
@@ -212,9 +212,9 @@ private final class ChatHub: @unchecked Sendable {
 
     /// Reads the board, per-card comments, list IDs, and dispatcher state from the live agent socket and temp dispatcher folder.
     func loadBoardState() throws -> (
-        lists: [TrelloList],
+        lists: [CardList],
         listMap: [ListKind: String],
-        comments: [String: [TrelloComment]],
+        comments: [String: [CardComment]],
         snapshot: BoardSnapshot
     ) {
         let (status, boardData) = try send(reader.board())
@@ -222,7 +222,7 @@ private final class ChatHub: @unchecked Sendable {
         let lists = try decodeLists(boardData)
         let listMap = listIDs(boardData)
 
-        var comments: [String: [TrelloComment]] = [:]
+        var comments: [String: [CardComment]] = [:]
         for card in lists.flatMap(\.cards) {
             let (cStatus, cData) = try send(reader.comments(card: card.id))
             try #require(cStatus == 200, "GET comments for \(card.id) failed: \(cStatus)")
@@ -231,7 +231,7 @@ private final class ChatHub: @unchecked Sendable {
 
         let dispatcherData = try loadDispatcherData()
         let snapshot = buildSnapshot(
-            trello: lists,
+            boardLists: lists,
             dispatcher: dispatcherData,
             t3: nil,
             comments: comments,
@@ -244,7 +244,7 @@ private final class ChatHub: @unchecked Sendable {
     func material(
         project: String = "Sample",
         selected: String? = nil,
-        board: (lists: [TrelloList], listMap: [ListKind: String], comments: [String: [TrelloComment]], snapshot: BoardSnapshot)
+        board: (lists: [CardList], listMap: [ListKind: String], comments: [String: [CardComment]], snapshot: BoardSnapshot)
     ) -> ChatMaterial {
         let cardsByID = Dictionary(board.lists.flatMap(\.cards).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let descs = Dictionary(board.snapshot.tasks.map { ($0.id, cardsByID[$0.id]?.desc ?? "") }, uniquingKeysWith: { a, _ in a })

@@ -75,10 +75,10 @@ public struct FailedReview: Equatable, Sendable {
         return parts.joined(separator: "\n\n")
     }
 
-    /// Why the reply for these findings can't go to Trello, or nil.
+    /// Why the reply for these findings can't be sent, or nil.
     public func replyProblem(fixing: Set<Int>, rest: Rest) -> String? {
         guard let text = reply(fixing: fixing, rest: rest), text.utf16.count > 16_384 else { return nil }
-        return coreText("This reply is %@ characters, and Trello takes at most 16,384. Untick some findings, or write your own answer below.", table: "Decisions", text.utf16.count.formatted())
+        return coreText("This reply is %@ characters, and an answer takes at most 16,384. Untick some findings, or write your own answer below.", table: "Decisions", text.utf16.count.formatted())
     }
 
     /// The dispatcher reads `drop F3, F5` in the answer, shows the whole answer to the next reviewer, and starts the counts over.
@@ -125,7 +125,7 @@ private func reportsFailure(_ comment: String) -> Bool {
 private let askLimit = 1460
 
 /// `full` is the reviewer's complete text from T3, if it could be read.
-public func failedReview(ask: TrelloComment, comments: [TrelloComment], full: String?) -> FailedReview? {
+public func failedReview(ask: CardComment, comments: [CardComment], full: String?) -> FailedReview? {
     guard classify(ask: ask.text, pr: nil).kind == .reviewFailed else { return nil }
     // A ledger ask carries the open findings with their ids. The reviewer's own text is in another format, so it is not used.
     if ask.text.hasPrefix("Round ") {

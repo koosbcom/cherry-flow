@@ -8,20 +8,20 @@ import Testing
     private func key(_ id: String, folder: String = "/invented/board") -> CardRelationsDraftKey {
         let store = CardStore.cherry(socket: "/invented/socket")
         return CardRelationsDraftKey(
-            origin: CardRelationsOrigin(folder: folder, store: store, trelloStore: store, boardID: "board", canonicalBoardID: "board", sample: false),
+            origin: CardRelationsOrigin(folder: folder, store: store, boardStore: store, boardID: "board", canonicalBoardID: "board", sample: false),
             cardID: id
         )
     }
 
-    private func reply(_ text: String, id: String? = nil) -> TrelloComment {
-        TrelloComment(at: noon, text: text, id: id)
+    private func reply(_ text: String, id: String? = nil) -> CardComment {
+        CardComment(at: noon, text: text, id: id)
     }
 
     @Test("CF-512 duplicate readers issue one request and both callbacks see the publication")
     func duplicateReaders() async throws {
         let source = ControlledComments()
         let key = key("a")
-        var published: [TrelloComment]?
+        var published: [CardComment]?
         var callbackResults: [Bool] = []
         let first = try #require(reads.request(key, after: { callbackResults.append($0 && published != nil) }, load: source.load) {
             published = $0
@@ -44,7 +44,7 @@ import Testing
     func reopensOutOfOrder() async throws {
         let first = ControlledComments(), second = ControlledComments(), third = ControlledComments()
         let a = key("a"), b = key("b")
-        var published: [String: [TrelloComment]] = [:]
+        var published: [String: [CardComment]] = [:]
         var callbackResults: [Bool] = []
         let oldA = try #require(reads.request(a, after: { callbackResults.append($0) }, load: first.load) {
             published[a.cardID] = $0
@@ -75,9 +75,9 @@ import Testing
     func failureThenRecovery() async throws {
         let failed = ControlledComments(), recovered = ControlledComments()
         let key = key("a")
-        var results: [[TrelloComment]?] = []
+        var results: [[CardComment]?] = []
         var callbacks: [Bool] = []
-        func publish(_ found: [TrelloComment]?) -> Bool {
+        func publish(_ found: [CardComment]?) -> Bool {
             results.append(found)
             return found != nil
         }
@@ -100,7 +100,7 @@ import Testing
         let old = ControlledComments(), other = ControlledComments(), current = ControlledComments()
         let a = key("a"), otherA = key("a", folder: "/invented/other")
         var callbacks: [Bool] = []
-        func unexpected(_ found: [TrelloComment]?) -> Bool {
+        func unexpected(_ found: [CardComment]?) -> Bool {
             Issue.record("Old origin published: \(String(describing: found))")
             return false
         }
@@ -112,7 +112,7 @@ import Testing
         let switched = try #require(switchedTask)
         await other.waitForRequest()
         reads.reset()
-        var published: [TrelloComment]?
+        var published: [CardComment]?
         let returned = try #require(reads.request(a, load: current.load) {
             published = $0
             return $0 != nil
@@ -133,7 +133,7 @@ import Testing
         let source = ControlledComments(), key = key("a")
         let missing = reply("posted after the snapshot", id: "c2")
         let present = reply("already there", id: "c1")
-        var published: [TrelloComment]?
+        var published: [CardComment]?
         let read = try #require(reads.request(key, load: source.load) {
             published = $0
             return $0 != nil
@@ -148,10 +148,10 @@ import Testing
 }
 
 @MainActor private final class ControlledComments {
-    private var pending: CheckedContinuation<[TrelloComment]?, Never>?
+    private var pending: CheckedContinuation<[CardComment]?, Never>?
     private var started: CheckedContinuation<Void, Never>?
 
-    func load() async -> [TrelloComment]? {
+    func load() async -> [CardComment]? {
         await withCheckedContinuation {
             pending = $0
             started?.resume()
@@ -163,7 +163,7 @@ import Testing
         if pending == nil { await withCheckedContinuation { started = $0 } }
     }
 
-    func finish(_ result: [TrelloComment]?) {
+    func finish(_ result: [CardComment]?) {
         pending?.resume(returning: result)
         pending = nil
     }

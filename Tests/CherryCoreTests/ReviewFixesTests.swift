@@ -6,7 +6,7 @@ import Testing
 
 private struct Shelf {
     var book = DeliverableBook()
-    var lists: [String: [TrelloCard]] = [:]
+    var lists: [String: [BoardCard]] = [:]
     var states: [String: CardState] = [:]
 
     mutating func put(_ link: String, _ list: String, phase: Phase? = nil) {
@@ -15,7 +15,7 @@ private struct Shelf {
         states["id-\(link)"] = phase.map { CardState(shortLink: link, repo: "acme/storefront", phase: $0, phaseAt: ago(5)) }
     }
     var data: DispatcherData { DispatcherData(cards: states) }
-    var board: [FeatureCard] { featureCards(lists.map { TrelloList(name: $0.key, cards: $0.value) }, dispatcher: data, repos: ["acme/storefront"], features: book.features) }
+    var board: [FeatureCard] { featureCards(lists.map { CardList(name: $0.key, cards: $0.value) }, dispatcher: data, repos: ["acme/storefront"], features: book.features) }
     mutating func make() -> Bool { book.save(Deliverable(id: "d", project: "Storefront", feature: "PI-33", name: "Upload", rollout: "id-ROLL0001"), board: board, dispatcher: data) }
     mutating func look() -> [String] { book.look(board, dispatcher: data).map(\.id) }
     var d: Deliverable { book.deliverables.first ?? Deliverable(project: "", feature: "", name: "missing") }
@@ -23,9 +23,9 @@ private struct Shelf {
 
 @Suite struct ReviewFixesTests {
     @Test("G1 a pause asked for while checking an unclear post stops the group") func busyAfterPost() async {
-        let reader = TrelloReader(boardID: "b"), writer = TrelloWriter()
+        let reader = BoardReader(boardID: "b"), writer = CommentWriter()
         let state = DispatcherData(cards: ["id-1": CardState(shortLink: "A", phase: .asking, phaseAt: ago(30), askAt: ago(30))])
-        let answer = PendingAnswer(id: "id-1", title: "T", text: "go on", typed: false, ask: TrelloComment(at: ago(30), text: "Q"), sendAt: noon)
+        let answer = PendingAnswer(id: "id-1", title: "T", text: "go on", typed: false, ask: CardComment(at: ago(30), text: "Q"), sendAt: noon)
         let comments = json(#"[{"date":"2026-12-08T11:30:00.000Z","data":{"text":"Dispatcher | Sergio ask: Q"}}]"#)
         let calls = Counter()
         let r = await AnswerSender(reader: reader, writer: writer, dispatcher: { state }, web: { request in
@@ -35,7 +35,7 @@ private struct Shelf {
             return (200, json(#"{"closed":false,"list":{"name":"Needs Sergio"}}"#))
         }, pause: { _ in }).send(answer)
         guard case .unsure(let why) = r else { Issue.record("expected unsure, got \(r)"); return }
-        #expect(why.contains(trelloBusy))
+        #expect(why.contains(storeBusy))
 
         let group = await sendTogether(["a", "b", "c"], pause: {}) { $0 == "a" ? .unsure(why) : .sent(AnswerWindow(askAt: noon)) }
         #expect(group == GroupResult(sent: [], held: ["b", "c"]))
@@ -58,9 +58,9 @@ private struct Shelf {
         #expect(picked.update(.pickedUp, now: noon) == nil && picked.finished && picked.pickedAt == noon)
     }
 
-    @Test("G3 a failed-review reply too long for Trello says so instead of offering to send") func tooLong() throws {
+    @Test("G3 a failed-review reply too long to send says so instead of offering to send") func tooLong() throws {
         let long = String(repeating: "x", count: 9000)
-        let ask = TrelloComment(at: noon, text: "Verifier failed it 3 times, after a decider round.\nLatest findings:\n1. **AC1.** a")
+        let ask = CardComment(at: noon, text: "Verifier failed it 3 times, after a decider round.\nLatest findings:\n1. **AC1.** a")
         let r = try #require(failedReview(ask: ask, comments: [], full: "1. **AC1.** a \(long)\n2. **AC2.** b \(long)"))
         let text = try #require(r.reply(fixing: [1, 2], rest: .leaveOut))
         #expect(answerProblem(text, AnswerWindow(askAt: noon, resumeTo: "building")) != nil)

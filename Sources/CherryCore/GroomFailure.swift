@@ -35,7 +35,7 @@ extension DispatcherData {
     }
 
     /// A To Do card whose groomer failed less than an hour ago: when it tries again, and why it failed if the log says.
-    func activeGroomFailure(for card: TrelloCard, in list: ListKind, clock: inout BoardRefreshClock) -> (retryAt: Date, reason: String?)? {
+    func activeGroomFailure(for card: BoardCard, in list: ListKind, clock: inout BoardRefreshClock) -> (retryAt: Date, reason: String?)? {
         // The groom entry alone decides: a leftover entry in `cards` does not hide a recent failure.
         guard list == .toDo, let failed = groomFailures[card.id] else { return nil }
         let retryAt = failed.addingTimeInterval(groomRetryInterval)

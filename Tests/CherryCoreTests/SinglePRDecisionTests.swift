@@ -22,7 +22,7 @@ func singlePRDeliverable(card: String = "CF-prod", stage: CardStage = .needsYou,
 }
 
 /// The decision BoardSnapshot builds for the prod card from these comments.
-func singlePRDecision(_ comments: [TrelloComment], card: String = "CF-prod") -> Decision {
+func singlePRDecision(_ comments: [CardComment], card: String = "CF-prod") -> Decision {
     let ask = latestAsk(comments)
     var d = ask.map { classify(ask: $0.text, pr: nil) } ?? Decision(kind: .other)
     d.ask = ask
@@ -30,8 +30,8 @@ func singlePRDecision(_ comments: [TrelloComment], card: String = "CF-prod") -> 
     return d
 }
 
-func rolloutComments(_ note: String?, ask: String = askText) -> [TrelloComment] {
-    (note.map { [TrelloComment(at: ago(20), text: $0)] } ?? []) + [TrelloComment(at: ago(10), text: ask)]
+func rolloutComments(_ note: String?, ask: String = askText) -> [CardComment] {
+    (note.map { [CardComment(at: ago(20), text: $0)] } ?? []) + [CardComment(at: ago(10), text: ask)]
 }
 
 extension SinglePRRolloutTests {
@@ -78,14 +78,14 @@ extension SinglePRRolloutTests {
         #expect(review.blockers == ["It cannot be approved yet: changes were requested on owner/repo#12."])
 
         // A later Checks: line wins over the note, as on the rollout panel.
-        let later = rolloutComments(note) + [TrelloComment(at: ago(5), text: "Checks: owner/repo: red")]
+        let later = rolloutComments(note) + [CardComment(at: ago(5), text: "Checks: owner/repo: red")]
         let a = try #require(withSinglePRApproval(singlePRDecision(later), deliverables: [singlePRDeliverable()]) { later }.singlePR)
         #expect(!a.canApprove)
     }
 
     @Test("CF-607 AC4 single PR changed, nota ausente ou inválida e entrega não encontrada ficam como hoje") func approvalFallsBack() {
         let ok = singlePRDeliverable()
-        func unchanged(_ comments: [TrelloComment], _ deliverables: [Deliverable], card: String = "CF-prod", _ why: String) {
+        func unchanged(_ comments: [CardComment], _ deliverables: [Deliverable], card: String = "CF-prod", _ why: String) {
             let before = singlePRDecision(comments, card: card)
             let after = withSinglePRApproval(before, deliverables: deliverables) { comments }
             #expect(after == before, "\(why)")
@@ -107,7 +107,7 @@ extension SinglePRRolloutTests {
         _ = withSinglePRApproval(singlePRDecision(rolloutComments(note)), deliverables: []) { read = true; return [] }
         #expect(!read)
         // Comments that hold a newer ask than the decision's do not lend it their note.
-        let newer = rolloutComments(note) + [TrelloComment(at: ago(1), text: askText)]
+        let newer = rolloutComments(note) + [CardComment(at: ago(1), text: askText)]
         let stale = singlePRDecision(rolloutComments(note))
         #expect(withSinglePRApproval(stale, deliverables: [ok]) { newer }.singlePR == nil)
     }
@@ -125,13 +125,13 @@ extension SinglePRRolloutTests {
     @Test("CF-607 F5 F6 um novo pedido sem nota nova ou um PR número 0 ficam como hoje") func staleOrZeroNote() {
         let ok = singlePRDeliverable()
         // A second ask with no answer and no note between the two asks: the old note is not this ask's.
-        let again = rolloutComments(note) + [TrelloComment(at: ago(2), text: askText)]
+        let again = rolloutComments(note) + [CardComment(at: ago(2), text: askText)]
         #expect(withSinglePRApproval(singlePRDecision(again), deliverables: [ok]) { again }.singlePR == nil)
         // A fresh note between the two asks is this ask's.
-        let fresh = again.dropLast() + [TrelloComment(at: ago(5), text: note), TrelloComment(at: ago(2), text: askText)]
+        let fresh = again.dropLast() + [CardComment(at: ago(5), text: note), CardComment(at: ago(2), text: askText)]
         #expect(withSinglePRApproval(singlePRDecision(Array(fresh)), deliverables: [ok]) { Array(fresh) }.singlePR != nil)
         // A note posted after the active ask is not this ask's note (the decider's rule): the decision stays as it was.
-        let after = [TrelloComment(at: ago(10), text: askText), TrelloComment(at: ago(5), text: note)]
+        let after = [CardComment(at: ago(10), text: askText), CardComment(at: ago(5), text: note)]
         let asked = singlePRDecision(after)
         #expect(withSinglePRApproval(asked, deliverables: [ok]) { after } == asked)
 
@@ -155,8 +155,8 @@ extension SinglePRRolloutTests {
     @Test("CF-607 F8 Decisões e Entregas mostram o mesmo estado do PR") func sameStateAsDeliverables() throws {
         let red = "Builder | Single PR: owner/repo#12@abc1234\nChecks: owner/repo: red"
         let green = "Dispatcher | Single PR: owner/repo#12@abc1234\nChecks: owner/repo: green"
-        let c = [TrelloComment(at: ago(40), text: red), TrelloComment(at: ago(30), text: askText),
-                 TrelloComment(at: ago(20), text: green), TrelloComment(at: ago(10), text: askText)]
+        let c = [CardComment(at: ago(40), text: red), CardComment(at: ago(30), text: askText),
+                 CardComment(at: ago(20), text: green), CardComment(at: ago(10), text: askText)]
         let panel = try #require(pendingRollout(comments: c)) // what Deliverables shows
         let a = try #require(withSinglePRApproval(singlePRDecision(c), deliverables: [singlePRDeliverable()]) { c }.singlePR)
         #expect(a.canApprove == panel.choice.canApprove)
@@ -165,10 +165,10 @@ extension SinglePRRolloutTests {
     }
 
     @Test("CF-607 F9 a nota mais nova depois do pedido anterior sem SHA tira o atalho") func newestNoteWithoutSHA() {
-        let c = [TrelloComment(at: ago(40), text: "Builder | Single PR: owner/repo#12@abc1234\nChecks: owner/repo: green"),
-                 TrelloComment(at: ago(30), text: askText),
-                 TrelloComment(at: ago(20), text: "Dispatcher | Single PR: owner/repo#34"),
-                 TrelloComment(at: ago(10), text: askText)]
+        let c = [CardComment(at: ago(40), text: "Builder | Single PR: owner/repo#12@abc1234\nChecks: owner/repo: green"),
+                 CardComment(at: ago(30), text: askText),
+                 CardComment(at: ago(20), text: "Dispatcher | Single PR: owner/repo#34"),
+                 CardComment(at: ago(10), text: askText)]
         let before = singlePRDecision(c)
         let after = withSinglePRApproval(before, deliverables: [singlePRDeliverable()]) { c }
         #expect(after.singlePR == nil)
@@ -177,10 +177,10 @@ extension SinglePRRolloutTests {
 
     @Test("CF-607 F9 PRs e SHAs diferentes dos do painel Aprovar PR único tiram o atalho") func notePairsDifferFromPanel() throws {
         // The panel prefers the Builder note (#12@abc1234); the newest note for this ask names another head.
-        let c = [TrelloComment(at: ago(30), text: askText),
-                 TrelloComment(at: ago(25), text: "Builder | Single PR: owner/repo#12@abc1234\nChecks: owner/repo: green"),
-                 TrelloComment(at: ago(20), text: "Dispatcher | Single PR: owner/repo#12@def5678\nChecks: owner/repo: green"),
-                 TrelloComment(at: ago(10), text: askText)]
+        let c = [CardComment(at: ago(30), text: askText),
+                 CardComment(at: ago(25), text: "Builder | Single PR: owner/repo#12@abc1234\nChecks: owner/repo: green"),
+                 CardComment(at: ago(20), text: "Dispatcher | Single PR: owner/repo#12@def5678\nChecks: owner/repo: green"),
+                 CardComment(at: ago(10), text: askText)]
         let panel = try #require(pendingRollout(comments: c))
         #expect(panel.choice.prs == [SinglePRRef(repo: "owner/repo", number: 12, sha: "abc1234")])
         let before = singlePRDecision(c)
@@ -194,18 +194,12 @@ extension SinglePRRolloutTests {
         #expect(projectShowing(d, selected: "Garden") == "Shop")
     }
 
-    @Test("CF-607 AC5 Abrir o cartão só fala em Trello no quadro do Trello") func openCardDetail() {
+    @Test("CF-607 AC5 Abrir o cartão diz para ler tudo no cartão") func openCardDetail() {
         let d = classify(ask: "Builder is blocked (decision): something else", pr: URL(string: "https://github.com/owner/repo/pull/3"))
-        #expect(onBoard(d, trello: true) == d)
-        let cherry = onBoard(d, trello: false)
-        let open = cherry.alternatives.first { $0.action == .openCard }
+        let open = d.alternatives.first { $0.action == .openCard }
         #expect(open?.label == "Open the card")
         #expect(open?.detail == "Read everything on the card.")
         #expect(open?.key == "Open the card")
-        #expect(cherry.alternatives.filter { $0.action != .openCard } == d.alternatives.filter { $0.action != .openCard })
-        // "Open the list" also opens the card but keeps its own detail.
-        let access = classify(ask: "these cards wait in To Do for access: a key", pr: nil)
-        #expect(onBoard(access, trello: false).recommended == access.recommended)
     }
 }
 
@@ -224,7 +218,7 @@ extension DecisionsCoreTextTests {
         translated(a.blockers, "blockers")
         #expect(shown[0].question.contains("owner/repo#12"))
 
-        let open = withCoreText(Self.pt) { onBoard(classify(ask: "Builder is blocked (decision): x", pr: nil), trello: false) }.alternatives.first { $0.action == .openCard }
+        let open = withCoreText(Self.pt) { classify(ask: "Builder is blocked (decision): x", pr: nil) }.alternatives.first { $0.action == .openCard }
         translated([open?.detail ?? ""], "open the card")
         #expect(open?.key == "Open the card")
     }

@@ -11,15 +11,15 @@ extension Router {
         let data = dispatcher()
         // The iPad is the user's, so it sees renamed businesses under their new names, like the app.
         let lists = try decodeLists(store.lists(shown: true))
-        // Only questions need comments, and only cards waiting for the user carry one. As many as the Mac reads from Trello,
+        // Only questions need comments, and only cards waiting for the user carry one. As many as the Mac reads,
         // so a run of newer comments hides the question from neither.
-        var comments: [String: [TrelloComment]] = [:], unread: Set<String> = []
+        var comments: [String: [CardComment]] = [:], unread: Set<String> = []
         for list in lists where ListKind(listName: list.name) == .needsYou {
             for card in list.cards {
                 if let read = try? decodeComments(store.comments(card.id, limit: Router.commentsRead)) { comments[card.id] = read } else { unread.insert(card.id) }
             }
         }
-        let snapshot = buildSnapshot(trello: lists, dispatcher: data ?? DispatcherData(), t3: nil, comments: comments, unread: unread, now: now())
+        let snapshot = buildSnapshot(boardLists: lists, dispatcher: data ?? DispatcherData(), t3: nil, comments: comments, unread: unread, now: now())
 
         let columns: [[String: Any]] = snapshot.columns().map { column in
             ["kind": column.kind.rawValue, "cards": column.tasks.map { t -> [String: Any] in
@@ -66,7 +66,7 @@ extension Router {
         return out
     }
 
-    /// The Mac's limit when it reads a card's comments from Trello (`TrelloReader.comments`).
+    /// The Mac's limit when it reads a card's comments (`BoardReader.comments`).
     static let commentsRead = 200
 
     /// With milliseconds, like the dispatcher's own times, so the iPad's window is the dispatcher's.

@@ -80,7 +80,7 @@ public struct RemoteSnapshot: Decodable, Equatable, Sendable {
         }
 
         /// The question as the outbox records it, so the Mac and the iPad keep the same kind of pending answer.
-        var ask: TrelloComment { TrelloComment(at: answerWindow?.askAt ?? .distantPast, text: question) }
+        var ask: CardComment { CardComment(at: answerWindow?.askAt ?? .distantPast, text: question) }
     }
 
     public var columns: [Column]

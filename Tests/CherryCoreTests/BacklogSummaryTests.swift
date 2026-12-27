@@ -125,7 +125,7 @@ import Testing
             doneAt: twoDaysAgo
         )
         let snapshot = buildSnapshot(
-            trello: [TrelloList(name: "Done", cards: [doneCard])],
+            boardLists: [CardList(name: "Done", cards: [doneCard])],
             dispatcher: DispatcherData(cards: [doneCard.id: state]),
             t3: nil,
             now: noon
@@ -148,7 +148,7 @@ import Testing
             doneAt: sixDaysEighteenHoursAgo
         )
         let snapshot = buildSnapshot(
-            trello: [TrelloList(name: "Done", cards: [doneCard])],
+            boardLists: [CardList(name: "Done", cards: [doneCard])],
             dispatcher: DispatcherData(cards: [doneCard.id: state]),
             t3: nil,
             now: noon

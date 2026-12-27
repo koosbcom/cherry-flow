@@ -11,7 +11,7 @@ private func task(_ list: ListKind, id: String = "CF-9") -> TaskItem {
 private func decision(_ list: ListKind?) -> Decision {
     var d = classify(ask: "Builder asks: the work is already on main. Close it as a no-op?", pr: nil)
     d.card = list.map { task($0) }
-    d.ask = TrelloComment(at: ago(30), text: "Builder asks: the work is already on main. Close it as a no-op?", id: "c41")
+    d.ask = CardComment(at: ago(30), text: "Builder asks: the work is already on main. Close it as a no-op?", id: "c41")
     return d
 }
 
@@ -23,9 +23,9 @@ private actor World {
     func add(_ s: String) { log.append(s) }
 }
 
-private let shownAsk = TrelloComment(at: ago(30), text: "Dispatcher | Sergio ask: Builder asks: the work is already on main. Close it as a no-op?", id: "c41")
+private let shownAsk = CardComment(at: ago(30), text: "Dispatcher | Sergio ask: Builder asks: the work is already on main. Close it as a no-op?", id: "c41")
 
-private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: Int? = 200, stop: SendBackProblem? = nil, logStop: Bool = false) -> DeliveredSteps {
+private func steps(_ w: World, comments: [CardComment]? = [shownAsk], status: Int? = 200, stop: SendBackProblem? = nil, logStop: Bool = false) -> DeliveredSteps {
     DeliveredSteps(
         readComments: { await w.add("read"); return comments },
         stopBuilder: { if logStop { await w.add("stop builder") }; return stop },
@@ -59,13 +59,13 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
             // The dispatcher's own rule: /^\s*[^|\n]{2,40} \|/ is a bot's comment, skipped by humanComments.
             #expect(looksSigned(text) && text.firstMatch(of: /^\s*[^|\n]{2,40} \|/) != nil)
             #expect(!text.lowercased().hasPrefix("override:") && !text.hasPrefix("Dispatcher |"))
-            #expect(latestAsk([TrelloComment(at: noon, text: text)]) == nil) // not taken for a new ask either
+            #expect(latestAsk([CardComment(at: noon, text: text)]) == nil) // not taken for a new ask either
         }
     }
 
     @Test("F2 a dispatcher status comment after the ask does not block; the write waits only on comments after the read") func statusComment() async throws {
-        let status = TrelloComment(at: ago(10), text: "Dispatcher | Dispatcher error 3x while waiting: timeout. Still retrying.", id: "c44")
-        let bot = TrelloComment(at: ago(5), text: "Trello Desk | synced", id: "c45")
+        let status = CardComment(at: ago(10), text: "Dispatcher | Dispatcher error 3x while waiting: timeout. Still retrying.", id: "c44")
+        let bot = CardComment(at: ago(5), text: "Trello Desk | synced", id: "c45")
         #expect(deliveryCheck(comments: [bot, status, shownAsk], shown: decision(.needsYou).ask) == .go(since: "c45"))
         let w = World()
         let text = try await performMarkDelivered(decision(.needsYou), reason: "", now: noon, steps: steps(w, comments: [status, shownAsk])).get()
@@ -73,8 +73,8 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
     }
 
     @Test("F2 S3 a newer question, or an answer the dispatcher already passed on, refuses before any write") func refusedOnFreshRead() async {
-        let newer = TrelloComment(at: ago(2), text: "Dispatcher | Sergio ask: Verifier asks: which branch?", id: "c50")
-        let resumed = TrelloComment(at: ago(3), text: "Dispatcher | Got Sergio's answer; resuming building.", id: "c49")
+        let newer = CardComment(at: ago(2), text: "Dispatcher | Sergio ask: Verifier asks: which branch?", id: "c50")
+        let resumed = CardComment(at: ago(3), text: "Dispatcher | Got Sergio's answer; resuming building.", id: "c49")
         guard case .refuse(let a) = deliveryCheck(comments: [newer, shownAsk], shown: shownAsk), case .refuse(let b) = deliveryCheck(comments: [resumed, shownAsk], shown: shownAsk) else {
             Issue.record("expected refusals"); return
         }
@@ -88,7 +88,7 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
     }
 
     @Test("F6 a reply the dispatcher has not taken yet refuses the delivery, except where replies are ignored") func pendingReply() async {
-        let reply = TrelloComment(at: ago(5), text: "Looks done to me, close it.", id: "c45")
+        let reply = CardComment(at: ago(5), text: "Looks done to me, close it.", id: "c45")
         guard case .refuse(let why) = deliveryCheck(comments: [reply, shownAsk], shown: shownAsk) else { Issue.record("expected a refusal"); return }
         #expect(why == "A reply on this card still waits for the dispatcher, and it would resume the card. Mark it delivered once the dispatcher has taken it.")
         #expect(deliveryCheck(comments: [reply, shownAsk], shown: shownAsk, readsReplies: false) == .go(since: "c45"))
@@ -104,7 +104,7 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
     }
 
     @Test("F1 a stopped card with an old reply is delivered") func stoppedOldReply() async {
-        let reply = TrelloComment(at: ago(5), text: "Looks done to me, close it.", id: "c45")
+        let reply = CardComment(at: ago(5), text: "Looks done to me, close it.", id: "c45")
         var stopped = decision(.needsYou); stopped.card?.phase = .stopped
         let w = World()
         let r = await performMarkDelivered(stopped, reason: "", now: noon, steps: steps(w, comments: [reply, shownAsk]))
@@ -120,8 +120,8 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
     }
 
     @Test("F1 a stopped card whose last answer the dispatcher took is delivered") func stoppedAfterReceipt() async {
-        let reply = TrelloComment(at: ago(6), text: "Accepted, the work is on main.", id: "c45")
-        let receipt = TrelloComment(at: ago(5), text: "Dispatcher | Got Sergio's answer; resuming building.", id: "c46")
+        let reply = CardComment(at: ago(6), text: "Accepted, the work is on main.", id: "c45")
+        let receipt = CardComment(at: ago(5), text: "Dispatcher | Got Sergio's answer; resuming building.", id: "c46")
         var stopped = decision(.needsYou); stopped.card?.phase = .stopped
         let w = World()
         if case .failure(let p) = await performMarkDelivered(stopped, reason: "", now: noon, steps: steps(w, comments: [receipt, reply, shownAsk])) { Issue.record("must go ahead: \(p.message)") }
@@ -193,7 +193,7 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
 
     @Test("F10 delivering board B's card leaves board A's held send-back and handled ask, even when their comment ids match") func clearOnlyOwnBoard() throws {
         let plan = SendBackPlan(route: .builder(thread: "thread-a"), cardComment: "Sent back", builderMessage: "fix", head: "fb83cc2")
-        let askA = TrelloComment(at: ago(9), text: "approve to ship.", id: "c1") // board B also has a c1 on its CF-1
+        let askA = CardComment(at: ago(9), text: "approve to ship.", id: "c1") // board B also has a c1 on its CF-1
         var ledger = SendBackLedger()
         ledger.followed["CF-1"] = SentBack(plan: plan, progress: SendBackProgress(told: true), at: ago(1), board: "board-a")
         ledger.held["CF-1"] = HeldSendBack(note: "n", ask: askA, board: "board-a"); ledger.handled["CF-1"] = askA
@@ -212,7 +212,7 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
     }
 
     @Test("F10 a refresh of board B neither drops nor sends board A's held send-back") func refreshLeavesOtherBoard() throws {
-        let askA = TrelloComment(at: ago(9), text: "approve to ship.", id: "c1")
+        let askA = CardComment(at: ago(9), text: "approve to ship.", id: "c1")
         var ledger = SendBackLedger()
         ledger.held["CF-1"] = HeldSendBack(note: "keep the old API", ask: askA, board: "board-a"); ledger.handled["CF-1"] = askA
         // B's CF-1 is stopped after its delivery: on board A that would drop the held send-back, on board B it is not looked at.
@@ -309,8 +309,8 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         var l = SendBackLedger()
         let plan = SendBackPlan(route: .builder(thread: "thread-build-7"), cardComment: "Sent back", builderMessage: "fix", head: "fb83cc2")
         l.followed["CF-9"] = SentBack(plan: plan, progress: SendBackProgress(told: true, commented: true, moved: true), at: ago(5))
-        l.held["CF-8"] = HeldSendBack(note: "n", ask: TrelloComment(at: ago(9), text: "approve to ship.", id: "c8"), board: "board-a")
-        l.handled["CF-8"] = TrelloComment(at: ago(9), text: "approve to ship.", id: "c8")
+        l.held["CF-8"] = HeldSendBack(note: "n", ask: CardComment(at: ago(9), text: "approve to ship.", id: "c8"), board: "board-a")
+        l.handled["CF-8"] = CardComment(at: ago(9), text: "approve to ship.", id: "c8")
         l.delivered("CF-9", board: "board-a", builder: "thread-build-7")
         l.delivered("CF-8", board: "board-a", builder: nil)
         #expect(l.followed.isEmpty && l.held.isEmpty && l.handled.isEmpty)
@@ -347,7 +347,7 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         // Both send-back entries (a click or a held one, and a retry of missing steps) check it before telling the builder.
         let glue = try sourceLines("Sources/CherryFlow/AppModel+SendBack15.swift").joined(separator: "\n")
         let guardLine = "guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: deliveringHere, delivered: deliveryHolds) else { return }"
-        for entry in ["private func sendBack(card id: String, title: String, pr: URL, ask: TrelloComment, note: String) async {", "private func finishSendBack(card id: String, pr: URL, sent: SentBack) async {"] {
+        for entry in ["private func sendBack(card id: String, title: String, pr: URL, ask: CardComment, note: String) async {", "private func finishSendBack(card id: String, pr: URL, sent: SentBack) async {"] {
             let body = try #require(glue.components(separatedBy: entry).dropFirst().first)
             #expect(body.split(separator: "\n").prefix(3).contains { $0.contains(guardLine) }, "\(entry)")
         }
@@ -358,7 +358,7 @@ private func steps(_ w: World, comments: [TrelloComment]? = [shownAsk], status: 
         #expect(delivered.contains("if p.unknownOutcome { delivered16.unsure[key] = Date() }"))
         #expect(delivered.contains("var deliveryHolds: Set<String> { markedDelivered.union(onThisStore(delivered16.unsure.keys)) }"))
         let model = try sourceLines("Sources/CherryFlow/AppModel.swift").joined(separator: "\n")
-        let published = try #require(model.range(of: "snapshotStore = trelloStore; boardReadBegun = readBegun; snapshotFolder = readFolder"))
+        let published = try #require(model.range(of: "snapshotStore = boardStore; boardReadBegun = readBegun; snapshotFolder = readFolder"))
         let reconciled = try #require(model.range(of: "if !initialReadsPending {\n            reconcileDeliveries()"))
         #expect(published.upperBound < reconciled.lowerBound)
     }

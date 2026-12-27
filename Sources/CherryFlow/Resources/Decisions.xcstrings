@@ -1055,16 +1055,6 @@
         }
       }
     },
-    "Read everything on Trello." : {
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Leia tudo no Trello."
-          }
-        }
-      }
-    },
     "Read everything on the card." : {
       "localizations" : {
         "pt-BR" : {
@@ -1767,12 +1757,12 @@
         }
       }
     },
-    "This reply is %@ characters, and Trello takes at most 16,384. Untick some findings, or write your own answer below." : {
+    "This reply is %@ characters, and an answer takes at most 16,384. Untick some findings, or write your own answer below." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta resposta tem %@ caracteres, e o Trello aceita no máximo 16.384. Desmarque alguns achados, ou escreva sua própria resposta abaixo."
+            "value" : "Esta resposta tem %@ caracteres, e o máximo é 16.384. Desmarque alguns achados, ou escreva sua própria resposta abaixo."
           }
         }
       }
@@ -1837,72 +1827,72 @@
         }
       }
     },
-    "Trello did not confirm it%@, and the answer is not on the card." : {
+    "Cherry Flow did not confirm it%@, and the answer is not on the card." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Trello não confirmou o envio%@, e a resposta não está no cartão."
+            "value" : "O Cherry Flow não confirmou o envio%@, e a resposta não está no cartão."
           }
         }
       }
     },
-    "Trello did not confirm it%@. It may have arrived, so look at the card first." : {
+    "Cherry Flow did not confirm it%@. It may have arrived, so look at the card first." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Trello não confirmou o envio%@. A resposta pode ter chegado, então olhe o cartão primeiro."
+            "value" : "O Cherry Flow não confirmou o envio%@. A resposta pode ter chegado, então olhe o cartão primeiro."
           }
         }
       }
     },
-    "Trello did not show the card%@." : {
+    "Cherry Flow did not show the card%@." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Trello não mostrou o cartão%@."
+            "value" : "O Cherry Flow não mostrou o cartão%@."
           }
         }
       }
     },
-    "Trello did not show the comments on the card." : {
+    "Cherry Flow did not show the comments on the card." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Trello não mostrou os comentários do cartão."
+            "value" : "O Cherry Flow não mostrou os comentários do cartão."
           }
         }
       }
     },
-    "Trello is asking for fewer requests. Try again in a few minutes." : {
+    "Cherry Flow is busy. Try again in a few minutes." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Trello está pedindo menos requisições. Tente de novo em alguns minutos."
+            "value" : "O Cherry Flow está ocupado. Tente de novo em alguns minutos."
           }
         }
       }
     },
-    "Trello refused the comment%@." : {
+    "Cherry Flow refused the comment%@." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Trello recusou o comentário%@."
+            "value" : "O Cherry Flow recusou o comentário%@."
           }
         }
       }
     },
-    "Trello takes at most 16,384 characters." : {
+    "An answer takes at most 16,384 characters." : {
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Trello aceita no máximo 16.384 caracteres."
+            "value" : "Uma resposta pode ter no máximo 16.384 caracteres."
           }
         }
       }

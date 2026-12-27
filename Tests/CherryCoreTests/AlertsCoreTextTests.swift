@@ -37,12 +37,12 @@ private func asking(_ link: String, _ since: Date) -> CardState { CardState(shor
     @Test("CF-225 an access list keeps its question as data under a translated title") func access() {
         let data = DispatcherData(cards: [:], readiness: [:])
         let text = "these cards wait in To Do for access that does not exist on this Mac yet:\n- A task: a key"
-        let lists = [TrelloList(name: "Needs Sergio", cards: [card("X", "[Storefront] Task X")])]
-        func board(_ comments: [String: [TrelloComment]]) -> BoardSnapshot { buildSnapshot(trello: lists, dispatcher: data, t3: nil, comments: comments, now: at(300)) }
+        let lists = [CardList(name: "Needs Sergio", cards: [card("X", "[Storefront] Task X")])]
+        func board(_ comments: [String: [CardComment]]) -> BoardSnapshot { buildSnapshot(boardLists: lists, dispatcher: data, t3: nil, comments: comments, now: at(300)) }
         let shown: [Alert] = withCoreText(marked) {
             var w = Watcher()
             _ = w.look(Sighting(now: at(300), awakeSince: ago(60), dispatcher: data, stateSaved: at(300), board: board([:])))
-            let asked = ["id-X": [TrelloComment(at: at(299), text: "Dispatcher | Sergio ask: \(text)")]]
+            let asked = ["id-X": [CardComment(at: at(299), text: "Dispatcher | Sergio ask: \(text)")]]
             return w.look(Sighting(now: at(300), awakeSince: ago(60), dispatcher: data, stateSaved: at(300), board: board(asked))).show
         }
         #expect(shown.map(\.title) == ["PT:Access is missing"])
@@ -50,15 +50,15 @@ private func asking(_ link: String, _ since: Date) -> CardState { CardState(shor
     }
 
     @Test("CF-225 a stuck agent: the reason is data inside the translated body") func stuck() {
-        let lists = [TrelloList(name: "Building", cards: [card("NEW", "[Storefront] Slow one")])]
+        let lists = [CardList(name: "Building", cards: [card("NEW", "[Storefront] Slow one")])]
         func data(_ since: Date) -> DispatcherData { DispatcherData(cards: ["id-NEW": CardState(shortLink: "NEW", phase: .building, phaseAt: since, builder: "t-NEW")], readiness: [:]) }
         let t3 = T3Activity([T3Thread(id: "t-NEW", updatedAt: ago(20), active: true)])
         let shown: [Alert] = withCoreText(marked) {
             var w = Watcher()
             let start = data(ago(20))
-            _ = w.look(Sighting(now: noon, awakeSince: ago(600), dispatcher: start, stateSaved: noon, board: buildSnapshot(trello: lists, dispatcher: start, t3: t3, comments: [:], now: noon)))
+            _ = w.look(Sighting(now: noon, awakeSince: ago(600), dispatcher: start, stateSaved: noon, board: buildSnapshot(boardLists: lists, dispatcher: start, t3: t3, comments: [:], now: noon)))
             let later = at(11 * 60)
-            return w.look(Sighting(now: later, awakeSince: ago(600), dispatcher: start, stateSaved: later, board: buildSnapshot(trello: lists, dispatcher: start, t3: t3, comments: [:], now: later))).show
+            return w.look(Sighting(now: later, awakeSince: ago(600), dispatcher: start, stateSaved: later, board: buildSnapshot(boardLists: lists, dispatcher: start, t3: t3, comments: [:], now: later))).show
         }
         #expect(shown.map(\.kind) == [.stuck])
         #expect(shown.first?.body.hasPrefix("PT:Stuck: ") == true && shown.first?.body.contains("31 min") == true)

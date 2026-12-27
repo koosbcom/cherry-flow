@@ -29,7 +29,7 @@ import Testing
         #expect(before.list == .needsYou)
         let task = card("garden", desc: "Repo: " + repo)
         let dispatcher = DispatcherData(cards: [task.id: CardState(shortLink: task.shortLink, repo: repo, phase: .building)])
-        let snapshot = buildSnapshot(trello: [TrelloList(name: "Building", cards: [task])], dispatcher: dispatcher, t3: nil, now: noon)
+        let snapshot = buildSnapshot(boardLists: [CardList(name: "Building", cards: [task])], dispatcher: dispatcher, t3: nil, now: noon)
         #expect(snapshot.tasks.first?.list == .building)
         #expect(snapshot.tasks.first?.running == true)
         #expect(snapshot.decisions.isEmpty)
@@ -52,7 +52,7 @@ import Testing
         let task = card("garden", desc: "Repo: " + repo)
         let raw = ["cloneFailures": [task.id: ["repo": repo, "count": count, "cause": issue] as [String: Any]]]
         let failures = try loadCloneFailures(JSONSerialization.data(withJSONObject: raw))
-        return buildSnapshot(trello: [TrelloList(name: "Ready", cards: [task])],
+        return buildSnapshot(boardLists: [CardList(name: "Ready", cards: [task])],
                              dispatcher: DispatcherData(cloneFailures: failures), t3: nil, now: noon)
     }
 }

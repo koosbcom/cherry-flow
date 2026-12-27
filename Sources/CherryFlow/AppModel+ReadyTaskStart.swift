@@ -29,7 +29,7 @@ extension AppModel {
         let result = await ReadyTaskStart.send(card: card, activity: activity, socket: socket, dispatcher: URL(fileURLWithPath: origin, isDirectory: true))
         if origin == folder && board == store {
             say(startTaskMessage(result))
-            hurryTrello()
+            hurryBoard()
         }
         return result
     }

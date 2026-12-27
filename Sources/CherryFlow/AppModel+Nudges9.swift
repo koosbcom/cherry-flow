@@ -50,7 +50,7 @@ extension AppModel {
     /// board has been read, so a restart does not take everything for answered.
     func checkNudges() {
         let at = Date()
-        guard !sample, trello.value != nil, at.timeIntervalSince(nudgesChecked) >= 60 else { return }
+        guard !sample, boardLists.value != nil, at.timeIntervalSince(nudgesChecked) >= 60 else { return }
         nudgesChecked = at
         let waiting = waitingItems(), items = waiting.map(\.item)
         // A question whose comments can't be read right now keeps its entry, so it is not taken for a new one when they can.

@@ -41,13 +41,13 @@ private let samples: [Sample] = [
 
     @Test("T26 uses the newest ask, cleaned") func newest() {
         let comments = [
-            TrelloComment(at: ago(50), text: "Dispatcher | Sergio ask: Old question"),
-            TrelloComment(at: ago(5), text: "Dispatcher | PR ready: waiting for CI."),
-            TrelloComment(at: ago(10), text: "Dispatcher | Sergio ask: Builder asks: new question?\nReply with a comment on this card; I pass it on and resume."),
-            TrelloComment(at: ago(2), text: "I said: Dispatcher | Sergio ask: not a real one"),
+            CardComment(at: ago(50), text: "Dispatcher | Sergio ask: Old question"),
+            CardComment(at: ago(5), text: "Dispatcher | PR ready: waiting for CI."),
+            CardComment(at: ago(10), text: "Dispatcher | Sergio ask: Builder asks: new question?\nReply with a comment on this card; I pass it on and resume."),
+            CardComment(at: ago(2), text: "I said: Dispatcher | Sergio ask: not a real one"),
         ]
-        #expect(latestAsk(comments) == TrelloComment(at: ago(10), text: "Builder asks: new question?"))
-        let s = buildSnapshot(trello: [TrelloList(name: "Needs Sergio", cards: [card("AAAA1111")])], dispatcher: DispatcherData(), t3: nil, now: noon)
+        #expect(latestAsk(comments) == CardComment(at: ago(10), text: "Builder asks: new question?"))
+        let s = buildSnapshot(boardLists: [CardList(name: "Needs Sergio", cards: [card("AAAA1111")])], dispatcher: DispatcherData(), t3: nil, now: noon)
         #expect(s.decisions().map(\.kind) == [.other])
         #expect(s.decisions().first?.question == "No question was recorded. Open the card.")
     }
@@ -57,9 +57,9 @@ private let samples: [Sample] = [
         let sorted = orderDecisions(items)
         #expect(sorted.map(\.frees) == [3, 1, 1, 0])
         #expect(sorted.map(\.askedAt) == [ago(10), ago(50), ago(10), ago(90)])
-        let lists = [TrelloList(name: "Needs Sergio", cards: [card("AAAA1111"), card("BBBB2222")]),
-                     TrelloList(name: "To Do", cards: [card("CCCC3333", desc: "Depends on: D1 BBBB2222 merged")])]
-        let s = buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
+        let lists = [CardList(name: "Needs Sergio", cards: [card("AAAA1111"), card("BBBB2222")]),
+                     CardList(name: "To Do", cards: [card("CCCC3333", desc: "Depends on: D1 BBBB2222 merged")])]
+        let s = buildSnapshot(boardLists: lists, dispatcher: DispatcherData(), t3: nil, now: noon)
         #expect(s.decisions().map { $0.card?.shortLink } == ["BBBB2222", "AAAA1111"])
     }
 

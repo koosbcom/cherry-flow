@@ -9,18 +9,18 @@ extension AppModel {
         CardRelationsOrigin(
             folder: folder,
             store: store,
-            trelloStore: sample ? store : trelloStore,
-            boardID: trelloBoard,
-            canonicalBoardID: trelloBoardCanonical,
+            boardStore: sample ? store : boardStore,
+            boardID: lastBoardID,
+            canonicalBoardID: lastBoardCanonicalID,
             sample: sample
         )
     }
 
     /// True only when the board on screen is a Cherry board matching the active folder and store.
     var canEditCardRelations: Bool {
-        guard onCherry, trello.value != nil else { return false }
+        guard onCherry, boardLists.value != nil else { return false }
         if sample { return true }
-        return trelloStore == store && readFolder == folder && trelloBoard != nil
+        return boardStore == store && readFolder == folder && lastBoardID != nil
     }
 
     func cardRelationsDraftKey(for cardID: String) -> CardRelationsDraftKey {
@@ -55,7 +55,7 @@ extension AppModel {
             return hit.index
         }
         let built = CardRelationsBoardIndex(
-            lists: trello.value ?? [],
+            lists: boardLists.value ?? [],
             tasks: snapshot.tasks,
             dispatcher: files.value,
             resolvedCards: Array((resolvedCardInfo[origin] ?? [:]).values)
@@ -89,7 +89,7 @@ extension AppModel {
 
     func cardDependencyContext(
         for task: TaskItem,
-        lists: [TrelloList]? = nil,
+        lists: [CardList]? = nil,
         origin: CardRelationsOrigin? = nil,
         extraResolved: [ResolvedCardInfo] = []
     ) -> CardDependencyContext {
@@ -101,7 +101,7 @@ extension AppModel {
         return CardDependencyContext(
             cardID: task.id,
             cardShortLink: task.shortLink,
-            lists: lists ?? trello.value ?? [],
+            lists: lists ?? boardLists.value ?? [],
             dispatcher: files.value,
             resolvedCards: cached + extraResolved
         )
@@ -124,14 +124,14 @@ extension AppModel {
         guard !origin.sample, onCherry else { return }
         let deps = cardDependencies(desc)
         guard !deps.isEmpty else { return }
-        let lists = trello.value ?? []
+        let lists = boardLists.value ?? []
         let context: CardDependencyContext
         if origin == currentCardRelationsOrigin {
             let index = currentCardRelationsBoardIndex
             let selfShort = index.shortLinksByCardID[cardID] ?? cardID
             context = index.context(for: cardID, shortLink: selfShort)
         } else {
-            let selfShort = trelloCard(cardID)?.shortLink ?? cardID
+            let selfShort = boardCard(cardID)?.shortLink ?? cardID
             context = CardDependencyContext(
                 cardID: cardID,
                 cardShortLink: selfShort,
@@ -148,7 +148,7 @@ extension AppModel {
     }
 
     /// Resolves dependency references on the loaded board absent from open lists and dispatcher state so board warnings stay accurate.
-    func resolveUnknownBoardDependencies(in lists: [TrelloList], origin: CardRelationsOrigin, atLaunch: Bool) {
+    func resolveUnknownBoardDependencies(in lists: [CardList], origin: CardRelationsOrigin, atLaunch: Bool) {
         guard !origin.sample else { return }
         let dispatcher = files.value, resolved = Set((resolvedCardInfo[origin] ?? [:]).keys)
         let probed = unresolvedCardProbes[origin] ?? []
@@ -166,7 +166,7 @@ extension AppModel {
     }
 
     nonisolated private static func unknownBoardDependencies(
-        _ lists: [TrelloList], dispatcher: DispatcherData?, resolved: Set<String>, probed: Set<String>
+        _ lists: [CardList], dispatcher: DispatcherData?, resolved: Set<String>, probed: Set<String>
     ) -> [String] {
         var known = Set(lists.flatMap { $0.cards.flatMap { [cardDependencyKey($0.id), cardDependencyKey($0.shortLink)] } })
         if let dispatcher {
@@ -197,7 +197,7 @@ extension AppModel {
     private func lookupCardGraphOnAgent(
         _ refs: [String],
         origin: CardRelationsOrigin,
-        lists: [TrelloList],
+        lists: [CardList],
         recordMissing: Bool
     ) async -> [ResolvedCardInfo] {
         guard !origin.sample else { return [] }
@@ -289,7 +289,7 @@ extension AppModel {
         let options = cardRelationDependencySuggestions(
             project: task.project,
             tasks: snapshot.tasks,
-            lists: trello.value ?? [],
+            lists: boardLists.value ?? [],
             excluding: current,
             context: cardDependencyContext(for: task)
         )
@@ -365,7 +365,7 @@ extension AppModel {
         // If the only error is that the card is absent from open lists/dispatcher (e.g. archived), ask CherryAgent.
         guard cardDependencyProblem(raw, existing: draft.dependencies, context: context, allowUnknown: true) == nil else { return }
         let candidate = normalizeCardDependency(raw, context: context)
-        let lists = trello.value ?? []
+        let lists = boardLists.value ?? []
         Task {
             let resolved = await lookupCardGraphOnAgent([candidate], origin: origin, lists: lists, recordMissing: false)
             guard !resolved.isEmpty else { return }
@@ -437,7 +437,7 @@ extension AppModel {
                     cardRelationsDrafts[draftKey]?.saving = false
                 }
             }
-            guard let reader = try? await trelloAccess().reader else {
+            guard let reader = try? await boardAccess().reader else {
                 cardRelationsDrafts[draftKey]?.recordSaveFailure(String(localized: "Could not connect to CherryAgent to save changes.", table: "CardRelations", bundle: .cherry))
                 return
             }
@@ -502,17 +502,17 @@ extension AppModel {
                 applySavedCardDescription(cardID, desc: updatedDesc, origin: origin)
                 cardRelationsDrafts[draftKey] = nil
                 say(String(localized: "Repositories and dependencies saved", table: "CardRelations", bundle: .cherry))
-                hurryTrello()
+                hurryBoard()
             } else if r.status == 409 {
                 cardRelationsDrafts[draftKey]?.recordSaveFailure(String(localized: "This card changed while saving. Review your changes and try again.", table: "CardRelations", bundle: .cherry))
-                hurryTrello()
+                hurryBoard()
             } else {
                 cardRelationsDrafts[draftKey]?.recordSaveFailure(String(localized: "Could not save changes. \(agentError(r))", table: "CardRelations", bundle: .cherry))
             }
         }
     }
 
-    private func freshCard(_ cardID: String, in lists: [TrelloList]) -> (card: TrelloCard, list: ListKind)? {
+    private func freshCard(_ cardID: String, in lists: [CardList]) -> (card: BoardCard, list: ListKind)? {
         for list in lists {
             guard let kind = ListKind(listName: list.name),
                   let card = list.cards.first(where: { $0.id == cardID }) else { continue }

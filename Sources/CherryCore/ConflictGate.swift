@@ -27,7 +27,7 @@ public func samePR(_ a: URL?, _ b: URL?) -> Bool {
 }
 
 /// Whether `latest` from the card's comments is still the exact approval ask captured when checking the PR.
-public func sameApprovalAsk(_ latest: TrelloComment?, _ expected: TrelloComment) -> Bool {
+public func sameApprovalAsk(_ latest: CardComment?, _ expected: CardComment) -> Bool {
     guard let latest, isApprovalAsk(latest.text) else { return false }
     if let a = latest.id, let b = expected.id { return a == b && latest.text == expected.text }
     return latest == expected
@@ -51,7 +51,7 @@ public func conflictAlreadySent(_ entry: String?, pr: URL, head: String) -> Bool
 public struct ApprovalVerification: Equatable, Sendable, Codable {
     public var pr: URL
     public var head: String
-    public var ask: TrelloComment
+    public var ask: CardComment
     public var baseBranch: String
     /// Base branch tip SHA observed when this approval was confirmed `MERGEABLE`, if known.
     public var baseHead: String?
@@ -63,7 +63,7 @@ public struct ApprovalVerification: Equatable, Sendable, Codable {
     public init(
         pr: URL,
         head: String,
-        ask: TrelloComment,
+        ask: CardComment,
         baseBranch: String = "main",
         baseHead: String? = nil,
         verifiedAt: Date = Date(),
@@ -79,7 +79,7 @@ public struct ApprovalVerification: Equatable, Sendable, Codable {
     public func matches(
         pr: URL,
         head: String?,
-        ask: TrelloComment,
+        ask: CardComment,
         currentBaseHead: String? = nil,
         now: Date? = nil,
         maxAge: TimeInterval = conflictVerificationTTL,
@@ -116,14 +116,14 @@ public struct ConflictHelpState: Equatable, Sendable, Codable {
     public var pr: URL
     public var baseBranch: String
     public var head: String
-    public var ask: TrelloComment?
+    public var ask: CardComment?
     public var reason: String
     public var conflicts: [ConflictSideSummary]
     public var helpText: String
     public var commented: Bool
     public var board: String?
 
-    public init(pr: URL, baseBranch: String, head: String, ask: TrelloComment?, reason: String,
+    public init(pr: URL, baseBranch: String, head: String, ask: CardComment?, reason: String,
                 conflicts: [ConflictSideSummary], helpText: String, commented: Bool = false, board: String? = nil) {
         self.pr = pr; self.baseBranch = baseBranch; self.head = head; self.ask = ask
         self.reason = reason; self.conflicts = conflicts; self.helpText = helpText
@@ -256,10 +256,10 @@ public struct ConflictCheckJob: Equatable, Sendable {
     public var card: String
     public var title: String
     public var pr: URL
-    public var ask: TrelloComment
+    public var ask: CardComment
     public var head: String?
     public var repo: String?
-    public init(card: String, title: String, pr: URL, ask: TrelloComment, head: String? = nil, repo: String? = nil) {
+    public init(card: String, title: String, pr: URL, ask: CardComment, head: String? = nil, repo: String? = nil) {
         self.card = card; self.title = title; self.pr = pr; self.ask = ask; self.head = head; self.repo = repo
     }
 }
@@ -356,11 +356,11 @@ public enum ConflictSendBackResult: Equatable, Sendable {
 /// files and both sides' intent.
 public func performConflictSendBack(
     expectedPR: URL,
-    ask: TrelloComment,
+    ask: CardComment,
     alreadyAutoSent: Bool = false,
     board: String? = nil,
     steps: SendBackSteps,
-    readLatestAsk: @escaping @Sendable () async -> Result<TrelloComment?, SendBackProblem>,
+    readLatestAsk: @escaping @Sendable () async -> Result<CardComment?, SendBackProblem>,
     inspectConflicts: @escaping @Sendable (_ pr: URL, _ current: PRMergeState) async -> [ConflictSideSummary] = { _, _ in [] }
 ) async -> Result<ConflictSendBackResult, SendBackProblem> {
     let current: PRMergeState
@@ -375,7 +375,7 @@ public func performConflictSendBack(
         return .success(.checked(outcome))
     case .sendBack:
         // F5: verify the approval ask on the card AND the dispatcher's PR/phase/head still match before telling builder.
-        let latest: TrelloComment?
+        let latest: CardComment?
         switch await readLatestAsk() {
         case .success(let c): latest = c
         case .failure(let p): return .failure(p)
@@ -390,7 +390,7 @@ public func performConflictSendBack(
         case .failure(let p): return .failure(p)
         }
     case .escalate(let conflictState):
-        let latest: TrelloComment?
+        let latest: CardComment?
         switch await readLatestAsk() {
         case .success(let c): latest = c
         case .failure(let p): return .failure(p)
@@ -430,7 +430,7 @@ public enum NoPushConflictOutcome: Equatable, Sendable {
 public func recheckNoPushConflict(
     pr: URL?,
     head: String,
-    ask: TrelloComment?,
+    ask: CardComment?,
     board: String?,
     readPR: @Sendable () async -> Result<PRMergeState, SendBackProblem>,
     inspectConflicts: @Sendable (_ pr: URL, _ current: PRMergeState) async -> [ConflictSideSummary]

@@ -18,7 +18,7 @@ public struct DecisionOption: Equatable, Sendable {
     }
 
     /// Its label and detail are shown, so they follow the app's language.
-    static var openCard: DecisionOption { keyed { DecisionOption(label: coreText("Open the card", table: "Decisions"), detail: coreText("Read everything on Trello.", table: "Decisions"), action: .openCard) } }
+    static var openCard: DecisionOption { keyed { DecisionOption(label: coreText("Open the card", table: "Decisions"), detail: coreText("Read everything on the card.", table: "Decisions"), action: .openCard) } }
 }
 
 /// An option built twice: as shown, and in English for its `key`.
@@ -39,7 +39,7 @@ public struct Decision: Equatable, Sendable {
     public var frees = 0
     public var askedAt: Date?
     /// The comment this decision was made from, to check that it is still the open question.
-    public var ask: TrelloComment?
+    public var ask: CardComment?
     public var answer = Answerable.no("")
     /// Stands in for an approval whose PR conflicts (`conflictHelpDecision`).
     public var conflictHelp = false
@@ -55,10 +55,10 @@ private let askPrefix = "Dispatcher | Sergio ask:"
 private let closingLine = "Reply with a comment on this card; I pass it on and resume."
 
 /// The newest ask on a card, without the dispatcher's signature and closing line.
-public func latestAsk(_ comments: [TrelloComment]) -> TrelloComment? {
+public func latestAsk(_ comments: [CardComment]) -> CardComment? {
     guard let c = comments.filter({ $0.text.hasPrefix(askPrefix) }).max(by: { $0.at < $1.at }) else { return nil }
     let text = c.text.dropFirst(askPrefix.count).split(separator: "\n", omittingEmptySubsequences: false).filter { $0 != closingLine }.joined(separator: "\n")
-    return TrelloComment(at: c.at, text: text.trimmingCharacters(in: .whitespacesAndNewlines), id: c.id) // CF-287: the id conditions a send-back
+    return CardComment(at: c.at, text: text.trimmingCharacters(in: .whitespacesAndNewlines), id: c.id) // CF-287: the id conditions a send-back
 }
 
 /// Turns the dispatcher's free text into a question with options.

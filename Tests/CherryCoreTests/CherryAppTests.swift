@@ -30,7 +30,7 @@ import Testing
     }
 
     @Test("E2 card requests go to CherryAgent, writes say they are the user's, and nothing is routed for Trello") func route() throws {
-        let reader = TrelloReader(boardID: "b1"), writer = TrelloWriter()
+        let reader = BoardReader(boardID: "b1"), writer = CommentWriter()
         let board = try #require(agentRoute(reader.board()))
         #expect(board.method == "GET" && board.target.hasPrefix("/1/boards/b1/lists?") && board.target.contains("cards=open"))
         #expect(board.headers["X-Cherry-Author"] == nil && board.headers["X-Cherry-Client"] == cherryFlowStoreMarker)
@@ -52,7 +52,7 @@ import Testing
         let note = try #require(agentRoute(w.comment(card: "CF-3", text: "override: keep the old API")))
         #expect(note.method == "POST" && note.target == "/1/cards/CF-3/actions/comments" && formDecodeForTests(String(decoding: note.body, as: UTF8.self))["text"] == "override: keep the old API")
         for r in [w.move(card: "x", toList: "y"), w.create(list: "y", name: "n", desc: ""), w.comment(card: "x", text: "t")] {
-            #expect(r.url?.host == "cherry-agent" && r.url?.scheme == "http") // never the internet, never Trello
+            #expect(r.url?.host == "cherry-agent" && r.url?.scheme == "http") // never the internet
         }
     }
 

@@ -3,7 +3,7 @@ import Testing
 @testable import CherryCore
 
 @Test("changing the feature leaves the old cards behind, also archived ones") func otherFeature() {
-    func board(_ links: [(String, String)]) -> [FeatureCard] { featureCards([TrelloList(name: "Done", cards: links.map { card($0.0, "[Storefront] T", labels: [$0.1]) })], dispatcher: DispatcherData()) }
+    func board(_ links: [(String, String)]) -> [FeatureCard] { featureCards([CardList(name: "Done", cards: links.map { card($0.0, "[Storefront] T", labels: [$0.1]) })], dispatcher: DispatcherData()) }
     var book = DeliverableBook()
     _ = book.save(Deliverable(id: "d", project: "Storefront", feature: "PI-33", name: "A", rollout: "id-AAAA1111"), board: board([("AAAA1111", "PI-33"), ("GONE0001", "PI-33"), ("BBBB2222", "PI-34")]), dispatcher: DispatcherData())
     let later = board([("AAAA1111", "PI-33"), ("BBBB2222", "PI-34")])

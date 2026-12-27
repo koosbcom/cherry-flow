@@ -11,7 +11,7 @@ public func typeLine(_ desc: String) -> String? {
 
 /// History for estimates: every card that started, with its time split as `cycleTime` splits it.
 /// A card not done yet gets its age so far, split by the phases it went through.
-public func pastCards(events: [PhaseEvent], cards: [TrelloCard], now: Date) -> [PastCard] {
+public func pastCards(events: [PhaseEvent], cards: [BoardCard], now: Date) -> [PastCard] {
     let byCard = Dictionary(grouping: events, by: \.card)
     return cards.compactMap { card in
         let steps = (byCard[card.shortLink] ?? []).enumerated()

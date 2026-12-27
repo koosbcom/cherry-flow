@@ -5,7 +5,7 @@ public enum ListKind: String, CaseIterable, Sendable {
     case backlog = "Backlog", discarded = "Discarded"
     public static let columns: [ListKind] = [.toDo, .ready, .building, .verifying, .needsYou, .done]
 
-    /// From the name of a Trello list.
+    /// From the name of a list on the board.
     public init?(listName: String) {
         if listName == "Needs Sergio" { self = .needsYou } else { self.init(rawValue: listName) }
     }
@@ -189,16 +189,16 @@ private let doneWindow: TimeInterval = 7 * 86_400
 /// `unread` are cards whose newest comments could not be fetched, so what we have may be an old question.
 /// `features` were set by hand, by card id.
 /// `repos` are the ones the dispatcher serves, or nil when that is not known.
-public func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]] = [:], unread: Set<String> = [], repos: Set<String>? = nil, features: [String: String] = [:], resolvedCards: Set<String> = [], now: Date) -> BoardSnapshot {
+public func buildSnapshot(boardLists: [CardList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [CardComment]] = [:], unread: Set<String> = [], repos: Set<String>? = nil, features: [String: String] = [:], resolvedCards: Set<String> = [], now: Date) -> BoardSnapshot {
     var clock = BoardRefreshClock(now: now)
-    return buildSnapshot(trello: trello, dispatcher: dispatcher, t3: t3, comments: comments, unread: unread,
+    return buildSnapshot(boardLists: boardLists, dispatcher: dispatcher, t3: t3, comments: comments, unread: unread,
                          repos: repos, features: features, resolvedCards: resolvedCards, clock: &clock)
 }
 
-func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [TrelloComment]],
+func buildSnapshot(boardLists: [CardList], dispatcher: DispatcherData, t3: T3Activity?, comments: [String: [CardComment]],
                    unread: Set<String>, repos: Set<String>?, features: [String: String], resolvedCards: Set<String>, clock: inout BoardRefreshClock) -> BoardSnapshot {
     var snapshot = BoardSnapshot()
-    let lists = trello.compactMap { l in ListKind(listName: l.name).map { ($0, l.cards) } }
+    let lists = boardLists.compactMap { l in ListKind(listName: l.name).map { ($0, l.cards) } }
     // A finished dependency may be archived, so cards the dispatcher remembers or CherryAgent resolved count as known too.
     // On Cherry Flow a card is also named by its CF id, which is the dispatcher's key.
     let known = Set(lists.flatMap { $0.1.flatMap { [$0.shortLink, $0.id] } })
@@ -289,12 +289,12 @@ private func currentThread(_ state: CardState) -> String? {
 }
 
 /// Why agents cannot get on with a card, or nil. Waiting for the user is never stuck, and neither is unknown activity.
-public func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, now: Date) -> String? {
+public func stuckReason(_ card: BoardCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, now: Date) -> String? {
     var clock = BoardRefreshClock(now: now)
     return stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock)
 }
 
-private func stuckReason(_ card: TrelloCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, clock: inout BoardRefreshClock) -> String? {
+private func stuckReason(_ card: BoardCard, _ state: CardState?, list: ListKind, t3: T3Activity?, known: Set<String>, clock: inout BoardRefreshClock) -> String? {
     if list == .toDo, dependencies(card.desc).contains(where: { !known.contains($0) }) { return coreText("Depends on a card that was not found", table: "Shell") }
     guard let state, ![.done, .discarded, .backlog].contains(list) else { return nil }
     if state.waitingForReviewer { return nil }

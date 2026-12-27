@@ -230,7 +230,7 @@ private func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'
 
         #expect(hub.toDoing(c) == 409)
         // The board as the app reads it from CherryAgent.
-        let snapshot = buildSnapshot(trello: try decodeLists(hub.store.lists()), dispatcher: DispatcherData(cards: [:]), t3: nil, now: Date())
+        let snapshot = buildSnapshot(boardLists: try decodeLists(hub.store.lists()), dispatcher: DispatcherData(cards: [:]), t3: nil, now: Date())
         let task = try #require(snapshot.tasks.first { $0.id == c })
         #expect(task.list == .toDo && task.project == "Teste")
         let waiting = try hub.waiting()

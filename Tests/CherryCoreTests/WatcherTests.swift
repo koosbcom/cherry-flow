@@ -13,8 +13,8 @@ private struct Desk {
     var awakeSince = ago(600)
     var cards: [String: CardState] = [:]
     var readiness: [String: Readiness] = [:]
-    var lists: [TrelloList] = []
-    var comments: [String: [TrelloComment]] = [:]
+    var lists: [CardList] = []
+    var comments: [String: [CardComment]] = [:]
     var t3: T3Activity?
     var saved: Date?
     var faults: [DispatcherFault] = []
@@ -24,13 +24,13 @@ private struct Desk {
 
     mutating func look() -> (show: [Alert], remove: [String]) {
         let data = DispatcherData(cards: cards, readiness: readiness)
-        let board = buildSnapshot(trello: lists, dispatcher: data, t3: t3, comments: comments, now: now)
+        let board = buildSnapshot(boardLists: lists, dispatcher: data, t3: t3, comments: comments, now: now)
         return watcher.look(Observation(now: now, awakeSince: awakeSince, dispatcher: filesReadable ? data : nil, stateSaved: saved ?? now, faults: faults, freeBytes: free, board: boardReadable ? board : nil, t3Settled: t3Settled, answered: answered))
     }
-    /// The card and its question, as Trello shows them.
-    mutating func onTrello(_ link: String, asks: String?, at: Date) {
-        lists = [TrelloList(name: "Needs Sergio", cards: (lists.first?.cards ?? []) + [card(link, "[Storefront] Task \(link)")])]
-        if let asks { comments["id-\(link)", default: []].append(TrelloComment(at: at.addingTimeInterval(-1), text: "Dispatcher | Sergio ask: \(asks)")) }
+    /// The card and its question, as the board shows them.
+    mutating func onBoard(_ link: String, asks: String?, at: Date) {
+        lists = [CardList(name: "Needs Sergio", cards: (lists.first?.cards ?? []) + [card(link, "[Storefront] Task \(link)")])]
+        if let asks { comments["id-\(link)", default: []].append(CardComment(at: at.addingTimeInterval(-1), text: "Dispatcher | Sergio ask: \(asks)")) }
     }
     mutating func restart() throws { watcher = try JSONDecoder().decode(Watcher.self, from: JSONEncoder().encode(watcher)) }
 }
@@ -38,11 +38,11 @@ private struct Desk {
 @Suite struct WatcherTests {
     @Test("B1 says nothing about what was already there") func first() throws {
         var d = Desk()
-        d.cards = ["id-A": asking("A", ago(60))]; d.onTrello("A", asks: "Builder asks: old?", at: ago(60))
+        d.cards = ["id-A": asking("A", ago(60))]; d.onBoard("A", asks: "Builder asks: old?", at: ago(60))
         let start = d.look()
         #expect(start.show.isEmpty)
         try d.restart() // something arrives while the app is closed
-        d.now = later(3600); d.cards["id-B"] = asking("B", later(1800)); d.onTrello("B", asks: "Builder asks: new?", at: later(1800))
+        d.now = later(3600); d.cards["id-B"] = asking("B", later(1800)); d.onBoard("B", asks: "Builder asks: new?", at: later(1800))
         let next = d.look()
         #expect(next.show.map(\.card) == ["id-B"])
     }
@@ -53,7 +53,7 @@ private struct Desk {
         d.now = later(10); d.cards = ["id-A": asking("A", later(5))]
         let before = d.look()
         #expect(before.show.isEmpty && d.watcher.waitingForText)
-        d.now = later(20); d.onTrello("A", asks: "Builder asks: per line or per invoice?", at: later(5))
+        d.now = later(20); d.onBoard("A", asks: "Builder asks: per line or per invoice?", at: later(5))
         let found = d.look()
         #expect(found.show.count == 1 && found.show.first?.kind == .decision && found.show.first.flatMap(attentionCue(for:)) == .decision)
         #expect(found.show.first?.title.contains("Task A") == true && found.show.first?.body.contains("per line or per invoice?") == true)
@@ -67,12 +67,12 @@ private struct Desk {
         d.now = later(600); d.cards["id-A"] = asking("A", later(595))
         let old = d.look()
         #expect(old.show.isEmpty)
-        d.comments["id-A"]?.append(TrelloComment(at: later(594), text: "Dispatcher | Sergio ask: Verifier asks: and now?"))
+        d.comments["id-A"]?.append(CardComment(at: later(594), text: "Dispatcher | Sergio ask: Verifier asks: and now?"))
         let new = d.look()
         #expect(new.show.first?.body.contains("and now?") == true)
         // approvals and readiness questions count too
         d.now = later(700); d.cards["id-B"] = asking("B", later(695), .approval); d.readiness["id-C"] = Readiness(askAt: later(695), questions: 1)
-        d.onTrello("B", asks: "approve to ship. Verifier PASS.", at: later(695)); d.onTrello("C", asks: "the decider escalated 1 readiness question(s):\n- Which region? (why: spend)", at: later(695))
+        d.onBoard("B", asks: "approve to ship. Verifier PASS.", at: later(695)); d.onBoard("C", asks: "the decider escalated 1 readiness question(s):\n- Which region? (why: spend)", at: later(695))
         let both = d.look()
         #expect(Set(both.show.compactMap(\.card)) == ["id-B", "id-C"])
     }
@@ -95,7 +95,7 @@ private struct Desk {
         var d = Desk()
         _ = d.look()
         d.now = later(100)
-        for l in ["A", "B", "C", "D"] { d.cards["id-\(l)"] = asking(l, later(95)); d.onTrello(l, asks: "Builder asks: \(l)?", at: later(95)) }
+        for l in ["A", "B", "C", "D"] { d.cards["id-\(l)"] = asking(l, later(95)); d.onBoard(l, asks: "Builder asks: \(l)?", at: later(95)) }
         let four = d.look()
         #expect(four.show.count == 1 && four.show.first?.title.contains("4") == true)
         d.now = later(110); for l in ["A", "B", "C"] { d.cards["id-\(l)"]?.phase = .building }
@@ -107,7 +107,7 @@ private struct Desk {
         d.filesReadable = true; d.cards["id-D"]?.phase = .building
         let all = d.look()
         #expect(all.remove == four.show.map(\.id))
-        d.now = later(200); d.cards["id-E"] = asking("E", later(195)); d.onTrello("E", asks: "Builder asks: E?", at: later(195))
+        d.now = later(200); d.cards["id-E"] = asking("E", later(195)); d.onBoard("E", asks: "Builder asks: E?", at: later(195))
         let one = d.look()
         d.cards["id-E"] = nil
         let gone = d.look()
@@ -117,15 +117,15 @@ private struct Desk {
     @Test("B5 a lost answer is not a new question, a new access list is") func lostAndAccess() {
         var d = Desk()
         _ = d.look()
-        d.now = later(10); d.cards = ["id-A": asking("A", later(5))]; d.onTrello("A", asks: "Builder asks: A?", at: later(5))
+        d.now = later(10); d.cards = ["id-A": asking("A", later(5))]; d.onBoard("A", asks: "Builder asks: A?", at: later(5))
         let first = d.look()
         d.now = later(300); d.cards["id-A"]?.askAt = later(290)
         let lost = d.look()
         #expect(first.show.count == 1 && lost.show.isEmpty && lost.remove.isEmpty)
-        d.onTrello("X", asks: "these cards wait in To Do for access that does not exist on this Mac yet:\n- A task: a key", at: later(300))
+        d.onBoard("X", asks: "these cards wait in To Do for access that does not exist on this Mac yet:\n- A task: a key", at: later(300))
         let list = d.look(), same = d.look()
         #expect(list.show.map(\.card) == ["id-X"] && same.show.isEmpty)
-        d.now = later(90_000); d.comments["id-X"]?.append(TrelloComment(at: later(89_990), text: "Dispatcher | Sergio ask: these cards wait in To Do for access that does not exist on this Mac yet:\n- Another task: a key"))
+        d.now = later(90_000); d.comments["id-X"]?.append(CardComment(at: later(89_990), text: "Dispatcher | Sergio ask: these cards wait in To Do for access that does not exist on this Mac yet:\n- Another task: a key"))
         let next = d.look()
         #expect(next.show.map(\.card) == ["id-X"])
     }
@@ -133,7 +133,7 @@ private struct Desk {
     @Test("B6 announces a stuck agent once per phase, without sound") func stuck() {
         func working(_ link: String, since: Date) -> CardState { CardState(shortLink: link, phase: .building, phaseAt: since, builder: "t-\(link)") }
         var d = Desk()
-        d.lists = [TrelloList(name: "Building", cards: [card("OLD"), card("NEW", "[Storefront] Slow one")])]
+        d.lists = [CardList(name: "Building", cards: [card("OLD"), card("NEW", "[Storefront] Slow one")])]
         d.cards = ["id-OLD": working("OLD", since: ago(120)), "id-NEW": working("NEW", since: ago(20))]
         d.t3Settled = false
         _ = d.look() // T3 is read a moment later, and OLD was already stuck

@@ -57,7 +57,7 @@ private final class DraftHub: @unchecked Sendable {
     let home: URL
     var db: String { home.appendingPathComponent("db.sqlite").path }
     var socket: String { home.appendingPathComponent("agent.sock").path }
-    let reader = TrelloReader(boardID: "b-draft-delete-e2e")
+    let reader = BoardReader(boardID: "b-draft-delete-e2e")
 
     private let served = Process()
     private let pipe = Pipe()
@@ -158,7 +158,7 @@ private final class DraftHub: @unchecked Sendable {
         return (reply.status, reply.data)
     }
 
-    func lists() throws -> [TrelloList] {
+    func lists() throws -> [CardList] {
         let (status, data) = try send(reader.board())
         try #require(status == 200, "GET lists failed: \(status)")
         return try decodeLists(data)

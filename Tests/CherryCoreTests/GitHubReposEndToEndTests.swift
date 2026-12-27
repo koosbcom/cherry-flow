@@ -110,10 +110,10 @@ import Testing
     func removeRepoWithOpenCards() throws {
         let fixture = try GitHubRepoFixture()
         let repo = "owner/x"
-        let board = buildSnapshot(trello: [
-            TrelloList(name: "Ready", cards: [card("T1", "[Garden] Plant labels", desc: "Repo: owner/x"),
+        let board = buildSnapshot(boardLists: [
+            CardList(name: "Ready", cards: [card("T1", "[Garden] Plant labels", desc: "Repo: owner/x"),
                                              card("T2", "[Garden] Watering", desc: "Repo: OWNER/x")]),
-            TrelloList(name: "Done", cards: [card("T3", "[Garden] Seed tray", desc: "Repo: owner/x")])
+            CardList(name: "Done", cards: [card("T3", "[Garden] Seed tray", desc: "Repo: owner/x")])
         ], dispatcher: DispatcherData(), t3: nil, now: noon)
         let opened = openCards(of: repo, cards: board.tasks)
         #expect(repoRemovalAlert(repo: repo, openCards: opened)?.message == "2 open cards use owner/x")

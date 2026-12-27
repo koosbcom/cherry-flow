@@ -29,17 +29,17 @@ public final class BoardSource<Value: Equatable>: Observable {
 }
 
 public struct BoardRefreshInputs: Equatable, Sendable {
-    public var lists: [TrelloList]
+    public var lists: [CardList]
     public var dispatcher: DispatcherData
     public var activity: T3Activity?
-    public var comments: [String: [TrelloComment]]
+    public var comments: [String: [CardComment]]
     public var unread: Set<String>
     public var repos: Set<String>?
     public var features: [String: String]
     public var resolved: Set<String>
     public var verdicts: [String: String]
 
-    public init(lists: [TrelloList], dispatcher: DispatcherData, activity: T3Activity?, comments: [String: [TrelloComment]],
+    public init(lists: [CardList], dispatcher: DispatcherData, activity: T3Activity?, comments: [String: [CardComment]],
                 unread: Set<String>, repos: Set<String>?, features: [String: String], resolved: Set<String>, verdicts: [String: String]) {
         self.lists = lists
         self.dispatcher = dispatcher
@@ -101,7 +101,7 @@ public struct BoardRefresh: Sendable {
         }
         var clock = BoardRefreshClock(now: now)
         let data = inputs.dispatcher
-        let snapshot = buildSnapshot(trello: inputs.lists, dispatcher: data, t3: inputs.activity, comments: inputs.comments,
+        let snapshot = buildSnapshot(boardLists: inputs.lists, dispatcher: data, t3: inputs.activity, comments: inputs.comments,
                                      unread: inputs.unread, repos: inputs.repos, features: inputs.features, resolvedCards: inputs.resolved, clock: &clock)
         for event in data.events where event.to == .done {
             clock.changes(at: event.at)
@@ -133,7 +133,7 @@ private let reviewLoadWindow: TimeInterval = 14 * 86_400
 /// Deliverables use all cards, including finished cards that have aged out of the snapshot.
 public struct BoardFeatureRefresh: Sendable {
     private struct Inputs: Equatable, Sendable {
-        let lists: [TrelloList]
+        let lists: [CardList]
         let states: [String: CardState]
         let repos: Set<String>?
         let features: [String: String]
@@ -143,7 +143,7 @@ public struct BoardFeatureRefresh: Sendable {
 
     public init() {}
 
-    public mutating func refresh(lists: [TrelloList], dispatcher: DispatcherData, repos: Set<String>?, features: [String: String]) -> [FeatureCard]? {
+    public mutating func refresh(lists: [CardList], dispatcher: DispatcherData, repos: Set<String>?, features: [String: String]) -> [FeatureCard]? {
         let inputs = Inputs(lists: lists, states: dispatcher.cards, repos: repos, features: features)
         guard previous != inputs else { return nil }
         previous = inputs

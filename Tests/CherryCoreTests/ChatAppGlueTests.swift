@@ -69,7 +69,7 @@ import Testing
     @Test("cardSnapshot copies title, text, list and the open ask time")
     func snapshotWithOpenAsk() {
         var d = Decision(kind: .other, question: "Which one?")
-        let ask = TrelloComment(at: noon, text: "Which one?")
+        let ask = CardComment(at: noon, text: "Which one?")
         d.ask = ask
         d.answer = .yes(AnswerWindow(askAt: noon))
         let s = cardSnapshot(task: task("CF-7", list: .needsYou), desc: "The text.", decision: d)
@@ -85,7 +85,7 @@ import Testing
     @Test("cardSnapshot has no ask time when the decision cannot be answered")
     func snapshotWithoutOpenAsk() {
         var d = Decision(kind: .other, question: "Which one?")
-        d.ask = TrelloComment(at: noon, text: "Which one?")
+        d.ask = CardComment(at: noon, text: "Which one?")
         d.answer = .no("Already answered.")
         let s = cardSnapshot(task: task("CF-7"), desc: "", decision: d)
         #expect(s != nil)
@@ -113,7 +113,7 @@ import Testing
     func snapshotSeesWholeBoardTitle() {
         func board(_ name: String) -> TaskItem {
             let c = card("ab12", name, desc: "Text.")
-            return buildSnapshot(trello: [TrelloList(name: "Backlog", cards: [c])], dispatcher: DispatcherData(), t3: nil, now: noon).tasks[0]
+            return buildSnapshot(boardLists: [CardList(name: "Backlog", cards: [c])], dispatcher: DispatcherData(), t3: nil, now: noon).tasks[0]
         }
         let before = board("[Storefront] Fix totals · to do (priority 1)")
         let after = board("[Storefront] Fix totals · to do (priority 2)")
@@ -153,7 +153,7 @@ import Testing
         let mine = task("CF-1", repo: "acme/shop")
         let mineNoRepo = task("CF-2", title: "Plan", list: .toDo, repo: nil)
         let other = task("CF-9", project: "Warehouse", title: "Count stock", repo: "acme/stock")
-        let comment = TrelloComment(at: noon, text: "Looks stuck.")
+        let comment = CardComment(at: noon, text: "Looks stuck.")
         let m = chatMaterial(
             project: "Storefront",
             projectRepos: ["acme/shop"],
@@ -275,7 +275,7 @@ import Testing
         #expect(chatAnswerOutcome(.sent).state == .applied)
         #expect(chatAnswerOutcome(.undone).state == .failed("Undone. Nothing was sent."))
         #expect(chatAnswerOutcome(.notQueued("No open question.")).state == .failed("No open question."))
-        #expect(chatAnswerOutcome(.notSent("Trello did not answer.")).state == .failed("Trello did not answer."))
+        #expect(chatAnswerOutcome(.notSent("Cherry Flow did not answer.")).state == .failed("Cherry Flow did not answer."))
     }
 
     // MARK: settle (S3)
@@ -321,9 +321,9 @@ import Testing
     @Test("settle finds the card by its short link too")
     func settleByShortLink() {
         var s = session([[answerItem("p1", card: "CF-2", state: .applying)]])
-        let settled = s.settle(card: "s-CF-2", event: .notSent("Trello did not answer."))
+        let settled = s.settle(card: "s-CF-2", event: .notSent("Cherry Flow did not answer."))
         #expect(settled)
-        #expect(states(s) == ["p1": .failed("Trello did not answer.")])
+        #expect(states(s) == ["p1": .failed("Cherry Flow did not answer.")])
     }
 
     @Test("settle on queued keeps the item applying")

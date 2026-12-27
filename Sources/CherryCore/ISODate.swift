@@ -1,6 +1,6 @@
 import Foundation
 
-/// Reads `2026-12-08T11:30:00Z` and `2026-12-08T11:30:00.123Z`, the only forms Trello, T3 and the dispatcher write.
+/// Reads `2026-12-08T11:30:00Z` and `2026-12-08T11:30:00.123Z`, the only forms CherryAgent, T3 and the dispatcher write.
 /// Hand-written because the event log has tens of thousands of them.
 public func isoDate(_ s: String) -> Date? {
     let b = Array(s.utf8)

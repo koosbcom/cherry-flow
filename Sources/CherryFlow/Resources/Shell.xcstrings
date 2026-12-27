@@ -598,12 +598,12 @@
         }
       }
     },
-    "Answers are posted on Trello as you": {
+    "Answers are posted on the card as you": {
       "localizations": {
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "As respostas são publicadas no Trello em seu nome"
+            "value": "As respostas são publicadas no cartão em seu nome"
           }
         }
       }

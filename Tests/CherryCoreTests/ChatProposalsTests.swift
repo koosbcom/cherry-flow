@@ -55,7 +55,7 @@ private func makeDecision(
 ) -> Decision {
     var d = Decision(kind: .question, question: question, reason: "Two options.", askedAt: askAt)
     d.card = makeTask(id: cardID, project: project, title: "Rounding")
-    d.ask = TrelloComment(at: askAt, text: question)
+    d.ask = CardComment(at: askAt, text: question)
     d.answer = answer ?? .yes(AnswerWindow(askAt: askAt, phaseAt: askAt, resumeTo: resumeTo))
     return d
 }
@@ -95,8 +95,8 @@ private func makeDecision(
         #expect(decodedSnapshot == snapshot)
 
         // Convenience init captures AnswerWindow.askAt and Decision.ask from the board's open decision.
-        let trelloCard = TrelloCard(id: "CF-10", shortLink: "CF-10", name: "[Storefront] Add receipt export", desc: standaloneContractDesc, lastActivity: sampleTime)
-        let fromCard = CardSnapshot(card: trelloCard, list: .needsYou, decisions: [openDecision])
+        let boardCard = BoardCard(id: "CF-10", shortLink: "CF-10", name: "[Storefront] Add receipt export", desc: standaloneContractDesc, lastActivity: sampleTime)
+        let fromCard = CardSnapshot(card: boardCard, list: .needsYou, decisions: [openDecision])
         #expect(fromCard == snapshot)
     }
 
@@ -611,33 +611,33 @@ private func makeDecision(
         let answerTime = sampleTime.addingTimeInterval(60) // after windowTime1, before visible commentTime
         let windowTime2 = sampleTime.addingTimeInterval(300)
 
-        let trelloCard = TrelloCard(id: "CF-40", shortLink: "CF-40", name: "[Storefront] Decide", desc: standaloneContractDesc, lastActivity: sampleTime)
-        let askComment = TrelloComment(at: commentTime, text: "Dispatcher | Sergio ask:\nRound per line?\nReply with a comment on this card; I pass it on and resume.")
-        let userAnswer = TrelloComment(at: answerTime, text: "Round per line.")
+        let boardCard = BoardCard(id: "CF-40", shortLink: "CF-40", name: "[Storefront] Decide", desc: standaloneContractDesc, lastActivity: sampleTime)
+        let askComment = CardComment(at: commentTime, text: "Dispatcher | Sergio ask:\nRound per line?\nReply with a comment on this card; I pass it on and resume.")
+        let userAnswer = CardComment(at: answerTime, text: "Round per line.")
 
         var dispatcher = DispatcherData()
         dispatcher.cards["CF-40"] = CardState(shortLink: "CF-40", phase: .asking, phaseAt: windowTime1, askAt: windowTime1, resumeTo: "building")
 
         // Before user answers: board decision is open with AnswerWindow.askAt == windowTime1
         let openBoard = buildSnapshot(
-            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            boardLists: [CardList(name: "Needs you", cards: [boardCard])],
             dispatcher: dispatcher,
             t3: nil,
             comments: ["CF-40": [askComment]],
             now: windowTime2
         )
-        let savedSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: openBoard.decisions)
+        let savedSnap = CardSnapshot(card: boardCard, list: .needsYou, decisions: openBoard.decisions)
         #expect(savedSnap.openAskAt == windowTime1)
 
         // After user answers (even before commentTime): board marks decision answered, so snapshot clears openAskAt and staleness fires
         let answeredBoard = buildSnapshot(
-            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            boardLists: [CardList(name: "Needs you", cards: [boardCard])],
             dispatcher: dispatcher,
             t3: nil,
             comments: ["CF-40": [askComment, userAnswer]],
             now: windowTime2
         )
-        let answeredSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: answeredBoard.decisions)
+        let answeredSnap = CardSnapshot(card: boardCard, list: .needsYou, decisions: answeredBoard.decisions)
         #expect(answeredSnap.openAskAt == nil)
         #expect(staleness(savedSnap, current: answeredSnap) != nil)
 
@@ -645,19 +645,19 @@ private func makeDecision(
         var newerDispatcher = DispatcherData()
         newerDispatcher.cards["CF-40"] = CardState(shortLink: "CF-40", phase: .asking, phaseAt: windowTime2, askAt: windowTime2, resumeTo: "building")
         let newerWindowBoard = buildSnapshot(
-            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            boardLists: [CardList(name: "Needs you", cards: [boardCard])],
             dispatcher: newerDispatcher,
             t3: nil,
             comments: ["CF-40": [askComment]],
             now: windowTime2
         )
-        let newerWindowSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: newerWindowBoard.decisions)
+        let newerWindowSnap = CardSnapshot(card: boardCard, list: .needsYou, decisions: newerWindowBoard.decisions)
         #expect(newerWindowSnap.openAskAt == windowTime2)
         #expect(staleness(savedSnap, current: newerWindowSnap) != nil)
 
         // validate always derives snapshot.openAskAt from decisions (window.askAt when open, nil when closed or absent)
         let answerProposal = ChatProposal(id: "f2a", kind: .answerDecision, card: "CF-40", before: "Round per line?", after: "Round per line.", why: "Answer.")
-        guard case .success(let checkedOpen) = validate(answerProposal, project: "Storefront", cards: [CardSnapshot(card: "CF-40", title: trelloCard.name, desc: trelloCard.desc, list: .needsYou, openAskAt: commentTime)], decisions: openBoard.decisions) else {
+        guard case .success(let checkedOpen) = validate(answerProposal, project: "Storefront", cards: [CardSnapshot(card: "CF-40", title: boardCard.name, desc: boardCard.desc, list: .needsYou, openAskAt: commentTime)], decisions: openBoard.decisions) else {
             Issue.record("Expected answerDecision to pass")
             return
         }
@@ -681,8 +681,8 @@ private func makeDecision(
     }
 
     @Test("F3 To Do contract resolves imported card short links") func toDoContractResolvesShortLinks() throws {
-        let importedTrello = TrelloCard(id: "CF-50", shortLink: "Aaaa1111", name: "[Storefront] Imported card", desc: standaloneContractDesc, lastActivity: sampleTime)
-        let imported = CardSnapshot(card: importedTrello, list: .toDo)
+        let importedBoardCard = BoardCard(id: "CF-50", shortLink: "Aaaa1111", name: "[Storefront] Imported card", desc: standaloneContractDesc, lastActivity: sampleTime)
+        let imported = CardSnapshot(card: importedBoardCard, list: .toDo)
         #expect(imported.shortLink == "Aaaa1111")
 
         let roundTripped = try JSONDecoder().decode(CardSnapshot.self, from: JSONEncoder().encode(imported))
@@ -805,30 +805,30 @@ private func makeDecision(
         let ask1Time = sampleTime.addingTimeInterval(30)
         let ask2Time = sampleTime.addingTimeInterval(90)
 
-        let trelloCard = TrelloCard(id: "CF-45", shortLink: "CF-45", name: "[Storefront] Tax rounding", desc: standaloneContractDesc, lastActivity: sampleTime)
-        let ask1 = TrelloComment(at: ask1Time, text: "Dispatcher | Sergio ask:\nRound per line?\nReply with a comment on this card; I pass it on and resume.")
-        let ask2 = TrelloComment(at: ask2Time, text: "Dispatcher | Sergio ask:\nRound per invoice instead?\nReply with a comment on this card; I pass it on and resume.")
+        let boardCard = BoardCard(id: "CF-45", shortLink: "CF-45", name: "[Storefront] Tax rounding", desc: standaloneContractDesc, lastActivity: sampleTime)
+        let ask1 = CardComment(at: ask1Time, text: "Dispatcher | Sergio ask:\nRound per line?\nReply with a comment on this card; I pass it on and resume.")
+        let ask2 = CardComment(at: ask2Time, text: "Dispatcher | Sergio ask:\nRound per invoice instead?\nReply with a comment on this card; I pass it on and resume.")
 
         var dispatcher = DispatcherData()
         dispatcher.cards["CF-45"] = CardState(shortLink: "CF-45", phase: .asking, phaseAt: windowTime, askAt: windowTime, resumeTo: "building")
 
         let firstBoard = buildSnapshot(
-            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            boardLists: [CardList(name: "Needs you", cards: [boardCard])],
             dispatcher: dispatcher,
             t3: nil,
             comments: ["CF-45": [ask1]],
             now: ask2Time
         )
         let secondBoard = buildSnapshot(
-            trello: [TrelloList(name: "Needs you", cards: [trelloCard])],
+            boardLists: [CardList(name: "Needs you", cards: [boardCard])],
             dispatcher: dispatcher,
             t3: nil,
             comments: ["CF-45": [ask1, ask2]],
             now: ask2Time
         )
 
-        let savedSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: firstBoard.decisions)
-        let currentSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: secondBoard.decisions)
+        let savedSnap = CardSnapshot(card: boardCard, list: .needsYou, decisions: firstBoard.decisions)
+        let currentSnap = CardSnapshot(card: boardCard, list: .needsYou, decisions: secondBoard.decisions)
         #expect(savedSnap.openAskAt == windowTime)
         #expect(currentSnap.openAskAt == windowTime)
         #expect(savedSnap.openAsk == firstBoard.decisions.first?.ask)
@@ -853,7 +853,7 @@ private func makeDecision(
         #expect(staleness(checked, current: currentSnap) != nil)
 
         // When the decision closes, both openAskAt and openAsk become nil and staleness reports cleared
-        let closedSnap = CardSnapshot(card: trelloCard, list: .needsYou, decisions: [])
+        let closedSnap = CardSnapshot(card: boardCard, list: .needsYou, decisions: [])
         #expect(closedSnap.openAskAt == nil)
         #expect(closedSnap.openAsk == nil)
         let clearedReason = staleness(checked, current: closedSnap)

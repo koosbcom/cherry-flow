@@ -40,10 +40,10 @@ import Testing
     }
 
     @Test("CF-219 the questions shown when a decision can't be read go through coreText") func decisionFallbacks() {
-        let lists = [TrelloList(name: "Needs Sergio", cards: [card("AAAA1111")])]
+        let lists = [CardList(name: "Needs Sergio", cards: [card("AAAA1111")])]
         withCoreText(Self.pt) {
-            let none = buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, now: noon).decisions().first
-            let unread = buildSnapshot(trello: lists, dispatcher: DispatcherData(), t3: nil, unread: ["id-AAAA1111"], now: noon).decisions().first
+            let none = buildSnapshot(boardLists: lists, dispatcher: DispatcherData(), t3: nil, now: noon).decisions().first
+            let unread = buildSnapshot(boardLists: lists, dispatcher: DispatcherData(), t3: nil, unread: ["id-AAAA1111"], now: noon).decisions().first
             #expect(none?.question.hasPrefix("PT:") == true)
             #expect(unread?.question.hasPrefix("PT:") == true)
             if case .no(let why)? = none?.answer { #expect(why.hasPrefix("PT:")) } else { Issue.record("expected .no, got \(String(describing: none?.answer))") }

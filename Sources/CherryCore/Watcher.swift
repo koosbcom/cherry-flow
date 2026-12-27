@@ -63,7 +63,7 @@ public struct Watcher: Codable, Equatable, Sendable {
     private static let lowDisk: Int64 = 10_000_000_000, enoughDisk: Int64 = 15_000_000_000
 
     private var known: [String: String]? // question to the notification that announced it, "" for none. Nil before the first look.
-    private var lists: [String: String]? // the same for access lists, which only Trello has
+    private var lists: [String: String]? // the same for access lists, which have no card
     private var stuck: [String: String]? // card to the phase in which it was announced
     private var waiting: [String: Date] = [:] // questions without their text, and since when
     // What is wrong right now, also after it was announced. Kept as facts, so a saved warning reads in the language shown now.

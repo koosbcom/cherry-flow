@@ -26,7 +26,7 @@ private let singlePRRetry: TimeInterval = 300
 
 extension AppModel {
     func followSinglePRs() {
-        guard onCherry, !sample, let data = files.value, let lists = trello.value else { return }
+        guard onCherry, !sample, let data = files.value, let lists = boardLists.value else { return }
         let repos = data.cards.compactMapValues(\.repo)
         let titles = Dictionary(boardCards.map { ($0.id, $0.seen.title) }, uniquingKeysWith: { a, _ in a })
         let descs = Dictionary(lists.flatMap(\.cards).map { ($0.id, $0.desc) }, uniquingKeysWith: { a, _ in a })
@@ -147,7 +147,7 @@ extension AppModel {
             defer { singlePR14.rolloutSending.remove(card) }
             let result: SinglePRRolloutSendResult
             do {
-                let t = try await trelloAccess()
+                let t = try await boardAccess()
                 guard self.detailSource == source else {
                     say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
                     return
@@ -161,7 +161,7 @@ extension AppModel {
                 )
                 result = await sender.sendApproval(card: card, title: title, expected: expected)
             } catch {
-                say(String(localized: "Could not reach Trello.", table: "SinglePRRollout", bundle: .cherry))
+                say(String(localized: "Could not reach the board.", table: "SinglePRRollout", bundle: .cherry))
                 return
             }
             guard detailSource == source else { return }
@@ -174,7 +174,7 @@ extension AppModel {
                 say(why)
             case .notSent(let why), .unsure(let why):
                 say(why)
-                if !why.contains(trelloBusy) { hurryTrello(); loadDetails(card) }
+                if !why.contains(storeBusy) { hurryBoard(); loadDetails(card) }
             }
         }
     }
@@ -220,7 +220,7 @@ extension AppModel {
             defer { singlePR14.rolloutSending.remove(card) }
             let result: SinglePRRolloutSendResult
             do {
-                let t = try await trelloAccess()
+                let t = try await boardAccess()
                 guard self.detailSource == source else {
                     say(String(localized: "The dispatcher folder was changed.", table: "SinglePRRollout", bundle: .cherry))
                     onSent(false)
@@ -235,7 +235,7 @@ extension AppModel {
                 )
                 result = await sender.sendChanges(card: card, title: title, text: clean, expected: expected)
             } catch {
-                say(String(localized: "Could not reach Trello.", table: "SinglePRRollout", bundle: .cherry))
+                say(String(localized: "Could not reach the board.", table: "SinglePRRollout", bundle: .cherry))
                 onSent(false)
                 return
             }
@@ -251,7 +251,7 @@ extension AppModel {
                 onSent(false)
             case .notSent(let why), .unsure(let why):
                 say(why)
-                if !why.contains(trelloBusy) { hurryTrello(); loadDetails(card) }
+                if !why.contains(storeBusy) { hurryBoard(); loadDetails(card) }
                 onSent(false)
             }
         }
@@ -302,10 +302,10 @@ extension AppModel {
     }
 
     /// Each card's comments read now, so the body carries the last verdict even for a card the app never opened. Throws
-    /// when Trello cannot be reached or any card's comments cannot be read; the app's cached comments are never used.
-    private func latestComments(_ cards: Set<String>) async throws -> [String: [TrelloComment]] {
-        guard let reader = try? await trelloAccess().reader else { throw SinglePRCommentsError(card: nil) }
-        var out: [String: [TrelloComment]] = [:]
+    /// when the board cannot be reached or any card's comments cannot be read; the app's cached comments are never used.
+    private func latestComments(_ cards: Set<String>) async throws -> [String: [CardComment]] {
+        guard let reader = try? await boardAccess().reader else { throw SinglePRCommentsError(card: nil) }
+        var out: [String: [CardComment]] = [:]
         for card in cards.sorted() {
             let r = await Web.load(reader.comments(card: card))
             guard r.status == 200, let found = try? decodeComments(r.data) else { throw SinglePRCommentsError(card: card) }

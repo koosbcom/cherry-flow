@@ -224,7 +224,7 @@ private struct Sidebar: View {
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(model.problems, id: \.self) { Text($0).font(.system(size: 12)).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true) }
-                Text("Answers are posted on Trello as you", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
+                Text("Answers are posted on the card as you", tableName: "Shell", bundle: .cherry).font(.system(size: 12)).foregroundStyle(Color.soft)
             }
             .padding(.horizontal, 10)
         }

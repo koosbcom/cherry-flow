@@ -27,8 +27,8 @@ extension AppModel {
         // Only a fresh, complete read of the same board the dispatcher works on: a failed read keeps the last lists, and a
         // card that left Done since must not be cleaned from them.
         guard !sample, !worktrees15.busy, now.timeIntervalSince(worktrees15.lastRun) >= 60, canEditDeliverables,
-              let lists = trello.value, trello.problem == nil, let read = trello.lastGood, now.timeIntervalSince(read) < freshBoard,
-              let data = files.value, files.problem == nil, let helper, let board = trelloBoardCanonical else { return }
+              let lists = boardLists.value, boardLists.problem == nil, let read = boardLists.lastGood, now.timeIntervalSince(read) < freshBoard,
+              let data = files.value, files.problem == nil, let helper, let board = lastBoardCanonicalID else { return }
         let cards = lists.flatMap { l in l.cards.map { WorktreeCard(card: $0.id, list: ListKind(listName: l.name), state: data.cards[$0.id]) } }
         let waiting = Set(worktrees15.failedAt.filter { now.timeIntervalSince($0.value) < worktreeRetry }.keys)
         let jobs = worktreeJobs(cards, clones: helper.repos.compactMapValues(\.folder), skip: worktrees15.finished.union(waiting))
@@ -39,7 +39,7 @@ extension AppModel {
         Task {
             // Right before each removal the card is read again on the same board and store; a failed read, an archived card,
             // one no longer in Done or one on another board (compared by the id the board read gave, not config.json's) defers it.
-            guard let reader = try? await trelloAccess().reader, folder == from, store == fromStore else { worktrees15.busy = false; return }
+            guard let reader = try? await boardAccess().reader, folder == from, store == fromStore else { worktrees15.busy = false; return }
             let confirm: @Sendable (String) async -> Bool = { card in
                 let read = await Web.load(reader.card(card), store: fromStore)
                 return cardStillDone(status: read.status, data: read.data, board: board)

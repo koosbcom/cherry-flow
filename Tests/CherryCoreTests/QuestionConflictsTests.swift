@@ -20,7 +20,7 @@ private func asked(_ text: String = failed, minutes: Double = 1, resume: String 
     var d = classify(ask: text, pr: pr)
     d.card = TaskItem(id: "CF-17", shortLink: "CF-17", url: URL(string: "cherryflow://card/CF-17")!, project: "Garden", title: "Faster board", topic: nil,
                       list: .needsYou, phase: .asking, status: "", running: false, stuck: nil, since: nil, lastActivity: nil, repo: "acme/garden", pr: pr)
-    d.ask = TrelloComment(at: ago(minutes), text: text, id: "c17")
+    d.ask = CardComment(at: ago(minutes), text: text, id: "c17")
     d.answer = .yes(AnswerWindow(askAt: ago(minutes), resumeTo: resume))
     return d
 }
@@ -126,7 +126,7 @@ private func check(_ current: Result<PRMergeState, SendBackProblem>, marker: Str
         #expect(answerWithConflict(typed, ask: ask, check: c) == typed)
         #expect(answerWithConflict("yes", ask: ask, check: nil) == "yes")
         #expect(answerWithConflict("yes", ask: ask, check: QuestionCheck(pr: pr, ask: ask, at: noon)) == "yes")
-        #expect(answerWithConflict("yes", ask: TrelloComment(at: noon, text: "other", id: "c99"), check: c) == "yes")
+        #expect(answerWithConflict("yes", ask: CardComment(at: noon, text: "other", id: "c99"), check: c) == "yes")
 
         // The dispatcher reads it as an answer, and a builder that starts over sees the steps in the 700 characters it gets.
         #expect(!looksSigned(bare) && answerProblem(bare, AnswerWindow(askAt: noon, resumeTo: "building")) == nil)

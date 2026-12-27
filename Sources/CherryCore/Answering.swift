@@ -17,7 +17,7 @@ public struct AnswerWindow: Codable, Equatable, Sendable {
 public enum Answerable: Equatable, Sendable { case yes(AnswerWindow), no(String) }
 
 /// Used for what the screen offers and again right before sending, so the two cannot disagree.
-public func answerable(card id: String, dispatcher: DispatcherData, comments: [TrelloComment]) -> Answerable {
+public func answerable(card id: String, dispatcher: DispatcherData, comments: [CardComment]) -> Answerable {
     let window: AnswerWindow
     if let r = dispatcher.readiness[id] {
         window = AnswerWindow(askAt: r.askAt, questions: r.questions)
@@ -62,7 +62,7 @@ public func looksSigned(_ text: String) -> Bool {
 public func answerProblem(_ text: String, _ window: AnswerWindow) -> String? {
     let word = trimmed(text).lowercased()
     if word.isEmpty { return coreText("The answer is empty.", table: "Decisions") }
-    if text.utf16.count > 16_384 { return coreText("Trello takes at most 16,384 characters.", table: "Decisions") }
+    if text.utf16.count > 16_384 { return coreText("An answer takes at most 16,384 characters.", table: "Decisions") }
     if window.resumeTo == "starting", word != "retry" { return coreText("Here the dispatcher only understands the word retry.", table: "Decisions") }
     if looksSigned(text) { return coreText("The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar.", table: "Decisions") }
     if word.hasPrefix("override:") { return coreText("Leave out \"override:\". The agent would get this answer twice.", table: "Decisions") }
@@ -127,17 +127,17 @@ public func answerNotes(_ text: String, _ window: AnswerWindow, kind: DecisionKi
 
 /// An answer the user chose and can still take back.
 public struct PendingAnswer: Codable, Equatable, Identifiable, Sendable {
-    /// The Trello card id. A card has one answer on its way at most.
+    /// The card's id. A card has one answer on its way at most.
     public var id: String
     public var title: String
     public var text: String
     public var typed: Bool
-    public var ask: TrelloComment
+    public var ask: CardComment
     public var sendAt: Date
     public var sending = false
     /// Answers given together are undone together.
     public var group: String?
-    public init(id: String, title: String, text: String, typed: Bool, ask: TrelloComment, sendAt: Date) { self.id = id; self.title = title; self.text = text; self.typed = typed; self.ask = ask; self.sendAt = sendAt }
+    public init(id: String, title: String, text: String, typed: Bool, ask: CardComment, sendAt: Date) { self.id = id; self.title = title; self.text = text; self.typed = typed; self.ask = ask; self.sendAt = sendAt }
 }
 
 /// Answers on their way. The undo is a delay: nothing leaves this Mac before `begin` hands an answer over, and it does that once.
@@ -147,7 +147,7 @@ public struct Outbox: Codable, Equatable, Sendable {
     public init() {}
 
     /// False if this card already has an answer on its way.
-    public mutating func add(card: String, title: String, text: String, typed: Bool, ask: TrelloComment, now: Date) -> Bool {
+    public mutating func add(card: String, title: String, text: String, typed: Bool, ask: CardComment, now: Date) -> Bool {
         guard !items.contains(where: { $0.id == card }) else { return false }
         items.append(PendingAnswer(id: card, title: title, text: text, typed: typed, ask: ask, sendAt: now.addingTimeInterval(Outbox.delay)))
         return true
@@ -164,7 +164,7 @@ public struct Outbox: Codable, Equatable, Sendable {
         return items[i]
     }
     /// Adds the same answer for several cards and returns those it was added for.
-    public mutating func addTogether(_ decisions: [(card: String, title: String, ask: TrelloComment)], text: String, group: String, now: Date) -> [String] {
+    public mutating func addTogether(_ decisions: [(card: String, title: String, ask: CardComment)], text: String, group: String, now: Date) -> [String] {
         decisions.filter { d in
             guard add(card: d.card, title: d.title, text: text, typed: false, ask: d.ask, now: now) else { return false }
             items[items.count - 1].group = group

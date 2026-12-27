@@ -39,7 +39,7 @@ public func credentialWaits(tasks: [TaskItem], waiting: [CredentialWait]) -> [De
     }
 }
 
-/// From the names index, for a board CherryAgent does not keep (Trello), where a project has one name only.
+/// From the names index, for when CherryAgent's own list can't be asked. A project has one name only there.
 public func credentialWaits(tasks: [(task: TaskItem, desc: String)], index: [String: [String]]) -> [Decision] {
     let waiting = tasks.compactMap { task, desc -> CredentialWait? in
         guard task.list == .toDo else { return nil }

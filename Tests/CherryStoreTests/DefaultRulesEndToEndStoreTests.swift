@@ -83,7 +83,7 @@ private struct Agent {
         try store.comment(id, text, by: .dispatcher)
     }
 
-    func comments(_ id: String) throws -> [TrelloComment] { try decodeComments(store.comments(id)) }
+    func comments(_ id: String) throws -> [CardComment] { try decodeComments(store.comments(id)) }
 
     /// Nil when the card reached Done; the refusal otherwise, with the card still in Verifying.
     func done(_ id: String) throws -> String? {

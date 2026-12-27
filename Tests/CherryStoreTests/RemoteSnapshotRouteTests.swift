@@ -185,7 +185,7 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
 
         // The same inputs straight through buildSnapshot, as the Mac computes them.
         let store = try filled()
-        let expected = buildSnapshot(trello: try decodeLists(store.lists(shown: true)), dispatcher: try #require(dispatcher(try {
+        let expected = buildSnapshot(boardLists: try decodeLists(store.lists(shown: true)), dispatcher: try #require(dispatcher(try {
             let f = try tempFolder(); try Data(state.utf8).write(to: f.appendingPathComponent("state.json")); return f
         }())()), t3: nil, comments: ["CF-1": try decodeComments(store.comments("CF-1"))], now: noon)
         for task in expected.tasks {

@@ -54,7 +54,7 @@ extension AppModel {
         let message = chatModelChangeMessage(result)
         chat.finished(proposal, ok: result == .changed || result == .auditPending, message: message)
         if result == .auditPending { say(message) }
-        hurryTrello()
+        hurryBoard()
     }
 
     private func chatModelChangeMessage(_ result: ChatModelChangeResult) -> String {

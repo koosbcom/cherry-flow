@@ -182,7 +182,7 @@ extension AppModel {
             Task {
                 defer { sendBack15.posting.remove(id) }
                 let r = await Web.load(CherryWriter().comment(card: id, text: text))
-                if r.status == 200 { updateLedger { $0.posted(id, text) }; hurryTrello() } else { sendBack15.postAt[id] = Date().addingTimeInterval(sendBackRetry) }
+                if r.status == 200 { updateLedger { $0.posted(id, text) }; hurryBoard() } else { sendBack15.postAt[id] = Date().addingTimeInterval(sendBackRetry) }
             }
         }
     }
@@ -230,7 +230,7 @@ extension AppModel {
     }
 
     /// One send-back, from a click or from a held one whose approval came. A held one stays held until the builder has it.
-    private func sendBack(card id: String, title: String, pr: URL, ask: TrelloComment, note: String) async {
+    private func sendBack(card id: String, title: String, pr: URL, ask: CardComment, note: String) async {
         // CF-312: never on a card being marked delivered, or already Done that way.
         guard !sendBack15.sending.contains(id), !sendBackBlocked(id, delivering: deliveringHere, delivered: deliveryHolds) else { return }
         sendBack15.sending.insert(id)
@@ -265,7 +265,7 @@ extension AppModel {
             }
             say(([String(localized: "\(title) went back to the builder.", table: "SendBack", bundle: .cherry)]
                  + outcome.warnings.map { String(localized: "Still to do: \($0)", table: "SendBack", bundle: .cherry) }).joined(separator: " "))
-            hurryTrello()
+            hurryBoard()
         case .failure(let p):
             if wasHeld {
                 // Its approval shows again, with the send-back's state and "Cancel it".
@@ -289,7 +289,7 @@ extension AppModel {
         guard case .success(let outcome) = await performSendBack(ask: nil, note: "", steps: steps, progress: sent.progress, earlier: sent.plan),
               sendBack15.ledger.followed[id] != nil else { return }
         updateLedger { $0.followed[id]?.progress = outcome.progress }
-        if outcome.progress.complete { hurryTrello() } else { sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry) }
+        if outcome.progress.complete { hurryBoard() } else { sendBack15.retryAt[id] = Date().addingTimeInterval(sendBackRetry) }
     }
 
     /// The builder stopped without a new commit: re-validate PR conflicts first (CF-494 F3). If mergeable, the card goes
@@ -358,7 +358,7 @@ extension AppModel {
                     }
                 }
                 if move == .moved { say(String(localized: "The builder of \(title) stopped without a new commit, so its approval is back in Needs you.", table: "SendBack", bundle: .cherry)) }
-                hurryTrello()
+                hurryBoard()
             case .stillConflicting(var help):
                 let r = await Web.load(CherryWriter().move(card: id, toList: needs, ifIn: building, since: sendBack15.ledger.handled[id]?.id))
                 let move = sendBackMove(status: r.status)
@@ -381,7 +381,7 @@ extension AppModel {
                 } else {
                     updateLedger { $0.finish(id); $0.handled[id] = nil; $0.verifiedApprovals[id] = nil }
                 }
-                hurryTrello()
+                hurryBoard()
             }
         }
     }

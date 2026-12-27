@@ -80,13 +80,13 @@ import Testing
         withCoreText(outer) {
             let outerOpen = DecisionOption.openCard
             #expect(outerOpen.label == "OUTER:Open the card")
-            #expect(outerOpen.detail == "OUTER:Read everything on Trello.")
+            #expect(outerOpen.detail == "OUTER:Read everything on the card.")
             #expect(outerOpen.key == "Open the card")
 
             inEnglish {
                 let englishOpen = DecisionOption.openCard
                 #expect(englishOpen.label == "Open the card")
-                #expect(englishOpen.detail == "Read everything on Trello.")
+                #expect(englishOpen.detail == "Read everything on the card.")
                 #expect(englishOpen.key == "Open the card")
 
                 withCoreText(inner) {

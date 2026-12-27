@@ -16,9 +16,9 @@ private let review = """
 Follow-ups (not blocking):
 1. An old logger writes names. -> Clean it up
 """
-private func at(_ minutes: Double, _ text: String) -> TrelloComment { TrelloComment(at: ago(minutes), text: text) }
-private func asked(_ findings: String, at minutes: Double = 5) -> TrelloComment { at(minutes, "Dispatcher | Sergio ask: Verifier failed it 3 times, after a decider round. Latest findings:\n\(findings)\nReply with a comment on this card; I pass it on and resume.") }
-private func failed(_ comments: [TrelloComment], full: String? = nil) -> FailedReview? { latestAsk(comments).flatMap { failedReview(ask: $0, comments: comments, full: full) } }
+private func at(_ minutes: Double, _ text: String) -> CardComment { CardComment(at: ago(minutes), text: text) }
+private func asked(_ findings: String, at minutes: Double = 5) -> CardComment { at(minutes, "Dispatcher | Sergio ask: Verifier failed it 3 times, after a decider round. Latest findings:\n\(findings)\nReply with a comment on this card; I pass it on and resume.") }
+private func failed(_ comments: [CardComment], full: String? = nil) -> FailedReview? { latestAsk(comments).flatMap { failedReview(ask: $0, comments: comments, full: full) } }
 /// What the next reviewer sees of an answer.
 private func seen(_ reply: String) -> String { String(reply.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(700)) }
 

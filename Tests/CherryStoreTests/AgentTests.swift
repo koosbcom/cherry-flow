@@ -44,7 +44,7 @@ private func object(_ r: HTTPResponse) -> [String: Any]? { try? JSONSerializatio
 private func array(_ r: HTTPResponse) -> [[String: Any]]? { try? JSONSerialization.jsonObject(with: r.body) as? [[String: Any]] }
 
 @Suite struct AgentTests {
-    @Test("A1 the Trello-shaped routes answer like the store") func routes() throws {
+    @Test("A1 the `/1/…` routes answer like the store") func routes() throws {
         let s = try filled(), r = router(s)
         let lists = r.handle(req("GET", "/1/boards/board1/lists"))
         #expect(lists.status == 200 && array(lists)?.map { $0["name"] as? String } == ["Backlog", "To Do", "Needs Sergio"])

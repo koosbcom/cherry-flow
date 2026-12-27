@@ -12,7 +12,7 @@ private func pr(_ repo: String, _ n: Int) -> URL { URL(string: "https://github.c
 
 private func task(_ id: String, list: ListKind = .done, repo: String? = repoA, pr: URL? = nil, stage: StageKind? = nil,
                   refactorOf: String? = nil) -> TaskItem {
-    var t = TaskItem(id: id, shortLink: "s-\(id)", url: URL(string: "https://trello.com/c/s-\(id)")!, project: "Garden", title: "A task",
+    var t = TaskItem(id: id, shortLink: "s-\(id)", url: cardLink("s-\(id)"), project: "Garden", title: "A task",
                      topic: "Alerts", list: list, phase: nil, status: "Done", running: false, stuck: nil, since: nil, lastActivity: nil, repo: repo, pr: pr)
     t.cardRepo = repo; t.stage = stage; t.refactorOf = refactorOf
     return t
@@ -132,8 +132,8 @@ private func dispatcher(prodDone: Date?) -> DispatcherData {
         #expect(isRefactorCard(desc: "Topic: Alerts\nRefactor of: D1\nRepo: acme/garden-app"))
         #expect(refactorOfLine("Topic: Alerts\nRefactor of:  D1 \nRepo: acme/garden-app") == "D1")
         #expect(!isRefactorCard(desc: "Topic: Alerts\nRepo: acme/garden-app\n\nNo refactor of: anything here"))
-        let list = TrelloList(name: "To Do", cards: [card("r1", "[Garden] Refactor", desc: "Refactor of: D1\nRepo: acme/garden-app")])
-        let snap = buildSnapshot(trello: [list], dispatcher: DispatcherData(), t3: nil, now: noon)
+        let list = CardList(name: "To Do", cards: [card("r1", "[Garden] Refactor", desc: "Refactor of: D1\nRepo: acme/garden-app")])
+        let snap = buildSnapshot(boardLists: [list], dispatcher: DispatcherData(), t3: nil, now: noon)
         #expect(snap.tasks.first?.refactorOf == "D1")
     }
 

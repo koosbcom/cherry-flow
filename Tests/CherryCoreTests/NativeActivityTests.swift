@@ -37,7 +37,7 @@ import Testing
         let mixed = DispatcherData(cards: ["id-a": native, "id-b": legacy, "id-c": done])
         #expect(t3Needed(dispatcher: mixed))
         for list in [ListKind.done, .discarded, .backlog] {
-            #expect(!t3Needed(dispatcher: mixed, lists: [TrelloList(name: list.rawValue, cards: [card("a"), card("b"), card("c")])]))
+            #expect(!t3Needed(dispatcher: mixed, lists: [CardList(name: list.rawValue, cards: [card("a"), card("b"), card("c")])]))
         }
     }
 

@@ -130,7 +130,7 @@ extension AppModel {
                 }
             }
         }
-        let readLatestAsk: @Sendable () async -> Result<TrelloComment?, SendBackProblem> = {
+        let readLatestAsk: @Sendable () async -> Result<CardComment?, SendBackProblem> = {
             let r = await Web.load(CherryWriter().comments(card: id), store: pinned)
             guard r.status == 200, let comments = try? decodeComments(r.data) else {
                 return .failure(SendBackProblem(message: String(localized: "The card's comments could not be read.", table: "SendBack", bundle: .cherry)))
@@ -178,7 +178,7 @@ extension AppModel {
             }
             say(([String(localized: "\(job.title) has merge conflicts and went back to the builder.", table: "SendBack", bundle: .cherry)]
                  + outcome.warnings.map { String(localized: "Still to do: \($0)", table: "SendBack", bundle: .cherry) }).joined(separator: " "))
-            hurryTrello()
+            hurryBoard()
         case .success(.escalated(let help)):
             sendBack15.conflictCheckedAt[id] = nil
             updateLedger {
@@ -187,7 +187,7 @@ extension AppModel {
                 if !help.commented { $0.owed[id, default: []].append(help.helpText) }
             }
             say(conflictHelpNotice(title: job.title, help: help))
-            hurryTrello()
+            hurryBoard()
         case .success(.checked(.unknown)):
             if sendBack15.ledger.verifiedApprovals[id] != nil { updateLedger { $0.verifiedApprovals[id] = nil } }
             sendBack15.conflictCheckedAt[id] = Date().addingTimeInterval(15)
@@ -198,7 +198,7 @@ extension AppModel {
     }
 
     /// Re-checks PR conflicts before restoring an approval when the builder stopped without pushing (CF-494 F3).
-    func recheckNoPushConflictForCard(id: String, state: CardState?, head: String, ask: TrelloComment?) async -> NoPushConflictOutcome {
+    func recheckNoPushConflictForCard(id: String, state: CardState?, head: String, ask: CardComment?) async -> NoPushConflictOutcome {
         let board = "\(store)", runner = AppModel.toolRunner
         let repoFolder = state?.repo.flatMap { helper?.repos[$0]?.folder }.map(URL.init(fileURLWithPath:))
         return await recheckNoPushConflict(

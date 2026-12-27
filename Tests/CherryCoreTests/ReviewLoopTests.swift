@@ -3,12 +3,12 @@ import Testing
 @testable import CherryCore
 
 // Step 7 (2026-12-10): review loops. Every sample is invented.
-private func at(_ minutes: Double, _ text: String) -> TrelloComment { TrelloComment(at: ago(minutes), text: text) }
-private func started(_ minutes: Double, _ head: String) -> TrelloComment { at(minutes, "Dispatcher | No required CI check on \(head). Verifier started: T3 thread t-\(Int(minutes)) (model).") }
-private func failed(_ minutes: Double, _ n: Int, _ finding: String) -> TrelloComment { at(minutes, "Dispatcher | Verifier: FAIL (send-back \(n)/2). Findings sent to builder:\n1. \(finding)") }
+private func at(_ minutes: Double, _ text: String) -> CardComment { CardComment(at: ago(minutes), text: text) }
+private func started(_ minutes: Double, _ head: String) -> CardComment { at(minutes, "Dispatcher | No required CI check on \(head). Verifier started: T3 thread t-\(Int(minutes)) (model).") }
+private func failed(_ minutes: Double, _ n: Int, _ finding: String) -> CardComment { at(minutes, "Dispatcher | Verifier: FAIL (send-back \(n)/2). Findings sent to builder:\n1. \(finding)") }
 
 /// The shape of the loop seen on 2026-12-10: new files every round, the last three reviews on one commit.
-private let drifting: [TrelloComment] = [
+private let drifting: [CardComment] = [
     started(120, "1ccdbf6"), failed(100, 1, "`apps/tests/test_care.py:16` T37 raises -> x"),
     started(96, "1a3585a"), failed(80, 2, "`apps/support/e2e.py:66` AC1: a stack -> y"),
     started(76, "f8b4757"), at(60, "Dispatcher | Decider started on: Verifier failed it 3 times. Decide what the builder should do in one last round, or escalate."),
@@ -72,7 +72,7 @@ Reply with what to do; "drop F<n> ..." makes findings follow-ups.
     }
 
     @Test("R121 a ledger ask lets him fix some findings and drop the rest, by id") func ledgerReply() throws {
-        let r = try #require(failedReview(ask: TrelloComment(at: noon, text: capAsk), comments: [], full: nil))
+        let r = try #require(failedReview(ask: CardComment(at: noon, text: capAsk), comments: [], full: nil))
         #expect(r.ledger); #expect(r.findings.map(\.number) == [2, 4]); #expect(r.findings.last?.text == "`src/b.ts:2` new thing\n   with a second line")
         let some = try #require(r.reply(fixing: [2], rest: .newTask))
         #expect(some.hasPrefix("drop F4: they become follow-up tasks"))
@@ -109,10 +109,10 @@ Reply with what to do; "drop F<n> ..." makes findings follow-ups.
 @Suite struct LedgerAskCountTests {
     @Test("R121 a ledger cap ask without a decider still carries its findings, and the decider's start counts as a failure") func counts() throws {
         let ask = "Round 3: F1 open. Verifier failed it 3 times. Decide what the builder should do in one last round, or escalate.\nOpen findings:\nF1. `a.ts:1` broken -> x"
-        let comments = [TrelloComment(at: ago(30), text: "Dispatcher | Verifier: FAIL (send-back 1/2). Round 1: F1 new.\nFindings sent to builder:\nF1. `a.ts:1` broken -> x"),
-                        TrelloComment(at: ago(20), text: "Dispatcher | Decider started on: Round 3: F1 open. Verifier failed it 3 times. Decide what (T3 thread t)."),
-                        TrelloComment(at: ago(5), text: "Dispatcher | Sergio ask: \(ask)")]
-        let r = try #require(failedReview(ask: TrelloComment(at: ago(5), text: ask), comments: comments, full: nil))
+        let comments = [CardComment(at: ago(30), text: "Dispatcher | Verifier: FAIL (send-back 1/2). Round 1: F1 new.\nFindings sent to builder:\nF1. `a.ts:1` broken -> x"),
+                        CardComment(at: ago(20), text: "Dispatcher | Decider started on: Round 3: F1 open. Verifier failed it 3 times. Decide what (T3 thread t)."),
+                        CardComment(at: ago(5), text: "Dispatcher | Sergio ask: \(ask)")]
+        let r = try #require(failedReview(ask: CardComment(at: ago(5), text: ask), comments: comments, full: nil))
         #expect(r.findings.map(\.number) == [1]); #expect(r.failures == 2); #expect(r.problem == nil)
     }
 }
@@ -123,7 +123,7 @@ Reply with what to do; "drop F<n> ..." makes findings follow-ups.
         #expect(old.kind == .reviewFailed); #expect(old.question == "The builder says these findings are wrong. Move them to follow-ups?")
         #expect(old.recommended?.action == .copyAndOpen("drop F1, F2, F3: they become follow-up tasks, and no review may fail because of them."))
         let ask = "Round 1: F1–F2 disputed. The builder disputes F1, F2 and pushed nothing (head 1193c00). Rule on each disputed finding.\nDisputed findings:\nF1. `a.py:1` weak -> x\n   Builder: needs a locked test changed\nF2. `b.py:2` loose -> y\n   Builder: locked\nReply \"drop F1 F2\" to make them follow-ups, or say what the builder must fix."
-        let r = try #require(failedReview(ask: TrelloComment(at: noon, text: ask), comments: [], full: nil))
+        let r = try #require(failedReview(ask: CardComment(at: noon, text: ask), comments: [], full: nil))
         #expect(r.findings.map(\.number) == [1, 2]); #expect(r.findings.first?.text.contains("Builder: needs a locked test changed") == true)
     }
 }

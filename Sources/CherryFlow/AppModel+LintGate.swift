@@ -12,7 +12,7 @@ import Foundation
 extension AppModel {
     /// Starts a run over the due cards, unless one is going or none is due.
     func runDueLintReads() {
-        guard !sample, case .cherry = store, lintReadWorker == nil, trello.value != nil else { return }
+        guard !sample, case .cherry = store, lintReadWorker == nil, boardLists.value != nil else { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let rules = ProjectRulesBook.load(url: projectRulesURL(home: home))
         guard rules.rules.values.contains(where: \.lint) else { return }
@@ -27,7 +27,7 @@ extension AppModel {
 
     private func runLintReads(_ jobs: [LintReadJob], board: String) async {
         let storeNow = store
-        guard let access = try? await trelloAccess() else { return }
+        guard let access = try? await boardAccess() else { return }
         let runner = AppModel.toolRunner
         for job in jobs {
             guard releaseBoardKey == board, store == storeNow, !sample else { return }
@@ -38,7 +38,7 @@ extension AppModel {
             guard let line = await Task.detached(operation: { lintReadLine(job: job, comments: said, runner: runner) }).value,
                   releaseBoardKey == board, store == storeNow else { continue }
             let sent = await Web.load(access.writer.comment(card: job.card, text: line), store: storeNow)
-            if sent.status == 200, releaseBoardKey == board { noteSentComment(job.card, TrelloComment(at: Date(), text: line)) }
+            if sent.status == 200, releaseBoardKey == board { noteSentComment(job.card, CardComment(at: Date(), text: line)) }
         }
     }
 }

@@ -72,7 +72,7 @@ private let agent: @Sendable (String) async throws -> String = { prompt in
 
 private func task(_ id: String, list: ListKind = .done, stage: StageKind? = nil, promote: Bool = false, repo: String? = nil, pr: URL? = nil,
                   after: [String] = ["CF-901"], since: Date? = nil) -> TaskItem {
-    var t = TaskItem(id: id, shortLink: "s-\(id)", url: URL(string: "https://trello.com/c/s-\(id)")!, project: "Garden", title: "A card",
+    var t = TaskItem(id: id, shortLink: "s-\(id)", url: cardLink("s-\(id)"), project: "Garden", title: "A card",
                      topic: "Beds", list: list, phase: nil, status: "Done", running: false, stuck: nil, since: since, lastActivity: nil, repo: repo, pr: pr)
     t.stage = stage; t.promote = promote; t.cardRepo = repo; t.dependsOn = promote ? after : []
     return t
@@ -92,11 +92,11 @@ private func delivery(singlePR: Bool, promotes: [String] = []) -> Deliverable {
 private let mergedNote = "Merged: \(api)#7@\(apiMerge)\nMerged: \(app)#9@\(appMerge)"
 
 /// One refresh as the app runs it: every due job of the delivery, oldest merge first, each line commented on the prod card.
-private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comments: inout [String: [TrelloComment]]) async -> [String] {
+private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comments: inout [String: [CardComment]]) async -> [String] {
     var posted: [String] = []
     for job in orderReleaseJobs(dueDeliveryReleases(deliverable: d, tasks: tasks, comments: comments, rules: rules), runner: gh).run {
         if let line = await runReleaseJob(job, runner: gh, ask: agent, lockFolder: testLocks) {
-            posted.append(line); comments[job.card, default: []].append(TrelloComment(at: noon, text: line))
+            posted.append(line); comments[job.card, default: []].append(CardComment(at: noon, text: line))
         }
     }
     return posted
@@ -105,7 +105,7 @@ private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comm
 @Suite struct DeliveryReleaseTests {
     @Test("S4 single PR rollout: one job per Merged line, on the merge sha") func singlePR() throws {
         let d = delivery(singlePR: true)
-        let comments = ["prod": [TrelloComment(at: ago(20), text: mergedNote)]]
+        let comments = ["prod": [CardComment(at: ago(20), text: mergedNote)]]
         let jobs = dueDeliveryReleases(deliverable: d, tasks: [task("prod", stage: .prod)], comments: comments, rules: rules)
         #expect(jobs == [
             ReleaseJob(card: "prod", shortLink: "s-prod", project: "Garden", repo: api, pr: apiPR, releaseSince: since, mergeSha: apiMerge),
@@ -124,7 +124,7 @@ private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comm
 
     @Test("a prod card with Merged: but outside Done makes no job; the same card in Done does") func onlyInDone() throws {
         let d = delivery(singlePR: true)
-        let comments = ["prod": [TrelloComment(at: ago(20), text: mergedNote), TrelloComment(at: ago(5), text: "RESULT: STAGE READY")]]
+        let comments = ["prod": [CardComment(at: ago(20), text: mergedNote), CardComment(at: ago(5), text: "RESULT: STAGE READY")]]
         for list in [ListKind.needsYou, .verifying, .building, .toDo] {
             #expect(dueDeliveryReleases(deliverable: d, tasks: [task("prod", list: list, stage: .prod)], comments: comments, rules: rules).isEmpty)
         }
@@ -148,14 +148,14 @@ private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comm
         let notDone = [task("p1", list: .verifying, promote: true, repo: api, pr: apiPR), task("p2", promote: true, repo: app, pr: apiPR)]
         #expect(dueDeliveryReleases(deliverable: d, tasks: notDone + [task("prod", stage: .prod)], comments: [:], rules: rules).isEmpty)
         // A Merged: line counts only with a single PR.
-        let merged = ["prod": [TrelloComment(at: ago(20), text: mergedNote)]]
+        let merged = ["prod": [CardComment(at: ago(20), text: mergedNote)]]
         #expect(dueDeliveryReleases(deliverable: d, tasks: [task("prod", stage: .prod)], comments: merged, rules: rules).isEmpty)
     }
 
     @Test("S4 one repo failing does not stop the other") func oneFails() async throws {
         let gh = FakeGitHub()
         gh.refuse = [api]
-        var comments = ["prod": [TrelloComment(at: ago(20), text: mergedNote)]]
+        var comments = ["prod": [CardComment(at: ago(20), text: mergedNote)]]
         let tasks = [task("prod", stage: .prod)]
         let lines = await refresh(delivery(singlePR: true), tasks, gh: gh, comments: &comments)
         #expect(lines.count == 2)
@@ -171,7 +171,7 @@ private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comm
     @Test("S4 the second repo's release refused still leaves the first one released") func secondFails() async throws {
         let gh = FakeGitHub()
         gh.refuse = [app]
-        var comments = ["prod": [TrelloComment(at: ago(20), text: mergedNote)]]
+        var comments = ["prod": [CardComment(at: ago(20), text: mergedNote)]]
         let lines = await refresh(delivery(singlePR: true), [task("prod", stage: .prod)], gh: gh, comments: &comments)
         // The api job runs first (same merge time, listed first), the app one second.
         #expect(lines == ["Released: \(api)@v1.1.0 https://github.com/\(api)/releases/tag/v1.1.0",
@@ -201,7 +201,7 @@ private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comm
     @Test("an abbreviated Merged: sha matches GitHub's full one and the release targets the full sha") func shortSha() async throws {
         let gh = FakeGitHub()
         let note = "Merged: \(api)#7@\(apiMerge.prefix(7))"
-        var comments = ["prod": [TrelloComment(at: ago(20), text: note)]]
+        var comments = ["prod": [CardComment(at: ago(20), text: note)]]
         let lines = await refresh(delivery(singlePR: true), [task("prod", stage: .prod)], gh: gh, comments: &comments)
         #expect(lines == ["Released: \(api)@v1.1.0 https://github.com/\(api)/releases/tag/v1.1.0"])
         #expect(gh.creates.first.map { $0[$0.firstIndex(of: "--target")! + 1] } == apiMerge)
@@ -212,13 +212,13 @@ private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comm
         #expect(stageLine("Stage: prod  \nRepo: \(api)") == .prod)
         #expect(stageLine("Stage: prod-preview\nRepo: \(api)") == nil)
         #expect(stageLine("Stage: production") == nil)
-        let preview = buildSnapshot(trello: [TrelloList(name: "Done", cards: [card("pppp1111", "[Garden] Beds: preview", desc: "Topic: Beds\nStage: prod-preview")])],
+        let preview = buildSnapshot(boardLists: [CardList(name: "Done", cards: [card("pppp1111", "[Garden] Beds: preview", desc: "Topic: Beds\nStage: prod-preview")])],
                                     dispatcher: DispatcherData(), t3: nil, now: noon)
         #expect(preview.releaseCandidates.isEmpty)
         #expect(preview.tasks.first?.stage == nil)
         var t = task("prod", stage: nil)
         t.stage = stageLine("Stage: prod-preview")
-        let comments = ["prod": [TrelloComment(at: ago(20), text: mergedNote)]]
+        let comments = ["prod": [CardComment(at: ago(20), text: mergedNote)]]
         #expect(dueDeliveryReleases(deliverable: delivery(singlePR: true), tasks: [t], comments: comments, rules: rules).isEmpty)
     }
 
@@ -255,7 +255,7 @@ private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comm
     @Test("a repo already released is not asked again") func alreadyReleased() async throws {
         let d = delivery(singlePR: true)
         let released = "Released: \(api)@v1.1.0 https://github.com/\(api)/releases/tag/v1.1.0"
-        var comments = ["prod": [TrelloComment(at: ago(20), text: mergedNote), TrelloComment(at: ago(5), text: released)]]
+        var comments = ["prod": [CardComment(at: ago(20), text: mergedNote), CardComment(at: ago(5), text: released)]]
         let jobs = dueDeliveryReleases(deliverable: d, tasks: [task("prod", stage: .prod)], comments: comments, rules: rules)
         #expect(jobs.map(\.repo) == [app])
         let gh = FakeGitHub()
@@ -296,7 +296,7 @@ private func refresh(_ d: Deliverable, _ tasks: [TaskItem], gh: FakeGitHub, comm
                      card("bbbb2222", "[Garden] Beds: promote", desc: "Topic: Beds\nRepo: \(app)\nPromote: feature/beds", active: ago(30 * 1440)),
                      card("cccc3333", "[Garden] Beds: dev stage", desc: "Topic: Beds\nStage: dev\nRepo: \(api)", active: ago(30 * 1440))]
         let state = CardState(shortLink: "bbbb2222", repo: app, phase: .done, phaseAt: ago(30 * 1440), doneAt: ago(30 * 1440), pr: appPR)
-        let snapshot = buildSnapshot(trello: [TrelloList(name: "Done", cards: cards)], dispatcher: DispatcherData(cards: ["id-bbbb2222": state]),
+        let snapshot = buildSnapshot(boardLists: [CardList(name: "Done", cards: cards)], dispatcher: DispatcherData(cards: ["id-bbbb2222": state]),
                                      t3: nil, now: noon)
         let found = Dictionary(uniqueKeysWithValues: snapshot.releaseCandidates.map { ($0.shortLink, $0) })
         #expect(Set(found.keys) == ["aaaa1111", "bbbb2222"])

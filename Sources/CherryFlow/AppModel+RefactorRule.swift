@@ -14,7 +14,7 @@ private struct RefactorWork: Sendable {
 
 extension AppModel {
     func runDueRefactors() {
-        guard !sample, case .cherry = store, refactorWorker == nil, trello.value != nil, let data = files.value else { return }
+        guard !sample, case .cherry = store, refactorWorker == nil, boardLists.value != nil, let data = files.value else { return }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let rules = ProjectRulesBook.load(url: projectRulesURL(home: home))
         guard rules.rules.values.contains(where: \.refactor) else { return }
@@ -80,7 +80,7 @@ extension AppModel {
             else { after.skipped = "refused: " + refused.joined(separator: "; ") }
             ledger[project: first.project, deliverable: first.deliverable] = after
             try? ledger.save(url: url)
-            if !made.isEmpty { hurryTrello() }
+            if !made.isEmpty { hurryBoard() }
         }
     }
 }

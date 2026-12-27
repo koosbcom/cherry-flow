@@ -5,9 +5,9 @@ import Testing
 import FoundationNetworking
 #endif
 
-@Suite struct TrelloReaderTests {
+@Suite struct BoardReaderTests {
     @Test("T5 only builds GET requests") func onlyGet() {
-        let reader = TrelloReader(boardID: "board123")
+        let reader = BoardReader(boardID: "board123")
         for r in [reader.board(), reader.comments(card: "id-1")] {
             #expect(r.httpMethod == "GET" && r.httpBody == nil)
             #expect(r.url?.scheme == "http" && r.url?.host == "cherry-agent")

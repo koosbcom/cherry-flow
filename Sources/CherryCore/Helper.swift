@@ -26,8 +26,8 @@ public func loadHelperSetup(_ config: Data, added: [String: AddedRepo] = [:]) ->
 public struct HelperContext: Sendable {
     public var title: String, link: String, desc: String, ask: String
     public var repo: String, folder: String?, pr: URL?
-    public var comments: [TrelloComment], review: String?
-    public init(title: String, link: String, desc: String, ask: String, repo: String, folder: String?, pr: URL?, comments: [TrelloComment], review: String?) {
+    public var comments: [CardComment], review: String?
+    public init(title: String, link: String, desc: String, ask: String, repo: String, folder: String?, pr: URL?, comments: [CardComment], review: String?) {
         self.title = title; self.link = link; self.desc = desc; self.ask = ask; self.repo = repo; self.folder = folder; self.pr = pr; self.comments = comments; self.review = review
     }
 }

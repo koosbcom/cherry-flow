@@ -25,13 +25,13 @@ private func view(_ head: String, _ checks: [(name: String, status: String, conc
 }
 
 /// Reads the PR with the runner, then returns the line the app would write after `comments`.
-private func step(_ runner: FakeRunner, _ comments: [TrelloComment], lint: RepoLint = ci) -> String? {
+private func step(_ runner: FakeRunner, _ comments: [CardComment], lint: RepoLint = ci) -> String? {
     guard let read = readLintVerdict(repo: "o/r", pr: 7, lint: lint, runner: runner) else { return nil }
     return lintLineToWrite(comments: comments, repo: "o/r", head: read.head, verdict: read.verdict)
 }
 
-private func said(_ lines: [String]) -> [TrelloComment] {
-    lines.enumerated().map { TrelloComment(at: noon.addingTimeInterval(Double($0.offset) * 60), text: $0.element) }
+private func said(_ lines: [String]) -> [CardComment] {
+    lines.enumerated().map { CardComment(at: noon.addingTimeInterval(Double($0.offset) * 60), text: $0.element) }
 }
 
 private func task(list: ListKind = .building, pr: String? = "https://github.com/o/r/pull/7", repo: String? = "o/r",
@@ -143,7 +143,7 @@ private func book(_ lint: RepoLint = ci) -> LintBook { LintBook(entries: ["o/r":
         #expect(runner.commands.count == 2)
     }
 
-    @Test("S4 a card's creation comes from Cherry Flow's dateCreated, else from its Trello id") func created() throws {
+    @Test("S4 a card's creation comes from Cherry Flow's dateCreated, else from its imported id") func created() throws {
         let lists = try decodeLists(json(#"[{"name":"Building","cards":[{"id":"CF-9","shortLink":"CF-9","name":"[Storefront] A task","dateLastActivity":"2026-12-08T12:00:00.000Z","dateCreated":"2026-12-08T11:00:00.000Z"},{"id":"6a1b2c3d0000000000000000","shortLink":"abc","name":"[Storefront] B","dateLastActivity":"2026-12-08T12:00:00.000Z"},{"id":"CF-10","shortLink":"CF-10","name":"[Storefront] C","dateLastActivity":"2026-12-08T12:00:00.000Z"}]}]"#))
         let cards = lists[0].cards
         #expect(cards[0].created == ago(60))

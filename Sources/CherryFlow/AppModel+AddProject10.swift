@@ -570,10 +570,10 @@ extension AppModel {
         guard onCherry else { throw Problem(description: String(localized: "Cards can be created only on Cherry Flow's own board.", table: "AddProject", bundle: .cherry)) }
         // A fresh read of the board first, so a Retry creates only the cards not on it yet.
         let asked = Date()
-        hurryTrello()
+        hurryBoard()
         var waited = 0.0
-        while (trello.lastGood ?? .distantPast) < asked, waited < 30 { try await Task.sleep(for: .seconds(0.5)); waited += 0.5 }
-        guard (trello.lastGood ?? .distantPast) >= asked, let lists = trello.value else {
+        while (boardLists.lastGood ?? .distantPast) < asked, waited < 30 { try await Task.sleep(for: .seconds(0.5)); waited += 0.5 }
+        guard (boardLists.lastGood ?? .distantPast) >= asked, let lists = boardLists.value else {
             throw Problem(description: String(localized: "The board could not be read just now, so no card was created (a Retry must not make doubles). Retry in a moment.", table: "AddProject", bundle: .cherry))
         }
         let names = Set(lists.flatMap(\.cards).map(\.name))

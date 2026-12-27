@@ -834,7 +834,7 @@ public func refuterPrompt(plan: FeaturePlan, deliverable: DeliverableDraft, file
 /// answered on its cards. Newest first, at most 6,000 characters. `deliverables` come oldest first, as their file keeps them;
 /// `answers` holds his answer by card id. The project is the class of similar cards: answers from cards in one of `repos`
 /// (the repos the feature may touch) come first, then the rest of the project, each newest first.
-public func featureHistory(deliverables: [Deliverable], cards: [TrelloCard], answers: [String: String], project: String, repos: Set<String> = []) -> String {
+public func featureHistory(deliverables: [Deliverable], cards: [BoardCard], answers: [String: String], project: String, repos: Set<String> = []) -> String {
     let past = deliverables.filter { $0.project == project }.reversed().map { d in
         "- Deliverable \"\(d.name)\" (feature \(d.feature)): \(d.promise)" + (d.complaint.map { "\n  Something's wrong: \($0.text)" } ?? "")
     }

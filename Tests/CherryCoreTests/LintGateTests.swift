@@ -9,8 +9,8 @@ private let ci = RepoLint.configured(command: "swiftlint", check: "lint")
 private func run(_ name: String = "lint", status: String? = "COMPLETED", conclusion: String?) -> TaskPRCheck {
     TaskPRCheck(name: name, status: status, conclusion: conclusion, state: nil)
 }
-private func said(_ texts: String...) -> [TrelloComment] {
-    texts.enumerated().map { TrelloComment(at: noon.addingTimeInterval(Double($0.offset) * 60), text: $0.element) }
+private func said(_ texts: String...) -> [CardComment] {
+    texts.enumerated().map { CardComment(at: noon.addingTimeInterval(Double($0.offset) * 60), text: $0.element) }
 }
 
 @Suite struct LintGateTests {
@@ -66,7 +66,7 @@ private func said(_ texts: String...) -> [TrelloComment] {
         let local = try #require(latestLint(comments: said("Lint: o/r: green @a1 (local: swiftlint)"), repo: "o/r"))
         #expect(local.verdict == .green && local.local)
         // Comments out of order still give the newest by date.
-        let shuffled = [TrelloComment(at: noon, text: "Lint: o/r: red @b2: check lint is FAILURE"), TrelloComment(at: ago(5), text: "Lint: o/r: green @a1")]
+        let shuffled = [CardComment(at: noon, text: "Lint: o/r: red @b2: check lint is FAILURE"), CardComment(at: ago(5), text: "Lint: o/r: green @a1")]
         #expect(latestLint(comments: shuffled, repo: "o/r")?.sha == "b2")
         // Each written line reads back as written.
         for v in [LintVerdict.green, .red("check lint is FAILURE"), .waiting("lint did not run on this head")] {

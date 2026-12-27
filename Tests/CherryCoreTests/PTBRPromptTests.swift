@@ -17,7 +17,7 @@ enum PromptSamples {
     static let past = [PastCard(id: "CF-12", project: "Shop", repo: "acme/shop-api", type: "build", title: "[Shop] Cart badge", agents: 3_600, you: 1_800, done: true)]
     static let context = HelperContext(title: "[Shop] Keep the cart", link: "https://trello.example/c/abc12345", desc: "Topic: Saved carts", ask: "Pick a storage",
                                        repo: "acme/shop-api", folder: "/w/shop-api", pr: URL(string: "https://github.com/acme/shop-api/pull/3"),
-                                       comments: [TrelloComment(at: noon, text: "Builder: blocked on storage")], review: "F1 the cart is lost")
+                                       comments: [CardComment(at: noon, text: "Builder: blocked on storage")], review: "F1 the cart is lost")
     static let facts = DecisionFacts(project: "Shop", feature: "Saved carts", deliverable: "Saved carts", task: "[Shop] Keep the cart", repo: "acme/shop-api")
     static let cards = [HelperCard(id: "c1", shortLink: "abc12345", title: "[Shop] Keep the cart", list: "Done", desc: "Topic: Saved carts\nRepo: acme/shop-api")]
     static var saved: Deliverable {
@@ -54,7 +54,7 @@ enum PromptSamples {
             ("helper", helperPrompt(context, question: "Why is it blocked?", language: l)),
             ("brief", briefPrompt(context, facts: facts, options: ["Check again", "Skip"], language: l)),
             ("draft", draftPrompt(project: "Shop", feature: "Saved carts", cards: cards, language: l)),
-            ("finish", finishPrompt(saved, cards: cards, comments: [TrelloComment(at: noon, text: "Shipped to staging")], language: l)),
+            ("finish", finishPrompt(saved, cards: cards, comments: [CardComment(at: noon, text: "Shipped to staging")], language: l)),
             ("fix", fixPrompt(saved, problem: "The cart is empty after a restart", cards: cards, language: l)),
         ]
     }

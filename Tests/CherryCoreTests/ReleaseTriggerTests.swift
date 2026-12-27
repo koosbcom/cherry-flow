@@ -99,19 +99,19 @@ private func releasedLine(_ tag: String) -> String { "Released: \(repo)@\(tag) h
 
 private func task(_ id: String = "c1", list: ListKind = .done, project: String = "Garden", repo: String? = repo, cardRepo: String? = repo,
                   pr: URL? = prURL, standalone: Bool = true, activity: Date? = noon) -> TaskItem {
-    var t = TaskItem(id: id, shortLink: "s-\(id)", url: URL(string: "https://trello.com/c/s-\(id)")!, project: project, title: "A task",
+    var t = TaskItem(id: id, shortLink: "s-\(id)", url: cardLink("s-\(id)"), project: project, title: "A task",
                      topic: nil, list: list, phase: nil, status: "Done", running: false, stuck: nil, since: nil, lastActivity: nil, repo: repo, pr: pr)
     t.standalone = standalone; t.cardRepo = cardRepo; t.cardActivity = activity
     return t
 }
 
 /// One refresh as the app runs it: the jobs to run, oldest merge first, each line commented on its card.
-private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comments: inout [String: [TrelloComment]]) async -> [String] {
+private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comments: inout [String: [CardComment]]) async -> [String] {
     var posted: [String] = []
     let jobs = orderReleaseJobs(releaseJobsToRun(tasks: tasks, rules: rules, comments: comments, running: []), runner: gh).run
     for job in jobs {
         if let line = await runReleaseJob(job, runner: gh, ask: agent.ask, lockFolder: testLocks) {
-            posted.append(line); comments[job.card, default: []].append(TrelloComment(at: noon, text: line))
+            posted.append(line); comments[job.card, default: []].append(CardComment(at: noon, text: line))
         }
     }
     return posted
@@ -130,7 +130,7 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
         #expect(gh.commands.first == ["gh", "pr", "view", prURL.absoluteString, "--json", "state,mergeCommit,mergedAt"])
         #expect(agent.prompts == [releaseLevelPrompt(repo: repo, previousTag: "v1.4.2", commits: [feat])])
         // Commented on the card, it is no longer due: the attempt is spent.
-        let after = dueStandaloneReleases(tasks: [task()], rules: rules, comments: ["c1": [TrelloComment(at: noon, text: try #require(line))]])
+        let after = dueStandaloneReleases(tasks: [task()], rules: rules, comments: ["c1": [CardComment(at: noon, text: try #require(line))]])
         #expect(after.isEmpty)
     }
 
@@ -145,7 +145,7 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
                      card("cccc3333", "[Garden] Alerts: local stage", desc: "Topic: Alerts\nStage: local\nRepo: \(repo)"),
                      card("dddd4444", "[Garden] Alerts: promote", desc: "Topic: Alerts\nPromote: feature/alerts\nRepo: \(repo)"),
                      card("eeee5555", "[Garden] Set by hand", desc: "Repo: \(repo)")]
-        let snapshot = buildSnapshot(trello: [TrelloList(name: "Done", cards: cards)], dispatcher: DispatcherData(), t3: nil,
+        let snapshot = buildSnapshot(boardLists: [CardList(name: "Done", cards: cards)], dispatcher: DispatcherData(), t3: nil,
                                      features: ["id-eeee5555": "Alerts"], now: noon)
         let flags = Dictionary(uniqueKeysWithValues: snapshot.tasks.map { ($0.shortLink, $0.standalone) })
         #expect(flags == ["aaaa1111": true, "bbbb2222": false, "cccc3333": false, "dddd4444": false, "eeee5555": false])
@@ -168,9 +168,9 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
         #expect(dueStandaloneReleases(tasks: [task()], rules: off, comments: [:]).isEmpty)
         #expect(dueStandaloneReleases(tasks: [task(project: "Elsewhere")], rules: rules, comments: [:]).isEmpty)
         // A Not released line for the repo also spends the attempt; one for another repo does not.
-        let notReleased = TrelloComment(at: noon, text: "Not released: \(repo): the agent's level could not be read")
+        let notReleased = CardComment(at: noon, text: "Not released: \(repo): the agent's level could not be read")
         #expect(dueStandaloneReleases(tasks: [task()], rules: rules, comments: ["c1": [notReleased]]).isEmpty)
-        let other = TrelloComment(at: noon, text: "Released: acme/other@v2.0.0 https://github.com/acme/other/releases/tag/v2.0.0")
+        let other = CardComment(at: noon, text: "Released: acme/other@v2.0.0 https://github.com/acme/other/releases/tag/v2.0.0")
         #expect(dueStandaloneReleases(tasks: [task()], rules: rules, comments: ["c1": [other]]).count == 1)
 
         let job = try #require(dueStandaloneReleases(tasks: [task()], rules: rules, comments: [:]).first)
@@ -208,7 +208,7 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
     @Test("S3 nil then MERGED on the next refresh gives one release") func nilThenMerged() async throws {
         let gh = FakeGitHub(), agent = FakeAgent([goodReply])
         gh.prs[prURL]?.state = "OPEN"
-        var comments: [String: [TrelloComment]] = [:]
+        var comments: [String: [CardComment]] = [:]
         #expect(await refresh([task()], gh: gh, agent: agent, comments: &comments).isEmpty)
         gh.prs[prURL]?.state = "MERGED"
         #expect(await refresh([task()], gh: gh, agent: agent, comments: &comments) == [releasedLine("v1.5.0")])
@@ -231,7 +231,7 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
         let longRules = ProjectRulesBook(rules: ["Garden": ProjectRules(release: true, releaseSince: ago(12 * 1440))])
         let state = CardState(shortLink: "ffff6666", repo: repo, phase: .done, phaseAt: ago(10 * 1440), doneAt: ago(10 * 1440), pr: prURL)
         let old = card("ffff6666", "[Garden] Old fix", desc: "Repo: \(repo)", active: ago(10 * 1440))
-        let snapshot = buildSnapshot(trello: [TrelloList(name: "Done", cards: [old])], dispatcher: DispatcherData(cards: ["id-ffff6666": state]), t3: nil, now: noon)
+        let snapshot = buildSnapshot(boardLists: [CardList(name: "Done", cards: [old])], dispatcher: DispatcherData(cards: ["id-ffff6666": state]), t3: nil, now: noon)
         #expect(snapshot.tasks.isEmpty) // the board still hides it
         let jobs = releaseJobsToRun(tasks: snapshot.releaseCandidates, rules: longRules, comments: [:], running: [])
         let job = try #require(jobs.first)
@@ -245,7 +245,7 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
         let gh = FakeGitHub(), agent = FakeAgent([reply(feat), reply(feat2)])
         gh.history.append(feat2)
         gh.prs[pr2URL] = ("MERGED", feat2.sha, ago(5)) // PR 43 merged after PR 42
-        var comments: [String: [TrelloComment]] = [:]
+        var comments: [String: [CardComment]] = [:]
         // The newer card sits on top of Done.
         let posted = await refresh([task("c2", pr: pr2URL), task("c1")], gh: gh, agent: agent, comments: &comments)
         #expect(posted == [releasedLine("v1.5.0"), releasedLine("v1.6.0")])
@@ -260,7 +260,7 @@ private func refresh(_ tasks: [TaskItem], gh: FakeGitHub, agent: FakeAgent, comm
         gh.history.append(feat2)
         gh.prs[pr2URL] = ("MERGED", feat2.sha, ago(5))
         gh.unreadable = [prURL] // the older PR cannot be read this time
-        var comments: [String: [TrelloComment]] = [:]
+        var comments: [String: [CardComment]] = [:]
         let tasks = [task("c2", pr: pr2URL), task("c1")]
         let order = orderReleaseJobs(releaseJobsToRun(tasks: tasks, rules: rules, comments: comments, running: []), runner: gh)
         #expect(order.run.isEmpty && order.deferredRepos == [repo])
