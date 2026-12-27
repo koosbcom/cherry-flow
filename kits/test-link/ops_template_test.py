@@ -85,6 +85,35 @@ class OpsTemplateTests(unittest.TestCase):
         self.assertNotIn("us-east-1", text)
         self.assertIsNone(re.search(r"\b\d{12}\b", text))
 
+    def test_resources_form_no_dependency_cycle(self):
+        # cfn_check does not look for cycles; CloudFormation rejects the template when there is one.
+        def needs(name):
+            found = set(as_list(RESOURCES[name].get("DependsOn", [])))
+            for _, function, argument in cfn_check.walk(RESOURCES[name], ""):
+                if function == "Ref" and argument in RESOURCES:
+                    found.add(argument)
+                elif function == "Fn::GetAtt":
+                    found.add(argument[0] if isinstance(argument, list) else argument.split(".")[0])
+                elif function == "Fn::Sub":
+                    text = argument if isinstance(argument, str) else argument[0]
+                    found |= {v.split(".")[0] for v in re.findall(r"\$\{([^}!]*)\}", text)} & set(RESOURCES)
+            return found
+        graph = {name: needs(name) for name in RESOURCES}
+        done, path = set(), []
+
+        def visit(name):
+            if name in path:
+                self.fail("dependency cycle: " + " -> ".join(path[path.index(name):] + [name]))
+            if name in done:
+                return
+            path.append(name)
+            for target in sorted(graph[name]):
+                visit(target)
+            path.pop()
+            done.add(name)
+        for name in sorted(graph):
+            visit(name)
+
     def test_nothing_is_retained(self):
         for name, resource in RESOURCES.items():
             self.assertNotIn("DeletionPolicy", resource, name)
@@ -299,6 +328,8 @@ class CounterSeedTests(unittest.TestCase):
             namespace = {}
             code = RESOURCES["CounterSeedFunction"]["Properties"]["Code"]["ZipFile"]
             exec(compile(code, "counter_seed", "exec"), namespace)
+            # Keep the handler's log line out of the test output.
+            namespace["print"] = lambda *args, **kwargs: None
         finally:
             for key, value in saved.items():
                 if value is None:
