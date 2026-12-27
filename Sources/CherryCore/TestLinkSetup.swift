@@ -309,7 +309,8 @@ func uploadIfMissing(_ aws: TestLinkAWS, bucket: String, key: String, file: URL,
 }
 
 /// Writes the file 0600 in a 0700 folder, through a temporary file and a rename; an unchanged file is left alone.
-func writeTestLinkEnvironment(_ environment: [String: Any], to file: URL) throws {
+func writeTestLinkEnvironment(_ environment: [String: Any], to file: URL,
+                              setOwnerOnly: (String) throws -> Void = { try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: $0) }) throws {
     let data: Data
     do { data = try JSONSerialization.data(withJSONObject: environment, options: [.prettyPrinted, .sortedKeys]) + Data("\n".utf8) } catch {
         throw TestLinkSetupError(sentence: "Could not write environment.json: \(error.localizedDescription)")

@@ -14,7 +14,15 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
     var objects: Set<String> = []
     var invalid: [String: String] = [:]
     var deployFailure: [String: String] = [:]
-    var deployed: Set<String> = []
+    /// Deployed stacks: the template text and parameters of the last deploy, and its status.
+    var stacks: [String: (template: String, parameters: [String: String], status: String)] = [:]
+    /// Deploys that found nothing to change: the real CLI leaves a FAILED empty change set behind each one.
+    var emptyChangeSets = 0
+    var edgeHasRuleSetOutput = true
+    var deployedDomain = "preview.example.test"
+    /// Cost Explorer answers only the payer account: a member account's profile gets AccessDenied.
+    var billingProfile = "cherry-billing"
+    var memberProfile = "cherry-sandbox"
     var activeRuleSet: String?
     var costTagActive = false
     var pipFails = false
@@ -57,22 +65,44 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
         case ("cloudformation", "deploy"):
             let stack = value("--stack-name") ?? ""
             if let message = deployFailure[stack] { return CommandResult(status: 255, out: "", err: message) }
-            if deployed.contains(stack) { return ok("\nNo changes to deploy. Stack \(stack) is up to date\n") }
-            deployed.insert(stack)
+            let template = (try? String(contentsOfFile: value("--template-file") ?? "", encoding: .utf8)) ?? ""
+            var parameters: [String: String] = [:]
+            if let start = args.firstIndex(of: "--parameter-overrides") {
+                for word in args[(start + 1)...] {
+                    if word.hasPrefix("--") { break }
+                    let pair = word.split(separator: "=", maxSplits: 1).map(String.init)
+                    if pair.count == 2 { parameters[pair[0]] = pair[1] }
+                }
+            }
+            if let old = stacks[stack], old.template == template, old.parameters == parameters, old.status.hasSuffix("_COMPLETE"), !old.status.contains("ROLLBACK") {
+                emptyChangeSets += 1
+                return ok("\nNo changes to deploy. Stack \(stack) is up to date\n")
+            }
+            if stack == "cherry-preview-edge", let domain = parameters["PreviewDomain"] { deployedDomain = domain }
+            stacks[stack] = (template, parameters, stacks[stack] == nil ? "CREATE_COMPLETE" : "UPDATE_COMPLETE")
             return ok("Waiting for changeset to be created..\nSuccessfully created/updated stack - \(stack)\n")
         case ("cloudformation", "describe-stacks"):
             let stack = value("--stack-name") ?? ""
-            guard deployed.contains(stack) else { return CommandResult(status: 254, out: "", err: "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id \(stack) does not exist") }
+            guard let found = stacks[stack] else { return CommandResult(status: 254, out: "", err: "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id \(stack) does not exist") }
+            let ruleSet = edgeHasRuleSetOutput ? #",{"OutputKey":"ReceiptRuleSet","OutputValue":"cherry-preview"}"# : ""
             let outputs = stack == "cherry-preview-edge"
-                ? #"[{"OutputKey":"Domain","OutputValue":"preview.example.test"},{"OutputKey":"ReceiptRuleSet","OutputValue":"cherry-preview"},{"OutputKey":"DistributionId","OutputValue":"EFAKE1"}]"#
+                ? #"[{"OutputKey":"Domain","OutputValue":"\#(deployedDomain)"}\#(ruleSet),{"OutputKey":"DistributionId","OutputValue":"EFAKE1"}]"#
                 : #"[{"OutputKey":"SandboxesTable","OutputValue":"cherry-preview-sandboxes"},{"OutputKey":"BuilderProject","OutputValue":"cherry-preview-builder"}]"#
-            return ok(#"{"Stacks":[{"StackName":"\#(stack)","StackStatus":"UPDATE_COMPLETE","Outputs":\#(outputs)}]}"#)
+            let parameters = found.parameters.sorted { $0.key < $1.key }.map { #"{"ParameterKey":"\#($0.key)","ParameterValue":"\#($0.value)"}"# }
+            return ok(#"{"Stacks":[{"StackName":"\#(stack)","StackStatus":"\#(found.status)","Parameters":[\#(parameters.joined(separator: ","))],"Outputs":\#(outputs)}]}"#)
+        case ("cloudformation", "get-template"):
+            let stack = value("--stack-name") ?? ""
+            guard let found = stacks[stack] else { return CommandResult(status: 254, out: "", err: "An error occurred (ValidationError) when calling the GetTemplate operation: Stack with id \(stack) does not exist") }
+            // The CLI prints a JSON template's body as an object, not a string.
+            return ok(#"{"TemplateBody":\#(found.template),"StagesAvailable":["Original","Processed"]}"#)
         case ("ses", "describe-active-receipt-rule-set"):
             guard let activeRuleSet else { return ok("") }
             return ok(#"{"Metadata":{"Name":"\#(activeRuleSet)"},"Rules":[]}"#)
         case ("ses", "set-active-receipt-rule-set"):
             activeRuleSet = value("--rule-set-name")
             return ok("")
+        case ("ce", _) where value("--profile") != billingProfile:
+            return CommandResult(status: 254, out: "", err: "An error occurred (AccessDeniedException) when calling the \(args[2]) operation: Linked account doesn't have access to cost allocation tags.")
         case ("ce", "list-cost-allocation-tags"):
             let status = costTagActive ? "Active" : "Inactive"
             return ok(#"{"CostAllocationTags":[{"TagKey":"cherry-preview-id","Type":"UserDefined","Status":"\#(status)"}]}"#)
@@ -127,7 +157,7 @@ private struct Sandbox {
     func cleanup() { try? FileManager.default.removeItem(at: root) }
 
     func setup(_ aws: FakeAWS, _ extra: [String] = []) -> (code: Int32, output: String) {
-        runEnvCommand(["env", "setup", "--profile", "cherry-sandbox", "--domain", "preview.example.test", "--kit", kit.path] + extra,
+        runEnvCommand(["env", "setup", "--profile", "cherry-sandbox", "--billing-profile", "cherry-billing", "--domain", "preview.example.test", "--kit", kit.path] + extra,
                       runner: aws, support: support, bundledKit: nil)
     }
 }
@@ -159,7 +189,8 @@ private struct Sandbox {
         #expect(aws.costTagActive)
         // Every AWS call names the profile and the stacks' region.
         for args in aws.commands where args.first == "aws" {
-            #expect(args.contains("--profile") && args.contains("cherry-sandbox"), "\(args)")
+            let profile = args[1] == "ce" ? "cherry-billing" : "cherry-sandbox"
+            #expect(args.contains("--profile") && args.contains(profile), "\(args)")
             #expect(args.contains("--region") && args.contains("us-east-1"), "\(args)")
         }
     }
@@ -353,9 +384,150 @@ private struct Sandbox {
         #expect(!aws.ran("ses set-active-receipt-rule-set"))
         #expect(!aws.ran("ce update-cost-allocation-tags-status"))
         #expect(aws.ran("cloudformation validate-template"))
+        // F2: an unchanged stack gets no deploy, so no empty change set is left behind.
+        #expect(!aws.ran("cloudformation deploy"))
+        #expect(aws.emptyChangeSets == 0)
+        #expect(again.output.contains("cherry-preview-edge is up to date"))
         #expect(try Data(contentsOf: box.environment) == first)
         let secondDate = try FileManager.default.attributesOfItem(atPath: box.environment.path)[.modificationDate] as? Date
         #expect(firstDate == secondDate)
+    }
+
+    @Test("CF-630 F2 a changed template or parameter deploys only that stack; a stack whose last update rolled back deploys again")
+    func deployOnlyWhatChanged() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        try Data(#"{"Parameters":{"KitBucket":{},"BuilderCodeKey":{},"ReaperCodeKey":{}},"Description":"changed"}"#.utf8)
+            .write(to: box.kit.appendingPathComponent("shared-ops.json"))
+        aws.commands = []
+        #expect(box.setup(aws).code == 0)
+        #expect(!aws.ran("cloudformation deploy cherry-preview-edge"))
+        #expect(aws.ran("cloudformation deploy cherry-preview-ops"))
+        try Data("print('build 2')\n".utf8).write(to: box.kit.appendingPathComponent("builder/build.py"))
+        aws.commands = []
+        #expect(box.setup(aws).code == 0)
+        #expect(!aws.ran("cloudformation deploy cherry-preview-edge"))
+        #expect(aws.ran("cloudformation deploy cherry-preview-ops"))
+        aws.stacks["cherry-preview-edge"]?.status = "UPDATE_ROLLBACK_COMPLETE"
+        aws.commands = []
+        #expect(box.setup(aws).code == 0)
+        #expect(aws.ran("cloudformation deploy cherry-preview-edge"))
+        #expect(aws.emptyChangeSets == 0)
+    }
+
+    @Test("CF-630 F1 the cost tag from a member account's profile is AccessDenied: a plain sentence naming --billing-profile and exit 1")
+    func costTagDenied() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        let result = runEnvCommand(["env", "setup", "--profile", "cherry-sandbox", "--domain", "preview.example.test", "--kit", box.kit.path],
+                                   runner: aws, support: box.support, bundledKit: nil)
+        #expect(result.code == 1)
+        #expect(result.output.contains("--billing-profile"))
+        #expect(result.output.contains("management account"))
+        #expect(!result.output.contains("not on yet"))
+        #expect(!aws.costTagActive)
+    }
+
+    @Test("CF-630 F1 the billing calls use --billing-profile, which environment.json keeps for the next run and --check")
+    func billingProfileIsKept() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        for args in aws.commands where args.first == "aws" && args[1] == "ce" {
+            #expect(args.contains("cherry-billing"), "\(args)")
+        }
+        let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: box.environment)) as? [String: Any])
+        #expect(saved["billingProfile"] as? String == "cherry-billing")
+        aws.commands = []
+        let check = runEnvCommand(["env", "setup", "--check"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(check.code == 0, "\(check.output)")
+        #expect(aws.commands.filter { $0.first == "aws" && $0[1] == "ce" }.allSatisfy { $0.contains("cherry-billing") })
+    }
+
+    @Test("CF-630 F3 --check fails for another domain than the saved and deployed one")
+    func checkOtherDomain() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        aws.zones.append(("other.example.test.", "/hostedzone/ZOTHER", false))
+        let result = runEnvCommand(["env", "setup", "--check", "--domain", "other.example.test"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(result.code == 1)
+        #expect(result.output.contains("other.example.test"))
+        #expect(result.output.contains("preview.example.test"))
+        // The stack itself serving another domain than the saved one fails too.
+        aws.deployedDomain = "stale.example.test"
+        let stale = runEnvCommand(["env", "setup", "--check"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(stale.code == 1)
+        #expect(stale.output.contains("stale.example.test"))
+    }
+
+    @Test("CF-630 F3 --check fails when a recorded code zip is gone from the kit bucket")
+    func checkMissingCode() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        let reaper = try #require(aws.objects.first { $0.hasPrefix("reaper/") })
+        aws.objects.remove(reaper)
+        let result = runEnvCommand(["env", "setup", "--check"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(result.code == 1)
+        #expect(result.output.contains(reaper))
+    }
+
+    @Test("CF-630 F3 an edge stack without a ReceiptRuleSet output fails --check")
+    func checkNoRuleSetOutput() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        aws.edgeHasRuleSetOutput = false
+        let result = runEnvCommand(["env", "setup", "--check"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(result.code == 1)
+        #expect(result.output.contains("ReceiptRuleSet"))
+    }
+
+    @Test("CF-630 F4 a bare --check without environment.json names the file and exits 1")
+    func bareCheckWithoutFile() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        let result = runEnvCommand(["env", "setup", "--check"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(result.code == 1)
+        #expect(result.output.contains(box.environment.path))
+        #expect(aws.commands.isEmpty)
+    }
+
+    @Test("CF-630 F5 an unchanged environment.json that is too open is set back to 0600; a 0600 file is not touched")
+    func environmentPermissionsRepaired() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: box.environment.path)
+        #expect(box.setup(aws).code == 0)
+        let mode = try FileManager.default.attributesOfItem(atPath: box.environment.path)[.posixPermissions] as? NSNumber
+        #expect(mode?.intValue == 0o600)
+    }
+
+    @Test("CF-630 F5 a permission repair that fails is a failure, and a 0600 file gets no repair")
+    func environmentPermissionRepairFails() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let environment: [String: Any] = ["profile": "cherry-sandbox"]
+        var repairs = 0
+        let failing: (String) throws -> Void = { _ in repairs += 1; throw CocoaError(.fileWriteNoPermission) }
+        try writeTestLinkEnvironment(environment, to: box.environment, setOwnerOnly: failing)
+        #expect(repairs == 0)
+        try writeTestLinkEnvironment(environment, to: box.environment, setOwnerOnly: failing)
+        #expect(repairs == 0)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: box.environment.path)
+        #expect(throws: TestLinkSetupError.self) { try writeTestLinkEnvironment(environment, to: box.environment, setOwnerOnly: failing) }
+        #expect(repairs == 1)
     }
 
     @Test("CF-630 environment.json is written 0600 with the profile, region, domain and stack outputs, and no keys")
