@@ -12,6 +12,8 @@ public let sessionClonePrefixes = ["cf-interview-", "cf-planner-", "cf-chat-"]
 public let taskClonePrefixes = ["cf-task-", "cf-read-"]
 /// Shallow clones an agent only reads.
 private let readOnlyClonePrefixes = sessionClonePrefixes + ["cf-read-"]
+/// Folders a build or an install makes again. They go from a kept clone only when git ignores them too.
+private let buildOutputNames: Set<String> = [".build", "DerivedData", "node_modules", "target", "build", "dist", ".gradle", ".next", ".turbo", ".venv"]
 
 #if os(macOS) || os(Linux)
 /// Runs the cleanup's git commands with a limit: a `git fetch` that never ended once held up every card.
@@ -59,8 +61,20 @@ public func removeClone(path: String, root: String, tools: ToolPaths, runner: Co
                                 "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:\(originTags)/*"])
             guard fetch.status == 0 else { return cloneGitFailure(path, "fetch", fetch) }
         }
-        let log = runGit(["log", "--format=%H", "--branches", "--tags", "HEAD", "--not", "--remotes=origin", "--glob=\(originTags)/*"])
+        let unsentLog = ["log", "--format=%H", "--branches", "--tags", "HEAD", "--not", "--remotes=origin", "--glob=\(originTags)/*"]
+        var log = runGit(unsentLog)
         guard log.status == 0 else { return cloneGitFailure(path, "log", log) }
+        if !log.out.isEmpty {
+            // GitHub keeps a PR's commits after its branch is deleted, so what a PR holds has been sent.
+            let pulls = runGit(["ls-remote", "origin", "refs/pull/*/head"])
+            guard pulls.status == 0 else { return cloneGitFailure(path, "ls-remote", pulls) }
+            let unsent = Set(log.out.split(whereSeparator: \.isNewline))
+            let sent = pulls.out.split(whereSeparator: \.isNewline).compactMap { $0.split(separator: "\t").first }.filter(unsent.contains)
+            if !sent.isEmpty {
+                log = runGit(unsentLog + sent.map(String.init))
+                guard log.status == 0 else { return cloneGitFailure(path, "log", log) }
+            }
+        }
         // Compare tag objects too. An annotation can be unpublished even when its commit is on origin.
         let localTagRefs = runGit(["for-each-ref", "--format=%(objectname) %(refname:lstrip=2)", "refs/tags"])
         guard localTagRefs.status == 0 else { return cloneGitFailure(path, "for-each-ref", localTagRefs) }
@@ -96,6 +110,14 @@ public func removeClone(path: String, root: String, tools: ToolPaths, runner: Co
         let commits = log.out.split(whereSeparator: \.isNewline).map(String.init)
         let stashes = stash.out.split(whereSeparator: \.isNewline).map(String.init)
         guard files.isEmpty, commits.isEmpty, stashes.isEmpty, tags.isEmpty else {
+            // Build output is most of a clone's size and holds no work, so a kept clone stays small.
+            let ignored = runGit(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])
+            if ignored.status == 0, try cloneDirectoryIdentity(folder) == identity {
+                for entry in ignored.out.split(separator: "\0") where entry.hasSuffix("/") {
+                    let output = folder.appendingPathComponent(String(entry.dropLast()), isDirectory: true)
+                    if buildOutputNames.contains(output.lastPathComponent) { try? fs.removeItem(at: output) }
+                }
+            }
             return .unsent(path: path, files: files, commits: commits, stashes: stashes, tags: tags)
         }
         guard try cloneDirectoryIdentity(folder) == identity else { return .notOurs(path: path) }
@@ -129,8 +151,9 @@ public func cloneKeptNote(path: String, files: [String], commits: [String], stas
     return note + "\nUnpushed tags (\(tags.count)): \(tags.prefix(10).joined(separator: ", "))"
 }
 
-/// An empty allow-list is a caller error and leaves every folder in place.
-public func sweepClones(root: String, prefixes: [String], tools: ToolPaths, runner: CommandRunner, active: Set<String>) -> [CloneRemoval] {
+/// An empty allow-list is a caller error and leaves every folder in place. After `until` no other clone is started; the next sweep goes on.
+public func sweepClones(root: String, prefixes: [String], tools: ToolPaths, runner: CommandRunner, active: Set<String>,
+                        until: Date = .distantFuture) -> [CloneRemoval] {
     guard !prefixes.isEmpty, prefixes.allSatisfy({ !$0.isEmpty }),
           let base = cleanupPath(root), base.path != "/",
           (try? cloneDirectoryIdentity(base)) != nil else { return [] }
@@ -144,7 +167,7 @@ public func sweepClones(root: String, prefixes: [String], tools: ToolPaths, runn
     let kept = Set(active.compactMap { cleanupPath($0)?.path })
     let activeDirectories = Set(kept.compactMap { try? cloneDirectoryIdentity(URL(fileURLWithPath: $0, isDirectory: true)) })
     return names.sorted().compactMap { name in
-        guard name.hasPrefix("cf-"), prefixes.contains(where: { name.hasPrefix($0) }) else { return nil }
+        guard Date() < until, name.hasPrefix("cf-"), prefixes.contains(where: { name.hasPrefix($0) }) else { return nil }
         let folder = base.appendingPathComponent(name, isDirectory: true)
         guard !kept.contains(folder.path), let identity = try? cloneDirectoryIdentity(folder),
               !activeDirectories.contains(identity) else { return nil }
