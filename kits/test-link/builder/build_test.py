@@ -394,6 +394,12 @@ class FakeEcr:
         return {"imageDetails": [{"imageDigest": "sha256:" + "ab" * 32, "imageTags": [imageIds[0]["imageTag"]]}]}
 
 
+def reaper_call(dynamo):
+    """The one reaper request a failed build sends: its id and the build token it put on the item."""
+    build_run = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["buildRun"]
+    return [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID, "buildRun": build_run})]
+
+
 class FakeLambda:
     def __init__(self, world):
         self.world = world
@@ -662,7 +668,7 @@ class FailureTests(unittest.TestCase):
         self.assertEqual(item["status"], "failed")
         self.assertIn(contains, item["failure"])
         self.assertNotIn("readyAt", item)
-        self.assertEqual(lam.invokes, [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID})])
+        self.assertEqual(lam.invokes, reaper_call(dynamo))
         self.assertTrue(all("probe" in put for put in kvs.puts), kvs.puts)  # never published
         self.assertNotIn(("UpdateItem", ENV["ACCESS_TABLE"]), dynamo.calls)
         self.assertNotIn(("PutItem", ENV["ACCESS_TABLE"]), dynamo.calls)
@@ -758,7 +764,7 @@ class FailureTests(unittest.TestCase):
         item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
         self.assertEqual(item["status"], "failed")
         self.assertNotIn("readyAt", item)
-        self.assertEqual(lam.invokes, [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID})])
+        self.assertEqual(lam.invokes, reaper_call(dynamo))
 
     def test_a_link_already_being_deleted_is_left_alone(self):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(sandbox={"status": {"S": "deleting"}})
@@ -869,7 +875,7 @@ class HealthDeadlineTests(unittest.TestCase):
         self.assertNotIn("readyAt", item)
         self.assertTrue(all("probe" in put for put in kvs.puts), kvs.puts)  # never published
         self.assertNotIn(("UpdateItem", ENV["ACCESS_TABLE"]), dynamo.calls)
-        self.assertEqual(lam.invokes, [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID})])
+        self.assertEqual(lam.invokes, reaper_call(dynamo))
 
 
 class RaceTests(unittest.TestCase):
@@ -1147,7 +1153,7 @@ class ProbeTests(unittest.TestCase):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(statuses=(503,), health_timeout=20)
         self.assertFalse(builder.run())
         self.assertEqual(json.loads(kvs.entries[ENV_ID])["mode"], "building")  # 404 to all but the probe
-        self.assertEqual(lam.invokes, [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID})])
+        self.assertEqual(lam.invokes, reaper_call(dynamo))
 
 
 class FenceTests(unittest.TestCase):
@@ -1319,7 +1325,7 @@ class FailEvidenceTests(unittest.TestCase):
         dynamo.fail_update = self.failing_failed_write(dynamo, 2)
         self.assertFalse(builder.run())
         self.assertEqual(dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["status"], "failed")
-        self.assertEqual(lam.invokes, [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID})])
+        self.assertEqual(lam.invokes, reaper_call(dynamo))
 
     def test_an_unwritable_failed_status_does_not_call_the_reaper(self):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(statuses=(503,), health_timeout=20)
@@ -1409,6 +1415,17 @@ class ObservedClaimTests(unittest.TestCase):
         self.assertNotIn(ENV_ID, kvs.entries)
         self.assertIsNone(runner.deploy())
         self.assertEqual(lam.invokes, [])
+
+
+class ReaperRequestTests(unittest.TestCase):
+    """F6 round 5: fail() fences its reaper request to this build with {"id", "buildRun"}."""
+
+    def test_the_reaper_request_names_this_build(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(statuses=(503,), health_timeout=20)
+        self.assertFalse(builder.run())
+        self.assertEqual(lam.invokes, [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID, "buildRun": builder.build_run})])
+        self.assertEqual(dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["buildRun"], builder.build_run)
+        self.assertRegex(builder.build_run, r"^[A-Za-z0-9_-]{1,64}$")  # the reaper's BUILD_RUN_PATTERN
 
 
 class LogTests(unittest.TestCase):
