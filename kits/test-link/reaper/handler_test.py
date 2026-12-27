@@ -212,6 +212,7 @@ def check_condition(expr, item, names, values):
         return a == b if op == "=" else a != b
 
     text = re.sub(r"attribute_not_exists\((#\w+)\)", lambda m: f"(A({m.group(1)!r}) is M)", expr)
+    text = re.sub(r"attribute_exists\((#\w+)\)", lambda m: f"(A({m.group(1)!r}) is not M)", text)
     text = re.sub(r"(#\w+)\s*(=|<>)\s*(:\w+)", lambda m: f"C(A({m.group(1)!r}), {m.group(2)!r}, V({m.group(3)!r}))",
                   text)
     text = text.replace(" AND ", " and ").replace(" OR ", " or ")
@@ -538,11 +539,11 @@ class DeleteOneTests(unittest.TestCase):
         newer, _ = make(w)
 
         def newer_run_finishes_first():
-            self.assertTrue(newer.delete(ID_A))
+            self.assertEqual(newer.delete(ID_A), "deleted")
             raise FakeClientError("ThrottlingException", "slow down")  # the older run then fails here
 
         w.hooks[("ecr", "list_images")] = newer_run_finishes_first
-        self.assertFalse(older.delete(ID_A))
+        self.assertEqual(older.delete(ID_A), "superseded")
         self.assertEqual(w.item(ID_A)["status"], "deleted", "the older failure does not replace deleted")
         self.assertNotIn("reason", w.item(ID_A))
         self.assertIn({"event": "status-superseded", "id": ID_A, "status": "delete-failed"},
@@ -553,11 +554,41 @@ class DeleteOneTests(unittest.TestCase):
         w.add_env(ID_A)
         older, _ = make(w)
         newer, _ = make(w)
-        # The newer run takes over just before the older one records its outcome.
-        w.hooks[("scheduler", "delete_schedule")] = lambda: newer.mark_deleting(ID_A, "newer-run")
-        self.assertTrue(older.delete(ID_A))
+        # The newer run claims the item just before the older one records its outcome.
+        w.hooks[("scheduler", "delete_schedule")] = lambda: newer.claim(ID_A, w.sandboxes[ID_A], "newer-run")
+        self.assertEqual(older.delete(ID_A), "superseded")
         self.assertEqual(w.item(ID_A)["status"], "deleting")
         self.assertEqual(w.item(ID_A)["deleteRun"], "newer-run")
+
+    def test_an_older_run_paused_while_revoking_stops_once_a_newer_run_has_deleted(self):
+        w = World()
+        w.add_env(ID_A)
+        older, _ = make(w)
+        newer, _ = make(w)
+
+        def newer_run_finishes_while_older_is_paused():
+            self.assertEqual(newer.delete(ID_A), "deleted")
+            w.hooks[("ecr", "list_images")] = lambda: (_ for _ in ()).throw(
+                FakeClientError("ThrottlingException", "slow down"))
+
+        w.hooks[("kvs", "delete_key")] = newer_run_finishes_while_older_is_paused
+        self.assertEqual(older.delete(ID_A), "superseded")
+        item = w.item(ID_A)
+        self.assertEqual(item["status"], "deleted", "the older run neither writes deleting nor delete-failed")
+        self.assertNotIn("reason", item)
+        self.assertEqual(len([kw for kw in w.ops("dynamodb", "update_item") if kw["values"].get(":status")]), 3,
+                         "only the newer run's deleting and deleted, plus the older run's refused deleting")
+        self.assertEqual(len(w.ops("ecr", "list_images")), 1, "the older run stopped before the ECR step")
+        self.assertIn({"event": "delete-superseded", "id": ID_A, "step": "deleting"},
+                      [json.loads(line) for line in w.logs])
+
+    def test_a_request_retries_its_claim_when_the_item_changes_under_it(self):
+        w = World()
+        w.add_env(ID_A)
+        w.hooks[("dynamodb", "get_item")] = lambda: w.put(ID_A, status="ready", expiresAt=NOW + 2 * HOUR)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A})["deleted"], [ID_A], "the app asked for it: a fresh read is used")
+        self.assertEqual(w.item(ID_A)["status"], "deleted")
 
     def test_reserved_or_malformed_ids_are_refused(self):
         for bad in ("edge", "ops", "sweep", "Bad_Id", "", "a" * 70, None, 7, "a" * 25, "a" * 27, "a" * 25 + "1"):
@@ -736,6 +767,37 @@ class SweepTests(unittest.TestCase):
         self.assertIn(ID_A, w.kvs, "its access stays")
         self.assertEqual(w.ops("cfn", "delete_stack"), [])
         self.assertEqual(w.item(ID_A)["status"], "ready")
+
+    def test_a_link_created_right_after_the_sweeps_fresh_read_keeps_its_access(self):
+        w = World()
+        w.add_env(ID_A, item=False)
+        # The row appears after the sweep's fresh read, just as the claim reaches the table.
+        w.hooks[("dynamodb", "update_item")] = lambda: w.put(ID_A, status="ready", expiresAt=NOW + HOUR)
+        reaper, _ = make(w)
+        result = reaper.run({"sweep": True})
+        self.assertEqual(result, {"deleted": [], "failed": [], "skipped": [ID_A]})
+        self.assertIn(ID_A, w.kvs, "the claim on the stale read fails before any access is revoked")
+        self.assertIn(ID_A, w.access)
+        self.assertEqual(w.ops("kvs", "delete_key"), [])
+        self.assertEqual(w.ops("cfn", "delete_stack"), [])
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+
+    def test_a_link_extended_right_after_the_sweeps_fresh_read_keeps_its_access(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW - 60, tag=False)
+        w.hooks[("dynamodb", "update_item")] = lambda: w.put(ID_A, status="ready", expiresAt=NOW + HOUR)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"sweep": True}), {"deleted": [], "failed": [], "skipped": [ID_A]})
+        self.assertIn(ID_A, w.kvs)
+        self.assertEqual(w.ops("kvs", "delete_key"), [])
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+
+    def test_an_orphan_claimed_by_a_run_that_died_is_still_an_orphan(self):
+        w = World()
+        w.add_env(ID_A, item=False)
+        w.sandboxes[ID_A] = {"id": {"S": ID_A}, "deleteRun": {"S": "dead-run"}, "claimedAt": {"N": str(NOW - HOUR)}}
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"sweep": True})["deleted"], [ID_A])
 
     def test_a_link_extended_while_the_sweep_runs_is_left_alone(self):
         w = World()

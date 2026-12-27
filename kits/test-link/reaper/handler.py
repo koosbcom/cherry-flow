@@ -1,6 +1,8 @@
 """cherry-preview-reaper: deletes a test link's environment, by request or on its expiry, and sweeps what is left.
 
 Input {"id": "<env id>"} (the app, or the per-link schedule cherry-preview-<id>) runs the delete sequence:
+  0. claim the item for this run: a write of the run's token that only succeeds while the item is exactly as this
+     run last read it (no item, or the same status, expiresAt and token), so nothing is revoked on a stale read;
   1. remove the access entry from the KeyValueStore and the access table, so the link answers 404 at once;
   2. write status=deleting in cherry-preview-sandboxes;
   3. empty every bucket tagged with the id, or in its stack (all versions and delete markers), and its artifacts;
@@ -12,13 +14,13 @@ Every step passes when its resource is already gone, so the sequence can run aga
 Input {"sweep": true} (every 15 min) runs that sequence for: items whose expiresAt is past; items left in deleting
 by a run that died; cherry-preview-* stacks with no item, or whose cherry-preview-expires tag is past; and
 delete-failed items whose first failure is under 24 h old. Older failures are skipped, stay delete-failed and get
-one log line with the id and reason. Each target is checked again against a fresh read of its item just before its
-delete, so a link created or extended while the sweep runs is left alone. One target's failure, even a failed status
-write, is logged and the sweep moves on to the next.
+one log line with the id and reason. Each target is checked again against a fresh read of its item, and the claim
+is conditioned on that read, so a link created or extended at any point before the claim is left alone. One target's
+failure, even a failed status write, is logged and the sweep moves on to the next.
 
-Each run of the sequence writes its own run token with deleting; deleted is written only while that token is still
-on the item, and delete-failed never replaces deleted nor another run's deleting, so a slower, older run cannot
-overwrite a newer run's outcome.
+deleting, deleted and delete-failed are each written only while this run's token is still on the item. A newer run
+that claims the item replaces the token, so an older run that resumes later stops at its next status write and can
+never replace the newer run's outcome; it is reported as skipped.
 
 Log lines are JSON with ids, statuses and reasons only; reasons are scrubbed of e-mails and hashes before they are
 logged or stored. AWS clients, the clock and sleep are injected (see Reaper); handler() builds the real ones.
@@ -166,15 +168,30 @@ class Reaper:
         raise ValueError("event must be {\"id\": ...} or {\"sweep\": true}")
 
     @staticmethod
-    def _record(result, env_id, ok):
-        result["deleted" if ok else "failed"].append(env_id)
+    def _record(result, env_id, outcome):
+        result[{"deleted": "deleted", "superseded": "skipped"}.get(outcome, "failed")].append(env_id)
 
     # The delete sequence
 
-    def delete(self, env_id):
-        """Runs the whole sequence; True when the environment is gone, False when it failed. Never raises: a failed
-        status write is logged, and an item left in deleting is picked up again by the sweep after STUCK_DELETING."""
+    def delete(self, env_id, observed=None, retries=2):
+        """Runs the whole sequence. observed is the raw item this decision was made on ({} for no item); without it
+        the item is read here and a claim lost to a concurrent change is retried with a fresh read, as the app or
+        the schedule asked for this delete. Returns "deleted", "failed" or "superseded" (another run, or a change
+        to the item, took over). Never raises: a failed status write is logged, and an item left in deleting is
+        picked up again by the sweep after STUCK_DELETING."""
         run = uuid.uuid4().hex[:12]
+        for attempt in range(retries + 1):
+            try:
+                seen = self.read(env_id) if observed is None else observed
+                self.claim(env_id, seen, run)
+                break
+            except Exception as exc:
+                if error_code(exc) != "ConditionalCheckFailedException":
+                    self.log("status-write-failed", id=env_id, status="claim", reason=_reason(exc))
+                    return "failed"
+                if observed is not None or attempt == retries:
+                    self.log("delete-superseded", id=env_id, step="claim")
+                    return "superseded"
         try:
             self.remove_access(env_id)
             self.mark_deleting(env_id, run)
@@ -183,28 +200,35 @@ class Reaper:
             self.delete_images(env_id)
             self.delete_schedule(env_id)
         except Exception as exc:  # every failure is recorded, then the sweep moves on
+            if error_code(exc) == "ConditionalCheckFailedException":
+                self.log("delete-superseded", id=env_id, step="deleting")
+                return "superseded"
             reason = _reason(exc)
             self.log("delete-failed", id=env_id, reason=reason)
-            self._write_status(env_id, "delete-failed", lambda: self.mark_failed(env_id, reason, run))
-            return False
-        if not self._write_status(env_id, "deleted", lambda: self.mark_deleted(env_id, run)):
+            return self._write_status(env_id, "delete-failed", lambda: self.mark_failed(env_id, reason, run)) \
+                or "failed"
+        written = self._write_status(env_id, "deleted", lambda: self.mark_deleted(env_id, run))
+        if written == "superseded":
+            return written
+        if written == "failed":
             reason = "the environment is gone but deleted could not be recorded"
             self._write_status(env_id, "delete-failed", lambda: self.mark_failed(env_id, reason, run))
-            return False
+            return "failed"
         self.log("deleted", id=env_id)
-        return True
+        return "deleted"
 
     def _write_status(self, env_id, status, write):
-        """True when written, or when a newer run owns the item (its outcome stands); False, logged, otherwise."""
+        """None when written; "superseded" when another run owns the item (its outcome stands); "failed", logged,
+        when the write itself failed."""
         try:
             write()
-            return True
+            return None
         except Exception as exc:
             if error_code(exc) == "ConditionalCheckFailedException":
                 self.log("status-superseded", id=env_id, status=status)
-                return True
+                return "superseded"
             self.log("status-write-failed", id=env_id, status=status, reason=_reason(exc))
-            return False
+            return "failed"
 
     def remove_access(self, env_id):
         arn = self.env["ACCESS_KVS_ARN"]
@@ -405,9 +429,30 @@ class Reaper:
             kwargs["ConditionExpression"] = condition
         self.dynamodb.update_item(**kwargs)
 
+    def claim(self, env_id, seen, run):
+        """Puts this run's token on the item, only if the item is still as seen (raw attributes, {} for none)."""
+        names = {"#id": "id", "#run": "deleteRun"}
+        values = {":run": {"S": run}, ":now": _typed(self.clock())}
+        if not seen:
+            condition = "attribute_not_exists(#id)"
+        else:
+            parts = []
+            for n, field in enumerate(("status", "expiresAt", "deleteRun")):
+                names[f"#c{n}"] = field
+                if field in seen:
+                    values[f":c{n}"] = seen[field]
+                    parts.append(f"#c{n} = :c{n}")
+                else:
+                    parts.append(f"attribute_not_exists(#c{n})")
+            condition = "attribute_exists(#id) AND " + " AND ".join(parts)
+        self.dynamodb.update_item(TableName=self.env["SANDBOXES_TABLE"], Key={"id": {"S": env_id}},
+                                  UpdateExpression="SET #run = :run, claimedAt = :now",
+                                  ExpressionAttributeNames=names, ExpressionAttributeValues=values,
+                                  ConditionExpression=condition)
+
     def mark_deleting(self, env_id, run):
-        self._update(env_id, "SET #status = :status, deletingAt = :now, #run = :run",
-                     {":status": "deleting", ":now": self.clock(), ":run": run})
+        self._update(env_id, "SET #status = :status, deletingAt = :now",
+                     {":status": "deleting", ":now": self.clock(), ":run": run}, condition="#run = :run")
 
     def mark_deleted(self, env_id, run):
         """Only while this run's token is on the item: a newer run's outcome is not replaced."""
@@ -416,20 +461,17 @@ class Reaper:
                      condition="#run = :run")
 
     def mark_failed(self, env_id, reason, run):
-        """Never over deleted, nor over another run's deleting."""
+        """Only while this run's token is on the item."""
         self._update(env_id, "SET #status = :status, #reason = :reason, failedAt = if_not_exists(failedAt, :now), "
                      "deleteAttempts = if_not_exists(deleteAttempts, :zero) + :one",
                      {":status": "delete-failed", ":reason": reason, ":now": self.clock(), ":zero": 0, ":one": 1,
-                      ":run": run, ":deleted": "deleted", ":deleting": "deleting"},
-                     {"#reason": "reason"},
-                     condition="attribute_not_exists(#status) OR "
-                               "(#status <> :deleted AND (#status <> :deleting OR #run = :run))")
+                      ":run": run},
+                     {"#reason": "reason"}, condition="#run = :run")
 
-    def get_item(self, env_id):
-        """The item as it is now (consistent read), or None."""
-        raw = self.dynamodb.get_item(TableName=self.env["SANDBOXES_TABLE"], Key={"id": {"S": env_id}},
-                                     ConsistentRead=True).get("Item")
-        return None if not raw else {k: _plain(v) for k, v in raw.items()}
+    def read(self, env_id):
+        """The item's raw attributes as they are now (consistent read); {} when there is no item."""
+        return self.dynamodb.get_item(TableName=self.env["SANDBOXES_TABLE"], Key={"id": {"S": env_id}},
+                                      ConsistentRead=True).get("Item") or {}
 
     def items(self):
         found = {}
@@ -466,8 +508,8 @@ class Reaper:
                     return "expired"
         if tags is None:
             return None
-        if item is None:
-            return "orphan"
+        if item is None or not {"status", "expiresAt"} & set(item):
+            return "orphan"  # no item, or only what a claim by a run that died left
         if item.get("status") == "deleted":
             return "stack-left"  # deleted, yet its stack is back or never went
         tag_expires = parse_time(tags.get(EXPIRES_TAG))
@@ -489,16 +531,18 @@ class Reaper:
             if self.due(item, tags, now) is None:
                 continue
             try:
-                # The scan is old by now: the link may have been created or extended since.
-                current = self.get_item(env_id)
+                # The scan is old by now: the link may have been created or extended since. The claim is made on
+                # this read, so a change after it is caught too.
+                seen = self.read(env_id)
+                current = {k: _plain(v) for k, v in seen.items()} if seen else None
                 if self.due(current, tags, self.clock()) is None:
                     self.log("sweep-kept", id=env_id)
                     continue
-                ok = self.delete(env_id)
+                outcome = self.delete(env_id, observed=seen)
             except Exception as exc:
                 self.log("sweep-target-failed", id=env_id, reason=_reason(exc))
-                ok = False
-            self._record(result, env_id, ok)
+                outcome = "failed"
+            self._record(result, env_id, outcome)
         self.log("sweep", deleted=len(result["deleted"]), failed=len(result["failed"]),
                  skipped=len(result["skipped"]))
         return result
