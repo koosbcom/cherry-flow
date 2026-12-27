@@ -66,10 +66,10 @@ private final class LogLines: Sendable {
 }
 
 /// Makes SQLite refuse session updates, the way a full disk does, until `healWrites` drops the trigger.
-private func failWrites(_ path: String, when condition: String = "1") throws -> DB {
+private func failWrites(_ path: String, on target: String = "UPDATE ON agent_sessions", when condition: String = "1") throws -> DB {
     let db = try DB(path: path)
     try db.exec("""
-        CREATE TRIGGER garden_disk_full BEFORE UPDATE ON agent_sessions WHEN \(condition)
+        CREATE TRIGGER garden_disk_full BEFORE \(target) WHEN \(condition)
         BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
         """)
     return db
@@ -100,6 +100,16 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
         let deadline = ContinuousClock.now + .seconds(3)
         while try await !condition(), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(2))
+        }
+        try #require(await condition())
+    }
+
+    /// Moves the fake clock a minute at a time, so a retry scheduled after the check still comes due.
+    private func advanceUntil(_ condition: () async throws -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while try await !condition(), ContinuousClock.now < deadline {
+            clock.advance(1)
+            try await Task.sleep(for: .milliseconds(5))
         }
         try #require(await condition())
     }
@@ -373,8 +383,7 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
             try await eventually { !log.lines.isEmpty }
             #expect(try await supervisor.status(id).state == "running")
             try healWrites(disk)
-            clock.advance(1)
-            try await eventually { try await supervisor.status(id).state == "idle" }
+            try await advanceUntil { try await supervisor.status(id).state == "idle" }
             clock.advance(5)
             try await Task.sleep(for: .milliseconds(20))
             let replies = try await supervisor.events(id, since: 0).filter { $0.type == "turnEnded" }
@@ -394,8 +403,7 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
             await claude.emit(.error("The hose burst."))
             try await eventually { !log.lines.isEmpty }
             try healWrites(disk)
-            clock.advance(1)
-            try await eventually { try await supervisor.status(id).state == "error" }
+            try await advanceUntil { try await supervisor.status(id).state == "error" }
             #expect(try await supervisor.status(id).lastError == "agent driver failed")
             #expect(try await supervisor.events(id, since: 0).filter { $0.type == "error" }.count == 1)
         }
@@ -412,8 +420,7 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
             try await eventually { !log.lines.isEmpty }
             #expect(try await supervisor.status(id).state == "running")
             try healWrites(disk)
-            clock.advance(1)
-            try await eventually { try await supervisor.status(id).state == "error" }
+            try await advanceUntil { try await supervisor.status(id).state == "error" }
             #expect(try await supervisor.status(id).lastError == "agent event stream ended")
         }
     }
@@ -435,8 +442,7 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
             try await Task.sleep(for: .milliseconds(20))
             #expect(try await supervisor.events(id, since: 0).map(\.type) == ["user"])
             try healWrites(disk)
-            clock.advance(1)
-            try await eventually { try await supervisor.status(id).state == "idle" }
+            try await advanceUntil { try await supervisor.status(id).state == "idle" }
             await claude.emit(.text("Resting."))
             try await eventually { try await supervisor.last(id)?.text == "Resting." }
             clock.advance(5)
@@ -511,12 +517,93 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
             #expect(failure.contains(id))
             #expect(failure.contains("database or disk is full"))
             try healWrites(disk)
-            clock.advance(1)
-            try await eventually { log.lines.count >= 2 }
+            try await advanceUntil { log.lines.count >= 2 }
             let recovery = try #require(log.lines.last)
             #expect(recovery.contains(id))
             #expect(recovery.contains("saved"))
             #expect(log.lines.allSatisfy { !$0.contains("Secret seed mix.") && !$0.contains("Plan the garden.") })
+        }
+    }
+
+    @Test("F1 a message on the same connection waits for held writes instead of dropping them")
+    func sendKeepsHeldWrites() async throws {
+        try await withDatabase { path in
+            let log = LogLines()
+            let supervisor = try sessions(path: path, log: log)
+            let id = try await start(supervisor)
+            let disk = try failWrites(path, on: "INSERT ON agent_events", when: "NEW.type = 'turnEnded'")
+            await claude.emit(.turnEnded(isError: false, text: "The beds are ready."))
+            try await eventually { !log.lines.isEmpty }
+            await #expect(throws: StoreError.self) { try await supervisor.send(id, text: "Now the roses.") }
+            #expect(await claude.sent.isEmpty)
+            try healWrites(disk)
+            try await advanceUntil { try await supervisor.status(id).state == "idle" }
+            #expect(try await supervisor.events(id, since: 0).filter { $0.type == "turnEnded" }.map(\.text) == ["The beds are ready."])
+            try await supervisor.send(id, text: "Now the roses.")
+            #expect(await claude.sent == ["Now the roses."])
+            #expect(try await supervisor.events(id, since: 0).map(\.type) == ["user", "turnEnded", "user"])
+        }
+    }
+
+    @Test("F1 an answer on the same connection waits for held writes instead of dropping them")
+    func answerKeepsHeldWrites() async throws {
+        try await withDatabase { path in
+            let log = LogLines()
+            let supervisor = try sessions(path: path, log: log)
+            let id = try await start(supervisor)
+            await claude.emit(.question(id: "choice", text: "Plant thyme?", options: ["Yes", "No"]))
+            try await eventually { try await supervisor.status(id).state == "waiting" }
+            let disk = try failWrites(path, on: "INSERT ON agent_events", when: "NEW.type = 'text'")
+            await claude.emit(.text("Checking the soil."))
+            try await eventually { !log.lines.isEmpty }
+            await #expect(throws: StoreError.self) { try await supervisor.answer(id, requestId: "choice", text: "Yes") }
+            #expect(await claude.answers.isEmpty)
+            try healWrites(disk)
+            try await advanceUntil { try await supervisor.last(id)?.text == "Checking the soil." }
+            try await supervisor.answer(id, requestId: "choice", text: "Yes")
+            #expect(await claude.answers == ["choice": "Yes"])
+            #expect(try await supervisor.events(id, since: 0).map(\.type) == ["user", "question", "text", "answer"])
+        }
+    }
+
+    @Test("F2 a helper's message answers a question that was held until the message came")
+    func sendAnswersHeldQuestion() async throws {
+        try await withDatabase { path in
+            let log = LogLines()
+            let supervisor = try sessions(path: path, log: log)
+            let id = try await start(supervisor)
+            let disk = try failWrites(path)
+            await claude.emit(.question(id: "choice", text: "Which bed?", options: []))
+            try await eventually { !log.lines.isEmpty }
+            try healWrites(disk)
+            try await supervisor.send(id, text: "The sunny one.")
+            #expect(await claude.answers == ["choice": "The sunny one."])
+            #expect(await claude.sent.isEmpty)
+            #expect(try await supervisor.status(id).state == "running")
+        }
+    }
+
+    @Test("F3 a quota resume keeps the provider id saved from held writes even when a later one still fails")
+    func quotaResumeKeepsHeldProviderID() async throws {
+        try await withDatabase { path in
+            let log = LogLines()
+            let supervisor = try sessions(path: path, log: log)
+            let id = try await start(supervisor)
+            // The quota deadline comes before the first save retry, so the resume is what saves the held writes.
+            await claude.emit(.quota(resetsAt: sessionNoon + 0.5))
+            try await eventually { try await supervisor.limits().count == 1 }
+            var disk = try failWrites(path, on: "INSERT ON agent_events", when: "NEW.type IN ('sessionID', 'text')")
+            await claude.emit(.sessionID("garden-provider-id"))
+            await claude.emit(.text("Waiting for the limit."))
+            try await eventually { log.lines.count >= 2 }
+            try healWrites(disk)
+            disk = try failWrites(path, on: "INSERT ON agent_events", when: "NEW.type = 'text'")
+            clock.advance(0.75 / 60)
+            try await eventually { await claude.sent == ["Continue where you stopped."] }
+            #expect(await claude.resumed == ["garden-provider-id"])
+            #expect(await claude.prompts.count == 1)
+            #expect(try await supervisor.status(id).state == "running")
+            try healWrites(disk)
         }
     }
 }
