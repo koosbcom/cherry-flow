@@ -121,6 +121,11 @@ class FakeTable:
                     ExpressionAttributeNames=None, ConditionExpression=None, **_):
         self.calls.append(("update_item", TableName, Key, UpdateExpression, ExpressionAttributeNames or {},
                            ExpressionAttributeValues or {}, ConditionExpression))
+        used = UpdateExpression + " " + (ConditionExpression or "")
+        for placeholder in list(ExpressionAttributeValues or {}) + list(ExpressionAttributeNames or {}):
+            if not re.search(re.escape(placeholder) + r"(?![\w])", used):
+                # DynamoDB answers ValidationException for a value or name the expressions never use.
+                raise AssertionError(f"{placeholder} is unused in the expressions (DynamoDB would refuse this update)")
         key = to_py(Key["id"])
         names = ExpressionAttributeNames or {}
         values = {k: to_py(v) for k, v in (ExpressionAttributeValues or {}).items()}

@@ -11,7 +11,7 @@ POST /_cherry/login  email=...    always the same page and status, held to HOLD_
                                   never change its timing. The task sends a 6-digit code by SES only when
                                   sha256(email) is in the entry's emailHashes and the id is under MAX_REQUESTS this
                                   hour, after making sure __hmac is in the KeyValueStore. Each POST gets a request id
-                                  that the hourly count records atomically, so an async event Lambda delivers twice
+                                  (reqIds) that the one update charging the quota and writing the code records, so an async event Lambda delivers twice
                                   neither counts twice nor sends a second code.
 POST /_cherry/login  email, code  while __hmac is not in the KeyValueStore, a "try again" page that spends nothing.
                                   Then the right code, within CODE_SECONDS and MAX_TRIES: cookie cf_preview =
@@ -20,7 +20,7 @@ POST /_cherry/login  email, code  while __hmac is not in the KeyValueStore, a "t
                                   meanwhile is never touched and only one of two concurrent checks wins.
 
 The access table entry ({id, mode, exp, emailHashes}) is written by others; the gate only touches gateWindow,
-gateSends and gateCodes, with partial updates. Codes are kept as an HMAC, never in clear. Nothing logged names the
+gateSends, reqIds and gateCodes, with partial updates. Codes are kept as an HMAC, never in clear. Nothing logged names the
 e-mail, the code or the id. Standard library and boto3 only; boto3 is imported on first use so tests need none.
 The KeyValueStore API signs with SigV4A, which needs awscrt: the zip bundles boto3 and botocore[crt] from
 requirements.txt, and the function refuses to start without them.
@@ -35,6 +35,7 @@ import logging
 import os
 import secrets
 import time
+import uuid
 from datetime import datetime, timezone
 from urllib.parse import parse_qs
 
@@ -307,33 +308,41 @@ class Gate:
                 return False
             raise
 
-    def _count_request(self, gate_id, now, rid):
-        """Counts one code request for the id; False once MAX_REQUESTS were made in the current hour, or when this
-        request id was counted before (Lambda delivered the same async event again). The id is recorded in the same
-        conditional update that counts, so two deliveries can never both pass."""
-        empty = {"M": {}}
-        seen = {":rid": _s(rid), ":rids": {"SS": [rid]}}
+    def _charge(self, gate_id, now, rid, mail_hash, stored):
+        """One conditional partial update: charges the hourly quota, records rid in reqIds (refusing a rid already
+        there, which is Lambda delivering the same async event again) and, for an address on the list, writes the code.
+        It also requires the entry to still let the address in. A new hour starts the count and reqIds over. False when
+        any condition fails; nothing was written then. Never touches mode, exp or emailHashes."""
+        names = {"#m": "mode", "#e": "exp"}
+        values = {":now": _n(now), ":one": _n(1), ":max": _n(MAX_REQUESTS), ":start": _n(now - WINDOW_SECONDS),
+                  ":emails": _s("emails"), ":rid": _s(rid), ":rids": {"SS": [rid]}}
+        eligible = "attribute_exists(id) AND #m = :emails AND #e > :now AND NOT contains(reqIds, :rid)"
+        code_set = ""
+        if stored is not None:
+            names["#h"] = mail_hash
+            values.update({":code": stored, ":mh": _s(mail_hash)})
+            eligible += " AND contains(emailHashes, :mh)"
+            code_set = ", gateCodes.#h = :code"
+        # DynamoDB refuses a value the expressions do not use, so the new-hour branch leaves :max out.
+        new_hour = {k: v for k, v in values.items() if k != ":max"}
         if self._update(
-                gate_id,
-                "SET gateWindow = :now, gateSends = :one, gateCodes = if_not_exists(gateCodes, :empty) "
-                "ADD gateTasks :rids",
-                {":now": _n(now), ":one": _n(1), ":start": _n(now - WINDOW_SECONDS), ":empty": empty, **seen},
-                condition=("attribute_exists(id) AND (attribute_not_exists(gateWindow) OR gateWindow <= :start) "
-                           "AND NOT contains(gateTasks, :rid)")):
+                gate_id, "SET gateWindow = :now, gateSends = :one, reqIds = :rids" + code_set,
+                new_hour, names,
+                condition=eligible + " AND (attribute_not_exists(gateWindow) OR gateWindow <= :start)"):
             return True
         return self._update(
-            gate_id,
-            "SET gateCodes = if_not_exists(gateCodes, :empty) ADD gateSends :one, gateTasks :rids",
-            {":one": _n(1), ":max": _n(MAX_REQUESTS), ":start": _n(now - WINDOW_SECONDS), ":empty": empty, **seen},
-            condition=("attribute_exists(id) AND gateWindow > :start AND gateSends < :max "
-                       "AND NOT contains(gateTasks, :rid)"))
+            gate_id, ("SET " + code_set[2:] + " " if code_set else "") + "ADD gateSends :one, reqIds :rids",
+            values, names,
+            condition=eligible + " AND gateWindow > :start AND gateSends < :max")
 
     # POST e-mail ----------------------------------------------------------------------------------------------------
     def _request(self, gate_id, email):
-        """Same work for every address: hand the task over, then hold. The lookup and SES run in the task."""
+        """Same steps for every address, and never SES: normalise, hash, make a nonce, hand one task over, hold."""
         start = self.clock()
         try:
-            self.enqueue({TASK: "send", "id": gate_id, "email": email[:MAX_EMAIL + 1], "rid": secrets.token_hex(16)})
+            email = email.strip().lower()[:MAX_EMAIL + 1]
+            self.enqueue({TASK: "send", "id": gate_id, "email": email, "emailHash": email_hash(email),
+                          "rid": uuid.uuid4().hex})
         except Exception as error:  # noqa: BLE001 - the answer must not change; only the error's class is logged
             log.warning("gate: code request hand-off failed (%s)", type(error).__name__)
         left = HOLD_SECONDS - (self.clock() - start)
@@ -345,7 +354,8 @@ class Gate:
         try:
             gate_id, email, rid = event.get("id"), event.get("email"), event.get("rid")
             if (isinstance(gate_id, str) and gate_id and isinstance(email, str)
-                    and isinstance(rid, str) and 0 < len(rid) <= 64):
+                    and isinstance(rid, str) and 0 < len(rid) <= 64
+                    and event.get("emailHash") == email_hash(email)):
                 self._send_code(gate_id, email, int(self.clock()), rid)
         except Exception as error:  # noqa: BLE001
             log.warning("gate: code request failed (%s)", type(error).__name__)
@@ -360,26 +370,24 @@ class Gate:
         if entry is None:
             log.info("gate: code request refused")
             return
-        if not self._count_request(gate_id, now, rid):
-            log.info("gate: code request over the hourly limit or already handled")
-            return
         mail_hash = email_hash(email)
-        if mail_hash not in entry["emailHashes"]:
-            log.info("gate: code request refused")
+        listed = mail_hash in entry["emailHashes"]
+        stored = code = None
+        if listed:
+            # The key goes to the edge before the code goes out, so it has propagated by the time the code is typed.
+            if self._kvs_state() == "error":
+                log.warning("gate: no code sent, the signing key is not in the key value store")
+                return
+            # gateCodes must exist before one update can set a code inside it; this touches nothing else.
+            self._update(gate_id, "SET gateCodes = if_not_exists(gateCodes, :empty)", {":empty": {"M": {}}})
+            code = f"{secrets.randbelow(10 ** 6):06d}"
+            stored = {"M": {"hash": _s(code_hash(self.key(), gate_id, mail_hash, code)),
+                            "exp": _n(now + CODE_SECONDS), "tries": _n(0), "n": _s(secrets.token_hex(16))}}
+        if not self._charge(gate_id, now, rid, mail_hash, stored):
+            # Over the hour's limit, a repeated delivery, or the entry changed: nothing written, nothing sent.
+            log.info("gate: code request not charged")
             return
-        # The key goes to the edge before the code goes out, so it has propagated by the time the code is typed.
-        if self._kvs_state() == "error":
-            log.warning("gate: no code sent, the signing key is not in the key value store")
-            return
-        code = f"{secrets.randbelow(10 ** 6):06d}"
-        stored = {"M": {"hash": _s(code_hash(self.key(), gate_id, mail_hash, code)),
-                        "exp": _n(now + CODE_SECONDS), "tries": _n(0), "n": _s(secrets.token_hex(16))}}
-        # Saved only while the entry still lets this address in; the e-mail goes only after the save.
-        if not self._update(
-                gate_id, "SET gateCodes.#h = :code",
-                {":code": stored, ":emails": _s("emails"), ":now": _n(now), ":mh": _s(mail_hash)},
-                {"#h": mail_hash, "#m": "mode", "#e": "exp"},
-                condition="attribute_exists(id) AND #m = :emails AND #e > :now AND contains(emailHashes, :mh)"):
+        if not listed:
             log.info("gate: code request refused")
             return
         self.ses.send_email(
