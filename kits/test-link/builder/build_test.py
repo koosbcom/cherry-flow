@@ -1288,6 +1288,44 @@ class ProbeEntryReadTests(unittest.TestCase):
         self.assertEqual((during["mode"], during["exp"]), ("emails", EXPIRES - 50))
 
 
+class FailEvidenceTests(unittest.TestCase):
+    """F6 round 4, same defect in fail(): the reaper is called only after failed was written on this build's item."""
+
+    def failing_failed_write(self, dynamo, times):
+        count = [times]
+
+        def refuse(table, expression):
+            if table == ENV["SANDBOXES_TABLE"] and ":failed" in expression and count[0] > 0:
+                count[0] -= 1
+                return True
+            return False
+        return refuse
+
+    def test_a_throttled_failed_write_is_retried_then_the_reaper_called(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(statuses=(503,), health_timeout=20)
+        dynamo.fail_update = self.failing_failed_write(dynamo, 2)
+        self.assertFalse(builder.run())
+        self.assertEqual(dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["status"], "failed")
+        self.assertEqual(lam.invokes, [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID})])
+
+    def test_an_unwritable_failed_status_does_not_call_the_reaper(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(statuses=(503,), health_timeout=20)
+        dynamo.fail_update = self.failing_failed_write(dynamo, 1000)
+        self.assertFalse(builder.run())
+        self.assertEqual(dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["status"], "building")
+        self.assertEqual(lam.invokes, [])
+        self.assertTrue(any('"status-write-failed"' in line for line in world.logs))
+
+    def test_a_failure_before_the_claim_writes_nothing_and_calls_no_reaper(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        dynamo.failing_reads = [0, 1]  # the first read of the item fails
+        self.assertFalse(builder.run())
+        self.assertNotIn(("UpdateItem", ENV["SANDBOXES_TABLE"]), dynamo.calls)
+        self.assertEqual(dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["status"], "building")
+        self.assertEqual(lam.invokes, [])
+        self.assertEqual(kvs.entries, {})
+
+
 class LogTests(unittest.TestCase):
     def all_text(self, world, dynamo):
         item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
