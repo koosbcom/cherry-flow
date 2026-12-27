@@ -126,7 +126,7 @@ struct OnboardingView: View {
         case .none: Text("Checking…", tableName: "Onboarding", bundle: .cherry)
         case .needsConsent: Text("Optional · Review terms", tableName: "Onboarding", bundle: .cherry)
         case .notFound: Text("Install and sign in", tableName: "Onboarding", bundle: .cherry)
-        case .installing, .updating: Text("Installing…", tableName: "Onboarding", bundle: .cherry)
+        case .waitingForAppleTools, .installing, .updating: Text("Installing…", tableName: "Onboarding", bundle: .cherry)
         case .needsLogin: isBusy
             ? Text("Opening sign-in…", tableName: "Onboarding", bundle: .cherry)
             : Text("Sign in", tableName: "Onboarding", bundle: .cherry)

@@ -128,6 +128,7 @@ private func label(_ state: OnboardingState) -> String {
     switch state {
     case .needsConsent: "needsConsent"
     case .notFound: "notFound"
+    case .waitingForAppleTools: "waitingForAppleTools"
     case .installing: "installing"
     case .updating: "updating"
     case .needsFix: "needsFix"
@@ -407,9 +408,9 @@ private func label(_ state: OnboardingState) -> String {
         #expect(world.state.withLock { $0.logins } == 2)
     }
 
-    @Test("Every agent is an onboarding target")
+    @Test("Every agent is an onboarding target, then GitHub")
     func targets() {
-        #expect(OnboardingTarget.all == [.agent(.claudeAgent), .agent(.codex), .agent(.antigravity)])
+        #expect(OnboardingTarget.all == [.agent(.claudeAgent), .agent(.codex), .agent(.antigravity), .github])
     }
 
     @Test("S1 Claude and Codex get a pick and fallback for each activity")
