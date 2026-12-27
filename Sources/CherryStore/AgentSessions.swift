@@ -173,8 +173,10 @@ public actor AgentSessions {
     }
 
     public func send(_ id: String, text: String, cwd: URL? = nil) async throws {
-        // A held question decides whether this message answers it, so held writes are saved first.
-        flushBacklog(id)
+        let moved = try cwd.map { $0.path != (try storage.read(id)).config.cwd.path } ?? false
+        // On the same connection the message must not jump ahead of, or replace, what the agent already said.
+        // This is the last save attempt before the message is routed, so a held question is seen below.
+        if !moved, live[id] != nil { try requireSaved(id) } else { flushBacklog(id) }
         // No screen shows a helper's own question, so the app's next message is the only answer it can get.
         let open = try storage.read(id)
         if open.config.access == .readOnly, live[id] != nil, cwd == nil, let asked = open.pending.first {
@@ -182,21 +184,17 @@ public actor AgentSessions {
         }
         try beginCommand(id)
         defer { busy.remove(id) }
-        flushBacklog(id)
         var row = try storage.read(id)
         try row.requireOpen()
         guard row.resetsAt == nil else { throw AgentSessionError.paused }
         // After a restart the driver no longer holds a helper's question, so the message goes in as a new turn.
         if row.config.access == .readOnly, live[id] == nil { row.pending = [] }
         guard row.pending.isEmpty else { throw AgentSessionError.waiting }
-        let moved = cwd.map { $0.path != row.config.cwd.path } ?? false
         if let cwd, moved {
             guard row.state != .running else { throw AgentSessionError.busy }
             row.config.cwd = cwd
         }
         row.run()
-        // On the same connection the message must not jump ahead of, or replace, what the agent already said.
-        if !moved, live[id] != nil { try requireSaved(id) }
         try save(row, event: .user(text))
         if moved { await disconnect(id) }
         if live[id] == nil, row.providerID == nil {
@@ -217,7 +215,7 @@ public actor AgentSessions {
     private func reply(_ id: String, requestId: String, text: String, event: SessionEventPayload) async throws {
         try beginCommand(id)
         defer { busy.remove(id) }
-        flushBacklog(id)
+        if live[id] != nil { try requireSaved(id) } else { flushBacklog(id) }
         var row = try storage.read(id)
         try row.requireOpen()
         guard row.resetsAt == nil else { throw AgentSessionError.paused }
@@ -228,6 +226,8 @@ public actor AgentSessions {
         if keepsConnection { try requireSaved(id) }
         row = try storage.read(id)
         guard row.resetsAt == nil else { throw AgentSessionError.paused }
+        // Writes saved just now may have closed the question.
+        guard row.pending.contains(where: { $0.requestId == requestId }) else { throw AgentSessionError.requestNotFound }
         row.pending.removeAll { $0.requestId == requestId }
         row.state = row.pending.isEmpty ? .running : .waiting
         row.lastError = nil
@@ -426,8 +426,10 @@ public actor AgentSessions {
         do {
             try await operation()
         } catch {
+            // The connection stays, so writes it held while the message was sent stay queued and keep their order.
+            flushBacklog(id)
             let row = try storage.read(id)
-            if row.resetsAt == nil, row.state == .running { try fail(id, message: "agent send failed") }
+            if row.resetsAt == nil, row.state == .running { try markFailed(id, message: "agent send failed", superseding: false) }
             throw error
         }
     }
