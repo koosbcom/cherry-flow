@@ -496,7 +496,7 @@ class RequestCodeTests(unittest.TestCase):
             self.assertEqual(ses.sent, [], address)
             self.assertEqual(kvs.puts, [], address)
             self.assertEqual(len(tasks.items), 1)
-            self.assertEqual(sorted(tasks.items[0]), ["cherryGateTask", "email", "emailHash", "id", "rid"])
+            self.assertEqual(sorted(tasks.items[0]), ["at", "cherryGateTask", "email", "emailHash", "id", "rid"])
             self.assertEqual(waits.calls, [handler.HOLD_SECONDS])
 
     def test_post_never_calls_ses_and_answers_alike_when_ses_takes_3_s(self):
@@ -558,6 +558,7 @@ class RequestCodeTests(unittest.TestCase):
         rid = tasks.items[0]["rid"]
         tasks.drain()
         self.assertEqual(table.items[ID]["reqIds"], {rid})
+        self.assertEqual(len(table.items[ID]["prevReqIds"] - {"-"}), 2)
         self.assertEqual(table.items[ID]["gateSends"], 1)
         self.assertEqual(len(ses.sent), 3)
 
@@ -569,6 +570,38 @@ class RequestCodeTests(unittest.TestCase):
         tasks.drain()
         self.assertEqual(ses.sent, [])
         self.assertNotIn("gateSends", table.items[ID])
+
+    def test_a_redelivery_across_the_window_change_sends_nothing(self):
+        # Verifier, round 4: A is handled 1 s before the hour ends, B opens the next hour, then A is delivered again.
+        tasks = Tasks(auto=False)
+        gate, table, ses, _, clock, _ = build(tasks=tasks)
+        gate.handle(event("POST", form={"email": LISTED}))
+        tasks.drain()
+        clock.now = NOW + 3599
+        gate.handle(event("POST", form={"email": LISTED}))
+        task_a = json.loads(json.dumps(tasks.items[0]))
+        tasks.drain()
+        first_a = sent_code(ses)
+        clock.now = NOW + 3600
+        gate.handle(event("POST", form={"email": OUTSIDER}))
+        tasks.drain()
+        self.assertEqual(table.items[ID]["gateSends"], 1)
+        clock.now = NOW + 3601
+        tasks.run(task_a)
+        self.assertEqual(len(ses.sent), 2)
+        self.assertEqual(table.items[ID]["gateSends"], 1)
+        self.assertEqual(gate.handle(event("POST", form={"email": LISTED, "code": first_a}))["statusCode"], 302)
+
+    def test_a_task_older_than_the_redelivery_limit_does_nothing(self):
+        # Lambda keeps an async event at most MaximumEventAgeInSeconds; anything older is not a real delivery.
+        tasks = Tasks(auto=False)
+        gate, table, ses, _, clock, _ = build(tasks=tasks)
+        gate.handle(event("POST", form={"email": LISTED}))
+        clock.now += handler.MAX_TASK_AGE + 1
+        tasks.drain()
+        self.assertEqual(ses.sent, [])
+        self.assertNotIn("gateSends", table.items[ID])
+        self.assertLess(handler.MAX_TASK_AGE, handler.WINDOW_SECONDS)
 
     def test_a_task_delivered_twice_sends_once_and_counts_once(self):
         # F7: Lambda may deliver one async event more than once. The second delivery must change nothing.

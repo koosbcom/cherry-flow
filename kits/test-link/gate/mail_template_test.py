@@ -178,6 +178,11 @@ class GateTests(unittest.TestCase):
         self.assertEqual(props["Qualifier"], "$LATEST")
         self.assertEqual(props["MaximumRetryAttempts"], 0)
         self.assertLessEqual(props["MaximumEventAgeInSeconds"], 300)
+        # The gate drops tasks older than its own limit, which must cover Lambda's.
+        import sys
+        sys.path.insert(0, str(HERE))
+        import handler
+        self.assertGreaterEqual(handler.MAX_TASK_AGE, props["MaximumEventAgeInSeconds"])
 
     def test_function_url_uses_iam_behind_cloudfront_oac(self):
         gate_name, _ = self.gate()
