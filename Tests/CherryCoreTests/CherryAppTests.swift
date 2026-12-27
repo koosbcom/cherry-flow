@@ -16,7 +16,7 @@ import Testing
         #expect(cardStore(config: Data("not json".utf8)) == .trello)
     }
 
-    @Test("the board's settings are read with or without the keychain entry that retire-trello removes") func boardSettings() {
+    @Test("the board's settings are read with or without the keychain entry") func boardSettings() {
         let store = #""store":{"kind":"cherry","socket":"/x/agent.sock"}"#
         #expect(boardConfig(Data("{\"boardId\":\"b\",\(store)}".utf8)) == BoardConfig(boardID: "b", keychainService: nil))
         #expect(boardConfig(Data("{\"boardId\":\"b\",\"keychain\":{\"service\":\"s\"},\(store)}".utf8)) == BoardConfig(boardID: "b", keychainService: "s"))
