@@ -96,12 +96,26 @@ class FakeTable:
             if isinstance(item.get("emailHashes"), list) and item.pop("_ss", False):
                 item["emailHashes"] = set(item["emailHashes"])
         self.calls = []
+        self.hooks = []
+
+    def after(self, kind, text, action):
+        """Runs action() once, right after the first later call of `kind` whose expression contains `text`
+        (get_item matches any text). Stands in for a concurrent request landing between two steps."""
+        self.hooks.append([kind, text, action])
+
+    def _fire(self, kind, expression=""):
+        for hook in list(self.hooks):
+            if hook[0] == kind and hook[1] in expression:
+                self.hooks.remove(hook)
+                hook[2]()
 
     # client API ---------------------------------------------------------------------------------------------------
     def get_item(self, TableName, Key, ConsistentRead=False, **_):
         self.calls.append(("get_item", TableName, Key))
         item = self.items.get(to_py(Key["id"]))
-        return {} if item is None else {"Item": {k: to_typed(v) for k, v in item.items()}}
+        found = {} if item is None else {"Item": {k: to_typed(v) for k, v in item.items()}}
+        self._fire("get_item")
+        return found
 
     def update_item(self, TableName, Key, UpdateExpression, ExpressionAttributeValues=None,
                     ExpressionAttributeNames=None, ConditionExpression=None, **_):
@@ -129,6 +143,7 @@ class FakeTable:
                 elif clause == "REMOVE":
                     self._remove(item, part, names)
         self.items[key] = item
+        self._fire("update_item", UpdateExpression)
         return {}
 
     def put_item(self, **_):
@@ -215,6 +230,10 @@ class FakeTable:
                 return any(results) if word == " OR " else all(results)
         if expr.startswith("NOT "):
             return not self._cond(expr[4:], item, names, values)
+        m = re.fullmatch(r"contains\((.+),\s*(:\w+)\)", expr)
+        if m:
+            got = self._get(item, m.group(1), names)
+            return got is not MISSING and values[m.group(2)] in got
         m = re.fullmatch(r"(attribute_exists|attribute_not_exists)\((.+)\)", expr)
         if m:
             present = self._get(item, m.group(2), names) is not MISSING
@@ -320,18 +339,51 @@ def item(**over):
     return base
 
 
-def build(items=None, ses=None, kvs=None, clock=None, waits=None, secret=None):
+class Tasks:
+    """Stands in for the async self-invoke: records each task; the test gate runs them after the answer is made,
+    as Lambda would in another invocation. With auto off, they wait for drain()."""
+
+    def __init__(self, auto=True, before=None):
+        self.items = []
+        self.auto = auto
+        self.before = before
+        self.run = None
+
+    def __call__(self, task):
+        if self.before:
+            self.before()
+        self.items.append(json.loads(json.dumps(task)))
+
+    def drain(self):
+        results = []
+        while self.items:
+            results.append(self.run(self.items.pop(0)))
+        return results
+
+
+def build(items=None, ses=None, kvs=None, clock=None, waits=None, secret=None, tasks=None):
     table = FakeTable({ID: item()} if items is None else items)
     ses = ses or FakeSes()
     kvs = kvs if kvs is not None else FakeKvs()
     clock = clock or Clock()
     waits = waits or Waits()
+    tasks = tasks or Tasks()
     gate = handler.Gate(
         dynamodb=table, ses=ses, kvs=kvs, secrets=secret or FakeSecrets(),
         table_name="access", kvs_arn="arn:aws:cloudfront::111122223333:key-value-store/kvs",
         secret_id="arn:aws:secretsmanager:us-east-1:111122223333:secret:gate", sender=SENDER,
-        clock=clock, wait=waits,
+        clock=clock, wait=waits, enqueue=tasks,
     )
+    tasks.run = gate.handle
+
+    def handle(request):
+        response = tasks.run(request)
+        if tasks.auto:
+            tasks.drain()
+        return response
+
+    gate.handle = handle
+    gate.tasks = tasks
     return gate, table, ses, kvs, clock, waits
 
 
@@ -406,30 +458,100 @@ class RequestCodeTests(unittest.TestCase):
         self.assertEqual(handler.HOLD_SECONDS, 1.5)
         self.assertNotIn(LISTED, inside["body"])
 
-    def test_wait_is_what_is_left_of_the_hold(self):
-        clock = Clock()
+    def test_slow_ses_does_not_change_the_answer_time(self):
+        # F1: SES runs in a separate invocation, so a send over 1.5 s cannot stretch the answer for a listed address.
+        clock_in, clock_out = Clock(), Clock()
 
         class Slow(FakeSes):
             def send_email(self, **kwargs):
-                clock.now += 0.4
+                clock_in.now += 3
                 return super().send_email(**kwargs)
 
-        gate, _, _, _, _, waits = build(ses=Slow(), clock=clock)
+        gate_in, _, ses_in, _, _, waits_in = build(ses=Slow(), clock=clock_in)
+        gate_out, _, ses_out, _, _, waits_out = build(clock=clock_out)
+        started = clock_in.now
+        gate_in.handle(event("POST", form={"email": LISTED}))
+        gate_out.handle(event("POST", form={"email": OUTSIDER}))
+        self.assertEqual(waits_in.calls, [handler.HOLD_SECONDS])
+        self.assertEqual(waits_out.calls, [handler.HOLD_SECONDS])
+        self.assertEqual(len(ses_in.sent), 1)
+        self.assertEqual(ses_out.sent, [])
+        self.assertEqual(clock_in.now - started, 3, "the 3 s went to the background task, after the answer")
+
+    def test_answer_does_no_table_or_ses_work(self):
+        # Inside and outside the list the answer does the same thing: hand one task over, then hold.
+        for address in (LISTED, OUTSIDER):
+            tasks = Tasks(auto=False)
+            gate, table, ses, kvs, _, waits = build(tasks=tasks)
+            gate.handle(event("POST", form={"email": address}))
+            self.assertEqual(table.calls, [], address)
+            self.assertEqual(ses.sent, [], address)
+            self.assertEqual(kvs.puts, [], address)
+            self.assertEqual(len(tasks.items), 1)
+            self.assertEqual(sorted(tasks.items[0]), ["cherryGateTask", "email", "id"])
+            self.assertEqual(waits.calls, [handler.HOLD_SECONDS])
+
+    def test_wait_is_what_is_left_of_the_hold(self):
+        clock = Clock()
+
+        def slow_handoff():
+            clock.now += 0.4
+
+        gate, _, _, _, _, waits = build(clock=clock, tasks=Tasks(before=slow_handoff))
         gate.handle(event("POST", form={"email": LISTED}))
         self.assertEqual(len(waits.calls), 1)
         self.assertAlmostEqual(waits.calls[0], 1.1, places=5)
 
-    def test_no_wait_when_the_work_took_longer_than_the_hold(self):
-        clock = Clock()
+    def test_failed_handoff_answers_the_same(self):
+        def broken():
+            raise RuntimeError("lambda throttled")
 
-        class Slow(FakeSes):
-            def send_email(self, **kwargs):
-                clock.now += 3
-                return super().send_email(**kwargs)
+        gate, _, ses, _, _, waits = build(tasks=Tasks(before=broken))
+        reference, *_ = build()
+        failed = gate.handle(event("POST", form={"email": LISTED}))
+        normal = reference.handle(event("POST", form={"email": OUTSIDER}))
+        self.assertEqual((failed["statusCode"], failed["body"]), (normal["statusCode"], normal["body"]))
+        self.assertEqual(waits.calls, [handler.HOLD_SECONDS])
+        self.assertEqual(ses.sent, [])
 
-        gate, _, _, _, _, waits = build(ses=Slow(), clock=clock)
+    def test_a_task_never_comes_from_a_function_url_request(self):
+        gate, _, ses, *_ = build()
+        forged = event("POST", form={"email": LISTED})
+        forged["headers"]["cherryGateTask"] = "send"
+        forged["body"] = "cherryGateTask=send&email=" + LISTED
+        gate.handle(forged)
+        self.assertEqual(len(ses.sent), 1, "the form is a normal request; only the task it queues sends")
+
+    def test_code_is_not_sent_when_the_entry_changes_before_it_is_saved(self):
+        # F4: the entry is read, then deleted, moved to link mode or the address leaves the list before the code is
+        # written. No code is saved and no e-mail goes out.
+        changes = (
+            lambda t: t.items.pop(ID),
+            lambda t: t.items[ID].update(mode="link"),
+            lambda t: t.items[ID].update(emailHashes=[]),
+        )
+        for change in changes:
+            gate, table, ses, *_ = build()
+            table.after("update_item", "gateSends", lambda: change(table))
+            gate.handle(event("POST", form={"email": LISTED}))
+            self.assertEqual(ses.sent, [])
+            self.assertNotIn(email_hash(LISTED), (table.items.get(ID) or {}).get("gateCodes", {}))
+
+    def test_code_request_writes_the_kvs_key_first(self):
+        # F2: by the time the code arrives by e-mail, __hmac has had time to reach the edge.
+        gate, _, ses, kvs, *_ = build()
         gate.handle(event("POST", form={"email": LISTED}))
-        self.assertTrue(all(w <= 0 for w in waits.calls))
+        self.assertEqual(kvs.store.get("__hmac"), KEY)
+        self.assertEqual(len(ses.sent), 1)
+
+    def test_no_code_goes_out_while_the_kvs_key_cannot_be_written(self):
+        class BrokenKvs(FakeKvs):
+            def describe_key_value_store(self, KvsARN):
+                raise RuntimeError("throttled")
+
+        gate, table, ses, *_ = build(kvs=BrokenKvs())
+        gate.handle(event("POST", form={"email": LISTED}))
+        self.assertEqual(ses.sent, [])
 
     def test_only_a_listed_email_reaches_ses(self):
         gate, _, ses, *_ = build()
@@ -642,9 +764,8 @@ class VerifyCodeTests(unittest.TestCase):
         self.assertEqual({(r["statusCode"], r["body"]) for r in (a, b, c)}, {(a["statusCode"], a["body"])})
 
     def test_kvs_gets_the_key_from_the_secret_when_missing(self):
-        (gate, _, _, kvs, *_), code = self.request_code()
-        self.assertNotIn("__hmac", kvs.store)
-        gate.handle(event("POST", form={"email": LISTED, "code": code}))
+        kvs = FakeKvs()
+        (gate, *_), code = self.request_code(kvs=kvs)
         self.assertEqual(kvs.store["__hmac"], KEY)
         self.assertEqual(kvs.puts, [("__hmac", "etag-1")])
 
@@ -654,16 +775,67 @@ class VerifyCodeTests(unittest.TestCase):
         gate.handle(event("POST", form={"email": LISTED, "code": code}))
         self.assertEqual(kvs.puts, [])
 
-    def test_kvs_failure_still_lets_the_listed_user_in(self):
-        # The cookie only works once __hmac is in the KVS, but a KVS hiccup must not lock him out of the code he
-        # already spent: the next sign-in writes it again.
-        class BrokenKvs(FakeKvs):
-            def describe_key_value_store(self, KvsARN):
-                raise RuntimeError("throttled")
-
-        (gate, *_), code = self.request_code(kvs=BrokenKvs())
+    def test_missing_kvs_key_does_not_spend_the_code(self):
+        # F2: the key vanished (or never got there): write it, ask him to try again, and keep the code and its tries.
+        kvs = FakeKvs()
+        (gate, table, *_), code = self.request_code(kvs=kvs)
+        del kvs.store["__hmac"]
+        first = gate.handle(event("POST", form={"email": LISTED, "code": code}))
+        self.assertNotEqual(first["statusCode"], 302)
+        self.assertFalse(first.get("cookies"))
+        self.assertEqual(table.items[ID]["gateCodes"][email_hash(LISTED)]["tries"], 0)
+        self.assertEqual(kvs.store["__hmac"], KEY)
         self.assertEqual(gate.handle(event("POST", form={"email": LISTED, "code": code}))["statusCode"], 302)
 
+    def test_kvs_failure_does_not_spend_the_code(self):
+        class FlakyKvs(FakeKvs):
+            broken = True
+
+            def get_key(self, KvsARN, Key):
+                if self.broken:
+                    raise RuntimeError("throttled")
+                return super().get_key(KvsARN, Key)
+
+        kvs = FlakyKvs({"__hmac": KEY})
+        (gate, table, *_), code = self.request_code(kvs=kvs)
+        failed = gate.handle(event("POST", form={"email": LISTED, "code": code}))
+        self.assertNotEqual(failed["statusCode"], 302)
+        self.assertEqual(table.items[ID]["gateCodes"][email_hash(LISTED)]["tries"], 0)
+        kvs.broken = False
+        self.assertEqual(gate.handle(event("POST", form={"email": LISTED, "code": code}))["statusCode"], 302)
+
+    def test_kvs_wait_page_is_the_same_for_everyone(self):
+        # The "try again" answer comes before the code is looked at, so it says nothing about the list.
+        kvs = FakeKvs()
+        (gate, *_), code = self.request_code(kvs=kvs)
+        del kvs.store["__hmac"]
+        listed = gate.handle(event("POST", form={"email": LISTED, "code": code}))
+        del kvs.store["__hmac"]
+        outsider = gate.handle(event("POST", form={"email": OUTSIDER, "code": "123456"}))
+        self.assertEqual((listed["statusCode"], listed["body"]), (outsider["statusCode"], outsider["body"]))
+
+    # F3: concurrent requests on the same address.
+    def test_a_check_never_removes_a_code_issued_meanwhile(self):
+        for step in ("get_item", "tries"):
+            (gate, table, ses, *_), old = self.request_code()
+            kind = "get_item" if step == "get_item" else "update_item"
+            table.after(kind, "" if step == "get_item" else "tries",
+                        lambda: gate.handle(event("POST", form={"email": LISTED})))
+            response = gate.handle(event("POST", form={"email": LISTED, "code": old}))
+            self.assertNotEqual(response["statusCode"], 302, step)
+            new = sent_code(ses)
+            self.assertEqual(len(ses.sent), 2)
+            self.assertIn(email_hash(LISTED), table.items[ID]["gateCodes"], step)
+            self.assertEqual(gate.handle(event("POST", form={"email": LISTED, "code": new}))["statusCode"], 302, step)
+
+    def test_two_checks_with_the_same_code_let_only_one_in(self):
+        (gate, table, *_), code = self.request_code()
+        second = []
+        table.after("update_item", "tries",
+                    lambda: second.append(gate.handle(event("POST", form={"email": LISTED, "code": code}))))
+        first = gate.handle(event("POST", form={"email": LISTED, "code": code}))
+        statuses = sorted([first["statusCode"], second[0]["statusCode"]])
+        self.assertEqual(statuses, [200, 302])
 
 class LoggingTests(unittest.TestCase):
     def test_logs_hold_no_email_code_or_id(self):
@@ -715,6 +887,33 @@ class EntryPointTests(unittest.TestCase):
                "SECRET_ARN": "s"}
         with self.assertRaises(ValueError):
             handler.settings_from(env)
+
+    def test_zip_requirements_bring_the_crt_for_sigv4a(self):
+        # F2: the KeyValueStore API signs with SigV4A, which botocore only does with awscrt; Lambda's bundled boto3
+        # has no awscrt, so the gate's zip carries its own boto3 and botocore[crt].
+        lines = [l.strip() for l in (HERE / "requirements.txt").read_text(encoding="utf-8").splitlines()
+                 if l.strip() and not l.startswith("#")]
+        self.assertTrue(any(re.fullmatch(r"botocore\[crt\]==[\d.]+", l) for l in lines), lines)
+        self.assertTrue(any(re.fullmatch(r"boto3==[\d.]+", l) for l in lines), lines)
+
+    def test_default_gate_refuses_to_start_without_the_crt(self):
+        with self.assertRaises(RuntimeError):
+            handler.require_crt(False)
+        handler.require_crt(True)
+
+    def test_task_handoff_is_an_async_self_invoke(self):
+        calls = []
+
+        class FakeLambda:
+            def invoke(self, **kwargs):
+                calls.append(kwargs)
+                return {"StatusCode": 202}
+
+        handoff = handler.self_invoke(FakeLambda(), "gate-fn")
+        handoff({"cherryGateTask": "send", "id": ID, "email": LISTED})
+        self.assertEqual(calls[0]["FunctionName"], "gate-fn")
+        self.assertEqual(calls[0]["InvocationType"], "Event")
+        self.assertEqual(json.loads(calls[0]["Payload"]), {"cherryGateTask": "send", "id": ID, "email": LISTED})
 
     def test_handler_imports_only_the_standard_library_and_boto3(self):
         source = (HERE / "handler.py").read_text(encoding="utf-8")

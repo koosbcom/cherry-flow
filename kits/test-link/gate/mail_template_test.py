@@ -160,6 +160,25 @@ class GateTests(unittest.TestCase):
             "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${PreviewDomain}")}])
         self.assertTrue(domain_identity)
 
+    def test_gate_hands_code_requests_to_itself_asynchronously(self):
+        # F1: the POST answers after the same handoff for every address; the lookup and SES run in an async
+        # self-invoke. One attempt only, so a failed send never mails a second code.
+        gate_name, function = self.gate()
+        name = {"Fn::Sub": "${AWS::StackName}-gate"}
+        self.assertEqual(function["Properties"]["FunctionName"], name)
+        role = RESOURCES[function["Properties"]["Role"]["Fn::GetAtt"][0]]
+        invokes = [s for p in role["Properties"]["Policies"] for s in statements(p["PolicyDocument"])
+                   if "lambda:InvokeFunction" in as_list(s["Action"])]
+        self.assertEqual(len(invokes), 1)
+        self.assertEqual(as_list(invokes[0]["Resource"]), [{"Fn::Sub": (
+            "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${AWS::StackName}-gate")}])
+        _, config = only("AWS::Lambda::EventInvokeConfig")
+        props = config["Properties"]
+        self.assertEqual(props["FunctionName"], {"Ref": gate_name})
+        self.assertEqual(props["Qualifier"], "$LATEST")
+        self.assertEqual(props["MaximumRetryAttempts"], 0)
+        self.assertLessEqual(props["MaximumEventAgeInSeconds"], 300)
+
     def test_function_url_uses_iam_behind_cloudfront_oac(self):
         gate_name, _ = self.gate()
         _, url = only("AWS::Lambda::Url")
