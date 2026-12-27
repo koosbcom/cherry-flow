@@ -1026,6 +1026,20 @@
                   ]
                 },
                 {
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:InvokeFunction"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::GetAtt": [
+                        "ReaperFunction",
+                        "Arn"
+                      ]
+                    }
+                  ]
+                },
+                {
                   "Effect": "Deny",
                   "Action": [
                     "dynamodb:BatchWriteItem",
