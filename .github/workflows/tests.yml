@@ -36,3 +36,18 @@ jobs:
           runuser -u ubuntu -- swift build --build-tests
       - name: swift test
         run: runuser -u ubuntu -- swift test --skip-build
+
+  # The test-link kit's Python and Node tests plus the local template check; no AWS account, no secret.
+  test-link-kit:
+    name: test-link kit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: scripts/test-link-tests.sh
+        run: scripts/test-link-tests.sh
