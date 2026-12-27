@@ -32,13 +32,26 @@ def external_route(base_url, route):
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/") + route, "", ""))
 
 
-def http_pay(base_url, opener=urllib.request.urlopen):
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Turns a 3xx into an HTTPError: a redirect could turn the POST into a GET and fake a success."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def no_redirect_opener(*handlers):
+    """urllib's opener without redirects. Tests pass a fake transport handler; production passes none."""
+    return urllib.request.build_opener(_NoRedirect, *handlers).open
+
+
+def http_pay(base_url, opener=None):
     """Returns pay(order_id, amount_cents) that POSTs to <base_url>/fake-external/payments.
 
     Raises ValueError at once for a bad FAKE_EXTERNAL_URL, so the health probe shows it. Any reply that is not
     2xx raises, so the order is retried and never recorded as processed.
     """
     url = external_route(base_url, "/fake-external/payments")
+    opener = opener or no_redirect_opener()
 
     def pay(order_id, amount_cents):
         data = json.dumps({"order_id": order_id, "amount_cents": amount_cents}).encode()

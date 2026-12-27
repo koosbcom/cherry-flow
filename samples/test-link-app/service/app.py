@@ -31,8 +31,21 @@ MAX_BODY = 16 * 1024
 HTTP_TIMEOUT = 3
 
 
-def http_get(url, opener=urllib.request.urlopen):
-    """Returns (status, body); an HTTP error status is returned, not raised."""
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Turns a 3xx into an HTTPError: a redirect could turn the POST into a GET and fake a success."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def no_redirect_opener(*handlers):
+    """urllib's opener without redirects. Tests pass a fake transport handler; production passes none."""
+    return urllib.request.build_opener(_NoRedirect, *handlers).open
+
+
+def http_get(url, opener=None):
+    """Returns (status, body); an HTTP error status, a redirect included, is returned, not raised or followed."""
+    opener = opener or no_redirect_opener()
     try:
         with opener(urllib.request.Request(url, method="GET"), timeout=HTTP_TIMEOUT) as reply:
             return reply.status, reply.read()

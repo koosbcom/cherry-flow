@@ -347,7 +347,9 @@ class FakeTransport(urllib.request.BaseHandler):
         message = email.message.Message()
         for key, value in headers.items():
             message[key] = value
-        return urllib.response.addinfourl(io.BytesIO(body), message, request.full_url, status)
+        reply = urllib.response.addinfourl(io.BytesIO(body), message, request.full_url, status)
+        reply.msg = "Found" if status == 302 else "OK"  # http.client responses carry a reason; urllib reads it.
+        return reply
 
     http_open = https_open = _answer
 
