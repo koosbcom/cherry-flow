@@ -3,6 +3,7 @@
 Run from this folder: python3 -m unittest -v ops_template_test
 """
 
+import fnmatch
 import io
 import json
 import re
@@ -49,7 +50,7 @@ def statements():
             for policy in props.get("Policies", []):
                 for index, statement in enumerate(policy["PolicyDocument"]["Statement"]):
                     yield f"{name}.{policy['PolicyName']}[{index}]", statement
-        elif resource["Type"] in ("AWS::IAM::ManagedPolicy", "AWS::IAM::Policy"):
+        elif resource["Type"] in ("AWS::IAM::ManagedPolicy", "AWS::IAM::Policy", "AWS::S3::BucketPolicy"):
             for index, statement in enumerate(props["PolicyDocument"]["Statement"]):
                 yield f"{name}[{index}]", statement
 
@@ -60,6 +61,50 @@ def role_statements(role):
 
 def actions_of(role):
     return {a for s in role_statements(role) if s["Effect"] == "Allow" for a in as_list(s["Action"])}
+
+
+# Invented account, region and ids, used to resolve ARN patterns for the shared-resource checks.
+PSEUDO = {"AWS::Partition": "aws", "AWS::Region": "us-east-1", "AWS::AccountId": "111111111111"}
+SHARED_ARNS = {
+    "reaper": "arn:aws:lambda:us-east-1:111111111111:function:cherry-preview-reaper",
+    "counter seed": "arn:aws:lambda:us-east-1:111111111111:function:cherry-preview-counter-seed",
+    "sandboxes table": "arn:aws:dynamodb:us-east-1:111111111111:table/cherry-preview-sandboxes",
+    "edge access table": "arn:aws:dynamodb:us-east-1:111111111111:table/cherry-preview-edge-AccessTable-1A2B3C4D5E6F",
+    "artifacts bucket": "arn:aws:s3:::cherry-preview-artifacts-111111111111-us-east-1",
+    "artifact": "arn:aws:s3:::cherry-preview-artifacts-111111111111-us-east-1/env1/owner-repo.zip",
+    "reaper logs": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/lambda/cherry-preview-reaper:*",
+    "builder logs": "arn:aws:logs:us-east-1:111111111111:log-group:/aws/codebuild/cherry-preview-builder:*",
+    "image repository": "arn:aws:ecr:us-east-1:111111111111:repository/cherry-preview",
+    "edge stack": "arn:aws:cloudformation:us-east-1:111111111111:stack/cherry-preview-edge/1",
+    "ops stack": "arn:aws:cloudformation:us-east-1:111111111111:stack/cherry-preview-ops/1",
+}
+
+
+def resolved_patterns(resources):
+    """The resource patterns that resolve with pseudo parameters alone; references to this stack are skipped."""
+    for resource in as_list(resources):
+        text = resource["Fn::Sub"] if isinstance(resource, dict) and "Fn::Sub" in resource else resource
+        if not isinstance(text, str):
+            continue
+        text = re.sub(r"\$\{(AWS::[A-Za-z]+)\}", lambda m: PSEUDO[m.group(1)], text)
+        if "${" not in text:
+            yield text
+
+
+def strings_outside_sub(node):
+    """Yields every string that is not the text of an Fn::Sub."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "Fn::Sub":
+                # The text of the Sub may hold ${...}; its variable map may not.
+                yield from ([] if isinstance(value, str) else strings_outside_sub(value[1:]))
+            else:
+                yield from strings_outside_sub(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from strings_outside_sub(value)
+    elif isinstance(node, str):
+        yield node
 
 
 def trusted_services(role):
@@ -250,6 +295,41 @@ class OpsTemplateTests(unittest.TestCase):
                     continue
                 variables = {v.split(".")[0] for v in re.findall(r"\$\{([^}]*)\}", text)}
                 self.assertTrue("cherry-preview" in text or variables & own, f"{where}: {text}")
+
+    def test_scheduler_trust_names_this_account_resolved(self):
+        # A ${AWS::AccountId} outside Fn::Sub reaches IAM as literal text and no account ever matches it.
+        statement, = RESOURCES["SchedulerRole"]["Properties"]["AssumeRolePolicyDocument"]["Statement"]
+        self.assertEqual(statement["Condition"], {"StringEquals": {"aws:SourceAccount": {"Ref": "AWS::AccountId"}}})
+
+    def test_no_substitution_text_outside_fn_sub(self):
+        for text in strings_outside_sub(RESOURCES):
+            self.assertNotIn("${AWS::", text)
+        for text in strings_outside_sub(TEMPLATE["Outputs"]):
+            self.assertNotIn("${AWS::", text)
+
+    def test_bucket_policy_is_part_of_the_policy_scan(self):
+        self.assertTrue(any(where.startswith("ArtifactsBucketPolicy") for where, _ in statements()))
+
+    def test_environment_permissions_exclude_shared_resources(self):
+        # What an environment stack (deploy role) or an environment role (boundary) may touch: its own resources only.
+        policies = {
+            "DeployRole": role_statements("DeployRole"),
+            "EnvironmentBoundary": RESOURCES["EnvironmentBoundary"]["Properties"]["PolicyDocument"]["Statement"],
+        }
+        for where, policy in policies.items():
+            for statement in policy:
+                if statement["Effect"] != "Allow":
+                    continue
+                for pattern in resolved_patterns(statement["Resource"]):
+                    for name, arn in SHARED_ARNS.items():
+                        self.assertFalse(fnmatch.fnmatchcase(arn, pattern), f"{where} reaches the {name}: {pattern}")
+
+    def test_builder_seed_data_stays_off_shared_functions(self):
+        for statement in role_statements("BuilderRole"):
+            if statement["Effect"] == "Allow" and "lambda:InvokeFunction" in as_list(statement["Action"]):
+                for pattern in resolved_patterns(statement["Resource"]):
+                    for name in ("reaper", "counter seed"):
+                        self.assertFalse(fnmatch.fnmatchcase(SHARED_ARNS[name], pattern), pattern)
 
     def test_roles_are_named_cherry_preview(self):
         for name, role in of_type("AWS::IAM::Role").items():
