@@ -372,10 +372,14 @@ private func label(_ state: OnboardingState) -> String {
         let gh = ghDir.appendingPathComponent("gh")
         try Data("#!/bin/sh\nexit 1\n".utf8).write(to: gh)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+        // Linux keeps git in /usr/bin, which counts as Apple's shortcut, so git is reached through a script here.
+        let gitLink = ghDir.appendingPathComponent("git")
+        try Data("#!/bin/sh\nexec '\(git)' \"$@\"\n".utf8).write(to: gitLink)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gitLink.path)
         let config = lines.joined(separator: "\n").replacingOccurrences(of: "GH", with: gh.path) + "\n"
         try Data(config.utf8).write(to: home.appendingPathComponent(".gitconfig"))
         let setup = GitHubSetup(
-            home: home.path, roots: [ghDir.path, (git as NSString).deletingLastPathComponent], runner: ProcessRunner(),
+            home: home.path, roots: [ghDir.path], runner: ProcessRunner(),
             downloader: Downloads(), clock: fakeClock()
         )
         let github = GitHubOnboarding(setup: setup, loggedIn: { true })
