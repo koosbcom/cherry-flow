@@ -54,7 +54,28 @@ private actor SessionDriverFake: AgentDriver {
     }
 
     func emit(_ event: AgentEvent) { stream.continuation.yield(event) }
+    func finish() { stream.continuation.finish() }
 }
+
+private final class LogLines: Sendable {
+    private let stored = Mutex<[String]>([])
+
+    var lines: [String] { stored.withLock { $0 } }
+
+    func append(_ line: String) { stored.withLock { $0.append(line) } }
+}
+
+/// Makes SQLite refuse session updates, the way a full disk does, until `healWrites` drops the trigger.
+private func failWrites(_ path: String, when condition: String = "1") throws -> DB {
+    let db = try DB(path: path)
+    try db.exec("""
+        CREATE TRIGGER garden_disk_full BEFORE UPDATE ON agent_sessions WHEN \(condition)
+        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;
+        """)
+    return db
+}
+
+private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk_full") }
 
 @Suite struct AgentSessionsTests {
     private let claude = SessionDriverFake()
@@ -62,10 +83,11 @@ private actor SessionDriverFake: AgentDriver {
     private let antigravity = SessionDriverFake()
     private let clock = SessionClock()
 
-    private func sessions(path: String = ":memory:") throws -> AgentSessions {
+    private func sessions(path: String = ":memory:", log: LogLines? = nil) throws -> AgentSessions {
         let drivers = [AgentProvider.claudeAgent: claude, .codex: codex, .antigravity: antigravity]
         return try AgentSessions(
-            databasePath: path, driver: { drivers[$0] ?? SessionDriverFake() }, now: clock.now, sleepUntil: clock.sleep
+            databasePath: path, driver: { drivers[$0] ?? SessionDriverFake() }, now: clock.now, sleepUntil: clock.sleep,
+            log: { log?.append($0) }
         )
     }
 
@@ -339,4 +361,164 @@ private actor SessionDriverFake: AgentDriver {
         #expect(try await supervisor.last(running)?.text == "Plan the garden.")
         #expect(try await supervisor.last(paused)?.type == "quota")
     }
+
+    @Test("AC1 a turn end that failed to save is saved once when the database is back")
+    func heldTurnEnd() async throws {
+        try await withDatabase { path in
+            let log = LogLines()
+            let supervisor = try sessions(path: path, log: log)
+            let id = try await start(supervisor)
+            let disk = try failWrites(path)
+            await claude.emit(.turnEnded(isError: false, text: "The beds are ready."))
+            try await eventually { !log.lines.isEmpty }
+            #expect(try await supervisor.status(id).state == "running")
+            try healWrites(disk)
+            clock.advance(1)
+            try await eventually { try await supervisor.status(id).state == "idle" }
+            clock.advance(5)
+            try await Task.sleep(for: .milliseconds(20))
+            let replies = try await supervisor.events(id, since: 0).filter { $0.type == "turnEnded" }
+            #expect(replies.map(\.text) == ["The beds are ready."])
+            #expect(try await supervisor.last(id, assistantOnly: true)?.text == "The beds are ready.")
+            #expect(try await supervisor.status(id).lastReplyAt != nil)
+        }
+    }
+
+    @Test("AC2 an error that failed to save sets the session to error once the database is back")
+    func heldError() async throws {
+        try await withDatabase { path in
+            let log = LogLines()
+            let supervisor = try sessions(path: path, log: log)
+            let id = try await start(supervisor)
+            let disk = try failWrites(path)
+            await claude.emit(.error("The hose burst."))
+            try await eventually { !log.lines.isEmpty }
+            try healWrites(disk)
+            clock.advance(1)
+            try await eventually { try await supervisor.status(id).state == "error" }
+            #expect(try await supervisor.status(id).lastError == "agent driver failed")
+            #expect(try await supervisor.events(id, since: 0).filter { $0.type == "error" }.count == 1)
+        }
+    }
+
+    @Test("AC2 a stream end that failed to save sets the session to error once the database is back")
+    func heldStreamEnd() async throws {
+        try await withDatabase { path in
+            let log = LogLines()
+            let supervisor = try sessions(path: path, log: log)
+            let id = try await start(supervisor)
+            let disk = try failWrites(path)
+            await claude.finish()
+            try await eventually { !log.lines.isEmpty }
+            #expect(try await supervisor.status(id).state == "running")
+            try healWrites(disk)
+            clock.advance(1)
+            try await eventually { try await supervisor.status(id).state == "error" }
+            #expect(try await supervisor.status(id).lastError == "agent event stream ended")
+        }
+    }
+
+    @Test("AC3 events held during a failure are saved in their order, once each")
+    func heldOrder() async throws {
+        try await withDatabase { path in
+            let log = LogLines()
+            let supervisor = try sessions(path: path, log: log)
+            let id = try await start(supervisor)
+            let disk = try failWrites(path)
+            await claude.emit(.text("Digging the first bed."))
+            await claude.emit(.tool(name: "shovel", summary: "dig"))
+            await claude.emit(.text("Digging the second bed."))
+            await claude.emit(.turnEnded(isError: false, text: "Both beds dug."))
+            try await eventually { log.lines.count >= 4 }
+            // Retries while the disk is still full fail and keep the events.
+            clock.advance(10)
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(try await supervisor.events(id, since: 0).map(\.type) == ["user"])
+            try healWrites(disk)
+            clock.advance(1)
+            try await eventually { try await supervisor.status(id).state == "idle" }
+            await claude.emit(.text("Resting."))
+            try await eventually { try await supervisor.last(id)?.text == "Resting." }
+            clock.advance(5)
+            try await Task.sleep(for: .milliseconds(20))
+            let events = try await supervisor.events(id, since: 0)
+            #expect(events.map(\.type) == ["user", "text", "tool", "text", "turnEnded", "text"])
+            #expect(events.map(\.text) == ["Plan the garden.", "Digging the first bed.", "dig", "Digging the second bed.",
+                                           "Both beds dug.", "Resting."])
+        }
+    }
+
+    @Test("AC4 a held event does not change a session stopped, settled, switched or reconnected after it",
+          arguments: SessionLaterCommand.allCases)
+    func heldEventLosesToCommand(_ command: SessionLaterCommand) async throws {
+        try await withDatabase { path in
+            let log = LogLines()
+            let supervisor = try sessions(path: path, log: log)
+            let id = try await start(supervisor)
+            await claude.emit(.sessionID("garden-provider-id"))
+            try await eventually { try await supervisor.last(id)?.type == "sessionID" }
+            // Only writes that set an error fail, so the later command itself is saved.
+            let disk = try failWrites(path, when: "NEW.state = 'error'")
+            if command == .reconnect {
+                await claude.finish()
+            } else {
+                await claude.emit(.error("The hose burst."))
+            }
+            try await eventually { !log.lines.isEmpty }
+            switch command {
+            case .stop: try await supervisor.stop(id)
+            case .settle: try await supervisor.settle(id)
+            case .switchProvider: try await supervisor.switchProvider(id, provider: .codex, model: "next-model", effort: .high)
+            case .reconnect: try await supervisor.send(id, text: "Water the beds.")
+            }
+            let before = try await supervisor.status(id)
+            try healWrites(disk)
+            clock.advance(5)
+            try await Task.sleep(for: .milliseconds(50))
+            let after = try await supervisor.status(id)
+            #expect(after == before)
+            #expect(after.state == (command == .switchProvider || command == .reconnect ? "running" : "idle"))
+            #expect(try await supervisor.events(id, since: 0).allSatisfy { $0.type != "error" })
+            if command == .reconnect { #expect(await claude.resumed == ["garden-provider-id"]) }
+        }
+    }
+
+    @Test("AC5 a long quiet session with no failed write stays running")
+    func quietSession() async throws {
+        let log = LogLines()
+        let supervisor = try sessions(log: log)
+        let id = try await start(supervisor)
+        clock.advance(6 * 60)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(try await supervisor.status(id).state == "running")
+        #expect(await claude.interrupts == 0)
+        #expect(log.lines.isEmpty)
+        await claude.emit(.text("Still weeding."))
+        try await eventually { try await supervisor.last(id)?.text == "Still weeding." }
+        #expect(try await supervisor.status(id).state == "running")
+    }
+
+    @Test("AC6 the log names the session and the SQLite error, then the recovery, without the conversation")
+    func heldLog() async throws {
+        try await withDatabase { path in
+            let log = LogLines()
+            let supervisor = try sessions(path: path, log: log)
+            let id = try await start(supervisor)
+            let disk = try failWrites(path)
+            await claude.emit(.text("Secret seed mix."))
+            try await eventually { !log.lines.isEmpty }
+            let failure = try #require(log.lines.first)
+            #expect(failure.contains(id))
+            #expect(failure.contains("database or disk is full"))
+            try healWrites(disk)
+            clock.advance(1)
+            try await eventually { log.lines.count >= 2 }
+            let recovery = try #require(log.lines.last)
+            #expect(recovery.contains(id))
+            #expect(recovery.contains("saved"))
+            #expect(log.lines.allSatisfy { !$0.contains("Secret seed mix.") && !$0.contains("Plan the garden.") })
+        }
+    }
 }
+
+enum SessionLaterCommand: CaseIterable, Sendable { case stop, settle, switchProvider, reconnect }
