@@ -345,12 +345,26 @@ class FakeS3:
         return {}
 
 
+CHANGE_SET = ("arn:aws:cloudformation:eu-west-1:123456789012:changeSet/"
+              "awscli-cloudformation-package-deploy-1700000000/0a1b2c3d-4e5f-6789-abcd-ef0123456789")
+CHANGE_SET_OUTPUT = ("\nWaiting for changeset to be created..\nChangeset created successfully. Run the following "
+                     f"command to review changes:\naws cloudformation describe-change-set --change-set-name {CHANGE_SET}\n")
+
+
 class FakeCfn:
+    """Stack events newest first, served two per page. events: before this deploy (they carry an older token, or
+    none); events_after_deploy: added when the change set runs, stamped with its client request token."""
+
+    page_size = 2
+
     def __init__(self):
         self.events = []
         self.events_after_deploy = None
-        self.stack = None  # before the deploy: None when the stack does not exist, else its describe_stacks entry
+        self.stack = None  # None when the stack does not exist, else its describe_stacks entry
         self.describe_errors = 0
+        self.lookup_errors = 0
+        self.event_lookups = 0
+        self.pages = []
 
     def describe_stacks(self, StackName):
         if self.describe_errors:
@@ -360,9 +374,15 @@ class FakeCfn:
             raise FakeClientError("ValidationError", f"Stack with id {StackName} does not exist")
         return {"Stacks": [dict(self.stack, StackName=StackName)]}
 
-    def deployed(self):
-        """The deploy adds its own events in front, newest first, as CloudFormation lists them."""
+    def change_set_made(self):
+        """A new stack waits in REVIEW_IN_PROGRESS for its change set."""
+        if self.stack is None:
+            self.stack = {"StackStatus": "REVIEW_IN_PROGRESS"}
+
+    def executed(self, token):
         if self.events_after_deploy is not None:
+            for event in self.events_after_deploy:
+                event.setdefault("ClientRequestToken", token)
             self.events = self.events_after_deploy + self.events
 
     def describe_stack_resources(self, StackName):
@@ -373,20 +393,17 @@ class FakeCfn:
              "PhysicalResourceId": f"cherry-preview-{ENV_ID}-files"},
         ]}
 
-    lookup_errors = 0
-
-    event_lookups = 0
-
-    def describe_stack_events(self, StackName):
+    def describe_stack_events(self, StackName, NextToken=None):
         self.event_lookups += 1
+        self.pages.append(NextToken)
         if self.lookup_errors:
             self.lookup_errors -= 1
             raise FakeClientError("Throttling", "Rate exceeded")
-        if self.events is None:
-            raise FakeClientError("ValidationError", f"Stack with id {StackName} does not exist")
-        for n, event in enumerate(self.events):
-            event.setdefault("EventId", f"event-{id(event)}")
-        return {"StackEvents": self.events}
+        start = int(NextToken or 0)
+        page = {"StackEvents": self.events[start:start + self.page_size]}
+        if start + self.page_size < len(self.events):
+            page["NextToken"] = str(start + self.page_size)
+        return page
 
 
 class FakeEcr:
@@ -412,27 +429,39 @@ class FakeLambda:
 
 
 class FakeRunner:
-    """Records each command; `aws cloudformation deploy` answers deploy_result."""
+    """Records each command. `aws cloudformation deploy` (making the change set) answers deploy_result,
+    execute-change-set execute_result and `wait` wait_result."""
 
     def __init__(self, world):
         self.world = world
         self.commands = []
-        self.deploy_result = (0, "Successfully created/updated stack")
+        self.deploy_result = (0, CHANGE_SET_OUTPUT)
+        self.execute_result = (0, "")
+        self.wait_result = (0, "")
         self.cfn = None
 
     def __call__(self, argv, cwd=None, stdin=None):
         self.commands.append(list(argv))
         if argv[:3] == ["aws", "cloudformation", "deploy"]:
             self.world.note(("deploy",))
-            if self.cfn is not None:
-                self.cfn.deployed()
+            if self.cfn is not None and self.deploy_result[0] == 0 and CHANGE_SET in self.deploy_result[1]:
+                self.cfn.change_set_made()
             return self.deploy_result
+        if argv[:3] == ["aws", "cloudformation", "execute-change-set"]:
+            if self.cfn is not None:
+                self.cfn.executed(flags(argv, "--client-request-token")[0])
+            return self.execute_result
+        if argv[:3] == ["aws", "cloudformation", "wait"]:
+            return self.wait_result
         if argv[:3] == ["aws", "ecr", "get-login-password"]:
             return 0, "not-a-real-password"
         return 0, ""
 
     def deploy(self):
-        found = [c for c in self.commands if c[:3] == ["aws", "cloudformation", "deploy"]]
+        return self.command("deploy")
+
+    def command(self, name):
+        found = [c for c in self.commands if c[:3] == ["aws", "cloudformation", name]]
         return found[-1] if found else None
 
 
@@ -697,7 +726,7 @@ class FailureTests(unittest.TestCase):
 
     def test_a_failed_deploy_writes_failed_with_the_reason_and_calls_the_reaper(self):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
-        runner.deploy_result = (255, "Failed to create/update the stack.")
+        runner.wait_result = (255, "Waiter StackCreateComplete failed: Waiter encountered a terminal failure state")
         cfn.events_after_deploy = [
             {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
              "ResourceStatus": "ROLLBACK_IN_PROGRESS", "ResourceStatusReason": "The following resource(s) failed"},
@@ -963,43 +992,6 @@ class RaceTests(unittest.TestCase):
         self.assertEqual(lam.invokes, [])
 
 
-class DeployReasonTests(unittest.TestCase):
-    """F7: stack events count only when this deploy made them."""
-
-    def test_a_deploy_rejected_before_any_new_event_keeps_the_cli_reason(self):
-        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
-        cfn.events = [
-            {"LogicalResourceId": "DataTable", "ResourceType": "AWS::DynamoDB::Table",
-             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Table limit exceeded"},
-            {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
-             "ResourceStatus": "CREATE_IN_PROGRESS", "ResourceStatusReason": "User Initiated"},
-        ]
-        runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
-        self.assertFalse(builder.run())
-        failure = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
-        self.assertIn("Parameter RulePriority is invalid", failure)
-        self.assertNotIn("Table limit", failure)
-
-    def test_a_new_stack_with_no_events_yet_reads_the_deploys_events(self):
-        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
-        cfn.events = None  # the stack does not exist before this deploy
-        cfn.events_after_deploy = [
-            {"LogicalResourceId": "Cache", "ResourceType": "AWS::ElastiCache::ServerlessCache",
-             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Quota reached"},
-            {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
-             "ResourceStatus": "CREATE_IN_PROGRESS", "ResourceStatusReason": "User Initiated"}]
-        original = cfn.deployed
-
-        def deployed():
-            cfn.events = []
-            original()
-
-        cfn.deployed = deployed
-        runner.deploy_result = (255, "Failed to create/update the stack.")
-        self.assertFalse(builder.run())
-        self.assertIn("Cache: Quota reached", dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"])
-
-
 class ManifestTests(unittest.TestCase):
     def test_a_manifest_name_shaped_like_a_hash_is_not_logged(self):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
@@ -1087,21 +1079,6 @@ class WholeRequestDeadlineTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             build.http_get("https://x.exemplo.invalid/api/health", 0.3, opener=build.health_opener(self.SlowHttps()))
         self.assertLess(time.monotonic() - started, 1.5)
-
-
-class EventOwnershipTests(unittest.TestCase):
-    """F7 round 2: when the events before the deploy cannot be read, no event is trusted."""
-
-    def test_an_unreadable_event_history_keeps_the_cli_reason(self):
-        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
-        cfn.events = [{"LogicalResourceId": "Cache", "ResourceType": "AWS::ElastiCache::ServerlessCache",
-                       "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Quota reached"}]
-        cfn.lookup_errors = 1  # the lookup before the deploy is throttled
-        runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
-        self.assertFalse(builder.run())
-        failure = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
-        self.assertIn("Parameter RulePriority is invalid", failure)
-        self.assertNotIn("Quota", failure)
 
 
 class ProbeTests(unittest.TestCase):
@@ -1194,21 +1171,6 @@ class FenceTests(unittest.TestCase):
         self.assert_gone(builder, dynamo, kvs, lam)
 
 
-class CliReasonTests(unittest.TestCase):
-    """F7 round 3: stack events are read only when the CLI says the stack operation itself failed."""
-
-    def test_a_cli_rejection_keeps_its_message_even_when_new_events_exist(self):
-        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
-        cfn.events_after_deploy = [
-            {"LogicalResourceId": "Cache", "ResourceType": "AWS::ElastiCache::ServerlessCache",
-             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Quota reached"}]
-        runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
-        self.assertFalse(builder.run())
-        failure = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
-        self.assertIn("Parameter RulePriority is invalid", failure)
-        self.assertNotIn("Quota", failure)
-
-
 class TakeBackEvidenceTests(unittest.TestCase):
     """F6 round 4: a build that lost its item deletes access only on a read that shows the reaper's claim."""
 
@@ -1243,51 +1205,6 @@ class TakeBackEvidenceTests(unittest.TestCase):
         kvs.before_put = self.newer_publishes_then_reads_fail(dynamo, kvs, failures=1000)
         self.assert_newer_kept(builder, dynamo, kvs, lam)
         self.assertTrue(any('"take-back-unknown"' in line for line in world.logs))
-
-
-class StackEventsOnlyOnStackFailureTests(unittest.TestCase):
-    """F7 round 4: no stack event is read unless the CLI says the stack operation failed."""
-
-    def test_a_cli_rejection_reads_no_stack_events(self):
-        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
-        runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
-        self.assertFalse(builder.run())
-        self.assertEqual(cfn.event_lookups, 0)
-        self.assertIn("Parameter RulePriority is invalid", dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"])
-
-    def test_a_successful_deploy_reads_no_stack_events(self):
-        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
-        self.assertTrue(builder.run())
-        self.assertEqual(cfn.event_lookups, 0)
-
-    def test_a_stack_failure_whose_operation_started_before_this_deploy_keeps_the_cli_message(self):
-        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
-        old = datetime.fromtimestamp(NOW - 3600, tz=timezone.utc)
-        cfn.stack = {"StackStatus": "UPDATE_ROLLBACK_COMPLETE", "LastUpdatedTime": old}
-        cfn.events = [
-            {"LogicalResourceId": "DataTable", "ResourceType": "AWS::DynamoDB::Table", "Timestamp": old,
-             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Table limit exceeded"},
-            {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
-             "Timestamp": old, "ResourceStatus": "CREATE_IN_PROGRESS", "ResourceStatusReason": "User Initiated"},
-        ]
-        runner.deploy_result = (255, "Failed to create/update the stack. Run describe-stack-events for details")
-        self.assertFalse(builder.run())
-        failure = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
-        self.assertNotIn("Table limit", failure)
-        self.assertIn("describe-stack-events", failure)
-
-    def test_a_stack_failure_of_this_deploy_names_the_resource(self):
-        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
-        now = datetime.fromtimestamp(NOW, tz=timezone.utc)
-        cfn.events_after_deploy = [
-            {"LogicalResourceId": "Cache", "ResourceType": "AWS::ElastiCache::ServerlessCache", "Timestamp": now,
-             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Quota reached"},
-            {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
-             "Timestamp": now, "ResourceStatus": "CREATE_IN_PROGRESS", "ResourceStatusReason": "User Initiated"},
-        ]
-        runner.deploy_result = (255, "Failed to create/update the stack.")
-        self.assertFalse(builder.run())
-        self.assertIn("Cache: Quota reached", dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"])
 
 
 class ProbeEntryReadTests(unittest.TestCase):
@@ -1345,60 +1262,6 @@ class FailEvidenceTests(unittest.TestCase):
         self.assertEqual(kvs.entries, {})
 
 
-class OperationOwnershipTests(unittest.TestCase):
-    """F7 round 5: an event counts only when its operation began after the stack's last update before this deploy."""
-
-    def stack_events(self, when, reason):
-        stamp = datetime.fromtimestamp(when, tz=timezone.utc)
-        return [
-            {"LogicalResourceId": "DataTable", "ResourceType": "AWS::DynamoDB::Table", "Timestamp": stamp,
-             "ResourceStatus": "UPDATE_FAILED", "ResourceStatusReason": reason},
-            {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
-             "Timestamp": stamp, "ResourceStatus": "UPDATE_IN_PROGRESS", "ResourceStatusReason": "User Initiated"},
-        ]
-
-    def run_failing(self, cfn_setup):
-        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
-        cfn_setup(cfn)
-        runner.deploy_result = (255, "Failed to create/update the stack. Run describe-stack-events for details")
-        self.assertFalse(builder.run())
-        return dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
-
-    def test_a_failure_from_seconds_before_the_deploy_keeps_the_cli_message(self):
-        def setup(cfn):
-            cfn.stack = {"StackStatus": "UPDATE_ROLLBACK_COMPLETE",
-                         "LastUpdatedTime": datetime.fromtimestamp(NOW - 10, tz=timezone.utc)}
-            cfn.events = self.stack_events(NOW - 10, "Old table error")
-        failure = self.run_failing(setup)
-        self.assertNotIn("Old table error", failure)
-        self.assertIn("describe-stack-events", failure)
-
-    def test_an_operation_newer_than_the_last_update_names_the_resource(self):
-        def setup(cfn):
-            cfn.stack = {"StackStatus": "UPDATE_COMPLETE",
-                         "LastUpdatedTime": datetime.fromtimestamp(NOW - 10, tz=timezone.utc)}
-            cfn.events = self.stack_events(NOW - 10, "Old table error")
-            cfn.events_after_deploy = self.stack_events(NOW + 5, "New table error")
-        self.assertIn("DataTable: New table error", self.run_failing(setup))
-
-    def test_events_without_their_operation_start_keep_the_cli_message(self):
-        def setup(cfn):
-            cfn.events_after_deploy = self.stack_events(NOW + 5, "New table error")[:1]
-        self.assertNotIn("New table error", self.run_failing(setup))
-
-    def test_an_unreadable_stack_before_the_deploy_keeps_the_cli_message(self):
-        def setup(cfn):
-            cfn.describe_errors = 1
-            cfn.events_after_deploy = self.stack_events(NOW + 5, "New table error")
-        self.assertNotIn("New table error", self.run_failing(setup))
-
-    def test_the_stack_before_the_deploy_is_read_but_no_event(self):
-        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
-        runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
-        self.assertFalse(builder.run())
-        self.assertEqual(cfn.event_lookups, 0)
-
-
 class ObservedClaimTests(unittest.TestCase):
     """F6 round 5: a reaper claim the build saw is the evidence; a later unreadable item does not erase it."""
 
@@ -1428,6 +1291,121 @@ class ReaperRequestTests(unittest.TestCase):
         self.assertRegex(builder.build_run, r"^[A-Za-z0-9_-]{1,64}$")  # the reaper's BUILD_RUN_PATTERN
 
 
+class ChangeSetTokenTests(unittest.TestCase):
+    """F7 round 6: the change set runs with the build's token, and only events carrying that token are read."""
+
+    OLD_TOKEN = "an-older-build"
+
+    def failure(self, dynamo):
+        return dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
+
+    @staticmethod
+    def event(logical, status, reason, kind="AWS::DynamoDB::Table", token=None):
+        event = {"LogicalResourceId": logical, "ResourceType": kind, "ResourceStatus": status,
+                 "ResourceStatusReason": reason}
+        if token is not None:
+            event["ClientRequestToken"] = token
+        return event
+
+    def test_the_change_set_is_made_then_run_with_the_build_token_then_waited_for(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        self.assertTrue(builder.run())
+        deploy = runner.deploy()
+        self.assertIn("--no-execute-changeset", deploy)
+        self.assertIn("--no-fail-on-empty-changeset", deploy)
+        execute = runner.command("execute-change-set")
+        self.assertEqual(flags(execute, "--change-set-name"), [CHANGE_SET])
+        self.assertEqual(flags(execute, "--stack-name"), [f"cherry-preview-{ENV_ID}"])
+        self.assertEqual(flags(execute, "--client-request-token"),
+                         [dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["buildRun"]])
+        wait = runner.command("wait")
+        self.assertEqual(wait[3:], ["stack-create-complete", "--stack-name", f"cherry-preview-{ENV_ID}"])
+        order = [c[2] for c in runner.commands if c[:2] == ["aws", "cloudformation"]]
+        self.assertEqual(order, ["deploy", "execute-change-set", "wait"])
+        self.assertEqual(cfn.event_lookups, 0)
+
+    def test_an_existing_stack_waits_for_its_update(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn.stack = {"StackStatus": "UPDATE_COMPLETE"}
+        self.assertTrue(builder.run())
+        self.assertEqual(runner.command("wait")[3], "stack-update-complete")
+
+    def test_no_changes_is_a_success_with_nothing_run(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn.stack = {"StackStatus": "UPDATE_COMPLETE"}
+        runner.deploy_result = (0, f"\nNo changes to deploy. Stack cherry-preview-{ENV_ID} is up to date\n")
+        self.assertTrue(builder.run())
+        self.assertIsNone(runner.command("execute-change-set"))
+        self.assertIsNone(runner.command("wait"))
+        self.assertEqual(dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["status"], "ready")
+
+    def test_output_without_a_change_set_or_no_changes_fails(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        runner.deploy_result = (0, "something else entirely")
+        self.assertFalse(builder.run())
+        self.assertIn("no change set", self.failure(dynamo))
+        self.assertIsNone(runner.command("execute-change-set"))
+
+    def test_a_refused_change_set_keeps_the_cli_message_and_reads_no_event(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn.stack = {"StackStatus": "UPDATE_ROLLBACK_COMPLETE"}
+        cfn.events = [self.event("DataTable", "UPDATE_FAILED", "Old table error", token=self.OLD_TOKEN)]
+        runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
+        self.assertFalse(builder.run())
+        self.assertIn("Parameter RulePriority is invalid", self.failure(dynamo))
+        self.assertEqual(cfn.event_lookups, 0)
+        self.assertIsNone(runner.command("execute-change-set"))
+
+    def test_a_failed_wait_names_this_deploys_resource_read_over_every_page(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn.stack = {"StackStatus": "UPDATE_COMPLETE"}
+        cfn.events = [self.event("DataTable", "UPDATE_FAILED", "Old table error", token=self.OLD_TOKEN),
+                      self.event("Cache", "UPDATE_FAILED", "Old cache error")]
+        # Newest first: the rollback's progress fills the first pages, the failure that caused it comes later.
+        cfn.events_after_deploy = [
+            self.event(f"Item{n}", "UPDATE_COMPLETE", "", kind="AWS::Lambda::Function") for n in range(5)] + [
+            self.event(f"cherry-preview-{ENV_ID}", "UPDATE_ROLLBACK_IN_PROGRESS", "The following resource(s) failed",
+                       kind="AWS::CloudFormation::Stack"),
+            self.event("Cache", "UPDATE_FAILED", "Resource update cancelled"),
+            self.event("DataTable", "UPDATE_FAILED", "New table error"),
+            self.event(f"cherry-preview-{ENV_ID}", "UPDATE_IN_PROGRESS", "User Initiated",
+                       kind="AWS::CloudFormation::Stack")]
+        runner.wait_result = (255, "Waiter StackUpdateComplete failed: Waiter encountered a terminal failure state")
+        self.assertFalse(builder.run())
+        failure = self.failure(dynamo)
+        self.assertIn("DataTable: New table error", failure)
+        self.assertNotIn("Old", failure)
+        self.assertEqual(cfn.pages, [None, "2", "4", "6", "8", "10"])
+
+    def test_a_failed_wait_with_only_older_operations_events_keeps_the_cli_message(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn.stack = {"StackStatus": "UPDATE_ROLLBACK_COMPLETE"}
+        cfn.events = [self.event("DataTable", "UPDATE_FAILED", "Old table error", token=self.OLD_TOKEN),
+                      self.event("Cache", "UPDATE_FAILED", "Old cache error")]
+        runner.wait_result = (255, "Waiter StackUpdateComplete failed: Waiter encountered a terminal failure state")
+        self.assertFalse(builder.run())
+        failure = self.failure(dynamo)
+        self.assertIn("Waiter StackUpdateComplete failed", failure)
+        self.assertNotIn("Old", failure)
+
+    def test_a_refused_execute_keeps_the_cli_message(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn.stack = {"StackStatus": "UPDATE_COMPLETE"}
+        cfn.events = [self.event("DataTable", "UPDATE_FAILED", "Old table error", token=self.OLD_TOKEN)]
+        runner.execute_result = (255, "An error occurred (InvalidChangeSetStatus): the change set is not executable")
+        self.assertFalse(builder.run())
+        self.assertIn("InvalidChangeSetStatus", self.failure(dynamo))
+        self.assertIsNone(runner.command("wait"))
+
+    def test_events_that_cannot_be_read_keep_the_cli_message(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn.events_after_deploy = [self.event("DataTable", "CREATE_FAILED", "New table error")]
+        cfn.lookup_errors = 99
+        runner.wait_result = (255, "Waiter StackCreateComplete failed: Waiter encountered a terminal failure state")
+        self.assertFalse(builder.run())
+        self.assertIn("Waiter StackCreateComplete failed", self.failure(dynamo))
+
+
 class LogTests(unittest.TestCase):
     def all_text(self, world, dynamo):
         item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
@@ -1452,7 +1430,7 @@ class LogTests(unittest.TestCase):
     def test_no_log_holds_an_email_or_a_hash_on_failure(self):
         access = {"id": {"S": ENV_ID}, "emailHashes": {"SS": [HASH]}}
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(access=access)
-        runner.deploy_result = (255, f"failed for {EMAIL} with {HASH} at {SHA}")
+        runner.wait_result = (255, f"failed for {EMAIL} with {HASH} at {SHA}")
         cfn.events_after_deploy = [{"LogicalResourceId": "DataTable", "ResourceStatus": "CREATE_FAILED",
                                     "ResourceStatusReason": f"owner {EMAIL} key {HASH}"}]
         self.assertFalse(builder.run())

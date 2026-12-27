@@ -929,6 +929,51 @@ class BuildFencedRequestTests(unittest.TestCase):
         reaper, _ = make(w)
         self.assertEqual(reaper.run({"id": ID_A, "buildRun": "older-build"})["deleted"], [ID_A])
 
+    def test_a_newer_build_that_tries_to_claim_after_the_reaper_claimed_is_refused(self):
+        w = World()
+        w.add_env(ID_A, status="failed", buildRun="older-build")
+        refused = []
+
+        def newer_build_claims():
+            # A newer build reads the item after the reaper's claim and claims as the builder does: only while the
+            # status is not deleting/deleted/delete-failed and the deleteRun it saw is still there.
+            seen = dict(w.sandboxes[ID_A])
+            condition = "(attribute_not_exists(#status) OR (#status <> :g0 AND #status <> :g1 AND #status <> :g2))"
+            values = {":run": {"S": "newer-build"}, ":g0": {"S": "deleting"}, ":g1": {"S": "deleted"},
+                      ":g2": {"S": "delete-failed"}}
+            if "deleteRun" in seen:
+                values[":del"] = seen["deleteRun"]
+                condition += " AND #del = :del"
+            else:
+                condition += " AND attribute_not_exists(#del)"
+            try:
+                FakeDynamo(w).update_item(
+                    TableName="cherry-preview-sandboxes", Key={"id": {"S": ID_A}},
+                    UpdateExpression="SET buildRun = :run",
+                    ExpressionAttributeNames={"#status": "status", "#del": "deleteRun"},
+                    ExpressionAttributeValues=values, ConditionExpression=condition)
+            except FakeClientError:
+                refused.append(True)
+
+        w.hooks[("kvs", "describe_key_value_store")] = newer_build_claims  # after the claim, before access goes
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A, "buildRun": "older-build"})["deleted"], [ID_A])
+        self.assertEqual(refused, [True], "the newer build's claim must be refused once the reaper has claimed")
+        item = w.item(ID_A)
+        self.assertEqual(item["buildRun"], "older-build")
+        self.assertEqual(item["status"], "deleted")
+        claim = w.ops("dynamodb", "update_item")[0]
+        self.assertEqual(claim["values"].get(":status"), "deleting", "claim and deleting are one write")
+        self.assertIn("deletingAt", claim["expr"])
+
+    def test_an_id_alone_claims_without_deleting_as_before(self):
+        w = World()
+        w.add_env(ID_A, status="failed", buildRun="older-build")
+        reaper, _ = make(w)
+        reaper.run({"id": ID_A})
+        claim = w.ops("dynamodb", "update_item")[0]
+        self.assertEqual(claim["expr"], "SET #run = :run, claimedAt = :now")
+
     def test_an_id_alone_still_deletes_whatever_build_the_item_names(self):
         w = World()
         w.add_env(ID_A, status="ready", buildRun="newer-build")
