@@ -24,6 +24,14 @@ for part in samples "$app"; do
     refuse_link "$part"
   fi
 done
+# An unresolved merge leaves a file at stages 1-3 and no stage 0, so there is no single version to copy.
+conflicted="$(git -C "$repo" ls-files -u -- "$app" | cut -f2- | sort -u)"
+if [ -n "$conflicted" ]; then
+  while IFS= read -r path; do
+    echo "make-test-link-sample: $path has an unresolved merge conflict; resolve it and run again" >&2
+  done <<< "$conflicted"
+  exit 1
+fi
 if ! git -C "$repo" ls-files --error-unmatch -- "$app/cherry-preview.json" >/dev/null 2>&1; then
   echo "make-test-link-sample: $app/cherry-preview.json is not tracked in $repo" >&2
   exit 1
@@ -70,6 +78,12 @@ while IFS= read -r -d '' entry; do
   mode="${meta%% *}"
   rest="${meta#* }"
   sha="${rest%% *}"
+  stage="${rest#* }"
+  # Stage 0 is the one resolved version; any other stage is a conflict (also checked before the folder is made).
+  if [ "$stage" != 0 ]; then
+    echo "make-test-link-sample: $path is at merge stage $stage (a conflict); resolve it and run again" >&2
+    exit 1
+  fi
   case "$mode" in
     100644 | 100755) ;;
     120000) refuse_link "$path" ;;
