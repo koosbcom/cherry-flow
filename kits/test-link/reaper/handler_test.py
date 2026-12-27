@@ -26,6 +26,7 @@ ID_C = "cccccccccccccccccccccccccc"
 ID_D = "dddddddddddddddddddddddddd"
 ID_E = "eeeeeeeeeeeeeeeeeeeeeeeeee"
 ID_F = "ffffffffffffffffffffffffff"
+ID_G = "gggggggggggggggggggggggggg"
 EMAIL = "pessoa.teste@exemplo.invalid"
 HASH = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 EMAIL_RE = re.compile(r"[^\s@\"']+@[^\s@\"']+\.[a-z]{2,}", re.I)
@@ -74,9 +75,18 @@ class World:
         self.images = []  # tags in ECR
         self.schedules = set()
         self.logs = []
+        self.hooks = {}  # (service, op) -> function run once, just before that call is served
+        self.update_errors = {}  # (id, status written) -> error code raised by update_item
+        self.kvs_gone = False
+        self.artifacts_gone = False
+        self.repo_gone_on_delete = False
+        self.get_errors = set()  # ids whose get_item fails
 
     def call(self, service, op, **kw):
         self.calls.append((service, op, kw))
+        hook = self.hooks.pop((service, op), None)
+        if hook:
+            hook()
 
     def index(self, service, op, **match):
         for i, (s, o, kw) in enumerate(self.calls):
@@ -131,6 +141,8 @@ class FakeDynamo:
 
     def get_item(self, TableName, Key, ConsistentRead=False):
         self.w.call("dynamodb", "get_item", TableName=TableName, id=Key["id"]["S"])
+        if Key["id"]["S"] in self.w.get_errors:
+            raise FakeClientError("InternalServerError", "try again")
         item = self.table(TableName).get(Key["id"]["S"])
         return {"Item": dict(item)} if item else {}
 
@@ -152,12 +164,18 @@ class FakeDynamo:
         return out
 
     def update_item(self, TableName, Key, UpdateExpression, ExpressionAttributeNames=None,
-                    ExpressionAttributeValues=None):
+                    ExpressionAttributeValues=None, ConditionExpression=None):
         env_id = Key["id"]["S"]
         names = ExpressionAttributeNames or {}
         values = ExpressionAttributeValues or {}
         self.w.call("dynamodb", "update_item", TableName=TableName, id=env_id, expr=UpdateExpression,
                     values={k: plain(v) for k, v in values.items()})
+        code = self.w.update_errors.get((env_id, plain(values[":status"]) if ":status" in values else None))
+        if code:
+            raise FakeClientError(code, "write refused")
+        current = self.table(TableName).get(env_id, {})
+        if ConditionExpression and not check_condition(ConditionExpression, current, names, values):
+            raise FakeClientError("ConditionalCheckFailedException", "The conditional request failed")
         item = self.table(TableName).setdefault(env_id, {"id": {"S": env_id}})
         sections = re.split(r"\b(SET|REMOVE)\b", UpdateExpression)
         mode = None
@@ -176,6 +194,29 @@ class FakeDynamo:
                 attr = names.get(left, left)
                 item[attr] = typed(eval_value(right, item, names, values))
         return {}
+
+
+_MISSING = object()
+
+
+def check_condition(expr, item, names, values):
+    """The few ConditionExpression forms the reaper uses: attribute_not_exists, =, <>, AND, OR and parentheses.
+    A comparison with a missing attribute is false, as in DynamoDB."""
+    def attr(name):
+        key = names.get(name, name)
+        return plain(item[key]) if key in item else _MISSING
+
+    def compare(a, op, b):
+        if a is _MISSING or b is _MISSING:
+            return False
+        return a == b if op == "=" else a != b
+
+    text = re.sub(r"attribute_not_exists\((#\w+)\)", lambda m: f"(A({m.group(1)!r}) is M)", expr)
+    text = re.sub(r"(#\w+)\s*(=|<>)\s*(:\w+)", lambda m: f"C(A({m.group(1)!r}), {m.group(2)!r}, V({m.group(3)!r}))",
+                  text)
+    text = text.replace(" AND ", " and ").replace(" OR ", " or ")
+    return eval(text, {"__builtins__": {}},
+                {"A": attr, "V": lambda k: plain(values[k]), "C": compare, "M": _MISSING})
 
 
 def split_set(text):
@@ -212,6 +253,8 @@ class FakeKvs:
 
     def describe_key_value_store(self, KvsARN):
         self.w.call("kvs", "describe_key_value_store", KvsARN=KvsARN)
+        if self.w.kvs_gone:
+            raise not_found()
         return {"ETag": f"etag-{self.w.kvs_etag}"}
 
     def delete_key(self, KvsARN, Key, IfMatch):
@@ -243,6 +286,8 @@ class FakeS3:
 
     def list_objects_v2(self, Bucket, Prefix="", ContinuationToken=None):
         self.w.call("s3", "list_objects_v2", Bucket=Bucket, Prefix=Prefix)
+        if self.w.artifacts_gone:
+            raise FakeClientError("NoSuchBucket", "gone")
         return {"Contents": [{"Key": k} for k in self.w.artifacts if k.startswith(Prefix)], "IsTruncated": False}
 
     def delete_objects(self, Bucket, Delete):
@@ -335,6 +380,8 @@ class FakeEcr:
 
     def batch_delete_image(self, repositoryName, imageIds):
         self.w.call("ecr", "batch_delete_image", imageIds=imageIds)
+        if self.w.repo_gone_on_delete:
+            raise FakeClientError("RepositoryNotFoundException", "gone")
         gone = {i["imageTag"] for i in imageIds}
         self.w.images = [t for t in self.w.images if t not in gone]
         return {"imageIds": imageIds, "failures": []}
@@ -462,21 +509,58 @@ class DeleteOneTests(unittest.TestCase):
     def test_a_failure_writing_the_status_does_not_hide_the_first_error(self):
         w = World()
         w.add_env(ID_A, delete_result="DELETE_FAILED")
+        w.update_errors[(ID_A, "delete-failed")] = "ProvisionedThroughputExceededException"
         reaper, _ = make(w)
-        broken = reaper.dynamodb.update_item
-
-        def update(**kw):
-            if kw["ExpressionAttributeValues"].get(":status", {}).get("S") == "delete-failed":
-                raise FakeClientError("ProvisionedThroughputExceededException", "slow down")
-            return broken(**kw)
-
-        reaper.dynamodb.update_item = update
-        with self.assertRaises(Exception):
-            reaper.run({"id": ID_A})
+        self.assertEqual(reaper.run({"id": ID_A})["failed"], [ID_A])
         self.assertTrue(any("WebBucket" in line for line in w.logs), w.logs)
+        lines = [json.loads(line) for line in w.logs]
+        self.assertIn({"event": "status-write-failed", "id": ID_A, "status": "delete-failed",
+                       "reason": "FakeClientError: An error occurred (ProvisionedThroughputExceededException): "
+                                 "write refused"}, lines)
+
+    def test_every_step_passes_when_the_store_bucket_or_repository_is_already_gone(self):
+        w = World()
+        w.add_env(ID_A)
+        w.kvs_gone = True
+        w.artifacts_gone = True
+        w.repo_gone_on_delete = True  # listed, then gone before the batch delete
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A})["deleted"], [ID_A])
+        self.assertEqual(w.item(ID_A)["status"], "deleted")
+        self.assertEqual(len(w.ops("ecr", "batch_delete_image")), 1)
+        self.assertEqual(w.ops("s3", "delete_objects")[-1]["Bucket"], f"cherry-preview-env-{ID_A}-web")
+        self.assertNotIn(ID_A, w.access)
+
+    def test_an_older_run_cannot_replace_a_newer_runs_deleted(self):
+        w = World()
+        w.add_env(ID_A)
+        older, _ = make(w)
+        newer, _ = make(w)
+
+        def newer_run_finishes_first():
+            self.assertTrue(newer.delete(ID_A))
+            raise FakeClientError("ThrottlingException", "slow down")  # the older run then fails here
+
+        w.hooks[("ecr", "list_images")] = newer_run_finishes_first
+        self.assertFalse(older.delete(ID_A))
+        self.assertEqual(w.item(ID_A)["status"], "deleted", "the older failure does not replace deleted")
+        self.assertNotIn("reason", w.item(ID_A))
+        self.assertIn({"event": "status-superseded", "id": ID_A, "status": "delete-failed"},
+                      [json.loads(line) for line in w.logs])
+
+    def test_an_older_run_cannot_write_deleted_over_a_newer_runs_deleting(self):
+        w = World()
+        w.add_env(ID_A)
+        older, _ = make(w)
+        newer, _ = make(w)
+        # The newer run takes over just before the older one records its outcome.
+        w.hooks[("scheduler", "delete_schedule")] = lambda: newer.mark_deleting(ID_A, "newer-run")
+        self.assertTrue(older.delete(ID_A))
+        self.assertEqual(w.item(ID_A)["status"], "deleting")
+        self.assertEqual(w.item(ID_A)["deleteRun"], "newer-run")
 
     def test_reserved_or_malformed_ids_are_refused(self):
-        for bad in ("edge", "ops", "sweep", "Bad_Id", "", "a" * 70, None, 7):
+        for bad in ("edge", "ops", "sweep", "Bad_Id", "", "a" * 70, None, 7, "a" * 25, "a" * 27, "a" * 25 + "1"):
             w = World()
             reaper, _ = make(w)
             with self.assertRaises(ValueError, msg=repr(bad)):
@@ -488,6 +572,23 @@ class DeleteOneTests(unittest.TestCase):
         for event in ({}, {"sweep": False}, {"sweep": "yes"}, None, "sweep"):
             with self.assertRaises(ValueError, msg=repr(event)):
                 reaper.run(event)
+
+
+    def test_a_hash_or_email_given_as_id_is_refused_and_never_logged(self):
+        for bad in (HASH[:40], HASH[:26], HASH, EMAIL):
+            w = World()
+            reaper, _ = make(w)
+            with self.assertRaises(ValueError) as caught:
+                reaper.run({"id": bad})
+            self.assertNotIn(bad, str(caught.exception))
+            self.assertEqual(w.calls, [], bad)
+            self.assertEqual(w.logs, [], bad)
+        w = World()
+        w.add_env(HASH[:40], expires=NOW - 60)  # a hash-shaped row and stack are not environments
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"sweep": True}), {"deleted": [], "failed": [], "skipped": []})
+        self.assertFalse(any(HASH[:40] in line for line in w.logs), w.logs)
+        self.assertEqual(w.ops("cfn", "delete_stack"), [])
 
 
 class RetryTests(unittest.TestCase):
@@ -547,7 +648,9 @@ class SweepTests(unittest.TestCase):
         w.add_env(ID_E, expires=NOW - 1)
         w.put(ID_E, status="ready")  # item without a readable expiry: the stack's expired tag decides
         w.add_env(ID_F, expires=NOW - 1)
-        w.put(ID_F, status="ready", expiresAt=NOW + HOUR)  # extended: the item's expiry wins over a stale tag
+        w.put(ID_F, status="ready", expiresAt=NOW + HOUR)  # item says later, the stack's tag is past: the tag suffices
+        w.add_env(ID_G, expires=NOW + HOUR)
+        w.put(ID_G, status="ready", expiresAt=NOW - 1)  # item past, tag says later: the item suffices
         w.put("counter#rulePriority", last=7)
         w.stacks["cherry-preview-edge"] = {"StackId": "arn:edge", "StackStatus": "UPDATE_COMPLETE", "Tags": [],
                                            "delete_result": "DELETE_COMPLETE", "resources": [], "events": []}
@@ -555,11 +658,11 @@ class SweepTests(unittest.TestCase):
         w.stacks["other-app"] = dict(w.stacks["cherry-preview-edge"], StackId="arn:other")
         reaper, _ = make(w)
         result = reaper.run({"sweep": True})
-        self.assertEqual(sorted(result["deleted"]), sorted([ID_A, ID_C, ID_E]))
+        self.assertEqual(sorted(result["deleted"]), sorted([ID_A, ID_C, ID_E, ID_F, ID_G]))
         self.assertEqual(result["failed"], [])
         deleted_stacks = sorted(kw["StackName"] for kw in w.ops("cfn", "delete_stack"))
-        self.assertEqual(deleted_stacks, sorted(f"cherry-preview-{i}" for i in (ID_A, ID_C, ID_E)))
-        for live in (ID_B, ID_D, ID_F):
+        self.assertEqual(deleted_stacks, sorted(f"cherry-preview-{i}" for i in (ID_A, ID_C, ID_E, ID_F, ID_G)))
+        for live in (ID_B, ID_D):
             self.assertIn(live, w.kvs)
             self.assertEqual(w.item(live)["status"], "ready")
         self.assertEqual(w.item("counter#rulePriority"), {"id": "counter#rulePriority", "last": 7.0})
@@ -584,6 +687,64 @@ class SweepTests(unittest.TestCase):
         result = reaper.run({"sweep": True})
         self.assertEqual(result["failed"], [ID_A])
         self.assertEqual(result["deleted"], [ID_B])
+
+    def test_a_failed_status_write_is_logged_and_the_sweep_goes_on(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW - 60)
+        w.add_env(ID_B, expires=NOW - 60)
+        w.update_errors[(ID_A, "deleted")] = "InternalServerError"
+        reaper, _ = make(w)
+        result = reaper.run({"sweep": True})
+        self.assertEqual(result["failed"], [ID_A])
+        self.assertEqual(result["deleted"], [ID_B])
+        self.assertEqual(w.item(ID_B)["status"], "deleted")
+        item = w.item(ID_A)
+        self.assertEqual(item["status"], "delete-failed", "visible, and retried by the next sweep")
+        self.assertIn("could not be recorded", item["reason"])
+        events = [json.loads(line) for line in w.logs]
+        self.assertTrue(any(e["event"] == "status-write-failed" and e["id"] == ID_A and e["status"] == "deleted"
+                            for e in events), events)
+
+    def test_a_status_write_that_fails_twice_still_does_not_stop_the_sweep(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW - 60)
+        w.add_env(ID_B, expires=NOW - 60)
+        w.update_errors[(ID_A, "deleting")] = "InternalServerError"
+        w.update_errors[(ID_A, "delete-failed")] = "InternalServerError"
+        reaper, _ = make(w)
+        result = reaper.run({"sweep": True})
+        self.assertEqual(result, {"deleted": [ID_B], "failed": [ID_A], "skipped": []})
+
+    def test_a_target_whose_fresh_read_fails_is_logged_and_the_sweep_goes_on(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW - 60)
+        w.add_env(ID_B, expires=NOW - 60)
+        w.get_errors.add(ID_A)
+        reaper, _ = make(w)
+        result = reaper.run({"sweep": True})
+        self.assertEqual(result, {"deleted": [ID_B], "failed": [ID_A], "skipped": []})
+        self.assertIn(ID_A, w.kvs, "nothing of A was touched")
+        self.assertIn("sweep-target-failed", [json.loads(line)["event"] for line in w.logs])
+
+    def test_a_link_created_while_the_sweep_runs_is_not_taken_as_an_orphan(self):
+        w = World()
+        w.add_env(ID_A, item=False)  # the stack is listed with no row: the row is written after the scan
+        w.hooks[("cfn", "list_stacks")] = lambda: w.put(ID_A, status="ready", expiresAt=NOW + HOUR)
+        reaper, _ = make(w)
+        result = reaper.run({"sweep": True})
+        self.assertEqual(result, {"deleted": [], "failed": [], "skipped": []})
+        self.assertIn(ID_A, w.kvs, "its access stays")
+        self.assertEqual(w.ops("cfn", "delete_stack"), [])
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+
+    def test_a_link_extended_while_the_sweep_runs_is_left_alone(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW - 60, tag=False)  # expired at the scan
+        w.hooks[("cfn", "list_stacks")] = lambda: w.put(ID_A, status="ready", expiresAt=NOW + HOUR)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"sweep": True})["deleted"], [])
+        self.assertIn(ID_A, w.kvs)
+        self.assertEqual(w.item(ID_A)["status"], "ready")
 
     def test_a_deleting_item_left_by_a_crashed_run_is_picked_up(self):
         w = World()

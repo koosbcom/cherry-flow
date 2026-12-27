@@ -10,9 +10,15 @@ Input {"id": "<env id>"} (the app, or the per-link schedule cherry-preview-<id>)
 Every step passes when its resource is already gone, so the sequence can run again from the top.
 
 Input {"sweep": true} (every 15 min) runs that sequence for: items whose expiresAt is past; items left in deleting
-by a run that died; cherry-preview-* stacks with no item, or whose cherry-preview-expires tag is past when the item
-has no readable expiry; and delete-failed items whose first failure is under 24 h old. Older failures are skipped,
-stay delete-failed and get one log line with the id and reason.
+by a run that died; cherry-preview-* stacks with no item, or whose cherry-preview-expires tag is past; and
+delete-failed items whose first failure is under 24 h old. Older failures are skipped, stay delete-failed and get
+one log line with the id and reason. Each target is checked again against a fresh read of its item just before its
+delete, so a link created or extended while the sweep runs is left alone. One target's failure, even a failed status
+write, is logged and the sweep moves on to the next.
+
+Each run of the sequence writes its own run token with deleting; deleted is written only while that token is still
+on the item, and delete-failed never replaces deleted nor another run's deleting, so a slower, older run cannot
+overwrite a newer run's outcome.
 
 Log lines are JSON with ids, statuses and reasons only; reasons are scrubbed of e-mails and hashes before they are
 logged or stored. AWS clients, the clock and sleep are injected (see Reaper); handler() builds the real ones.
@@ -21,6 +27,7 @@ import json
 import os
 import re
 import time
+import uuid
 from datetime import datetime, timezone
 
 STACK_PREFIX = "cherry-preview-"
@@ -28,7 +35,9 @@ ID_TAG = "cherry-preview-id"
 EXPIRES_TAG = "cherry-preview-expires"
 # Names under the prefix that are not environments: the shared stacks and the sweep schedule.
 RESERVED_IDS = {"edge", "ops", "sweep"}
-ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+# The app's sandbox id: 26 lowercase base32 characters (Sources/CherryCore/TestLink.swift). Nothing else is an id,
+# so a hash or an e-mail given as an id is refused before it can reach a log line.
+ID_PATTERN = re.compile(r"^[a-z2-7]{26}$")
 RETRY_WINDOW = 24 * 3600
 # A deleting item older than this was left by a run that died (Lambda stops at 15 min).
 STUCK_DELETING = 20 * 60
@@ -109,6 +118,10 @@ def _typed(value):
     return {"S": str(value)}
 
 
+def _reason(exc):
+    return scrub(exc if isinstance(exc, DeleteError) else f"{type(exc).__name__}: {exc}")
+
+
 def valid_id(env_id):
     return isinstance(env_id, str) and bool(ID_PATTERN.match(env_id)) and env_id not in RESERVED_IDS
 
@@ -139,6 +152,7 @@ class Reaper:
         self._log(json.dumps({"event": event, **fields}, sort_keys=False))
 
     def run(self, event):
+        """Never puts the given id in an error or a log line unless it is a valid id."""
         if not isinstance(event, dict):
             raise ValueError("event must be {\"id\": ...} or {\"sweep\": true}")
         if "id" in event:
@@ -158,27 +172,49 @@ class Reaper:
     # The delete sequence
 
     def delete(self, env_id):
-        """Runs the whole sequence; True when the environment is gone, False when delete-failed was written."""
+        """Runs the whole sequence; True when the environment is gone, False when it failed. Never raises: a failed
+        status write is logged, and an item left in deleting is picked up again by the sweep after STUCK_DELETING."""
+        run = uuid.uuid4().hex[:12]
         try:
             self.remove_access(env_id)
-            self.mark_deleting(env_id)
+            self.mark_deleting(env_id, run)
             self.empty_buckets(env_id)
             self.delete_stack(env_id)
             self.delete_images(env_id)
             self.delete_schedule(env_id)
         except Exception as exc:  # every failure is recorded, then the sweep moves on
-            reason = scrub(exc if isinstance(exc, DeleteError) else f"{type(exc).__name__}: {exc}")
+            reason = _reason(exc)
             self.log("delete-failed", id=env_id, reason=reason)
-            self.mark_failed(env_id, reason)
+            self._write_status(env_id, "delete-failed", lambda: self.mark_failed(env_id, reason, run))
             return False
-        self.mark_deleted(env_id)
+        if not self._write_status(env_id, "deleted", lambda: self.mark_deleted(env_id, run)):
+            reason = "the environment is gone but deleted could not be recorded"
+            self._write_status(env_id, "delete-failed", lambda: self.mark_failed(env_id, reason, run))
+            return False
         self.log("deleted", id=env_id)
         return True
+
+    def _write_status(self, env_id, status, write):
+        """True when written, or when a newer run owns the item (its outcome stands); False, logged, otherwise."""
+        try:
+            write()
+            return True
+        except Exception as exc:
+            if error_code(exc) == "ConditionalCheckFailedException":
+                self.log("status-superseded", id=env_id, status=status)
+                return True
+            self.log("status-write-failed", id=env_id, status=status, reason=_reason(exc))
+            return False
 
     def remove_access(self, env_id):
         arn = self.env["ACCESS_KVS_ARN"]
         for attempt in range(5):
-            etag = self.kvs.describe_key_value_store(KvsARN=arn)["ETag"]
+            try:
+                etag = self.kvs.describe_key_value_store(KvsARN=arn)["ETag"]
+            except Exception as exc:
+                if error_code(exc) == "ResourceNotFoundException":
+                    break  # the store is gone, and with it every entry
+                raise
             try:
                 self.kvs.delete_key(KvsARN=arn, Key=env_id, IfMatch=etag)
                 break
@@ -189,7 +225,11 @@ class Reaper:
                 if code in ("ConflictException", "PreconditionFailed") and attempt < 4:
                     continue
                 raise
-        self.dynamodb.delete_item(TableName=self.env["ACCESS_TABLE"], Key={"id": {"S": env_id}})
+        try:
+            self.dynamodb.delete_item(TableName=self.env["ACCESS_TABLE"], Key={"id": {"S": env_id}})
+        except Exception as exc:
+            if error_code(exc) != "ResourceNotFoundException":  # the table is gone
+                raise
 
     def empty_buckets(self, env_id):
         for bucket in sorted(self.buckets_of(env_id)):
@@ -250,7 +290,12 @@ class Reaper:
             kwargs = {"Bucket": bucket, "Prefix": f"{env_id}/"}
             if token:
                 kwargs["ContinuationToken"] = token
-            page = self.s3.list_objects_v2(**kwargs)
+            try:
+                page = self.s3.list_objects_v2(**kwargs)
+            except Exception as exc:
+                if error_code(exc) == "NoSuchBucket":
+                    return
+                raise
             self._delete_objects(bucket, [{"Key": o["Key"]} for o in page.get("Contents", [])])
             if not page.get("IsTruncated"):
                 return
@@ -332,7 +377,12 @@ class Reaper:
             if not token:
                 break
         for start in range(0, len(ids), 100):
-            response = self.ecr.batch_delete_image(repositoryName=repository, imageIds=ids[start:start + 100])
+            try:
+                response = self.ecr.batch_delete_image(repositoryName=repository, imageIds=ids[start:start + 100])
+            except Exception as exc:
+                if error_code(exc) == "RepositoryNotFoundException":
+                    return  # the repository went between the listing and the delete, with its images
+                raise
             failures = [f for f in response.get("failures", []) if f.get("failureCode") != "ImageNotFound"]
             if failures:
                 raise DeleteError(f"could not delete {len(failures)} image(s): {failures[0].get('failureCode', '')}")
@@ -346,25 +396,40 @@ class Reaper:
 
     # The sandboxes list
 
-    def _update(self, env_id, expression, values, names=None):
+    def _update(self, env_id, expression, values, names=None, condition=None):
         kwargs = {"TableName": self.env["SANDBOXES_TABLE"], "Key": {"id": {"S": env_id}},
                   "UpdateExpression": expression,
                   "ExpressionAttributeValues": {k: _typed(v) for k, v in values.items()}}
-        kwargs["ExpressionAttributeNames"] = {"#status": "status", **(names or {})}
+        kwargs["ExpressionAttributeNames"] = {"#status": "status", "#run": "deleteRun", **(names or {})}
+        if condition:
+            kwargs["ConditionExpression"] = condition
         self.dynamodb.update_item(**kwargs)
 
-    def mark_deleting(self, env_id):
-        self._update(env_id, "SET #status = :status, deletingAt = :now", {":status": "deleting", ":now": self.clock()})
+    def mark_deleting(self, env_id, run):
+        self._update(env_id, "SET #status = :status, deletingAt = :now, #run = :run",
+                     {":status": "deleting", ":now": self.clock(), ":run": run})
 
-    def mark_deleted(self, env_id):
+    def mark_deleted(self, env_id, run):
+        """Only while this run's token is on the item: a newer run's outcome is not replaced."""
         self._update(env_id, "SET #status = :status, deletedAt = :now REMOVE #reason",
-                     {":status": "deleted", ":now": self.clock()}, {"#reason": "reason"})
+                     {":status": "deleted", ":now": self.clock(), ":run": run}, {"#reason": "reason"},
+                     condition="#run = :run")
 
-    def mark_failed(self, env_id, reason):
+    def mark_failed(self, env_id, reason, run):
+        """Never over deleted, nor over another run's deleting."""
         self._update(env_id, "SET #status = :status, #reason = :reason, failedAt = if_not_exists(failedAt, :now), "
                      "deleteAttempts = if_not_exists(deleteAttempts, :zero) + :one",
-                     {":status": "delete-failed", ":reason": reason, ":now": self.clock(), ":zero": 0, ":one": 1},
-                     {"#reason": "reason"})
+                     {":status": "delete-failed", ":reason": reason, ":now": self.clock(), ":zero": 0, ":one": 1,
+                      ":run": run, ":deleted": "deleted", ":deleting": "deleting"},
+                     {"#reason": "reason"},
+                     condition="attribute_not_exists(#status) OR "
+                               "(#status <> :deleted AND (#status <> :deleting OR #run = :run))")
+
+    def get_item(self, env_id):
+        """The item as it is now (consistent read), or None."""
+        raw = self.dynamodb.get_item(TableName=self.env["SANDBOXES_TABLE"], Key={"id": {"S": env_id}},
+                                     ConsistentRead=True).get("Item")
+        return None if not raw else {k: _plain(v) for k, v in raw.items()}
 
     def items(self):
         found = {}
@@ -384,57 +449,58 @@ class Reaper:
 
     # The sweep
 
+    def due(self, item, tags, now):
+        """Why this environment is due for delete now, or None. item is None when the list has no entry; tags is
+        None when there is no live stack."""
+        if item is not None:
+            status = item.get("status")
+            if status == "delete-failed":
+                failed_at = parse_time(item.get("failedAt"))
+                return None if failed_at is not None and now - failed_at >= RETRY_WINDOW else "retry"
+            if status == "deleting":
+                started = parse_time(item.get("deletingAt"))
+                return "stuck" if started is None or now - started >= STUCK_DELETING else None
+            if status != "deleted":
+                expires = parse_time(item.get("expiresAt"))
+                if expires is not None and expires <= now:
+                    return "expired"
+        if tags is None:
+            return None
+        if item is None:
+            return "orphan"
+        if item.get("status") == "deleted":
+            return "stack-left"  # deleted, yet its stack is back or never went
+        tag_expires = parse_time(tags.get(EXPIRES_TAG))
+        if tag_expires is not None and tag_expires <= now:
+            return "tag-expired"
+        return None
+
     def sweep(self):
         now = self.clock()
         items = self.items()
-        targets, skipped = [], []
-
-        def add(env_id):
-            if env_id not in targets:
-                targets.append(env_id)
-
-        for env_id, item in sorted(items.items()):
-            status = item.get("status")
-            if status == "deleted":
+        stacks = dict(self.environment_stacks())
+        result = {"deleted": [], "failed": [], "skipped": []}
+        for env_id in sorted(set(items) | set(stacks)):
+            item, tags = items.get(env_id), stacks.get(env_id)
+            if item is not None and item.get("status") == "delete-failed" and self.due(item, None, now) is None:
+                result["skipped"].append(env_id)
+                self.log("delete-failed-skipped", id=env_id, reason=item.get("reason", ""))
                 continue
-            if status == "delete-failed":
-                failed_at = parse_time(item.get("failedAt"))
-                if failed_at is not None and now - failed_at >= RETRY_WINDOW:
-                    skipped.append(env_id)
-                    self.log("delete-failed-skipped", id=env_id, reason=item.get("reason", ""))
-                else:
-                    add(env_id)
+            if self.due(item, tags, now) is None:
                 continue
-            if status == "deleting":
-                started = parse_time(item.get("deletingAt"))
-                if started is None or now - started >= STUCK_DELETING:
-                    add(env_id)
-                continue
-            expires = parse_time(item.get("expiresAt"))
-            if expires is not None and expires <= now:
-                add(env_id)
-
-        for env_id, tags in self.environment_stacks():
-            if env_id in targets or env_id in skipped:
-                continue
-            item = items.get(env_id)
-            if item is None:
-                add(env_id)
-                continue
-            if item.get("status") in ("deleting", "delete-failed"):
-                continue  # decided above from the item
-            # The item's expiry wins (an extension does not re-tag the stack); the tag speaks when it cannot.
-            if parse_time(item.get("expiresAt")) is None:
-                tag_expires = parse_time(tags.get(EXPIRES_TAG))
-                if tag_expires is not None and tag_expires <= now:
-                    add(env_id)
-            elif item.get("status") == "deleted":
-                add(env_id)  # deleted, yet its stack is back or never went
-
-        result = {"deleted": [], "failed": [], "skipped": skipped}
-        for env_id in targets:
-            self._record(result, env_id, self.delete(env_id))
-        self.log("sweep", deleted=len(result["deleted"]), failed=len(result["failed"]), skipped=len(skipped))
+            try:
+                # The scan is old by now: the link may have been created or extended since.
+                current = self.get_item(env_id)
+                if self.due(current, tags, self.clock()) is None:
+                    self.log("sweep-kept", id=env_id)
+                    continue
+                ok = self.delete(env_id)
+            except Exception as exc:
+                self.log("sweep-target-failed", id=env_id, reason=_reason(exc))
+                ok = False
+            self._record(result, env_id, ok)
+        self.log("sweep", deleted=len(result["deleted"]), failed=len(result["failed"]),
+                 skipped=len(result["skipped"]))
         return result
 
     def environment_stacks(self):
