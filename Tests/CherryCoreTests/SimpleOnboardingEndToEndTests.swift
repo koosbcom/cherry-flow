@@ -617,9 +617,11 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
         #expect(!String(describing: states).contains(token))
     }
 
-    /// Claude's sign-in calls the app's `BROWSER` program with the page. Every line of that program is recorded as a
-    /// command, so it falls under the same check; one that would ask for something forbidden is never run.
-    /// False when it was not run; the caller then hands the page over another way, so the test ends on the check.
+    /// Claude's sign-in calls the app's `BROWSER` program with the page, and that program alone must hand the page to the
+    /// app. Every line of it is recorded first, and a forbidden one stops it from running at all. It then runs traced
+    /// (`sh -x`), with stand-ins for `open`, `osascript`, `sudo`, `npm` and `brew` first on its PATH, and every command it
+    /// ran is recorded too, so all of it falls under the forbidden-command check. True only when it exited 0 and left
+    /// exactly this page where the app reads it; the app reads that file only after the sign-in command has started.
     func runBrowserHelper(_ helper: String, page: String) -> Bool {
         let body = (try? String(contentsOfFile: helper, encoding: .utf8)) ?? ""
         let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
@@ -629,8 +631,31 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
             $0.commands.append(contentsOf: commands)
             $0.browserHelpers += 1
         }
-        guard !lines.isEmpty, !commands.contains(where: isForbidden) else { return false }
-        return real.run(["/bin/sh", helper, page], in: home).status == 0
+        guard !lines.isEmpty, !commands.contains(where: isForbidden), let shims = try? browserShims() else { return false }
+        let traced = ProcessRunner(environment: ["PATH": "\(shims.path):/usr/bin:/bin", "HOME": home.path])
+            .run(["/bin/sh", "-x", helper, page], in: home)
+        // Each traced line starts with `+`: one command the program ran, with its words expanded.
+        let ran = traced.err.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("+") }.map { [String($0.drop { $0 == "+" || $0 == " " })] }
+        let called = ((try? String(contentsOf: shims.appendingPathComponent("called"), encoding: .utf8)) ?? "")
+            .split(whereSeparator: \.isNewline).map { [String($0)] }
+        state.withLock { $0.commands.append(contentsOf: ran + called) }
+        let written = try? String(contentsOfFile: (helper as NSString).deletingLastPathComponent + "/url", encoding: .utf8)
+        return traced.status == 0 && !ran.isEmpty && called.isEmpty && !(ran + called).contains(where: isForbidden)
+            && written?.trimmingCharacters(in: .newlines) == page
+    }
+
+    /// A folder of programs named like the ones the sign-in must never use. Each one notes its call and fails.
+    private func browserShims() throws -> URL {
+        let shims = home.appendingPathComponent("browser-shims", isDirectory: true)
+        try FileManager.default.createDirectory(at: shims, withIntermediateDirectories: true)
+        let log = shims.appendingPathComponent("called")
+        for name in ["open", "osascript", "sudo", "npm", "brew"] {
+            let shim = shims.appendingPathComponent(name)
+            let script = "#!/bin/sh\nprintf '%s\\n' \"\(name) $*\" >> '\(log.path)'\nexit 1\n"
+            try Data(script.utf8).write(to: shim)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shim.path)
+        }
+        return shims
     }
 
     // MARK: Connectivity and downloads
@@ -841,7 +866,12 @@ private final class FakeLoginProcess: LoginProcess {
         case .claude:
             let page = "https://claude.ai/oauth/authorize?client_id=invented&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback"
             // The page reaches the app's own BROWSER program, never a browser.
-            if !(environment["BROWSER"].map { mac.runBrowserHelper($0, page: page) } ?? false) { output.yield(page) }
+            // No other way in: without a BROWSER program, or when it fails or leaves no page, the sign-in fails at once.
+            guard let browser = environment["BROWSER"], mac.runBrowserHelper(browser, page: page) else {
+                mac.refused(args + ["(BROWSER program did not deliver the page)"])
+                finish(exit: 3)
+                return lines
+            }
         case .codex:
             output.yield("Starting local login server on http://localhost:1455.")
             output.yield("If your browser did not open, navigate to this URL to authenticate:")
