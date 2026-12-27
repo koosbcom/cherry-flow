@@ -119,7 +119,10 @@ private struct DeliverableDetail: View {
                     }
                     Text(d.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
+                    // CF-589: the user's path through the feature, when the plan drew one. Old deliverables have none and leave no gap.
+                    if let flow = d.userFlow { UserFlowDiagram(flow: flow) }
                     TestPanel(deliverable: d, plan: plan) { id in withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(TestPanel.rowID(id), anchor: .top) } }
+                        .id(singlePRPanelID)
                     StatusLine(deliverable: d, plan: plan).frame(maxWidth: 420)
                     if d.stuck?.trouble == .pinsDiffer { PinsChoice(deliverable: d) }
                     if !d.stages.isEmpty { StageRows(deliverable: d, showNote: !panel && model.singlePRRolloutChoice(d) == nil) }
@@ -157,6 +160,9 @@ private struct DeliverableDetail: View {
                 .padding(.horizontal, 34).padding(.vertical, 30)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            // CF-607: "Review and approve" lands on the Approve single PR panel, also when this deliverable was already open.
+            .onAppear { focusSinglePR(proxy) }
+            .onChange(of: model.singlePRFocus) { _, _ in focusSinglePR(proxy) }
         }
         .scrollBounceBehavior(.basedOnSize)
         .clipShape(.rect(cornerRadius: 24))
@@ -164,6 +170,12 @@ private struct DeliverableDetail: View {
         .confirmationDialog(Text("Delete \(d.name)?", tableName: "Deliverables", bundle: .cherry), isPresented: $removing) {
             Button(role: .destructive) { model.removeDeliverable(d.id) } label: { Text("Delete", tableName: "Deliverables", bundle: .cherry) }
         } message: { Text("Its text and your answers are gone. The cards stay as they are.", tableName: "Deliverables", bundle: .cherry) }
+    }
+
+    private func focusSinglePR(_ proxy: ScrollViewProxy) {
+        guard model.singlePRFocus == d.id else { return }
+        model.singlePRFocus = nil
+        withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(singlePRPanelID, anchor: .top) }
     }
 
     private var cards: some View {
@@ -511,7 +523,8 @@ struct FeatureMenu: View {
     }
 }
 
-/// Step 8: the feature's stages, in order, with what each ran and what was decided.
+/// Step 8, CF-589: the feature's stages left to right, turned-off ones left out. Each tile shows its name and state and opens
+/// the environment, state, card, decision date and reason. The text comes from `stageTimeline` in CherryCore.
 private struct StageRows: View {
     let deliverable: Deliverable
     /// The stage agent's raw note, shown when no test panel reads it for him.
@@ -519,18 +532,24 @@ private struct StageRows: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let steps = stageTimeline(deliverable, settings: model.projectBook.projects[deliverable.project])
         VStack(alignment: .leading, spacing: 4) {
             Text("Stages", tableName: "Deliverables", bundle: .cherry).font(.system(size: 14, weight: .semibold)).padding(.bottom, 4)
-            ForEach(Array(deliverable.stages.enumerated()), id: \.offset) { _, s in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(title(s)).frame(width: 150, alignment: .leading)
-                    Text(state(s)).foregroundStyle(color(s)).frame(width: 150, alignment: .leading)
-                    Text(s.pins.isEmpty ? (s.reason ?? "") : s.pins.joined(separator: "  ")).font(.system(size: 12)).foregroundStyle(Color.soft).lineLimit(2).textSelection(.enabled)
-                    Spacer(minLength: 0)
+            if !steps.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
+                            if i > 0 {
+                                Text(verbatim: "→").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.soft).accessibilityHidden(true)
+                            }
+                            FullTextTile(label: step.short, full: step.full, max: timelineLabelMax, accent: color(step.tone), symbol: symbol(step.tone))
+                                .font(.system(size: 13))
+                                .fixedSize()
+                        }
+                    }
+                    .padding(.vertical, 2)
                 }
-                .font(.system(size: 13))
-                .padding(.horizontal, 12).frame(minHeight: 32)
-                .background(Color.white.opacity(deliverable.awaiting?.kind == s.kind ? 0.10 : 0.04), in: .rect(cornerRadius: 10))
+                .scrollIndicators(.automatic)
             }
             if showNote, let note = model.stageEvidence(deliverable), !note.isEmpty {
                 Text(note).font(.system(size: 12)).foregroundStyle(Color.soft).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
@@ -538,36 +557,22 @@ private struct StageRows: View {
         }
     }
 
-    private func title(_ s: Stage) -> String {
-        let env = s.kind == .prod && s.usesDefaultEnvironment(settings: model.projectBook.projects[deliverable.project]) && s.environment == "production" ? String(localized: "production", table: "Deliverables", bundle: .cherry) : s.environment ?? s.kind.rawValue
-        let name = s.kind == .local ? String(localized: "Local", table: "Deliverables", bundle: .cherry) : s.kind == .dev ? String(localized: "Dev (\(env))", table: "Deliverables", bundle: .cherry) : String(localized: "Prod (\(env))", table: "Deliverables", bundle: .cherry)
-        return s.round > 1 ? String(localized: "\(name), round \(s.round)", table: "Deliverables", bundle: .cherry) : name
-    }
-    private func state(_ s: Stage) -> String {
-        switch s.decided {
-        case .approved: s.at.map { String(localized: "Approved \($0.formatted(date: .abbreviated, time: .shortened))", table: "Deliverables", bundle: .cherry) } ?? String(localized: "Approved", table: "Deliverables", bundle: .cherry)
-        case .rejected: String(localized: "Rejected", table: "Deliverables", bundle: .cherry)
-        case .void: String(localized: "Void", table: "Deliverables", bundle: .cherry)
-        case .skipped: String(localized: "Skipped", table: "Deliverables", bundle: .cherry)
-        case nil:
-            if deliverable.approvedOnCard(s) { String(localized: "Approved on its card", table: "Deliverables", bundle: .cherry) }
-            else if let stuck = deliverable.stuck, stuck.stage.kind == s.kind {
-                stuck.trouble == .question ? String(localized: "Has a question for you", table: "Deliverables", bundle: .cherry)
-                : stuck.trouble == .pinsDiffer ? String(localized: "Would ship other code", table: "Deliverables", bundle: .cherry)
-                : String(localized: "Stopped", table: "Deliverables", bundle: .cherry)
-            }
-            else if deliverable.awaiting?.kind == s.kind { String(localized: "Waiting for you", table: "Deliverables", bundle: .cherry) }
-            else { s.card == nil ? String(localized: "Not planned", table: "Deliverables", bundle: .cherry) : String(localized: "Not ready yet", table: "Deliverables", bundle: .cherry) }
+    private func color(_ tone: TimelineStep.Tone) -> Color {
+        switch tone {
+        case .passed: Color.live
+        case .failed: Color.amber
+        case .needsYou: Color.cherryLight
+        case .running: Color.soft
+        case .waiting: Color.soft.opacity(0.5)
         }
     }
-    private func color(_ s: Stage) -> Color {
-        switch s.decided {
-        case .approved: Color.live
-        case .rejected: Color.amber
-        default:
-            if deliverable.approvedOnCard(s) { Color.live }
-            else if deliverable.stuck?.stage.kind == s.kind { Color.amber }
-            else { deliverable.awaiting?.kind == s.kind ? Color.cherryLight : Color.soft }
+    private func symbol(_ tone: TimelineStep.Tone) -> String {
+        switch tone {
+        case .passed: "checkmark.circle.fill"
+        case .failed: "exclamationmark.triangle.fill"
+        case .needsYou: "hand.raised.fill"
+        case .running: "arrow.triangle.2.circlepath"
+        case .waiting: "circle"
         }
     }
 }
@@ -680,6 +685,9 @@ struct StageHandoff: View {
         }
     }
 }
+
+/// Where "Review and approve" scrolls the deliverable to: the panel that holds Approve single PR.
+private let singlePRPanelID = "single-pr-rollout-panel"
 
 /// CF-276: whether the deliverable runs in single PR mode, and the single PR of each repo once opened (`owner/repo`).
 /// Deliverables locked before the mode existed have no value and show nothing.

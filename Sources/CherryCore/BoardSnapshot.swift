@@ -55,6 +55,19 @@ public struct TaskItem: Equatable, Identifiable, Sendable {
     /// CF-495: when the card finished, if the dispatcher recorded it.
     public var doneAt: Date? = nil
     public var cloneFailureCause: String? = nil
+    /// CF-594: why the groomer failed to start, as the dispatcher wrote it, while the failure holds.
+    public var groomFailureReason: String? = nil
+    /// CF-594: "Preparation failed. Retrying at …" while the groomer's failure holds. Such a card counts as stuck whatever the Board line says.
+    public var groomFailure: String? = nil
+    /// CF-594: on a card whose preparation failed, the dependency warning computed as for any other card (missing or parked dependency).
+    public var dependencyWarning: String? = nil
+
+    /// What the Board card shows. Dependency messages always stay; a failed preparation only takes the place of "Getting ready".
+    public var boardLine: String {
+        guard groomFailure != nil else { return stuck ?? status }
+        let lines = [status == groomFailure && dependencyWarning != nil ? nil : status, dependencyWarning].compactMap { $0 }
+        return lines.joined(separator: "\n")
+    }
 }
 
 public struct Column: Equatable, Sendable {
@@ -196,7 +209,8 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
 
     for (list, cards) in lists {
         for card in cards {
-            let state = dispatcher.cards[card.id], (project, title) = parseTitle(card.name)
+            var state = dispatcher.cards[card.id]
+            let (project, title) = parseTitle(card.name)
             snapshot.projectOf[card.shortLink] = project
             let standalone = isStandaloneCard(desc: card.desc) && (features[card.id] ?? "").isEmpty
             // CF-412: every Done standalone card with a PR, however old, may still owe a release.
@@ -217,23 +231,29 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
             }
             if list != .done && list != .discarded { for d in Set(dependencies(card.desc)) { freedBy[d, default: 0] += 1 } }
             let cloneFailure = dispatcher.activeCloneFailure(for: card, in: list)
+            let groomFailure = dispatcher.activeGroomFailure(for: card, in: list, clock: &clock)
+            let groomFailed = groomFailure.map { groomFailedText(retryAt: $0.retryAt) }
+            // The groomer only works on cards with no run of their own, so a leftover entry in `cards` says nothing about this card.
+            // Other cards resolve their dependencies on this card's dispatcher phase, so the task keeps it.
+            let dispatcherPhase = state?.phase
+            if groomFailure != nil { state = nil }
             let stuck = cloneFailure == nil ? stuckReason(card, state, list: list, t3: t3, known: known, clock: &clock) : nil
             let active = state.map { isActive($0.phase) } ?? false
             let retryingReview = state?.head != nil && state?.head == state?.verifiedHead
             let ignored = state == nil && (list == .ready || list == .toDo) && repos.map { r in !(repoLine(card.desc).map(r.contains) ?? false) } == true
             let status = cloneFailure != nil ? coreText("Clone failed", table: "Shell")
-                : ignored ? notPickedUp : taskStatus(state?.phase, in: list, waitingForReviewer: state?.waitingForReviewer == true, retryingReview: retryingReview)
+                : ignored ? notPickedUp : groomFailed ?? taskStatus(state?.phase, in: list, waitingForReviewer: state?.waitingForReviewer == true, retryingReview: retryingReview)
             snapshot.tasks.append(TaskItem(
                 id: card.id, shortLink: card.shortLink, url: card.url, project: project, title: title, topic: feature(of: card, title: title, features),
-                list: cloneFailure == nil ? list : .needsYou, phase: state?.phase, status: status,
-                running: active && cloneFailure == nil && stuck == nil && ListKind.columns.contains(list) && list != .done,
+                list: cloneFailure == nil ? list : .needsYou, phase: dispatcherPhase, status: status,
+                running: active && cloneFailure == nil && groomFailed == nil && stuck == nil && ListKind.columns.contains(list) && list != .done,
                 stuck: stuck, since: cloneFailure?.attentionSince ?? state?.phaseAt ?? card.lastActivity, lastActivity: state.flatMap(currentThread).flatMap { t3?.threads[$0]?.updatedAt }, repo: state?.repo, pr: state?.pr,
                 loop: list == .done ? nil : reviewLoop(id: card.id, shortLink: card.shortLink, state: state, events: dispatcher.events, comments: comments[card.id] ?? []), name: card.name,
                 standalone: standalone, cardRepo: repoLine(card.desc), cardRepos: cardRepos(card.desc), cardActivity: card.lastActivity, stage: stage, promote: promote, dependsOn: cardDependencies(card.desc), refactorOf: refactorOfLine(card.desc),
-                created: card.created, lintSetup: lintSetupRepo(card.desc) != nil, doneAt: state?.doneAt, cloneFailureCause: cloneFailure?.shownCause))
+                created: card.created, lintSetup: lintSetupRepo(card.desc) != nil, doneAt: state?.doneAt, cloneFailureCause: cloneFailure?.shownCause, groomFailureReason: groomFailure?.reason, groomFailure: groomFailed))
         }
     }
-    snapshot.tasks = withWaits(snapshot.tasks)
+    snapshot.tasks = withGroomFailures(withWaits(snapshot.tasks))
     // Finished cards may be archived. The dispatcher still knows which business they belonged to.
     let byName = Dictionary(Set(snapshot.projectOf.values).map { ($0.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
     for s in dispatcher.cards.values where snapshot.projectOf[s.shortLink] == nil { snapshot.projectOf[s.shortLink] = s.business.flatMap { byName[$0.lowercased()] } }

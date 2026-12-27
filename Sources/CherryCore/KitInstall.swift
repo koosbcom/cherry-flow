@@ -18,7 +18,9 @@ private let nativeAgentsMarkers = [
     ("dispatcher.mjs", "t3: routedAgents({ native: agentCli(), legacy: t3Cli({ t3ctl: cfg.t3ctl }) })"),
     ("lib/providers.mjs", "async function refreshLimits()"),
     ("lib/overrides.mjs", "out.soleProvider = o.connectedProviders[0]"),
-    ("lib/engine.mjs", "async function waitForQuota(card, role, until)")
+    ("lib/overrides.mjs", "an added business's WIP must be 1 to 20; ignored"),
+    ("lib/engine.mjs", "async function waitForQuota(card, role, until)"),
+    ("lib/engine.mjs", "async function liveSession(card, s, role, thread)")
 ]
 
 private func nativeAgentsInstalled(dispatcher: URL, kit: URL, files: FileManager) -> Bool {

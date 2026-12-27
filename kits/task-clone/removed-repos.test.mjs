@@ -59,7 +59,8 @@ export function execFile(_cli, args, _options, callback) {
   let run = engine();
   return {
     get calls() {
-      return calls.map((args) => args[1] === "create" ? [...args.slice(0, 6), ...args.slice(8)] : args);
+      // sweep.test.mjs covers the sweep.
+      return calls.filter((args) => args[1] !== "sweep").map((args) => args[1] === "create" ? [...args.slice(0, 6), ...args.slice(8)] : args);
     },
     starts, sends, tick: (item) => run.tick(item),
     restart: () => { state = structuredClone(saved); run = engine(); },

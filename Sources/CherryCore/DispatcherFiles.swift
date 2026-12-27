@@ -85,13 +85,19 @@ public struct DispatcherData: Equatable, Sendable {
     public var readiness: [String: Readiness]
     /// Consecutive clone failures, including cards that have not started.
     public var cloneFailures: [String: CloneFailure]
+    /// When the groomer last failed to start, by Trello card id (CF-594).
+    public var groomFailures: [String: Date]
+    /// The latest `groom:` error in events.jsonl, by the card named on the line.
+    public var groomReasons: [String: String]
 
     public init(cards: [String: CardState] = [:], events: [PhaseEvent] = [], readiness: [String: Readiness] = [:],
-                cloneFailures: [String: CloneFailure] = [:]) {
+                cloneFailures: [String: CloneFailure] = [:], groomFailures: [String: Date] = [:], groomReasons: [String: String] = [:]) {
         self.cards = cards
         self.events = events
         self.readiness = readiness
         self.cloneFailures = cloneFailures
+        self.groomFailures = groomFailures
+        self.groomReasons = groomReasons
     }
 }
 

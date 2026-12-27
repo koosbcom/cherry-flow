@@ -18,6 +18,34 @@ When the eligible providers for a role are out of quota, the dispatcher posts
 one `Waiting for quota until <ISO>` comment for the wait. It checks again on
 each tick and starts as soon as a provider can work.
 
+## Lost verifier and decider sessions
+
+If CherryAgent answers `agent session not found` for a verifier or decider
+session, for example after a power cut before the session was saved, the
+dispatcher starts a new session for the same step. The verifier gets the same
+launch on the same commit, and the review round does not advance. This
+includes the scoped review.
+
+A verifier started before this kit was updated has no saved launch. The dispatcher
+takes the commit and round from the card's saved state, and CI, or the scoped
+gate for a scoped review, starts one new verifier for them, with the same
+recheck rules. If commits were pushed in the meantime, the new
+commit gets a normal review instead. The decider gets the same question, which
+does not count as a second decision, even after a wait for quota.
+
+A step is one commit and one review round. Each swap is saved as one record
+with the step, the commit, the round, the old session ID and the new session ID.
+A record counts only for its own commit and round. A new commit drops the
+record and gets its own swap. The dispatcher saves the record right before it
+starts the new session. If it
+restarts at that point, it does not start another session. The card goes to
+Needs you with a request to check for an orphan thread. The dispatcher writes
+one line to `events.jsonl` when it finds the session missing. It writes another,
+with the new session ID, as soon as that session exists. It replaces a session
+once per step. If the new session is also lost, the dispatcher stops the card in
+Needs you, as it did before. Builder sessions and other agent errors work as
+before.
+
 ## Check and apply
 
 Run these from the repo root after task-clone is installed. `check` reads all
@@ -34,7 +62,12 @@ The kit saves the original dispatcher, engine, providers, and overrides files wi
 `.before-native-agents` suffix. It also installs `lib/agents.mjs`, replacing one from an earlier kit
 when `patch-dispatcher.mjs` lists its SHA-256 in `previousAdapterHashes`; a
 change to the adapter adds the hash of the version it replaces. Running
-`apply` again leaves matching files and backups untouched.
+`apply` again leaves matching files and backups untouched. A dispatcher with an
+earlier version of the kit gets only the missing edits. It keeps a backup only
+when the backup has none of the kit's edits and the edits already installed,
+applied to it, give the current file exactly. The backups still hold the files
+from before any version of the kit. A missing backup or any other backup stops
+the installation.
 
 ## Restore the previous dispatcher
 
