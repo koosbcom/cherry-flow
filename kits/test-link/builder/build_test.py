@@ -4,11 +4,14 @@ Run from this folder: python3 -m unittest -v build_test   (scripts/test-link-tes
 The sample app samples/test-link-app (its cherry-preview.json included) is the fixture. Every id, e-mail and hash
 below is invented.
 """
+import email.message
 import io
 import json
 import os
 import re
 import unittest
+import urllib.request
+import urllib.response
 import zipfile
 from pathlib import Path
 
@@ -84,6 +87,75 @@ class World:
         self.events.append((what, self.now))
 
 
+def evaluate(expression, item, names, values):
+    """A small DynamoDB condition evaluator: OR, AND, NOT, parentheses, =, <>, IN, attribute_(not_)exists."""
+    tokens = re.findall(r"attribute_not_exists|attribute_exists|<>|[()=,]|[#:]?[A-Za-z0-9_]+", expression)
+    pos = [0]
+
+    def peek():
+        return tokens[pos[0]] if pos[0] < len(tokens) else None
+
+    def take(expected=None):
+        token = tokens[pos[0]]
+        if expected is not None and token != expected:
+            raise AssertionError(f"expected {expected} at {token} in {expression}")
+        pos[0] += 1
+        return token
+
+    def operand():
+        token = take()
+        if token.startswith(":"):
+            return values[token]
+        return item.get(names.get(token, token))
+
+    def factor():
+        if peek() == "NOT":
+            take()
+            return not factor()
+        if peek() == "(":
+            take("(")
+            result = disjunction()
+            take(")")
+            return result
+        if peek() in ("attribute_exists", "attribute_not_exists"):
+            function = take()
+            take("(")
+            name = take()
+            take(")")
+            present = names.get(name, name) in item
+            return present if function == "attribute_exists" else not present
+        left = operand()
+        op = take()
+        if op == "IN":
+            take("(")
+            options = [operand()]
+            while peek() == ",":
+                take(",")
+                options.append(operand())
+            take(")")
+            return left in options
+        right = operand()
+        return left == right if op == "=" else left != right
+
+    def conjunction():
+        result = factor()
+        while peek() == "AND":
+            take()
+            result = factor() and result
+        return result
+
+    def disjunction():
+        result = conjunction()
+        while peek() == "OR":
+            take()
+            result = conjunction() or result
+        return result
+
+    result = disjunction()
+    assert pos[0] == len(tokens), expression
+    return result
+
+
 class FakeDynamo:
     def __init__(self, world):
         self.world = world
@@ -109,11 +181,10 @@ class FakeDynamo:
         names = ExpressionAttributeNames or {}
         values = ExpressionAttributeValues or {}
         key = Key["id"]["S"]
+        item = self.tables[TableName].get(key, {})
+        if ConditionExpression and not evaluate(ConditionExpression, item, names, values):
+            raise FakeClientError("ConditionalCheckFailedException", "the condition failed")
         item = self.tables[TableName].setdefault(key, {"id": {"S": key}})
-        if ConditionExpression and "NOT" in ConditionExpression and "status" in item:
-            going = {v["S"] for k, v in values.items() if k.startswith(":going")}
-            if item["status"]["S"] in going:
-                raise FakeClientError("ConditionalCheckFailedException", "the condition failed")
         sections = re.split(r"\b(SET|REMOVE|ADD)\b", UpdateExpression)
         updated = {}
         for i in range(1, len(sections), 2):
@@ -134,6 +205,11 @@ class FakeDynamo:
                     updated[name] = item[name]
         self.world.note(("update", TableName, tuple(sorted(updated))))
         return {"Attributes": updated} if ReturnValues else {}
+
+    def delete_item(self, TableName, Key, **kwargs):
+        self.calls.append(("DeleteItem", TableName))
+        self.tables[TableName].pop(Key["id"]["S"], None)
+        self.world.note(("delete", TableName))
 
     def batch_write_item(self, RequestItems):
         for table, requests in RequestItems.items():
@@ -157,7 +233,22 @@ class FakeKvs:
     def describe_key_value_store(self, KvsARN):
         return {"ETag": f"etag-{self.etag}"}
 
+    before_put = None
+
+    def delete_key(self, KvsARN, Key, IfMatch):
+        if IfMatch != f"etag-{self.etag}":
+            raise FakeClientError("ConflictException", "stale etag")
+        if Key not in self.entries:
+            raise FakeClientError("ResourceNotFoundException", "no such key")
+        del self.entries[Key]
+        self.etag += 1
+        self.world.note(("kvs-delete", Key))
+        return {"ETag": f"etag-{self.etag}"}
+
     def put_key(self, KvsARN, Key, Value, IfMatch):
+        if self.before_put:
+            hook, self.before_put = self.before_put, None
+            hook()
         if IfMatch != f"etag-{self.etag}":
             raise FakeClientError("ConflictException", "stale etag")
         self.entries[Key] = Value
@@ -183,6 +274,12 @@ class FakeS3:
 class FakeCfn:
     def __init__(self):
         self.events = []
+        self.events_after_deploy = None
+
+    def deployed(self):
+        """The deploy adds its own events in front, newest first, as CloudFormation lists them."""
+        if self.events_after_deploy is not None:
+            self.events = self.events_after_deploy + self.events
 
     def describe_stack_resources(self, StackName):
         return {"StackResources": [
@@ -193,6 +290,10 @@ class FakeCfn:
         ]}
 
     def describe_stack_events(self, StackName):
+        if self.events is None:
+            raise FakeClientError("ValidationError", f"Stack with id {StackName} does not exist")
+        for n, event in enumerate(self.events):
+            event.setdefault("EventId", f"event-{id(event)}")
         return {"StackEvents": self.events}
 
 
@@ -219,11 +320,14 @@ class FakeRunner:
         self.world = world
         self.commands = []
         self.deploy_result = (0, "Successfully created/updated stack")
+        self.cfn = None
 
     def __call__(self, argv, cwd=None, stdin=None):
         self.commands.append(list(argv))
         if argv[:3] == ["aws", "cloudformation", "deploy"]:
             self.world.note(("deploy",))
+            if self.cfn is not None:
+                self.cfn.deployed()
             return self.deploy_result
         if argv[:3] == ["aws", "ecr", "get-login-password"]:
             return 0, "not-a-real-password"
@@ -241,9 +345,11 @@ class FakeHttp:
         self.world = world
         self.statuses = list(statuses)
         self.urls = []
+        self.timeouts = []
 
     def __call__(self, url, timeout):
         self.urls.append(url)
+        self.timeouts.append(timeout)
         status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
         self.world.note(("health", status))
         if isinstance(status, Exception):
@@ -264,6 +370,29 @@ def sample_zip():
 SAMPLE_ZIP = sample_zip()
 
 
+def sample_zip_with(changes):
+    """The sample's zip with some files replaced or added ({path: text})."""
+    source = zipfile.ZipFile(io.BytesIO(SAMPLE_ZIP))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name in source.namelist():
+            if name not in changes:
+                archive.writestr(name, source.read(name))
+        for name, text in changes.items():
+            archive.writestr(name, text)
+    return buffer.getvalue()
+
+
+def manifest_with(**fields):
+    manifest = json.loads((SAMPLE / "cherry-preview.json").read_text(encoding="utf-8"))
+    manifest.update(fields)
+    return json.dumps(manifest)
+
+
+def set_zip(s3, body):
+    s3.objects[(ENV["ARTIFACTS_BUCKET"], f"{ENV_ID}/exemplo-horta.zip")] = body
+
+
 def make(statuses=(200,), env=None, access=None, sandbox=None, health_timeout=None):
     world = World()
     world.sleeps = []
@@ -278,6 +407,7 @@ def make(statuses=(200,), env=None, access=None, sandbox=None, health_timeout=No
     if access is not None:
         dynamo.tables[ENV["ACCESS_TABLE"]][ENV_ID] = access
     runner, http = FakeRunner(world), FakeHttp(world, statuses)
+    runner.cfn = cfn
     clients = {"dynamodb": dynamo, "kvs": kvs, "s3": s3, "cloudformation": cfn, "ecr": FakeEcr(), "lambda": lam}
     kwargs = {}
     if health_timeout is not None:
@@ -436,21 +566,22 @@ class FailureTests(unittest.TestCase):
         self.assert_failed(dynamo, lam, kvs, "health")
         checks = [t for e, t in world.events if e[0] == "health"]
         started = checks[0]
-        self.assertLessEqual(checks[-1] - started, 60)
+        self.assertLess(checks[-1] - started, 60)
         self.assertGreaterEqual(world.now - started, 60)
-        self.assertEqual(len(checks), 7)  # 0, 10, ... 60 s
+        self.assertEqual(len(checks), 6)  # 0, 10, ... 50 s; none at the deadline
 
     def test_the_default_health_limit_waits_25_minutes_on_the_clock(self):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(statuses=(ConnectionError("down"),))
         self.assertFalse(builder.run())
         self.assert_failed(dynamo, lam, kvs, "health")
         checks = [t for e, t in world.events if e[0] == "health"]
-        self.assertEqual(checks[-1] - checks[0], 25 * 60)
+        self.assertEqual(checks[-1] - checks[0], 25 * 60 - 10)
+        self.assertTrue(all(timeout <= 10 for timeout in http.timeouts))
 
     def test_a_failed_deploy_writes_failed_with_the_reason_and_calls_the_reaper(self):
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
         runner.deploy_result = (255, "Failed to create/update the stack.")
-        cfn.events = [
+        cfn.events_after_deploy = [
             {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
              "ResourceStatus": "ROLLBACK_IN_PROGRESS", "ResourceStatusReason": "The following resource(s) failed"},
             {"LogicalResourceId": "Cache", "ResourceType": "AWS::ElastiCache::ServerlessCache",
@@ -570,6 +701,217 @@ class PinsTests(unittest.TestCase):
                 build.parse_pins(bad)
 
 
+class HealthRequestTests(unittest.TestCase):
+    """F2: the manifest endpoint's own answer counts; a redirect is not followed."""
+
+    class FakeHttps(urllib.request.HTTPSHandler):
+        @staticmethod
+        def reply(body, headers, url, code, msg):
+            response = urllib.response.addinfourl(io.BytesIO(body), headers, url, code)
+            response.msg = msg
+            return response
+
+        def https_open(self, request):
+            url = request.full_url
+            if url.endswith("/api/health"):
+                headers = email.message.Message()
+                headers["Location"] = "https://login.exemplo.invalid/entrar"
+                return self.reply(b"", headers, url, 302, "Found")
+            return self.reply(b"login page", email.message.Message(), url, 200, "OK")
+
+    def test_the_fake_server_redirects_to_a_200_page(self):
+        reply = urllib.request.build_opener(self.FakeHttps()).open("https://x.exemplo.invalid/api/health")
+        self.assertEqual(reply.status, 200)  # urllib's default follows it
+
+    def test_a_redirect_to_a_200_page_is_not_healthy(self):
+        opener = build.health_opener(self.FakeHttps())
+        status, _body = build.http_get("https://x.exemplo.invalid/api/health", 5, opener=opener)
+        self.assertEqual(status, 302)
+        self.assertFalse(build.healthy(status, b"", {"path": "/api/health", "status": 200}))
+        self.assertFalse(build.healthy(status, b"", {"path": "/api/health"}))
+
+
+class HealthDeadlineTests(unittest.TestCase):
+    """F3: each probe fits in the time left, and an answer after the limit does not publish."""
+
+    def test_each_probe_is_bounded_by_the_time_left(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(statuses=(503,), health_timeout=15)
+        self.assertFalse(builder.run())
+        self.assertEqual(http.timeouts, [10, 5])
+
+    def test_a_healthy_answer_arriving_after_the_limit_is_refused(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(health_timeout=60)
+        calls = []
+
+        def slow(url, timeout):
+            calls.append(world.now)
+            if len(calls) == 1:
+                world.now += 30
+                return 503, b""
+            world.now += 31  # answers past the 60 s limit
+            return 200, b"{}"
+
+        builder.http_get = slow
+        self.assertFalse(builder.run())
+        item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
+        self.assertEqual(item["status"], "failed")
+        self.assertNotIn("readyAt", item)
+        self.assertEqual(kvs.entries, {})
+        self.assertNotIn(("UpdateItem", ENV["ACCESS_TABLE"]), dynamo.calls)
+        self.assertEqual(lam.invokes, [(ENV["REAPER_ARN"], "Event", {"id": ENV_ID})])
+
+
+class RaceTests(unittest.TestCase):
+    """F6: publication and failure stay with the current deploy and give way to the reaper's claim."""
+
+    def sandbox(self, dynamo):
+        return dynamo.tables[ENV["SANDBOXES_TABLE"]][ENV_ID]
+
+    def reaper_claims(self, dynamo, kvs, deleting):
+        def claim():
+            item = self.sandbox(dynamo)
+            item["deleteRun"] = {"S": "reaper-run"}
+            dynamo.tables[ENV["ACCESS_TABLE"]].pop(ENV_ID, None)
+            kvs.entries.pop(ENV_ID, None)
+            if deleting:
+                item["status"] = {"S": "deleting"}
+        return claim
+
+    def assert_taken_back(self, builder, dynamo, kvs, lam):
+        self.assertFalse(builder.run())
+        self.assertEqual(kvs.entries, {})
+        self.assertNotIn(ENV_ID, dynamo.tables[ENV["ACCESS_TABLE"]])
+        item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
+        self.assertNotIn(item["status"], ("ready", "failed"))
+        self.assertNotIn("readyAt", item)
+        self.assertEqual(lam.invokes, [])
+
+    def test_a_reaper_claim_between_the_access_writes_takes_the_entry_back(self):
+        access = {"id": {"S": ENV_ID}, "emailHashes": {"SS": [HASH]}}
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(access=access)
+        kvs.before_put = self.reaper_claims(dynamo, kvs, deleting=False)
+        self.assert_taken_back(builder, dynamo, kvs, lam)
+
+    def test_a_reaper_that_reached_deleting_before_ready_takes_the_entry_back(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        kvs.before_put = self.reaper_claims(dynamo, kvs, deleting=True)
+        self.assert_taken_back(builder, dynamo, kvs, lam)
+
+    def test_an_older_build_does_not_mark_a_newer_deploy_ready(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+
+        def newer_build_starts(url, timeout):
+            self.sandbox(dynamo)["buildRun"] = {"S": "newer-build"}
+            self.sandbox(dynamo)["deploy"] = {"N": "2"}
+            return 200, b"{}"
+
+        builder.http_get = newer_build_starts
+        self.assertFalse(builder.run())
+        item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
+        self.assertEqual(item["status"], "building")
+        self.assertEqual(item["buildRun"], "newer-build")
+        self.assertEqual(kvs.entries, {})
+        self.assertEqual(lam.invokes, [])
+
+    def test_a_newer_build_that_takes_over_while_the_older_publishes_keeps_its_ready(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+
+        def newer_build_finishes():
+            self.sandbox(dynamo)["buildRun"] = {"S": "newer-build"}
+            self.sandbox(dynamo)["status"] = {"S": "ready"}
+            self.sandbox(dynamo)["readyAt"] = {"N": str(NOW + 5)}
+
+        kvs.before_put = newer_build_finishes
+        self.assertFalse(builder.run())
+        item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
+        self.assertEqual((item["status"], item["readyAt"], item["buildRun"]), ("ready", NOW + 5, "newer-build"))
+        # The newer build owns the link: its access entry stays.
+        self.assertIn(ENV_ID, kvs.entries)
+        self.assertEqual(lam.invokes, [])
+
+    def test_an_older_build_that_fails_leaves_the_newer_deploy_alone(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(statuses=(503,), health_timeout=20)
+
+        def newer_build_finishes(url, timeout):
+            self.sandbox(dynamo)["buildRun"] = {"S": "newer-build"}
+            self.sandbox(dynamo)["status"] = {"S": "ready"}
+            return 503, b""
+
+        builder.http_get = newer_build_finishes
+        self.assertFalse(builder.run())
+        item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
+        self.assertEqual(item["status"], "ready")
+        self.assertNotIn("failure", item)
+        self.assertEqual(lam.invokes, [])
+
+
+class DeployReasonTests(unittest.TestCase):
+    """F7: stack events count only when this deploy made them."""
+
+    def test_a_deploy_rejected_before_any_new_event_keeps_the_cli_reason(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn.events = [
+            {"LogicalResourceId": "DataTable", "ResourceType": "AWS::DynamoDB::Table",
+             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Table limit exceeded"},
+            {"LogicalResourceId": f"cherry-preview-{ENV_ID}", "ResourceType": "AWS::CloudFormation::Stack",
+             "ResourceStatus": "CREATE_IN_PROGRESS", "ResourceStatusReason": "User Initiated"},
+        ]
+        runner.deploy_result = (255, "An error occurred (ValidationError): Parameter RulePriority is invalid")
+        self.assertFalse(builder.run())
+        failure = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"]
+        self.assertIn("Parameter RulePriority is invalid", failure)
+        self.assertNotIn("Table limit", failure)
+
+    def test_a_new_stack_with_no_events_yet_reads_the_deploys_events(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        cfn.events = None  # the stack does not exist before this deploy
+        cfn.events_after_deploy = [
+            {"LogicalResourceId": "Cache", "ResourceType": "AWS::ElastiCache::ServerlessCache",
+             "ResourceStatus": "CREATE_FAILED", "ResourceStatusReason": "Quota reached"}]
+        original = cfn.deployed
+
+        def deployed():
+            cfn.events = []
+            original()
+
+        cfn.deployed = deployed
+        runner.deploy_result = (255, "Failed to create/update the stack.")
+        self.assertFalse(builder.run())
+        self.assertIn("Cache: Quota reached", dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)["failure"])
+
+
+class ManifestTests(unittest.TestCase):
+    def test_a_manifest_name_shaped_like_a_hash_is_not_logged(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        image = {"name": HASH, "context": ".", "dockerfile": "service/Dockerfile", "param": "ServiceImageUri"}
+        set_zip(s3, sample_zip_with({"cherry-preview.json": manifest_with(images=[image])}))
+        self.assertTrue(builder.run())
+        text = "\n".join(world.logs)
+        self.assertNotIn(HASH, text)
+        self.assertIsNone(HASH_RE.search(text), text)
+
+    def test_a_yaml_template_gets_the_artifacts_bucket(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        yaml = ("AWSTemplateFormatVersion: '2010-09-09'\nParameters:\n  EnvId:\n    Type: String\n"
+                "  ArtifactsBucket:\n    Type: String\n  CodePrefix:\n    Type: String\nResources: {}\n")
+        set_zip(s3, sample_zip_with({"infra/template.yaml": yaml,
+                                     "cherry-preview.json": manifest_with(template="infra/template.yaml")}))
+        self.assertTrue(builder.run())
+        deploy = runner.deploy()
+        self.assertTrue(flags(deploy, "--template-file")[0].endswith("template.yaml"))
+        params = dict(p.split("=", 1) for p in flags(deploy, "--parameter-overrides"))
+        self.assertEqual(params["ArtifactsBucket"], ENV["ARTIFACTS_BUCKET"])
+        self.assertTrue(params["CodePrefix"].startswith(ENV_ID + "/"))
+
+    def test_seed_items_keep_attributes_starting_with_an_underscore(self):
+        builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make()
+        seed = {"_note": "invented", "items": [{"pk": "harvest#rabanete", "_id": "r-1", "name": "Rabanete"}]}
+        set_zip(s3, sample_zip_with({"seed/data.json": json.dumps(seed)}))
+        self.assertTrue(builder.run())
+        self.assertEqual(dynamo.item(DATA_TABLE, "harvest#rabanete"),
+                         {"pk": "harvest#rabanete", "_id": "r-1", "name": "Rabanete"})
+
+
 class LogTests(unittest.TestCase):
     def all_text(self, world, dynamo):
         item = dynamo.item(ENV["SANDBOXES_TABLE"], ENV_ID)
@@ -595,8 +937,8 @@ class LogTests(unittest.TestCase):
         access = {"id": {"S": ENV_ID}, "emailHashes": {"SS": [HASH]}}
         builder, world, dynamo, kvs, s3, cfn, lam, runner, http = make(access=access)
         runner.deploy_result = (255, f"failed for {EMAIL} with {HASH} at {SHA}")
-        cfn.events = [{"LogicalResourceId": "DataTable", "ResourceStatus": "CREATE_FAILED",
-                       "ResourceStatusReason": f"owner {EMAIL} key {HASH}"}]
+        cfn.events_after_deploy = [{"LogicalResourceId": "DataTable", "ResourceStatus": "CREATE_FAILED",
+                                    "ResourceStatusReason": f"owner {EMAIL} key {HASH}"}]
         self.assertFalse(builder.run())
         self.assert_clean(self.all_text(world, dynamo))
 
