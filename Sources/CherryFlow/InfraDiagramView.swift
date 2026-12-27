@@ -81,6 +81,8 @@ private struct InfraGrid {
     let columnIndex: [InfraDiagramLayout.Column: Int]
     /// By id; the layout already keeps only the first box of an id.
     let boxes: [String: InfraDiagramLayout.Box]
+    /// The rightmost column shown: a loop's label there has the room reserved right of the canvas.
+    let lastColumn: InfraDiagramLayout.Column?
     let size: CGSize
 
     init(layout: InfraDiagramLayout) {
@@ -89,11 +91,12 @@ private struct InfraGrid {
         boxes = byID
         columnIndex = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($1, $0) })
         let columns = CGFloat(max(shown.count, 1)), rows = CGFloat(max(layout.rows, 1))
-        // A loop's label starts in the gap right of its box; on the last column nothing is there, so when a loop there has a
-        // label the canvas grows by the full width the canvas wraps a label at, beyond the side lane.
+        // A loop's label sits right of the loop; on the last column nothing is there, so when a loop there has a label the
+        // canvas grows by the full width the canvas wraps a label at, with its plate's margins, beyond the side lane.
+        lastColumn = shown.last
         let lastColumn = shown.last
         let labelledLoop = layout.arrows.contains { $0.from == $0.to && $0.label != nil && byID[$0.from]?.column == lastColumn }
-        let trail = labelledLoop ? InfraGrid.labelWidth - InfraDiagramView.side / 2 - 3 : 0
+        let trail = labelledLoop ? InfraGrid.labelWidth + 5 : 0
         // A side lane left of the first column for row-skipping routes and one right of the last for loops.
         size = CGSize(width: columns * InfraDiagramView.box.width + (columns - 1) * InfraDiagramView.columnGap + 2 * InfraDiagramView.side + 8 + trail,
                       height: rows * InfraDiagramView.box.height + rows * InfraDiagramView.rowGap + 8) // the last gap holds the lane under the bottom row
@@ -161,16 +164,21 @@ private struct InfraGrid {
         context.fill(head, with: .color(.secondary))
         if let label = arrow.label {
             let text = context.resolve(Text(verbatim: label).font(.caption2).foregroundStyle(.secondary))
-            let measured = text.measure(in: CGSize(width: InfraGrid.labelWidth, height: 30))
-            // A loop's label sits over it in the gap; any other over its first stretch.
-            var at = loop ? CGPoint(x: start.x + side / 2 + measured.width / 2 - 4, y: start.y - 8)
+            // On the last column a loop's label has the reserved room right of the loop, beside the middle of its box, and the
+            // box's height, so a long one wraps to more lines rather than being cut. Elsewhere the gap to the next column is
+            // narrow, so it sits over the loop, under the box's mark; any other label over its arrow's first stretch.
+            let reserved = loop && from.column == lastColumn
+            let measured = text.measure(in: CGSize(width: InfraGrid.labelWidth, height: reserved ? InfraDiagramView.box.height - 4 : 30))
+            var at = reserved ? CGPoint(x: start.x + side + 3 + measured.width / 2 + 3, y: a.y)
+                : loop ? CGPoint(x: start.x + side / 2 + measured.width / 2 - 4, y: start.y - 3 - measured.height / 2)
                 : CGPoint(x: (start.x + points[1].x) / 2, y: (start.y + points[1].y) / 2 - 9)
             // Never past the canvas's edges, where it would be cut.
             let halfPlate = measured.width / 2 + 3
             at.x = min(max(at.x, halfPlate + 1), size.width - halfPlate - 1)
             let plate = CGRect(x: at.x - measured.width / 2 - 3, y: at.y - measured.height / 2 - 1, width: measured.width + 6, height: measured.height + 2)
             context.fill(Path(roundedRect: plate, cornerRadius: 3), with: .color(.panel))
-            context.draw(text, at: at, anchor: .center)
+            // Drawn into its measured box, so a long label wraps there instead of running on one line past both ends.
+            context.draw(text, in: plate.insetBy(dx: 3, dy: 1))
         }
     }
 }
