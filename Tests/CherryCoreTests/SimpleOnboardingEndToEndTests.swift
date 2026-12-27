@@ -339,6 +339,13 @@ private final class InstantClock: Sendable {
     }
 }
 
+/// The whole text of the app's `BROWSER` program, written out here and not read from the app: it writes the page to
+/// `url` through a `.part` file, with nothing else. Only the url path, single-quoted for the shell, is filled in.
+private func officialBrowserScript(url: String) -> String {
+    let quoted = "'" + url.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    return "#!/bin/sh\n" + "umask 077\n" + "printf '%s\\n' \"$1\" > \(quoted).part && mv -f \(quoted).part \(quoted)\n"
+}
+
 /// True when a command, or a line of a script, asks for the Terminal, AppleScript, `open` (by path or by name), npm,
 /// Homebrew or sudo.
 private func isForbidden(_ command: [String]) -> Bool {
@@ -618,44 +625,20 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
     }
 
     /// Claude's sign-in calls the app's `BROWSER` program with the page, and that program alone must hand the page to the
-    /// app. Every line of it is recorded first, and a forbidden one stops it from running at all. It then runs traced
-    /// (`sh -x`), with stand-ins for `open`, `osascript`, `sudo`, `npm` and `brew` first on its PATH, and every command it
-    /// ran is recorded too, so all of it falls under the forbidden-command check. True only when it exited 0 and left
-    /// exactly this page where the app reads it; the app reads that file only after the sign-in command has started.
+    /// app. Before anything runs, it must be executable by its owner only (0700) and its whole text must be the official
+    /// script below, with only the url path filled in. Any other text or mode fails the sign-in at once. It then runs by
+    /// its own path, and must exit 0 and leave exactly this page where the app reads it; the app reads that file only
+    /// after the sign-in command has started.
     func runBrowserHelper(_ helper: String, page: String) -> Bool {
-        let body = (try? String(contentsOfFile: helper, encoding: .utf8)) ?? ""
-        let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-        let commands = [["/bin/sh", helper, page]] + lines.map { [$0] }
         state.withLock {
-            $0.commands.append(contentsOf: commands)
+            $0.commands.append([helper, page])
             $0.browserHelpers += 1
         }
-        guard !lines.isEmpty, !commands.contains(where: isForbidden), let shims = try? browserShims() else { return false }
-        let traced = ProcessRunner(environment: ["PATH": "\(shims.path):/usr/bin:/bin", "HOME": home.path])
-            .run(["/bin/sh", "-x", helper, page], in: home)
-        // Each traced line starts with `+`: one command the program ran, with its words expanded.
-        let ran = traced.err.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("+") }.map { [String($0.drop { $0 == "+" || $0 == " " })] }
-        let called = ((try? String(contentsOf: shims.appendingPathComponent("called"), encoding: .utf8)) ?? "")
-            .split(whereSeparator: \.isNewline).map { [String($0)] }
-        state.withLock { $0.commands.append(contentsOf: ran + called) }
-        let written = try? String(contentsOfFile: (helper as NSString).deletingLastPathComponent + "/url", encoding: .utf8)
-        return traced.status == 0 && !ran.isEmpty && called.isEmpty && !(ran + called).contains(where: isForbidden)
-            && written?.trimmingCharacters(in: .newlines) == page
-    }
-
-    /// A folder of programs named like the ones the sign-in must never use. Each one notes its call and fails.
-    private func browserShims() throws -> URL {
-        let shims = home.appendingPathComponent("browser-shims", isDirectory: true)
-        try FileManager.default.createDirectory(at: shims, withIntermediateDirectories: true)
-        let log = shims.appendingPathComponent("called")
-        for name in ["open", "osascript", "sudo", "npm", "brew"] {
-            let shim = shims.appendingPathComponent(name)
-            let script = "#!/bin/sh\nprintf '%s\\n' \"\(name) $*\" >> '\(log.path)'\nexit 1\n"
-            try Data(script.utf8).write(to: shim)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shim.path)
-        }
-        return shims
+        let url = (helper as NSString).deletingLastPathComponent + "/url"
+        let mode = ((try? FileManager.default.attributesOfItem(atPath: helper))?[.posixPermissions] as? NSNumber)?.intValue
+        guard mode == 0o700, (try? String(contentsOfFile: helper, encoding: .utf8)) == officialBrowserScript(url: url) else { return false }
+        let ran = real.run([helper, page], in: home)
+        return ran.status == 0 && (try? String(contentsOfFile: url, encoding: .utf8)) == page + "\n"
     }
 
     // MARK: Connectivity and downloads
