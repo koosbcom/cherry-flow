@@ -3,47 +3,51 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// The app on Cherry Flow's own store (step 3e). It still builds Trello's requests; in Cherry Flow mode they go to CherryAgent's socket.
+// The app on Cherry Flow's own store (step 3e). Card requests keep Trello's paths, because CherryAgent serves them, and go only to its socket.
 
 /// In every request to CherryAgent, so `cutover.sh check` can tell that a built app has this code.
 public let cherryFlowStoreMarker = "cherry-flow-store-v1"
 
-public enum CardStore: Equatable, Hashable, Sendable { case trello, cherry(socket: String) }
+/// Where the cards live. `unavailable`: the dispatcher's `config.json` can't be read or names no CherryAgent socket.
+/// `cherry` keeps its shape, because "\(store)" is part of saved keys.
+public enum CardStore: Equatable, Hashable, Sendable { case unavailable, cherry(socket: String) }
 
-/// From the dispatcher's `config.json`. Anything unclear means Trello, where the dispatcher would be too.
+/// From the dispatcher's `config.json`.
 public func cardStore(config: Data) -> CardStore {
     struct C: Decodable { struct S: Decodable { var kind: String?; var socket: String? }; var store: S? }
-    guard let s = (try? JSONDecoder().decode(C.self, from: config))?.store, s.kind == "cherry", let socket = s.socket, !socket.isEmpty else { return .trello }
+    guard let s = (try? JSONDecoder().decode(C.self, from: config))?.store, s.kind == "cherry", let socket = s.socket, !socket.isEmpty else { return .unavailable }
     return .cherry(socket: socket)
 }
 
-/// What a board read needs from the dispatcher's `config.json`.
-public struct BoardConfig: Equatable, Sendable {
-    public var boardID: String
-    /// Only Trello needs it. Nil when the file has no `keychain` entry.
-    public var keychainService: String?
+/// Why the board can't be read from the dispatcher's `config.json`.
+public enum BoardConfigProblem: Error, Equatable, Sendable {
+    /// Missing, not JSON, or without a board id.
+    case unreadable
+    /// Readable, but it names no CherryAgent socket.
+    case noStore
 }
 
-/// Nil when the file is not JSON or names no board.
-public func boardConfig(_ config: Data) -> BoardConfig? {
-    struct C: Decodable { struct K: Decodable { var service: String }; var boardId: String; var keychain: K? }
-    guard let c = try? JSONDecoder().decode(C.self, from: config) else { return nil }
-    return BoardConfig(boardID: c.boardId, keychainService: c.keychain?.service)
+/// The board to read. Nil data: the file is missing.
+public func readBoardID(config: Data?) throws -> String {
+    struct C: Decodable { var boardId: String }
+    guard let config, let c = try? JSONDecoder().decode(C.self, from: config) else { throw BoardConfigProblem.unreadable }
+    guard case .cherry = cardStore(config: config) else { throw BoardConfigProblem.noStore }
+    return c.boardId
 }
 
 public struct AgentRequest: Equatable, Sendable {
     public var method: String, target: String, headers: [String: String], body: Data
 }
 
-/// Host of requests that exist only in Cherry Flow mode: moving, creating, free comments.
+/// Host of every card request. It is not a network name: `agentRoute` sends these to CherryAgent.
 let agentHost = "cherry-agent"
 
-/// The same request for CherryAgent: Trello's path and query without the key, the body as it was. Nil for anything else (T3, GitHub).
+/// The request for CherryAgent: its path, query and body as they were. Nil for anything else (T3, GitHub).
 public func agentRoute(_ r: URLRequest) -> AgentRequest? {
-    guard let url = r.url, let host = url.host, host == "api.trello.com" || host == agentHost else { return nil }
+    guard let url = r.url, let host = url.host, host == agentHost else { return nil }
     var c = URLComponents(url: url, resolvingAgainstBaseURL: false) ?? URLComponents()
-    let kept = (c.queryItems ?? []).filter { !["key", "token"].contains($0.name) }
-    c.queryItems = kept.isEmpty ? nil : kept
+    let items = c.queryItems ?? [] // set again below, so every query is encoded the same way
+    c.queryItems = items.isEmpty ? nil : items
     let path = c.percentEncodedPath.isEmpty ? url.path : c.percentEncodedPath, query = c.percentEncodedQuery
     let method = r.httpMethod ?? "GET"
     var headers = ["Accept": "application/json", "X-Cherry-Client": cherryFlowStoreMarker]

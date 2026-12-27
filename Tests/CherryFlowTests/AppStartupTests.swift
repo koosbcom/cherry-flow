@@ -162,6 +162,21 @@ import Testing
         #expect(model.trello.problem == nil)
     }
 
+    @Test func configWithoutAStoreShowsAnErrorAndSendsNothing() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try Data(#"{"boardId":"orchard"}"#.utf8).write(to: fixture.folder.appendingPathComponent("config.json"))
+        let model = AppModel(sample: true, dispatcherFolder: fixture.folder.path)
+        model.readFiles()
+        await model.readBoardAndActivity(initial: true, includeT3: false) { request, _ in
+            Issue.record("sent \(request)")
+            return (200, Data())
+        }
+        #expect(model.store == .unavailable)
+        #expect(!model.loaded)
+        #expect(model.trello.problem != nil)
+    }
+
     @Test func startIsIdempotentBeforeAndAfterPublication() async throws {
         let model = AppModel(sample: true)
         let started = try #require(model.start())

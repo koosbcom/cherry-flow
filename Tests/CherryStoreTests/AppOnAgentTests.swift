@@ -30,7 +30,7 @@ private final class Clock: @unchecked Sendable { var t = noon; func tick() -> Da
                                                 headers: Dictionary(uniqueKeysWithValues: x.headers.map { ($0.key.lowercased(), $0.value) }), body: x.body))
             return (res.status, res.body)
         }
-        let reader = TrelloReader(boardID: "b1", key: "k", token: "t"), writer = TrelloWriter(key: "k", token: "t")
+        let reader = TrelloReader(boardID: "b1"), writer = TrelloWriter()
         let (status, board) = try send(reader.board())
         #expect(status == 200)
         let lists = try decodeLists(board)

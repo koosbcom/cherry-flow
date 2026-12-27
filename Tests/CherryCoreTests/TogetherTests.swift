@@ -93,7 +93,7 @@ private let waiting = "Still waiting after 3 business days: https://github.com/a
     }
 
     @Test("D7 a request for a pause is recognized at every step") func busy() async {
-        let reader = TrelloReader(boardID: "b", key: "K", token: "T"), writer = TrelloWriter(key: "K", token: "T")
+        let reader = TrelloReader(boardID: "b"), writer = TrelloWriter()
         let state = DispatcherData(cards: ["id-1": CardState(shortLink: "A", phase: .asking, phaseAt: ago(30), askAt: ago(30))])
         let answer = PendingAnswer(id: "id-1", title: "T", text: "go on", typed: false, ask: TrelloComment(at: ago(30), text: "Q"), sendAt: noon)
         for step in ["card", "comments", "post"] {

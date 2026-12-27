@@ -59,7 +59,7 @@ private final class ChatHub: @unchecked Sendable {
     var db: String { home.appendingPathComponent("db.sqlite").path }
     var socket: String { home.appendingPathComponent("agent.sock").path }
     var support: URL { home.appendingPathComponent("Library/Application Support/Cherry Flow") }
-    let reader = TrelloReader(boardID: "b-chat-e2e", key: "k", token: "t")
+    let reader = TrelloReader(boardID: "b-chat-e2e")
 
     private let served = Process()
     private let pipe = Pipe()
@@ -196,7 +196,7 @@ private final class ChatHub: @unchecked Sendable {
     func answerSender() -> AnswerSender {
         AnswerSender(
             reader: reader,
-            writer: TrelloWriter(key: "k", token: "t"),
+            writer: TrelloWriter(),
             dispatcher: { [self] in try? loadDispatcherData() },
             web: { [self] request in
                 guard let route = agentRoute(request) else { return (nil, Data()) }

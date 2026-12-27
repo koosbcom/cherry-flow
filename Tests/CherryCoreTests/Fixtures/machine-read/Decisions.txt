@@ -36,9 +36,6 @@ What would you do, and why? # question sent to the helper thread in T3
 Earlier questions and answers # heading for context sent to the replacement decision helper
 Question: \()\nAnswer: \() # earlier turns included as context in the replacement decision prompt
 
-# AnswerSender.swift
-OAuth oauth_consumer_key=\"\()\", oauth_token=\"\()\" # HTTP Authorization header sent to Trello
-
 # DecisionTalk.swift
 Builder is blocked # prefix of a dispatcher ask, matched by whoAsked
 

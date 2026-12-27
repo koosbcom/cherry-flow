@@ -88,17 +88,15 @@ enum Keychain {
 
 enum Web {
     private static let session = URLSession(configuration: .ephemeral)
-    /// Set from the dispatcher's config.json. On Cherry Flow, Trello's requests go to CherryAgent's socket instead.
-    nonisolated(unsafe) static var store = CardStore.trello
+    /// Set from the dispatcher's config.json. Card requests go to CherryAgent's socket and never to the network.
+    nonisolated(unsafe) static var store = CardStore.unavailable
 
     /// Status is nil when nothing answered. `store` is read when the call is made, so a caller can pin the board it checked against.
     static func load(_ request: URLRequest, store: CardStore = Web.store) async -> (status: Int?, data: Data) {
         if let route = agentRoute(request) {
-            if case .cherry(let socket) = store {
-                let reply = await Task.detached { agentHTTP(socket: socket, method: route.method, target: route.target, headers: route.headers, body: route.body.isEmpty && route.method == "GET" ? nil : route.body, timeout: 20) }.value
-                return reply.map { ($0.status, $0.data) } ?? (nil, Data())
-            }
-            if request.url?.host != "api.trello.com" { return (nil, Data()) } // moving, creating and free comments never leave this Mac
+            guard case .cherry(let socket) = store else { return (nil, Data()) }
+            let reply = await Task.detached { agentHTTP(socket: socket, method: route.method, target: route.target, headers: route.headers, body: route.body.isEmpty && route.method == "GET" ? nil : route.body, timeout: 20) }.value
+            return reply.map { ($0.status, $0.data) } ?? (nil, Data())
         }
         var request = request
         request.timeoutInterval = 20

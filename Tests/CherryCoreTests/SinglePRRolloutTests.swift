@@ -332,8 +332,8 @@ import Testing
             return try JSONEncoder().encode(actions)
         }
         let openCardJSON = Data(#"{"closed":false,"list":{"name":"Needs you"}}"#.utf8)
-        let reader = TrelloReader(boardID: "b1", key: "k", token: "t")
-        let writer = TrelloWriter(key: "k", token: "t")
+        let reader = TrelloReader(boardID: "b1")
+        let writer = TrelloWriter()
         let activeDispatcher = DispatcherData(cards: [
             "CF-50": CardState(shortLink: "p1", repo: "owner/repo", phase: .asking, askAt: askAt, resumeTo: "building"),
         ])
@@ -562,8 +562,8 @@ import Testing
         #expect(rolloutStillShown(swapped, expected: rendered, requireSameChoice: true) != nil)
         #expect(rolloutStillShown(shown, expected: rendered, requireSameChoice: true) == nil)
 
-        let reader = TrelloReader(boardID: "b1", key: "k", token: "t")
-        let writer = TrelloWriter(key: "k", token: "t")
+        let reader = TrelloReader(boardID: "b1")
+        let writer = TrelloWriter()
         let dispatcher = DispatcherData(cards: [
             "CF-50": CardState(shortLink: "p1", repo: "owner/repo", phase: .asking, askAt: askAt, resumeTo: "building"),
         ])

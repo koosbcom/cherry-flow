@@ -417,7 +417,6 @@ struct TaskDetail: View {
                 progress
                 if model.onCherry { CardExtras(task: task) }
                 VStack(spacing: 8) {
-                    if !model.onCherry, !(task.list == .needsYou && model.singlePRApproval(task.id) != nil) { Button { model.open(task.url) } label: { Text("Open the card", tableName: "Shell", bundle: .cherry).frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
                     if let pr = task.pr { Button { model.open(pr) } label: { Text("Open the pull request", tableName: "Shell", bundle: .cherry).frame(maxWidth: .infinity).padding(.vertical, 4) }.buttonStyle(.glass) }
                 }
                 .controlSize(.large)

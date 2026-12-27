@@ -1892,16 +1892,6 @@
         }
       }
     },
-    "Open the card": {
-      "localizations": {
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abrir o cartão"
-          }
-        }
-      }
-    },
     "Open the pull request": {
       "localizations": {
         "pt-BR": {

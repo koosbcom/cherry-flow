@@ -7,8 +7,8 @@ import FoundationNetworking
 
 private let asked = ago(30)
 private let askText = "Dispatcher | Sergio ask: Builder asks: per line or per invoice?"
-private let reader = TrelloReader(boardID: "board123", key: "KEYKEY", token: "TOKTOK")
-private let writer = TrelloWriter(key: "KEYKEY", token: "TOKTOK")
+private let reader = TrelloReader(boardID: "board123")
+private let writer = TrelloWriter()
 private let open = CardState(shortLink: "AAAA1111", phase: .asking, phaseAt: asked, askAt: asked, resumeTo: "building")
 private let tricky = "**Use A** + B & C = 100% \u{e9} \u{1F352}\n- `x;y` [link](https://example.com/?a=1&b=2)"
 private func pending(_ text: String = "per line") -> PendingAnswer {
@@ -60,12 +60,11 @@ private func reason(_ r: SendResult) -> String? { if case .notSent(let s) = r { 
     @Test("A1 the only write is a comment") func write() {
         let r = writer.comment(card: "id-1", text: "per line")
         #expect(r.httpMethod == "POST")
-        #expect(r.url?.absoluteString == "https://api.trello.com/1/cards/id-1/actions/comments")
-        let auth = r.value(forHTTPHeaderField: "Authorization") ?? ""
-        #expect(auth.contains("KEYKEY") && auth.contains("TOKTOK"))
+        #expect(r.url?.absoluteString == "http://cherry-agent/1/cards/id-1/actions/comments")
+        #expect(r.value(forHTTPHeaderField: "Authorization") == nil)
         #expect(r.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("application/x-www-form-urlencoded") == true)
         let body = r.httpBody.map { String(decoding: $0, as: UTF8.self) } ?? ""
-        #expect(!body.isEmpty && !body.contains("KEYKEY") && !body.contains("TOKTOK"))
+        #expect(body == "text=per%20line")
     }
 
     @Test("A2 the text arrives character by character") func exact() {
@@ -74,8 +73,7 @@ private func reason(_ r: SendResult) -> String? { if case .notSent(let s) = r { 
 
     @Test("A3 reading one card is a GET") func readOne() {
         let r = reader.card("id-1")
-        #expect(r.httpMethod == "GET" && r.httpBody == nil && r.url?.path == "/1/cards/id-1" && r.url?.host == "api.trello.com")
-        #expect(r.url?.absoluteString.contains("TOKTOK") == false)
+        #expect(r.httpMethod == "GET" && r.httpBody == nil && r.url?.path == "/1/cards/id-1" && r.url?.host == "cherry-agent")
     }
 
     @Test("A14 reads again, then posts once") func once() async {
