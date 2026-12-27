@@ -244,7 +244,7 @@
       "Type": "AWS::IAM::ManagedPolicy",
       "Properties": {
         "ManagedPolicyName": "cherry-preview-env-boundary",
-        "Description": "Most a role made by an environment stack can ever do: cherry-preview-* resources only",
+        "Description": "Most a role made by an environment stack can ever do: cherry-preview-env-* resources only",
         "PolicyDocument": {
           "Version": "2012-10-17",
           "Statement": [
@@ -280,13 +280,13 @@
               ],
               "Resource": [
                 {
-                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:cherry-preview-*"
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:cherry-preview-env-*"
                 },
                 {
-                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/cherry-preview-*"
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/cherry-preview-env-*"
                 },
                 {
-                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ecs/cherry-preview-*"
+                  "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ecs/cherry-preview-env-*"
                 }
               ]
             },
@@ -297,7 +297,7 @@
               ],
               "Resource": [
                 {
-                  "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/cherry-preview-*"
+                  "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/cherry-preview-env-*"
                 }
               ]
             },
@@ -308,7 +308,7 @@
               ],
               "Resource": [
                 {
-                  "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:cherry-preview-*"
+                  "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:cherry-preview-env-*"
                 }
               ]
             },
@@ -319,7 +319,7 @@
               ],
               "Resource": [
                 {
-                  "Fn::Sub": "arn:${AWS::Partition}:s3:::cherry-preview-*"
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::cherry-preview-env-*"
                 }
               ]
             },
@@ -330,7 +330,7 @@
               ],
               "Resource": [
                 {
-                  "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-*"
+                  "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-env-*"
                 }
               ]
             },
@@ -395,16 +395,16 @@
                   ],
                   "Resource": [
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:cluster/cherry-preview-env-*"
                     },
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/cherry-preview-env-*"
                     },
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/cherry-preview-env-*"
                     },
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/cherry-preview-env-*"
                     }
                   ]
                 },
@@ -446,7 +446,7 @@
                       ]
                     },
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:elasticloadbalancing:${AWS::Region}:${AWS::AccountId}:targetgroup/cherry-preview-env-*"
                     }
                   ]
                 },
@@ -457,7 +457,7 @@
                   ],
                   "Resource": [
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-env-*"
                     }
                   ]
                 },
@@ -468,7 +468,7 @@
                   ],
                   "Resource": [
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:sqs:${AWS::Region}:${AWS::AccountId}:cherry-preview-env-*"
                     }
                   ]
                 },
@@ -479,7 +479,7 @@
                   ],
                   "Resource": [
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/cherry-preview-env-*"
                     }
                   ]
                 },
@@ -490,7 +490,7 @@
                   ],
                   "Resource": [
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:s3:::cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::cherry-preview-env-*"
                     }
                   ]
                 },
@@ -501,13 +501,13 @@
                   ],
                   "Resource": [
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:cherry-preview-env-*"
                     },
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/cherry-preview-env-*"
                     },
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ecs/cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/ecs/cherry-preview-env-*"
                     }
                   ]
                 },
@@ -633,7 +633,9 @@
               "Action": "sts:AssumeRole",
               "Condition": {
                 "StringEquals": {
-                  "aws:SourceAccount": "${AWS::AccountId}"
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
                 }
               }
             }
@@ -997,7 +999,7 @@
                   ],
                   "Resource": [
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/cherry-preview-env-*"
                     }
                   ]
                 },
@@ -1008,7 +1010,7 @@
                   ],
                   "Resource": [
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:s3:::cherry-preview-*/*"
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::cherry-preview-env-*/*"
                     }
                   ]
                 },
@@ -1019,7 +1021,7 @@
                   ],
                   "Resource": [
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-*"
+                      "Fn::Sub": "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:cherry-preview-env-*"
                     }
                   ]
                 },

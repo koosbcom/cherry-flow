@@ -318,7 +318,8 @@ class OpsTemplateTests(unittest.TestCase):
         }
         for where, policy in policies.items():
             for statement in policy:
-                if statement["Effect"] != "Allow":
+                # The listed reads on "*" touch no resource; test_no_resource_star covers them.
+                if statement["Effect"] != "Allow" or set(as_list(statement["Action"])) <= STAR_ACTIONS:
                     continue
                 for pattern in resolved_patterns(statement["Resource"]):
                     for name, arn in SHARED_ARNS.items():
