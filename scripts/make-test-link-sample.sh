@@ -14,8 +14,18 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 app="samples/test-link-app"
 target="$1"
 
-if [ ! -f "$repo/$app/cherry-preview.json" ]; then
-  echo "make-test-link-sample: $repo/$app/cherry-preview.json is missing" >&2
+refuse_link() {
+  echo "make-test-link-sample: $1 is a symlink; the sample must hold regular files and folders only" >&2
+  exit 1
+}
+# A linked samples/ or app folder would pull files from outside the repo, so the copy stops before anything is made.
+for part in samples "$app"; do
+  if [ -L "$repo/$part" ]; then
+    refuse_link "$part"
+  fi
+done
+if ! git -C "$repo" ls-files --error-unmatch -- "$app/cherry-preview.json" >/dev/null 2>&1; then
+  echo "make-test-link-sample: $app/cherry-preview.json is not tracked in $repo" >&2
   exit 1
 fi
 
@@ -48,31 +58,40 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Tracked files only, so local scratch files, caches and stray links stay behind.
+# Tracked files only, written from git's own copy (the index), so nothing in the work tree is read: no untracked
+# file, no unstaged edit and no link target can reach the new repo.
 list="$(mktemp)"
 trap 'rm -f "$list"; cleanup' EXIT
-git -C "$repo" ls-files -z --cached -- "$app" > "$list"
-app_real="$(cd "$repo/$app" && pwd -P)"
+git -C "$repo" ls-files -s -z -- "$app" > "$list"
 copied=0
-while IFS= read -r -d '' path; do
-  # A symlink could pull a file from outside the sample into the new repo, so the copy stops.
-  if [ -L "$repo/$path" ]; then
-    echo "make-test-link-sample: $path is a symlink; the sample must hold regular files only" >&2
-    exit 1
-  fi
-  # A file deleted in the work tree but still in the index is skipped.
-  [ -f "$repo/$path" ] || continue
-  parent_real="$(cd "$(dirname "$repo/$path")" && pwd -P)"
-  case "$parent_real/" in
-    "$app_real"/*) ;;
+while IFS= read -r -d '' entry; do
+  meta="${entry%%$'\t'*}"
+  path="${entry#*$'\t'}"
+  mode="${meta%% *}"
+  rest="${meta#* }"
+  sha="${rest%% *}"
+  case "$mode" in
+    100644 | 100755) ;;
+    120000) refuse_link "$path" ;;
     *)
-      echo "make-test-link-sample: $path resolves outside $app" >&2
+      echo "make-test-link-sample: $path has git mode $mode; the sample must hold regular files only" >&2
       exit 1
       ;;
   esac
+  # A file or folder swapped for a link in the work tree is refused too, so the person sees it.
+  cur="$repo/$path"
+  while [ "$cur" != "$repo/$app" ]; do
+    if [ -L "$cur" ]; then
+      refuse_link "${cur#"$repo"/}"
+    fi
+    cur="$(dirname "$cur")"
+  done
   rel="${path#"$app"/}"
   mkdir -p "$target/$(dirname "$rel")"
-  cp -p "$repo/$path" "$target/$rel"
+  git -C "$repo" cat-file blob "$sha" > "$target/$rel"
+  if [ "$mode" = 100755 ]; then
+    chmod +x "$target/$rel"
+  fi
   copied=$((copied + 1))
 done < "$list"
 if [ "$copied" -eq 0 ]; then
