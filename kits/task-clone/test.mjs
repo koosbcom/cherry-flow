@@ -48,7 +48,9 @@ process.exitCode = failed ? 1 : 0;
 `, { mode: 0o755 });
   const settings = (value) => writeFileSync(join(root, "settings"), JSON.stringify(value));
   settings({});
-  const rawCalls = () => (readFileSync(join(root, "calls"), "utf8").match(/[^\n]+/g) || []).map((line) => JSON.parse(line));
+  const rawCalls = () => (readFileSync(join(root, "calls"), "utf8").match(/[^\n]+/g) || []).map((line) => JSON.parse(line))
+    // sweep.test.mjs covers the sweep.
+    .filter((args) => args[1] !== "sweep");
   const calls = () => rawCalls().map((args) => {
     if (args[1] !== "create") return args;
     assert.equal(args[6], "--run");

@@ -312,7 +312,7 @@ private func fixture(_ path: String) throws -> String {
                 if !variants.isEmpty { now[table, default: [:]][key] = variants }
             }
         }
-        #expect(golden.count == 33) // Includes the agent conversation and driver tables.
+        #expect(golden.count == 35) // Includes the agent conversation and driver tables, the user flow views, the scenario cards and the first run.
         for table in Set(golden.keys).union(now.keys).sorted() {
             let g = golden[table] ?? [:], n = now[table] ?? [:]
             let changed = Set(g.keys).union(n.keys).filter { g[$0] != n[$0] }.sorted()

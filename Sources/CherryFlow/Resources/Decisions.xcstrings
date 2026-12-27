@@ -109,6 +109,16 @@
         }
       }
     },
+    "%@: not reported" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: sem resultado"
+          }
+        }
+      }
+    },
     "%lld asks to you" : {
       "localizations" : {
         "en" : {
@@ -431,6 +441,26 @@
         }
       }
     },
+    "Approve: merge %@ into its base branch, then deploy to production" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aprovar: merge de %@ na branch base e depois deploy de produção"
+          }
+        }
+      }
+    },
+    "Approve: merge %@ into their base branches, then deploy to production" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aprovar: merge de %@ nas branches base e depois deploy de produção"
+          }
+        }
+      }
+    },
     "Ask" : {
       "localizations" : {
         "pt-BR" : {
@@ -478,6 +508,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Verificar de novo"
+          }
+        }
+      }
+    },
+    "Checks" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks"
           }
         }
       }
@@ -639,6 +679,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Adicionei, verifique de novo"
+          }
+        }
+      }
+    },
+    "It cannot be approved yet. The deliverable shows why." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda não dá para aprovar. A entrega mostra o motivo."
+          }
+        }
+      }
+    },
+    "It cannot be approved yet: changes were requested on %@." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda não dá para aprovar: pediram mudanças em %@."
+          }
+        }
+      }
+    },
+    "It cannot be approved yet: the PR conflicts with its base branch (%@)." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda não dá para aprovar: o PR tem conflito com a branch base (%@)."
+          }
+        }
+      }
+    },
+    "It cannot be approved yet: the checks on %@ are not green." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda não dá para aprovar: os checks de %@ não estão verdes."
           }
         }
       }
@@ -985,6 +1065,16 @@
         }
       }
     },
+    "Read everything on the card." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leia tudo no cartão."
+          }
+        }
+      }
+    },
     "Reason (optional)" : {
       "comment" : "Placeholder of the reason field for Mark as delivered.",
       "localizations" : {
@@ -1022,6 +1112,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Retoma de onde parou."
+          }
+        }
+      }
+    },
+    "Review and approve" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisar e aprovar"
           }
         }
       }
@@ -1926,6 +2026,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Você já respondeu isto. O dispatcher ainda não pegou a resposta."
+          }
+        }
+      }
+    },
+    "You approve it on the deliverable, in Approve single PR, which records the commits you approved." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A aprovação é feita na entrega, em Aprovar PR único, que registra os commits que você aprovou."
           }
         }
       }

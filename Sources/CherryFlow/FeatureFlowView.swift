@@ -350,6 +350,7 @@ struct FeatureFlowView: View {
         .animation(Motion.a(Motion.snap, still), value: dropping)
         .animation(still ? nil : .cherrySpring, value: model.notice)
         .onChange(of: model.featureShown) { _, _ in ui = FlowUI() }
+        .onChange(of: ObjectIdentifier(ui), initial: true) { VisualPlanProbe.flowShown(ui) } // only with --visual-plan-probe (CF-591)
         .modifier(DeleteDraftDialog())
     }
 
