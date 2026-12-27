@@ -3,12 +3,16 @@
 CloudFront sends /_cherry/* here (function URL, AWS_IAM, origin access control). The viewer function has already
 checked the id and passes it in x-cherry-id, because a function URL only accepts its own Host.
 
-GET  /_cherry/login               the form (noindex).
+GET  /_cherry/login               the form (noindex). With a valid cf_preview cookie it is instead a page that retries
+                                  / after a few seconds: the viewer sent him back only because __hmac has not reached
+                                  that edge yet (the KeyValueStore propagates in seconds), so he stays signed in.
 POST /_cherry/login  email=...    always the same page and status, held to HOLD_SECONDS. The answer only hands a task
                                   to an async invoke of this same function, for every address, so the lookup and SES
                                   never change its timing. The task sends a 6-digit code by SES only when
                                   sha256(email) is in the entry's emailHashes and the id is under MAX_REQUESTS this
-                                  hour, after making sure __hmac is in the KeyValueStore.
+                                  hour, after making sure __hmac is in the KeyValueStore. Each POST gets a request id
+                                  that the hourly count records atomically, so an async event Lambda delivers twice
+                                  neither counts twice nor sends a second code.
 POST /_cherry/login  email, code  while __hmac is not in the KeyValueStore, a "try again" page that spends nothing.
                                   Then the right code, within CODE_SECONDS and MAX_TRIES: cookie cf_preview =
                                   HMAC-SHA256(key, "<id>|<exp>") until exp, and 302 to /. Each code carries a random
@@ -114,6 +118,24 @@ SENT_PAGE = page("Check your e-mail",
                  "code")
 REFUSED_PAGE = page("Code not accepted",
                     "The code is wrong, expired or used too many times. Ask for a new one.", "email")
+EDGE_WAIT_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="3;url=/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signing you in</title>
+</head>
+<body>
+<main>
+<h1>Signing you in</h1>
+<p>You are signed in. The preview is still getting ready for you; this page tries again in a few seconds.</p>
+<p><a href="/">Open the preview</a></p>
+</main>
+</body>
+</html>
+"""
 WAIT_PAGE = page("Almost ready",
                  "This preview is still getting ready. Wait a few seconds and send the same code again.", "code")
 TASK = "cherryGateTask"
@@ -209,6 +231,9 @@ class Gate:
             log.info("gate: not found")
             return not_found()
         if method == "GET":
+            if self._signed_in(gate_id, event, headers):
+                log.info("gate: signed in, waiting for the edge")
+                return respond(200, EDGE_WAIT_PAGE)
             log.info("gate: login page")
             return respond(200, LOGIN_PAGE)
         form = self._form(event)
@@ -216,6 +241,24 @@ class Gate:
         if "code" in form:
             return self._verify(gate_id, email, (form.get("code") or [""])[0])
         return self._request(gate_id, email)
+
+    def _signed_in(self, gate_id, event, headers):
+        """True when the request carries the cf_preview cookie the viewer would accept once it has __hmac."""
+        values = [c for c in (event.get("cookies") or []) if isinstance(c, str)]
+        values += (headers.get("cookie") or "").split(";")
+        found = [v.strip().split("=", 1)[1] for v in values if v.strip().startswith(COOKIE + "=")]
+        if not found:
+            return False
+        try:
+            now = int(self.clock())
+            entry = self._entry(gate_id, now)
+            if entry is None:
+                return False
+            expected = cookie_value(self.key(), gate_id, entry["exp"])
+            return any(hmac.compare_digest(v.encode("utf-8"), expected.encode("utf-8")) for v in found)
+        except Exception as error:  # noqa: BLE001
+            log.warning("gate: cookie check failed (%s)", type(error).__name__)
+            return False
 
     @staticmethod
     def _form(event):
@@ -264,27 +307,33 @@ class Gate:
                 return False
             raise
 
-    def _count_request(self, gate_id, now):
-        """Counts one code request for the id; False once MAX_REQUESTS were made in the current hour."""
+    def _count_request(self, gate_id, now, rid):
+        """Counts one code request for the id; False once MAX_REQUESTS were made in the current hour, or when this
+        request id was counted before (Lambda delivered the same async event again). The id is recorded in the same
+        conditional update that counts, so two deliveries can never both pass."""
         empty = {"M": {}}
+        seen = {":rid": _s(rid), ":rids": {"SS": [rid]}}
         if self._update(
                 gate_id,
-                "SET gateWindow = :now, gateSends = :one, gateCodes = if_not_exists(gateCodes, :empty)",
-                {":now": _n(now), ":one": _n(1), ":start": _n(now - WINDOW_SECONDS), ":empty": empty},
-                condition="attribute_exists(id) AND (attribute_not_exists(gateWindow) OR gateWindow <= :start)"):
+                "SET gateWindow = :now, gateSends = :one, gateCodes = if_not_exists(gateCodes, :empty) "
+                "ADD gateTasks :rids",
+                {":now": _n(now), ":one": _n(1), ":start": _n(now - WINDOW_SECONDS), ":empty": empty, **seen},
+                condition=("attribute_exists(id) AND (attribute_not_exists(gateWindow) OR gateWindow <= :start) "
+                           "AND NOT contains(gateTasks, :rid)")):
             return True
         return self._update(
             gate_id,
-            "SET gateCodes = if_not_exists(gateCodes, :empty) ADD gateSends :one",
-            {":one": _n(1), ":max": _n(MAX_REQUESTS), ":start": _n(now - WINDOW_SECONDS), ":empty": empty},
-            condition="attribute_exists(id) AND gateWindow > :start AND gateSends < :max")
+            "SET gateCodes = if_not_exists(gateCodes, :empty) ADD gateSends :one, gateTasks :rids",
+            {":one": _n(1), ":max": _n(MAX_REQUESTS), ":start": _n(now - WINDOW_SECONDS), ":empty": empty, **seen},
+            condition=("attribute_exists(id) AND gateWindow > :start AND gateSends < :max "
+                       "AND NOT contains(gateTasks, :rid)"))
 
     # POST e-mail ----------------------------------------------------------------------------------------------------
     def _request(self, gate_id, email):
         """Same work for every address: hand the task over, then hold. The lookup and SES run in the task."""
         start = self.clock()
         try:
-            self.enqueue({TASK: "send", "id": gate_id, "email": email[:MAX_EMAIL + 1]})
+            self.enqueue({TASK: "send", "id": gate_id, "email": email[:MAX_EMAIL + 1], "rid": secrets.token_hex(16)})
         except Exception as error:  # noqa: BLE001 - the answer must not change; only the error's class is logged
             log.warning("gate: code request hand-off failed (%s)", type(error).__name__)
         left = HOLD_SECONDS - (self.clock() - start)
@@ -294,14 +343,15 @@ class Gate:
     def _task(self, event):
         """The async half of a code request. Never raises, so Lambda never retries it into a second e-mail."""
         try:
-            gate_id, email = event.get("id"), event.get("email")
-            if isinstance(gate_id, str) and gate_id and isinstance(email, str):
-                self._send_code(gate_id, email, int(self.clock()))
+            gate_id, email, rid = event.get("id"), event.get("email"), event.get("rid")
+            if (isinstance(gate_id, str) and gate_id and isinstance(email, str)
+                    and isinstance(rid, str) and 0 < len(rid) <= 64):
+                self._send_code(gate_id, email, int(self.clock()), rid)
         except Exception as error:  # noqa: BLE001
             log.warning("gate: code request failed (%s)", type(error).__name__)
         return {"done": True}
 
-    def _send_code(self, gate_id, email, now):
+    def _send_code(self, gate_id, email, now, rid):
         email = email.strip().lower()
         if not email or len(email) > MAX_EMAIL:
             log.info("gate: code request refused")
@@ -310,8 +360,8 @@ class Gate:
         if entry is None:
             log.info("gate: code request refused")
             return
-        if not self._count_request(gate_id, now):
-            log.info("gate: code request over the hourly limit")
+        if not self._count_request(gate_id, now, rid):
+            log.info("gate: code request over the hourly limit or already handled")
             return
         mail_hash = email_hash(email)
         if mail_hash not in entry["emailHashes"]:
