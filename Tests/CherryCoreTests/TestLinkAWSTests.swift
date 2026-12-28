@@ -110,6 +110,7 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
                 items[id]?["extendTo"] = values[":to"]; items[id]?["extendFrom"] = values[":old"]; items[id]?["extendRequest"] = values[":req"]
                 items[id]?["extendHolder"] = values[":req"]; items[id]?["extendLeaseUntil"] = values[":until"]
                 items[id]?["extendTokens"] = values[":tokens"]
+                items[id]?["extendSeq"] = ["N": "1"]
                 return ok("{}")
             }
             if expression.hasPrefix("SET extendHolder") {
@@ -120,6 +121,8 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
                 let tokens = Set(((items[id]?["extendTokens"] as? [String: Any])?["SS"] as? [String]) ?? [])
                     .union(((values[":tokens"] as? [String: Any])?["SS"] as? [String]) ?? [])
                 items[id]?["extendTokens"] = ["SS": tokens.sorted()]
+                let seq = (Int(field("extendSeq") ?? "0") ?? 0) + 1
+                items[id]?["extendSeq"] = ["N": String(seq)]
                 return ok("{}")
             }
             if expression.hasPrefix("SET extendLeaseUntil") {
@@ -128,12 +131,13 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
                 return ok("{}")
             }
             if expression.contains("SET expiresAt") {
-                guard live, field("extendHolder") == given(":me"), field("expiresAt") == given(":old") else { return failed }
+                guard live, field("extendHolder") == given(":me"), field("expiresAt") == given(":old"),
+                      field("extendSeq") == given(":seq") else { return failed }
                 items[id]?["expiresAt"] = values[":to"]
                 let done = Set(((items[id]?["extendDone"] as? [String: Any])?["SS"] as? [String]) ?? [])
                     .union(((values[":done"] as? [String: Any])?["SS"] as? [String]) ?? [])
                 items[id]?["extendDone"] = ["SS": done.sorted()]
-                for name in ["extendTo", "extendFrom", "extendRequest", "extendHolder", "extendLeaseUntil", "extendTokens"] { items[id]?.removeValue(forKey: name) }
+                for name in ["extendTo", "extendFrom", "extendRequest", "extendHolder", "extendLeaseUntil", "extendTokens", "extendSeq"] { items[id]?.removeValue(forKey: name) }
                 if loseFinalAnswer > 0 {
                     loseFinalAnswer -= 1
                     return CommandResult(status: 255, out: "", err: "Could not connect to the endpoint URL: \"https://dynamodb.us-east-1.amazonaws.com/\"")
@@ -1033,6 +1037,32 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
             #expect(try cloud(fake).extend(id: fixedID, by: .d7, now: noon.addingTimeInterval(120), request: token) == pending, "\(token)")
             #expect(fake.operations[before...] == ["dynamodb get-item"], "\(token)")
         }
+        #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(pending))
+    }
+
+    @Test("F2 the finish is refused when the token set changed after it was read, and a reread keeps every token")
+    func extendFinishRereadsChangedTokens() throws {
+        let fake = FakeCloud()
+        let pending = noon.addingTimeInterval(72 * 3600)
+        fake.items[fixedID] = item()
+        var reads = 0
+        // B reads the tokens to finish and pauses; meanwhile C takes the lapsed lease over and gives it back, and a new
+        // run with B's token takes it again: the holder is run-b once more, but run-c joined the tokens.
+        fake.after["dynamodb get-item"] = { f in
+            reads += 1
+            guard reads == 2 else { return }
+            let tokens = Set(((f.items[fixedID]?["extendTokens"] as? [String: Any])?["SS"] as? [String]) ?? []).union(["run-c"])
+            f.items[fixedID]?["extendTokens"] = ["SS": tokens.sorted()]
+            let seq = Int(((f.items[fixedID]?["extendSeq"] as? [String: String])?["N"]) ?? "0") ?? 0
+            f.items[fixedID]?["extendSeq"] = ["N": String(seq + 2)]
+            f.items[fixedID]?["extendHolder"] = ["S": "run-b"]
+        }
+        #expect(try cloud(fake).extend(id: fixedID, by: .h24, now: noon, request: "run-b") == pending)
+        let done = Set(((fake.items[fixedID]?["extendDone"] as? [String: Any])?["SS"] as? [String]) ?? [])
+        #expect(done.isSuperset(of: ["run-b", "run-c"]))
+        let before = fake.commands.count
+        #expect(try cloud(fake).extend(id: fixedID, by: .h24, now: noon.addingTimeInterval(60), request: "run-c") == pending)
+        #expect(fake.operations[before...] == ["dynamodb get-item"])
         #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(pending))
     }
 }
