@@ -392,6 +392,23 @@
         }
       }
     },
+    "This run's card is not on the board that is open now." : {
+      "comment" : "Why Change this is off: the run's card number names another card, or none, on the board that is open now.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This run's card is not on the board that is open now."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O cartão desta execução não está no quadro aberto agora."
+          }
+        }
+      }
+    },
     "Timed out" : {
       "comment" : "Outcome of a run: no answer within 60 minutes.",
       "localizations" : {

@@ -835,6 +835,9 @@ final class AppModel {
         return snapshot.tasks.first { $0.id == id }
     }
 
+    /// CF-644: the snapshot was read from the board that is open now, not one left behind by a switch.
+    var snapshotIsCurrent: Bool { detailSource == detailSnapshotSource }
+
     var panelTask: TaskItem? {
         guard let openTask, detailSource == detailSnapshotSource else { return nil }
         return task(openTask)
@@ -1613,11 +1616,16 @@ final class AppModel {
         let source = detailSource, store = store
         do {
             let t = try await trelloAccess()
-            guard source == detailSource else { return false }
+            guard source == detailSource else { return false } // nothing posted: the board changed before the POST
             let r = await Web.load(t.writer.comment(card: card, text: text), store: store)
-            guard source == detailSource else { return false }
-            guard r.status == 200 else { overrideFailed(card, text, title, r.status.map { String(localized: "The comment was refused (error \($0)).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "The comment could not be sent.", table: "AppMessages", bundle: .cherry)); return false }
-            noteSentComment(card, (try? decodeComment(r.data)) ?? TrelloComment(at: Date(), text: text))
+            // CF-644 F3: a comment the store took is delivered, even if the board changed while it was on its way;
+            // only the open board's views are left alone then.
+            let outcome = overrideDelivery(status: r.status, sameBoard: source == detailSource)
+            guard outcome.delivered else {
+                if outcome.updateBoard { overrideFailed(card, text, title, r.status.map { String(localized: "The comment was refused (error \($0)).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "The comment could not be sent.", table: "AppMessages", bundle: .cherry)) }
+                return false
+            }
+            if outcome.updateBoard { noteSentComment(card, (try? decodeComment(r.data)) ?? TrelloComment(at: Date(), text: text)) }
             say(String(localized: "Your text went to the builder as an override.", table: "AppMessages", bundle: .cherry))
             return true
         } catch { overrideFailed(card, text, title, "\(error)."); return false }

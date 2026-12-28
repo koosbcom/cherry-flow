@@ -1530,6 +1530,9 @@
   }
  },
  "Operator": {
+  "This run's card is not on the board that is open now.": {
+   "-": "This run's card is not on the board that is open now."
+  },
   "%lld answered, %lld brought to you, %lld timed out.": {
    "-": "%lld answered, %lld brought to you, %lld timed out."
   },

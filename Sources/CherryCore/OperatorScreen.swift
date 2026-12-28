@@ -65,14 +65,37 @@ func operatorTarget(_ card: String, dispatcher: DispatcherData) -> String? {
     return dispatcher.cards.filter { $0.value.shortLink == card }.keys.sorted().first
 }
 
-/// The screen for these runs at `now`. `dispatcher` is nil when its files could not be read; 'Change this' is then off.
-public func operatorScreen(runs: [OperatorRun], dispatcher: DispatcherData?, now: Date) -> OperatorScreenModel {
+/// The cards of the board that is open now, by the dispatcher's key (or short link), with their project. A run's card
+/// number only means the same card on the board the run came from, so 'Change this' needs the card here, in the run's
+/// project.
+public struct OperatorBoard: Equatable, Sendable {
+    public var projects: [String: String]
+    public init(projects: [String: String]) { self.projects = projects }
+}
+
+/// Whether the run's card is the open board's card of that number: same project on the board, and the same repo in the
+/// dispatcher's state when both name one.
+func operatorSameCard(_ run: OperatorRun, target: String, dispatcher: DispatcherData, board: OperatorBoard?) -> Bool {
+    guard let board, board.projects[target] == run.project || board.projects[run.card] == run.project else { return false }
+    if let repo = run.repo, let known = dispatcher.cards[target]?.repo, repo.lowercased() != known.lowercased() { return false }
+    return true
+}
+
+/// The screen for these runs at `now`. `dispatcher` is nil when its files could not be read, and `board` when no board
+/// is open; 'Change this' is then off.
+public func operatorScreen(runs: [OperatorRun], dispatcher: DispatcherData?, board: OperatorBoard? = nil, now: Date) -> OperatorScreenModel {
     let share = operatorShare(runs, now: now)
     let rows = operatorHistory(runs, now: now).map { run -> OperatorScreenRow in
         let target = dispatcher.flatMap { operatorTarget(run.card, dispatcher: $0) } ?? run.card
         let change: OperatorChangeThis
         if let dispatcher {
-            change = overrideProblem(card: target, dispatcher: dispatcher).map(OperatorChangeThis.unavailable) ?? .available
+            if let why = overrideProblem(card: target, dispatcher: dispatcher) {
+                change = .unavailable(why)
+            } else if !operatorSameCard(run, target: target, dispatcher: dispatcher, board: board) {
+                change = .unavailable(coreText("This run's card is not on the board that is open now.", table: "Operator"))
+            } else {
+                change = .available
+            }
         } else {
             change = .unavailable(coreText("The dispatcher's files could not be read.", table: "Operator"))
         }
@@ -100,7 +123,7 @@ public func operatorChangeProblem(_ text: String) -> String? {
     let said = overrideBody(text)
     if said.isEmpty { return coreText("Write what the builder should change.", table: "Operator") }
     if looksSigned(operatorOverride(text)) { return coreText("The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar.", table: "Operator") }
-    if operatorOverride(said).utf16.count > commentLimit { return coreText("A comment holds at most 16,384 characters.", table: "Operator") }
+    if operatorOverride(text).utf16.count > commentLimit { return coreText("A comment holds at most 16,384 characters.", table: "Operator") }
     return nil
 }
 
@@ -124,4 +147,56 @@ public func operatorChange(_ row: OperatorScreenRow, text: String) -> Result<Str
 /// Why 'Change this' sent nothing.
 public struct OperatorChangeRefusal: Error, Equatable, Sendable {
     public var reason: String
+}
+
+/// What reading runs.jsonl found.
+public enum OperatorRunsRead: Equatable, Sendable {
+    /// No file yet: no runs.
+    case missing
+    /// Same date and size as the last read.
+    case unchanged
+    case read(Data, stamp: String)
+    /// The file or its folder can't be reached. Keep the last runs and show this.
+    case unreadable(String)
+}
+
+/// Reads the runs file unless its date and size match `after`. Only a file that is confirmed absent is `missing`; any
+/// other failure, such as a folder without permission, is `unreadable`.
+public func readOperatorRunsFile(_ url: URL, after stamp: String?) -> OperatorRunsRead {
+    func unreadable(_ error: Error) -> OperatorRunsRead {
+        .unreadable(coreText("The runs file could not be read: %@", table: "Operator", error.localizedDescription))
+    }
+    let attributes: [FileAttributeKey: Any]
+    do {
+        attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    } catch {
+        return isNoSuchFile(error) ? .missing : unreadable(error)
+    }
+    let now = "\(attributes[.modificationDate] as? Date ?? .distantPast) \(attributes[.size] as? Int ?? 0)"
+    if now == stamp { return .unchanged }
+    do {
+        return .read(try Data(contentsOf: url), stamp: now)
+    } catch {
+        return isNoSuchFile(error) ? .missing : unreadable(error)
+    }
+}
+
+private func isNoSuchFile(_ error: Error) -> Bool {
+    let e = error as NSError
+    if e.domain == NSCocoaErrorDomain, e.code == NSFileReadNoSuchFileError || e.code == NSFileNoSuchFileError { return true }
+    if e.domain == NSPOSIXErrorDomain, e.code == Int(ENOENT) { return true }
+    if let under = e.userInfo[NSUnderlyingErrorKey] as? NSError, under.domain == NSPOSIXErrorDomain { return under.code == Int(ENOENT) }
+    return false
+}
+
+/// What became of an override comment: whether the store took it, and whether the board it was sent from is still
+/// open, so the app may touch that board's views. A comment the store took is delivered whatever is open now.
+public struct OverrideDelivery: Equatable, Sendable {
+    public var delivered: Bool
+    public var updateBoard: Bool
+    public init(delivered: Bool, updateBoard: Bool) { self.delivered = delivered; self.updateBoard = updateBoard }
+}
+
+public func overrideDelivery(status: Int?, sameBoard: Bool) -> OverrideDelivery {
+    OverrideDelivery(delivered: status == 200, updateBoard: sameBoard)
 }
