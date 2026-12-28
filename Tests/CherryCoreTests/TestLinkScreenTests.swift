@@ -548,4 +548,3 @@ import Testing
         #expect(marked.stages[1].testLink?.deletedAt == noon)
     }
 }
-
