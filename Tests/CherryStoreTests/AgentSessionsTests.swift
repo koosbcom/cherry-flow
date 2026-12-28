@@ -47,6 +47,7 @@ private actor SessionDriverFake: AgentDriver {
     private var sendFails = false
 
     func failSends() { sendFails = true }
+    func allowSends() { sendFails = false }
 
     func send(_ text: String) async throws {
         guard sendFails else { return sent.append(text) }
@@ -223,6 +224,28 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
             try await restarted.send(other, text: "Use the sunny bed.", delivery: "op-CF-9-1")
             #expect(try await userTexts(id) == before + ["Water the beds.", "Water the beds."])
             #expect(try await userTexts(other).last == "Use the sunny bed.")
+        }
+    }
+
+    @Test("CF-645 F7 a send the provider refused keeps its delivery ID retryable, and the retry delivers once")
+    func refusedDeliveryRetries() async throws {
+        try await withDatabase { path in
+            let supervisor = try sessions(path: path)
+            let id = try await start(supervisor)
+            await claude.failSends()
+            await #expect(throws: SessionDriverFakeError.self) {
+                try await supervisor.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            }
+            #expect(await claude.sent.isEmpty)
+            await claude.allowSends()
+            try await supervisor.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            #expect(await claude.sent == ["Use the sunny bed."], "the retry is delivered")
+            // Accepted now, so the same ID again, here or after a restart, sends nothing.
+            try await supervisor.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            try await sessions(path: path).send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            #expect(await claude.sent == ["Use the sunny bed."])
+            let users = try await supervisor.events(id, since: 0).filter { $0.type == "user" }
+            #expect(users.filter { $0.json.contains(#""delivery":"op-CF-9-1""#) }.count == 1, "only the accepted send holds the ID")
         }
     }
 

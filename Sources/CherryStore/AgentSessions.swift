@@ -173,9 +173,20 @@ public actor AgentSessions {
     }
 
     /// A `delivery` ID makes the message idempotent: it is kept in the user event saved before delivery, and a session
-    /// that already has a user event with that ID returns without sending anything (CF-645).
+    /// that already has a user event with that ID returns without sending anything (CF-645). A send that fails gives
+    /// the ID up again, so the same ID retried after a refusal is delivered.
     public func send(_ id: String, text: String, cwd: URL? = nil, delivery: String? = nil) async throws {
-        if let delivery, try storage.hasDelivery(id, delivery) { return }
+        guard let delivery else { return try await send(id, text: text, cwd: cwd, saving: nil) }
+        if try storage.hasDelivery(id, delivery) { return }
+        do { try await send(id, text: text, cwd: cwd, saving: delivery) } catch {
+            do { try storage.releaseDelivery(id, delivery) } catch let release {
+                log("agent session \(id): delivery \(delivery) could not be released after a failed send: \(release)")
+            }
+            throw error
+        }
+    }
+
+    private func send(_ id: String, text: String, cwd: URL?, saving delivery: String?) async throws {
         let moved = try cwd.map { $0.path != (try storage.read(id)).config.cwd.path } ?? false
         // On the same connection the message must not jump ahead of, or replace, what the agent already said.
         // This is the last save attempt before the message is routed, so a held question is seen below.
@@ -874,6 +885,14 @@ private final class SessionStorage {
         try !db.query("""
             SELECT 1 FROM agent_events WHERE session = ? AND type = 'user' AND json_extract(json, '$.delivery') = ? LIMIT 1
             """, [.text(id), .text(delivery)]).isEmpty
+    }
+
+    /// A send that failed no longer counts as delivered: its user event stays, without the ID.
+    func releaseDelivery(_ id: String, _ delivery: String) throws {
+        try db.run("""
+            UPDATE agent_events SET json = json_remove(json, '$.delivery')
+            WHERE session = ? AND type = 'user' AND json_extract(json, '$.delivery') = ?
+            """, [.text(id), .text(delivery)])
     }
 
     func lastReplyAt(_ id: String) throws -> String? {

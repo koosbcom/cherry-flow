@@ -175,6 +175,27 @@ import Testing
         #expect(users.filter { $0.json.contains(#""delivery":"op-CF-9-1""#) }.count == 1)
     }
 
+    @Test("CF-645 F7 a send the provider refused exits 1, and the same --delivery ID retried delivers once")
+    func refusedDelivery() async throws {
+        let fixture = try SessionCLIFixture()
+        defer { fixture.close() }
+        let id = try fixture.start()
+        await fixture.driver.emit(.sessionID("garden-session"))
+        await fixture.driver.emit(.turnEnded(isError: false, text: "The garden is ready."))
+        try await fixture.until { try await fixture.sessions.status(id).state == "idle" }
+        let message = fixture.folder.appendingPathComponent("message.txt")
+        try Data("Use the sunny bed.".utf8).write(to: message)
+        let args = ["agent", "send", "--thread", id, "--prompt-file", message.path, "--delivery", "op-CF-9-1"]
+        await fixture.driver.refuse(true)
+        #expect(fixture.run(args).status == 1)
+        #expect(await fixture.driver.sends == 0)
+        await fixture.driver.refuse(false)
+        #expect(fixture.run(args).status == 0)
+        #expect(await fixture.driver.sends == 1, "the retry is delivered")
+        #expect(fixture.run(args).status == 0)
+        #expect(await fixture.driver.sends == 1, "and only once")
+    }
+
     @Test("S4 limits returns an array with the deadline of a paused session")
     func limits() async throws {
         let fixture = try SessionCLIFixture()
@@ -273,6 +294,8 @@ private actor SilentDriver: AgentDriver {
     func interrupt() {}
 }
 
+private struct RefusedSend: Error {}
+
 private actor SessionCLIDriver: AgentDriver {
     private var events = AsyncStream<AgentEvent>.makeStream()
     private(set) var cwd: URL?
@@ -294,10 +317,18 @@ private actor SessionCLIDriver: AgentDriver {
         return events.stream
     }
 
-    func send(_ text: String) { sent = text }
+    private(set) var sends = 0
+    private var refuses = false
+
+    func send(_ text: String) throws {
+        if refuses { throw RefusedSend() }
+        sent = text
+        sends += 1
+    }
     func answer(requestId: String, text: String) { answer = text }
     func interrupt() { events.continuation.finish() }
     func emit(_ event: AgentEvent) { events.continuation.yield(event) }
+    func refuse(_ value: Bool) { refuses = value }
 }
 
 private final class SessionCLIFixture: @unchecked Sendable {
