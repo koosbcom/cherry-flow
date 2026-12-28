@@ -76,7 +76,8 @@ public struct ProjectRulesScreen: Sendable {
         var written: ProjectRules?
         do {
             try changeProjectRules(url: url, missingFile: .create) { book in
-                var rules = book[project] ?? ProjectRules()
+                let before = book[project]
+                var rules = before ?? ProjectRules()
                 rules.setRelease(release, now: now)
                 rules.setAutoMerge(autoMerge, now: now)
                 rules.setAutoMergeFeature(autoMergeFeature, now: now)
@@ -84,7 +85,13 @@ public struct ProjectRulesScreen: Sendable {
                 rules.setLint(lint, now: now)
                 rules.setOperator(`operator`, now: now)
                 rules.text = text
-                book[project] = rules
+                if rules.isEmpty, before?.operator == true {
+                    // CF-642 F1: turning the Operator off is written as `operator: false`, even when nothing else is left,
+                    // so the dispatcher reads it off instead of finding the project gone.
+                    book.rules[project] = rules
+                } else {
+                    book[project] = rules
+                }
                 written = book[project]
             }
         } catch {

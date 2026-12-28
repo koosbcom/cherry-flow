@@ -127,6 +127,44 @@ private func opened(_ project: String, _ url: URL) -> ProjectRulesScreen {
         #expect(rawOff?["Storefront"]?["operatorSince"] == nil)
     }
 
+    @Test("F1 turning Operator off when it is the only rule writes operator false, not a dropped project")
+    func operatorOffAsOnlyRule() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        var screen = opened("Storefront", url)
+        screen.operator = true
+        screen.save(now: ago(30))
+
+        var again = opened("Storefront", url)
+        #expect(again.operator && again.text.isEmpty)
+        again.operator = false
+        #expect(again.canSave)
+        again.save(now: noon)
+        #expect(again.problem == nil && !again.operator && !again.canSave)
+        let off = try #require(ProjectRulesBook.load(url: url)["Storefront"])
+        #expect(!off.operator && off.operatorSince == nil)
+        let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [String: Any]]
+        #expect(raw?["Storefront"]?["operator"] as? Bool == false)
+        #expect(raw?["Storefront"]?.keys.contains("operatorSince") == false)
+
+        // Saving off again changes nothing; turning it on again stamps the new time.
+        let reopened = opened("Storefront", url)
+        #expect(!reopened.operator && !reopened.canSave)
+        var on = reopened
+        on.operator = true
+        on.save(now: noon)
+        #expect(ProjectRulesBook.load(url: url)["Storefront"]?.operatorSince == noon)
+    }
+
+    @Test("F1 a project that never had Operator on is still not written when nothing is on")
+    func untouchedProjectStaysOut() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        try ProjectRulesBook(rules: ["Storefront": ProjectRules(text: "Keep PRs small")]).save(url: url)
+        var screen = opened("Storefront", url)
+        screen.text = ""
+        screen.save(now: noon)
+        #expect(ProjectRulesBook.load(url: url)["Storefront"] == nil)
+    }
+
     @Test("D3 refactor and lint each enable Save and are written with their dates; turning one off clears it") func refactorAndLint() throws {
         let url = rulesFile(); defer { cleanUp(url) }
         var screen = opened("Storefront", url)
