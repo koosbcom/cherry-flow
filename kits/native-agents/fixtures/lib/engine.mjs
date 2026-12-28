@@ -1,3 +1,4 @@
+import { parseDecision } from "./core.mjs";
 import { makeProviders } from "./providers.mjs";
 
 export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () => {}, save = () => {} }) {
@@ -16,7 +17,12 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
   const enter = (s, phase) => { log({ card: s.shortLink, from: s.phase, to: phase }); s.phase = phase; s.phaseAt = now(); };
   const pi34Scoped = (s) => s.pi34 === true;
   async function removeTaskClone(card, s) { if (s.clone) s.removedClones = [...(s.removedClones || []), s.clone]; delete s.clone; }
-  async function needSergio(card, s, ask, resume) { s.ask = ask; s.resume = resume; enter(s, "asking"); await say(card, `Sergio ask: ${ask}`); }
+  async function needSergio(card, s, ask, resume) { s.ask = ask; s.resume = resume; enter(s, "asking"); await say(card, `Sergio ask: ${ask}\nReply with a comment on this card; I pass it on and resume.`); }
+
+  async function deliver(card, s, ans, r, who) {
+    if (r.to === "building") await sendTaskBuilder(s, `send answer ${s.shortLink}`, `Answer from ${who}: ${ans}`);
+    enter(s, r.to);
+  }
 
   async function sendTaskBuilder(s, action, prompt) {
     const checkout = "";
@@ -125,7 +131,15 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
       const st = await t3.status(d.thread);
       if (st.state === "error") return needSergio(card, s, `${d.ask} (decider could not run: ${st.lastError || st.state})`, d.resume);
       if (st.state !== "idle") return;
-      s.decided = await t3.read(d.thread);
+      const out = parseDecision(await t3.read(d.thread));
+      await act(`settle decider ${d.thread}`, () => t3.settle(d.thread));
+      if (out.kind === "decision") {
+        await act(`comment ${card.shortLink}: decider decision`, () => trello.comment(card.id, `Decider | ${d.ask.slice(0, 300)}\nDecision: ${out.text.slice(0, 1500)}\nSergio: comment "override: <your call>" here to change it.`));
+        await deliver(card, s, out.text, d.resume, "the decider (acting under the authority Sergio gave root)");
+        return;
+      }
+      const why = out.kind === "escalate" ? out.text : "decider gave no DECISION or ESCALATE line";
+      return needSergio(card, s, `${d.ask}\nDecider escalated: ${why.slice(0, 800)}`, d.resume);
     },
   };
 

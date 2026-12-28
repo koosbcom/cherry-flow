@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -52,14 +53,22 @@ test("apply upgrades the adapter an earlier kit installed and refuses any other"
   runPatch("apply", dir);
   const adapter = join(dir, "lib/agents.mjs");
   const current = readFileSync(adapter, "utf8");
-  const earlier = current
+  // The adapter before CF-638 made a workspace a Git root for full access, and the one before it made no workspace.
+  const previous = current
+    .replace("import { mkdir, mkdtemp, realpath, rm,", "import { mkdir, mkdtemp, rm,")
+    .replace(/async function gitRoot\(dir\) \{\n(?:.*\n)*?\}\n\n/, "")
+    .replace(/      if \(clone == null\) \{\n        (await mkdir\(cwd, \{ recursive: true \}\);)\n(?:        .*\n)*      \}\n/, "      if (clone == null) $1\n");
+  assert.equal(createHash("sha256").update(previous).digest("hex"), "3b1863ebe2bfc7a9b88b1bbf07e0fd8d8a2ac669455b4eeeb7d3aae51e470608");
+  const earliest = previous
     .replace("import { mkdir, mkdtemp,", "import { mkdtemp,")
     .replace(/      \/\/ A project without task clones[^\n]*\n      if \(clone == null\)[^\n]*\n/, "");
-  writeFileSync(adapter, earlier);
-  runPatch("check", dir);
-  assert.equal(readFileSync(adapter, "utf8"), earlier);
-  runPatch("apply", dir);
-  assert.equal(readFileSync(adapter, "utf8"), current);
+  for (const earlier of [previous, earliest]) {
+    writeFileSync(adapter, earlier);
+    runPatch("check", dir);
+    assert.equal(readFileSync(adapter, "utf8"), earlier);
+    runPatch("apply", dir);
+    assert.equal(readFileSync(adapter, "utf8"), current);
+  }
   writeFileSync(adapter, current + "// edited by hand\n");
   assert.throws(() => runPatch("apply", dir), /already exists with different contents/);
 });
@@ -231,20 +240,23 @@ const claudePick = { provider: "claudeAgent", model: "garden-claude" };
 async function lostSessionEngine(t, { failure = lost, dir = undefined, state = undefined, repo = {} } = {}) {
   if (!dir) { dir = setup(t); runPatch("apply", dir); }
   const { makeEngine } = await import(pathToFileURL(join(dir, "lib/engine.mjs")));
-  const f = { dir, gone: new Set(), starts: [], comments: [], events: [], saved: [], failStart: null, failComment: null };
+  const f = { dir, gone: new Set(), starts: [], comments: [], events: [], saved: [], sent: [], settled: [], failStart: null, failComment: null };
   let next = 0;
   f.t3 = {
     start: async (args) => {
       if (f.failStart) throw f.failStart;
       f.starts.push(args); return `cf-session-${++next}`;
     },
-    status: async (id) => { if (f.gone.has(id)) throw failure(); return { state: "running" }; },
-    read: async () => "VERDICT: PASS",
+    status: async (id) => { if (f.gone.has(id)) throw failure(); return { state: f.idle?.has(id) ? "idle" : "running" }; },
+    read: async (id) => f.replies?.[id] ?? "VERDICT: PASS",
+    send: async (id, text) => { f.sent.push({ id, text }); },
+    settle: async (id) => { f.settled.push(id); },
     limits: async () => [],
   };
   f.cfg = { repo: { builder: claudePick, verifier: codexPick, decider: claudePick, ...repo }, configJson: {}, maxDecisions: 2 };
   f.state = state ?? { cards: { card: { shortLink: "CF-9", repo: "example/garden", head: "abc1234", reviews: 2, decisions: 0 } } };
-  const trello = { comment: async (text) => { if (f.failComment?.test(text)) throw new Error("Trello is down"); f.comments.push(text); } };
+  // say() passes the text alone; the decider's decision comment passes the card id first, as the real engine does.
+  const trello = { comment: async (...args) => { const text = args.at(-1); if (f.failComment?.test(text)) throw new Error("Trello is down"); f.comments.push(text); } };
   f.make = () => makeEngine({ cfg: f.cfg, state: f.state, t3: f.t3, trello, log: (o) => f.events.push(o),
     save: () => f.saved.push(JSON.parse(JSON.stringify(f.state))) });
   f.engine = f.make();
@@ -631,5 +643,326 @@ test("CF-597 AC6 apply upgrades a dispatcher with today's kit, and applying agai
       assert.throws(() => runPatch(mode, copy), /existing backup differs/);
       assert.deepEqual(snapshot(copy), before);
     }
+  }
+});
+
+// CF-638: the decider runs the commands its prompt asks for, and every run ends in DECISION or ESCALATE.
+const earlierKit = (patches, added) => patches.map(([file, edits]) => [file, edits.filter((edit) => !added.includes(edit))]);
+
+test("S4 decider launch carries full access", async (t) => {
+  const f = await lostSessionEngine(t);
+  await f.engine.decide(f.card, f.s, "Builder asks: thyme or basil?", { to: "building" });
+  await f.engine.groomStart({ id: "todo", shortLink: "CF-10", name: "Garden Office: plant" }, f.cfg.repo);
+  assert.equal(f.starts.length, 2);
+  assert.deepEqual(f.starts.map(({ title, role, access }) => ({ title, role, access })), [
+    { title: "DSP CF-9 decide", role: "decider", access: "full" },
+    { title: "DSP CF-10 groom", role: "decider", access: "full" },
+  ]);
+});
+
+test("S4 a dispatcher with the earlier kit gets only the decider pairs, and applying again changes nothing", async (t) => {
+  const { run, patches, deciderEngine } = await import("./patch-dispatcher.mjs");
+  const dir = setup(t);
+  const original = snapshot(dir);
+  run(["apply", dir], earlierKit(patches, deciderEngine));
+  const earlier = snapshot(dir);
+  const engine = join(dir, "lib/engine.mjs");
+  assert.ok(!earlier[engine].includes('access: "full", prompt: decisions'));
+  runPatch("check", dir);
+  assert.deepEqual(snapshot(dir), earlier);
+  runPatch("apply", dir);
+  const upgraded = snapshot(dir);
+  const { patch } = await import("./patch-dispatcher.mjs");
+  assert.equal(upgraded[engine], patch(earlier[engine], "lib/engine.mjs", deciderEngine).output, "only the new pairs were applied");
+  assert.equal(upgraded[engine + ".before-native-agents"], original[engine], "the backup keeps the file from before any kit");
+  for (const path of Object.keys(earlier)) if (path !== engine) assert.equal(upgraded[path], earlier[path], path);
+  runPatch("apply", dir);
+  assert.deepEqual(snapshot(dir), upgraded);
+});
+
+test("S4 an engine that task-clone upgraded after the earlier kit still gets the decider pairs", async (t) => {
+  const { run, patches, deciderEngine } = await import("./patch-dispatcher.mjs");
+  const engineOf = (dir) => join(dir, "lib/engine.mjs");
+  const read = (path) => readFileSync(path, "utf8");
+  // Stands in for task-clone's patchEngine: its later revision rewrites its own lines in an engine this kit patched.
+  const upgrade = (source) => source.replace("  // task-clone kit revision 3\n", "  // task-clone kit revision 4\n  const sweepTaskClones = async () => {};\n");
+  function earlierDispatcher() {
+    const dir = setup(t);
+    writeFileSync(engineOf(dir), read(engineOf(dir)).replace("  const dry = false;\n", "  const dry = false;\n  // task-clone kit revision 3\n"));
+    run(["apply", dir], earlierKit(patches, deciderEngine));
+    writeFileSync(engineOf(dir), upgrade(read(engineOf(dir))));
+    return dir;
+  }
+
+  const dir = earlierDispatcher();
+  const backup = read(engineOf(dir) + ".before-native-agents");
+  run(["check", dir], patches, { upgrade });
+  run(["apply", dir], patches, { upgrade });
+  const upgraded = read(engineOf(dir));
+  assert.ok(upgraded.includes('role: "decider", provider: who.provider, access: "full",'));
+  assert.ok(upgraded.includes("const sweepTaskClones"));
+  assert.equal(read(engineOf(dir) + ".before-native-agents"), backup);
+  const again = snapshot(dir);
+  run(["apply", dir], patches, { upgrade });
+  assert.deepEqual(snapshot(dir), again);
+
+  // Any difference beyond task-clone's upgrade is refused: a backup whose settings changed, or an engine edited by hand.
+  const changedBackup = earlierDispatcher();
+  writeFileSync(engineOf(changedBackup) + ".before-native-agents",
+    read(engineOf(changedBackup) + ".before-native-agents").replace("const dry = false;", "const dry = true;"));
+  const editedEngine = earlierDispatcher();
+  writeFileSync(engineOf(editedEngine), read(engineOf(editedEngine)).replace("revision 4\n", "revision 4\n  const edited = true;\n"));
+  for (const refused of [changedBackup, editedEngine]) {
+    const before = snapshot(refused);
+    for (const mode of ["check", "apply"]) {
+      assert.throws(() => run([mode, refused], patches, { upgrade }), /existing backup differs/);
+      assert.deepEqual(snapshot(refused), before);
+    }
+  }
+});
+
+test("S4 check stops on a missing decider anchor", async (t) => {
+  const { run, patches, deciderEngine } = await import("./patch-dispatcher.mjs");
+  const dir = setup(t);
+  run(["apply", dir], earlierKit(patches, deciderEngine));
+  const engine = join(dir, "lib/engine.mjs");
+  writeFileSync(engine, readFileSync(engine, "utf8").replace('card: s.shortLink, role: "decider", provider: who.provider,', 'card: s.shortLink, role: "decider", provider: pick.provider,'));
+  const before = snapshot(dir);
+  for (const mode of ["check", "apply"]) {
+    let failure;
+    try { runPatch(mode, dir); } catch (error) { failure = error; }
+    assert.ok(failure, `${mode} must fail`);
+    assert.notEqual(failure.status, 0);
+    assert.match(String(failure.stderr), /lib\/engine\.mjs: expected one anchor for card: s\.shortLink, role: "decider", provider: who\.provider,/);
+    assert.deepEqual(snapshot(dir), before);
+  }
+});
+
+async function decided(t, reply, repoConfig = {}, ask = "Builder asks: thyme or basil?") {
+  const f = await lostSessionEngine(t);
+  Object.assign(f.cfg, repoConfig);
+  // Like Trello, the card store refuses a comment over 16,384 characters, counting the "Dispatcher | " the engine adds.
+  if (!repoConfig.store) f.failComment = { test: (text) => `Dispatcher | ${text}`.length > 16_384 };
+  f.s.builder = "cf-builder";
+  await f.engine.decide(f.card, f.s, ask, { to: "building" });
+  f.idle = new Set(["cf-session-1"]);
+  f.replies = { "cf-session-1": reply };
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.deepEqual(f.settled, ["cf-session-1"]);
+  return f;
+}
+
+test("S4 DECISION resumes the builder", async (t) => {
+  const f = await decided(t, "I read the diff with gh pr diff.\n\nDECISION: Plant thyme in the north bed.\n");
+  assert.equal(f.s.phase, "building");
+  assert.deepEqual(f.sent, [{ id: "cf-builder", text: "Answer from the decider (acting under the authority Sergio gave root): Plant thyme in the north bed." }]);
+  assert.ok(f.comments.some((text) => text.includes("Decision: Plant thyme in the north bed.")));
+  assert.equal(f.s.ask, undefined);
+});
+
+test("S4 ESCALATE asks with Decider escalated", async (t) => {
+  const f = await decided(t, "Basil costs money.\n**ESCALATE:** a new seed vendor; I recommend thyme.");
+  assert.equal(f.s.phase, "asking");
+  assert.equal(f.s.ask, "Builder asks: thyme or basil?\nDecider escalated: a new seed vendor; I recommend thyme.");
+  assert.deepEqual(f.s.resume, { to: "building" });
+  assert.deepEqual(f.sent, []);
+});
+
+test("S4 output without DECISION or ESCALATE escalates", async (t) => {
+  const replies = {
+    "no marker": ["I could not run gh pr diff.", "I could not run gh pr diff."],
+    empty: ["  \n", "the decider gave no reply"],
+    "a marker with no text": ["DECISION:", "DECISION:"],
+    "both on the last line": ["DECISION: thyme ESCALATE: basil", "DECISION: thyme ESCALATE: basil"],
+    "text after the decision": ["DECISION: plant thyme.\nLet me know if you need more.", "DECISION: plant thyme.\nLet me know if you need more."],
+    "lowercase marker": ["decision: plant thyme", "decision: plant thyme"],
+    "ESCALATE then DECISION": ["ESCALATE: Ask Sergio.\nDECISION: Proceed.", "ESCALATE: Ask Sergio.\nDECISION: Proceed."],
+    "DECISION then ESCALATE": ["DECISION: Proceed.\n**ESCALATE:** Ask Sergio.", "DECISION: Proceed.\n**ESCALATE:** Ask Sergio."],
+    "both words on an earlier line": ["DECISION: thyme ESCALATE: basil\nDECISION: Proceed.", "DECISION: thyme ESCALATE: basil\nDECISION: Proceed."],
+    "a verdict word after a space or a bracket": ["Not (ESCALATE: yet).\nDECISION: Proceed.", "Not (ESCALATE: yet).\nDECISION: Proceed."],
+  };
+  for (const [name, [reply, why]] of Object.entries(replies)) {
+    const f = await decided(t, reply);
+    assert.equal(f.s.phase, "asking", name);
+    assert.equal(f.s.ask, `Builder asks: thyme or basil?\nDecider escalated: ${why}`, name);
+    assert.deepEqual(f.sent, [], name);
+    assert.ok(f.comments.some((text) => text.startsWith("Sergio ask: Builder asks: thyme or basil?\nDecider escalated:")), name);
+  }
+});
+
+test("CF-597 with S4 a replaced decider keeps one decision, starts with full access, and its DECISION resumes the builder", async (t) => {
+  const f = await lostSessionEngine(t);
+  f.s.builder = "cf-builder";
+  await f.engine.decide(f.card, f.s, "Builder asks: thyme or basil?", { to: "building" });
+  f.gone.add("cf-session-1");
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.equal(f.s.decisions, 1, "the swap does not count as a second decision");
+  assert.deepEqual(f.starts.map(({ access }) => access), ["full", "full"]);
+  f.idle = new Set(["cf-session-2"]);
+  f.replies = { "cf-session-2": "DECISION: Plant thyme." };
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.equal(f.s.decisions, 1);
+  assert.equal(f.s.phase, "building");
+  assert.deepEqual(f.sent.map(({ id }) => id), ["cf-builder"]);
+});
+
+test("S4 a malformed reply longer than 800 characters reaches Decisions whole", async (t) => {
+  for (const reply of [
+    `${"I compared both beds. ".repeat(60)}The final detail: basil needs a new vendor.`,
+    `The opening detail: thyme is cheaper. ${"x".repeat(15_500)} The final detail.`,
+  ]) {
+    assert.ok(reply.length > 800);
+    const f = await decided(t, reply);
+    assert.equal(f.s.ask, `Builder asks: thyme or basil?\nDecider escalated: ${reply}`);
+    assert.ok(f.comments.includes(`Sergio ask: Builder asks: thyme or basil?\nDecider escalated: ${reply}\nReply with a comment on this card; I pass it on and resume.`));
+  }
+});
+
+test("S4 a dispatcher with an earlier version of this card's kit is upgraded, and applying again changes nothing", async (t) => {
+  const { run, patches, deciderEngine } = await import("./patch-dispatcher.mjs");
+  const engine = (dir) => join(dir, "lib/engine.mjs");
+  const fresh = setup(t);
+  runPatch("apply", fresh);
+  const current = readFileSync(engine(fresh), "utf8");
+  // The kit as this card first shipped it, without the whole-reply pair, and as the first correction shipped it.
+  const [verdict, escalation] = deciderEngine.slice(2);
+  const versions = {
+    df405d7: deciderEngine.filter((edit) => edit !== escalation).map((edit) => edit === verdict ? [edit[0], edit[2][0]] : edit),
+    "72cfa37": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][1]] : edit === escalation ? [edit[0], edit[2][2]] : edit),
+    "6c52597": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][2]] : edit === escalation ? [edit[0], edit[2][1]] : edit),
+    bbc1091: deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][3]] : edit === escalation ? [edit[0], edit[2][0]] : edit),
+    "5bf3d64": deciderEngine.map((edit) => edit === escalation ? [edit[0], edit[2][3]] : edit),
+  };
+  for (const [name, earlier] of Object.entries(versions)) {
+    const dir = setup(t);
+    const original = snapshot(dir);
+    run(["apply", dir], patches.map(([file, edits]) => [file, file === "lib/engine.mjs" ? [...edits.filter((edit) => !deciderEngine.includes(edit)), ...earlier] : edits]));
+    const installed = readFileSync(engine(dir), "utf8");
+    assert.notEqual(installed, current, name);
+    runPatch("check", dir);
+    runPatch("apply", dir);
+    const upgraded = snapshot(dir);
+    assert.equal(upgraded[engine(dir)], current, `${name}: the same engine as a new install`);
+    assert.equal(upgraded[engine(dir) + ".before-native-agents"], original[engine(dir)], `${name}: the backup keeps the file from before any kit`);
+    runPatch("apply", dir);
+    assert.deepEqual(snapshot(dir), upgraded, `${name}: a second apply changes nothing`);
+  }
+});
+
+test("S4 a full-access session without a clone starts at the root of a Git work tree", async (t) => {
+  const { agentCli } = await import("./agents.mjs");
+  const home = mkdtempSync(join(tmpdir(), "native-agents-home-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome; });
+  const log = join(home, "args.log");
+  const bin = join(home, "cherry-flow");
+  writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nprintf '{"thread":"cf-1"}\\n'\n`, { mode: 0o700 });
+  const agents = agentCli({ bin });
+  const workspace = (name) => join(home, "Library/Application Support/Cherry Flow/workspaces", name);
+  // The check ClaudeDriver makes before a full-access session.
+  const driverAccepts = (dir) => execFileSync("git", ["rev-parse", "--is-inside-work-tree", "--show-prefix"], { cwd: dir, encoding: "utf8" }) === "true\n\n";
+
+  await agents.start({ workspaceProject: "Garden Office", title: "DSP CF-10 groom", prompt: "Decide.", role: "decider", access: "full", provider: "claudeAgent" });
+  assert.ok(driverAccepts(workspace("Garden Office")));
+  await agents.start({ workspaceProject: "Garden Office", title: "DSP CF-9 decide", prompt: "Decide.", role: "decider", access: "full", provider: "claudeAgent" });
+  assert.ok(driverAccepts(workspace("Garden Office")), "a second start keeps the same repository");
+
+  await agents.start({ workspaceProject: "Seed Shop", title: "Chat", prompt: "Hi.", provider: "claudeAgent" });
+  assert.throws(() => readdirSync(join(workspace("Seed Shop"), ".git")), { code: "ENOENT" }, "a read-only session gets no repository");
+
+  const clone = join(home, "clone");
+  execFileSync("git", ["init", "--quiet", clone]);
+  await agents.start({ workspaceProject: "Garden Office", clone: { path: clone }, title: "DSP CF-9 decide", prompt: "Decide.", role: "decider", access: "full", provider: "claudeAgent" });
+  const lines = readFileSync(log, "utf8").trim().split("\n");
+  assert.equal(lines.length, 4);
+  assert.ok(lines[3].includes(`--cwd ${clone} `));
+  assert.ok(lines[3].includes("--access=full"));
+});
+
+test("S4 a word that only ends in a verdict word is not one", async (t) => {
+  for (const word of ["MUST_ESCALATE:", "NOESCALATE:", "ÉESCALATE:", "E\u0301ESCALATE:", "٣ESCALATE:", "日ESCALATE:", "x_DECISION:"]) {
+    const f = await decided(t, `I checked ${word} it is false.\nDECISION: Plant thyme.`);
+    assert.equal(f.s.phase, "building", word);
+    assert.deepEqual(f.sent.map(({ text }) => text), ["Answer from the decider (acting under the authority Sergio gave root): Plant thyme."], word);
+  }
+  // Two real verdict words still escalate, after punctuation or a space in any script.
+  for (const reply of ["I checked «ESCALATE: no».\nDECISION: Plant thyme.", "Primeiro ESCALATE: não.\nDECISION: Plant thyme."]) {
+    const f = await decided(t, reply);
+    assert.equal(f.s.ask, `Builder asks: thyme or basil?\nDecider escalated: ${reply}`);
+  }
+});
+
+test("S4 a 20,000-character reply reaches CherryAgent whole and a Trello comment within 16,384 characters", async (t) => {
+  const reply = `The opening detail: thyme is cheaper. ${"x".repeat(20_000)} The final detail: basil needs a new vendor.`;
+  const shortAsk = "Builder asks: thyme or basil?";
+  // CherryAgent: the whole ask and the whole reply.
+  const cherry = await decided(t, reply, { store: { kind: "cherry", socket: "/tmp/cherry.sock" } });
+  assert.equal(cherry.s.ask, `${shortAsk}\nDecider escalated: ${reply}`);
+  assert.ok(cherry.comments.some((text) => text.includes(`Decider escalated: ${reply}\n`)));
+  // Trello refuses a comment over 16,384 characters. The posted comment is "Dispatcher | " and needSergio's whole text.
+  const longAsk = `Builder asks: the opening of the question. ${"q".repeat(16_250)} The end of the question?`;
+  for (const [ask, answer] of [[shortAsk, reply], [longAsk, reply], [longAsk, "A short reply with no verdict."]]) {
+    const f = await decided(t, answer, {}, ask);
+    const comment = f.comments.find((text) => text.startsWith("Sergio ask:"));
+    assert.ok(comment, "the request for a decision was posted");
+    assert.ok(`Dispatcher | ${comment}`.length <= 16_384, `${`Dispatcher | ${comment}`.length} characters`);
+    assert.equal(f.s.phase, "asking");
+    assert.ok(f.s.ask.startsWith(ask.slice(0, 40)), "the ask keeps its start");
+    assert.ok(f.s.ask.includes(ask.slice(-25) + "\nDecider escalated: "), "the ask keeps its end");
+    const why = f.s.ask.slice(f.s.ask.indexOf("\nDecider escalated: ") + "\nDecider escalated: ".length);
+    assert.ok(why.startsWith(answer.slice(0, 30)), "the reply keeps its start");
+    assert.ok(why.endsWith(answer.slice(-30)), "the reply keeps its end");
+    if (ask.length + answer.length > 16_000) assert.match(comment, /\[… \d+ characters, cut here\. The whole text is in thread cf-session-1\. …\]/);
+    else assert.equal(why, answer);
+  }
+});
+
+test("S4 a Trello cut through emoji keeps each emoji whole", async (t) => {
+  // 🪴 is two UTF-16 units: 7,000 of them, with a long reply, force the question's middle to be cut. Prefixes of both parities put the cut points on either half of a pair.
+  for (const pad of ["", "a"]) {
+    const ask = `Builder asks: ${pad}${"🪴".repeat(7_000)} Which bed?`;
+    const reply = `${pad}${"🌿".repeat(10_000)} No verdict here.`;
+    for (const [question, answer] of [[ask, "A short reply with no verdict."], [ask, reply], ["Builder asks: thyme or basil?", reply]]) {
+      const f = await decided(t, answer, {}, question);
+      const comment = f.comments.find((text) => text.startsWith("Sergio ask:"));
+      assert.ok(comment, "the request for a decision was posted");
+      // A lone half of a surrogate pair reaches Trello as "�".
+      assert.ok(comment.isWellFormed() && f.s.ask.isWellFormed(), "no emoji is split");
+      assert.ok(`Dispatcher | ${comment}`.length <= 16_384, `${`Dispatcher | ${comment}`.length} characters`);
+      if (question.length + answer.length > 16_200) assert.match(comment, /\[… \d+ characters, cut here\. The whole text is in thread cf-session-1\. …\]/);
+      assert.ok(f.s.ask.includes(" Which bed?\nDecider escalated: ") || question.endsWith("basil?"));
+      assert.equal(f.s.phase, "asking");
+    }
+  }
+});
+
+test("S4 a groomer and a decider without a clone start where the driver's full-access check passes", async (t) => {
+  const dir = setup(t);
+  runPatch("apply", dir);
+  const { makeEngine } = await import(pathToFileURL(join(dir, "lib/engine.mjs")));
+  const { agentCli } = await import(pathToFileURL(join(dir, "lib/agents.mjs")));
+  const home = join(dir, "home");
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome; });
+  const bin = join(dir, "cherry-flow"), log = join(dir, "args.log");
+  writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nprintf '{"thread":"cf-1"}\\n'\n`, { mode: 0o700 });
+  const state = { cards: { card: { shortLink: "CF-9", repo: "example/garden", business: "Garden Office", head: "abc1234", decisions: 0 } } };
+  const engine = makeEngine({ cfg: { repo: { builder: claudePick, verifier: codexPick, decider: claudePick }, configJson: {}, maxDecisions: 2 },
+    state, t3: { ...agentCli({ bin }), limits: async () => [] }, trello: { comment: async () => {} } });
+  await engine.groomStart({ id: "todo", shortLink: "CF-10", name: "Garden Office: plant" }, { decider: claudePick });
+  await engine.decide({ id: "card", shortLink: "CF-9" }, state.cards.card, "Builder asks: thyme or basil?", { to: "building" });
+  const starts = readFileSync(log, "utf8").trim().split("\n");
+  assert.equal(starts.length, 2);
+  for (const [line, title] of starts.map((line, i) => [line, ["DSP CF-10 groom", "DSP CF-9 decide"][i]])) {
+    assert.ok(line.includes(`--title=${title}`) && line.includes("--access=full") && line.includes("--role=decider"), line);
+    const cwd = /--cwd (.+?) --prompt-file/.exec(line)[1];
+    assert.equal(cwd, join(home, "Library/Application Support/Cherry Flow/workspaces/Garden Office"));
+    // ClaudeDriver.checkDirectory runs this in the session folder and needs "true" and an empty prefix.
+    const check = execFileSync("git", ["rev-parse", "--is-inside-work-tree", "--show-prefix"], { cwd, encoding: "utf8" });
+    t.diagnostic(`${title}: git rev-parse --is-inside-work-tree --show-prefix in ${cwd} -> ${JSON.stringify(check)}`);
+    assert.equal(check, "true\n\n");
   }
 });

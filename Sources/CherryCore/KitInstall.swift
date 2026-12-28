@@ -20,7 +20,14 @@ private let nativeAgentsMarkers = [
     ("lib/overrides.mjs", "out.soleProvider = o.connectedProviders[0]"),
     ("lib/overrides.mjs", "an added business's WIP must be 1 to 20; ignored"),
     ("lib/engine.mjs", "async function waitForQuota(card, role, until)"),
-    ("lib/engine.mjs", "async function liveSession(card, s, role, thread)")
+    ("lib/engine.mjs", "async function liveSession(card, s, role, thread)"),
+    // The decider and the groomer each start with full access, and a reply outside the closed format escalates whole (CF-638).
+    ("lib/engine.mjs", #"card: s.shortLink, role: "decider", provider: who.provider, access: "full","#),
+    ("lib/engine.mjs", #"card: c.shortLink, role: "decider", provider: who.provider, access: "full","#),
+    ("lib/engine.mjs", #"const both = /(?<![\p{L}\p{M}\p{N}_])DECISION:/u.test(reply)"#),
+    ("lib/engine.mjs", "characters, cut here. The whole text is in thread"),
+    // The Trello cut keeps each surrogate pair (an emoji) whole.
+    ("lib/engine.mjs", "const pairHalf = (i, high) =>")
 ]
 
 private func nativeAgentsInstalled(dispatcher: URL, kit: URL, files: FileManager) -> Bool {
