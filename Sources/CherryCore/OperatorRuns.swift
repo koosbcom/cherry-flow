@@ -19,6 +19,8 @@ import Foundation
 //    or
 //        ESCALATE: <question for the owner>
 //        CATEGORY: <one of the owner's categories>
+//        EVIDENCE:
+//        - <file:line, command output, PR or doc quoted>     (one or more)
 //        RECOMMENDATION: <what the Operator would do>
 //        OPTIONS:
 //        - <option>                                          (one or more)

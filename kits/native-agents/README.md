@@ -127,12 +127,15 @@ EVIDENCE:
 - Tests/NetTests/RetryTests.swift covers it.
 ```
 
-An escalation needs a category, a recommendation and at least one option;
+An escalation needs a category, at least one evidence line, a recommendation
+and at least one option;
 `SPLIT:` is optional:
 
 ```text operator-agent-escalate
 ESCALATE: Charge the new export by page or by file?
 CATEGORY: product
+EVIDENCE:
+- Sources/Export/Exporter.swift:40 writes one file per order.
 RECOMMENDATION: Charge by file; pages vary too much between customers.
 OPTIONS:
 - Charge by file
@@ -197,19 +200,21 @@ dispatcher installs it next to `lib/agents.mjs` as a whole file.
   JSON leaves it off.
 - `operatorPrompt({ask, kind, findings, decisions})` asks for quoted evidence,
   lists the owner's categories, says to escalate in doubt and fixes the two
-  output forms. An escalation may add an `EVIDENCE:` list after `CATEGORY:`.
-- `parseOperator(text, ask)` reads the last `DECISION:` or `ESCALATE:` form to
-  the end of the text, strictly. Anything else, a decision without evidence or
-  an unknown category included, escalates as `unsure` without a
-  recommendation. A decision that matches `drop F<n>` escalates as
+  output forms.
+- `parseOperator(text, ask)` reads the one `DECISION:` or `ESCALATE:` form to
+  the end of the text, strictly; prose may come before it. Anything else, two
+  forms in one output, a form without evidence or an unknown category
+  included, escalates as `unsure` without a recommendation. A decision that matches `drop F<n>` escalates as
   `review-findings` with the decision as the recommendation.
 - `formatAnswer` and `formatEscalation` write the comment and the ask above.
   An escalation leaves out the sections it has no content for, so an `unsure`
-  one reaches the owner as a plain question.
+  one reaches the owner as a plain question. Line breaks inside a field become
+  spaces; other spacing is kept.
 - `appendRun(support, record)` appends one line to `operator/runs.jsonl`.
-  `pruneRuns(support, now)` drops lines whose `at` is more than 90 days old,
-  at most once per local day (the day is kept in `operator/runs.pruned`),
-  through a temporary file and a rename. Lines without a readable `at` stay.
+  `pruneRuns(support, now)` drops lines whose `at` is a valid time in the form
+  above and more than 90 days old, at most once per local day (the day is kept
+  in `operator/runs.pruned`), through a temporary file and a rename. Every
+  other line stays byte for byte, unreadable ones included.
 
 ### Quiet window
 

@@ -54,8 +54,10 @@ export function operatorOn({ support, repo, business }) {
   const projects = readObject(join(support, "projects.json"))?.projects ?? {};
   const project = projectFor(repo, business, rules, projects);
   if (!project) return false;
-  const key = Object.keys(rules).find((name) => normalize(name) === normalize(project));
-  return key !== undefined && rules[key]?.operator === true;
+  // Two rule entries that differ only in case leave it unclear which one is the project's, so the rule stays off.
+  if (Object.keys(rules).filter((name) => normalize(name) === normalize(project)).length !== 1) return false;
+  // The exact key projectFor chose, as featureMerge reads it.
+  return Object.hasOwn(rules, project) && rules[project]?.operator === true;
 }
 
 // ---- Prompt ----
@@ -98,7 +100,7 @@ or
 ESCALATE: <question for the owner, one line>
 CATEGORY: <${Object.keys(OPERATOR_CATEGORIES).join(" | ")}>
 EVIDENCE:
-- <what you found, optional section>
+- <file:line, command and output, PR or decision behind the recommendation>
 RECOMMENDATION: <what you would do>
 OPTIONS:
 - <option>
@@ -137,12 +139,9 @@ function escalation(lines) {
   const question = value(lines[0], "ESCALATE:");
   const category = value(lines[1], "CATEGORY:");
   if (!question || !Object.hasOwn(OPERATOR_CATEGORIES, category ?? "")) return null;
-  let i = 2;
-  let evidence = [];
-  if (lines[i] === "EVIDENCE:") {
-    [evidence, i] = items(lines, i + 1);
-    if (!evidence.length) return null;
-  }
+  if (lines[2] !== "EVIDENCE:") return null;
+  let [evidence, i] = items(lines, 3);
+  if (!evidence.length) return null;
   const recommendation = value(lines[i++], "RECOMMENDATION:");
   if (!recommendation || lines[i++] !== "OPTIONS:") return null;
   const [options, next] = items(lines, i);
@@ -164,8 +163,11 @@ function escalation(lines) {
  */
 export function parseOperator(text, ask = "The Operator could not answer this question.") {
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").trim().split("\n").map((line) => line.trimEnd());
-  const start = lines.findLastIndex((line) => line.startsWith("DECISION:") || line.startsWith("ESCALATE:"));
-  if (start < 0) return unsure(ask, "The Operator's output has no DECISION or ESCALATE form.");
+  const starts = lines.flatMap((line, i) => line.startsWith("DECISION:") || line.startsWith("ESCALATE:") ? [i] : []);
+  if (!starts.length) return unsure(ask, "The Operator's output has no DECISION or ESCALATE form.");
+  // Two forms in one output (an escalation then a decision, say) are never read as either.
+  if (starts.length > 1) return unsure(ask, "The Operator's output has more than one DECISION or ESCALATE form.");
+  const start = starts[0];
   const block = lines.slice(start);
   const read = block[0].startsWith("DECISION:") ? decision(block) : escalation(block);
   if (!read) return unsure(ask, "The Operator's output is outside the closed format.");
@@ -181,7 +183,8 @@ export function parseOperator(text, ask = "The Operator could not answer this qu
 
 // ---- Card texts ----
 
-const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+// Only line breaks become spaces: a quoted command keeps its inner spacing.
+const oneLine = (text) => String(text ?? "").replace(/[ \t]*(?:\r\n|[\r\n\u2028\u2029])[ \t]*/g, " ").trim();
 
 /** Contract (c): the card comment for an answer. */
 export function formatAnswer(r) {
@@ -228,10 +231,40 @@ export function appendRun(support, record) {
 const localDay = (date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
+const D2_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+/** A runs-file time as the contract writes it (`YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`), or null for anything else. */
+export function runTime(text) {
+  const m = typeof text === "string" ? D2_TIME.exec(text) : null;
+  if (!m) return null;
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month < 1 || month > 12 || day < 1 || day > days[month - 1] || hour > 23 || minute > 59 || second > 59) return null;
+  let offset = 0;
+  if (m[8] !== "Z") {
+    const oh = Number(m[10]), om = Number(m[11]);
+    if (oh > 23 || om > 59) return null;
+    offset = (m[9] === "-" ? -1 : 1) * (oh * 60 + om) * 60_000;
+  }
+  const fraction = m[7] ? Number(m[7]) * 1000 : 0;
+  return Date.UTC(year, month - 1, day, hour, minute, second) + fraction - offset;
+}
+
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+// The row's `at` in ms when the row is valid UTF-8, a JSON object and `at` is a contract time; otherwise null.
+function rowTime(bytes) {
+  try {
+    const row = JSON.parse(utf8.decode(bytes));
+    return row && typeof row === "object" && !Array.isArray(row) ? runTime(row.at) : null;
+  } catch { return null; }
+}
+
 /**
- * Drops lines whose `at` is more than 90 days before `now`, at most once per local day (the day is kept in
- * `operator/runs.pruned`). The file is replaced through a temporary file and a rename, so a failure leaves it whole.
- * Lines without a readable `at` are kept. Returns true when the file was rewritten.
+ * Drops rows whose `at` is a contract time more than 90 days before `now`, at most once per local day (the day is
+ * kept in `operator/runs.pruned`). Every other row, unreadable ones included, stays byte for byte. The file is
+ * replaced through a temporary file and a rename, so a failure leaves it whole. Returns true when it was rewritten.
  */
 export function pruneRuns(support, now = new Date()) {
   const dir = join(support, "operator");
@@ -240,24 +273,28 @@ export function pruneRuns(support, now = new Date()) {
   const today = localDay(now);
   try { if (readFileSync(marker, "utf8").trim() === today) return false; } catch { /* Never pruned yet. */ }
 
-  let text;
-  try { text = readFileSync(file, "utf8"); } catch (error) {
+  let bytes;
+  try { bytes = readFileSync(file); } catch (error) {
     if (error.code !== "ENOENT") throw error;
     return false;
   }
   const cutoff = now.getTime() - RUN_DAYS * DAY;
-  const lines = text.split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  const kept = lines.filter((line) => {
-    let at;
-    try { at = Date.parse(JSON.parse(line)?.at); } catch { return true; }
-    return !Number.isFinite(at) || at >= cutoff;
+  const rows = [];
+  for (let from = 0; from < bytes.length;) {
+    const nl = bytes.indexOf(0x0a, from);
+    const end = nl < 0 ? bytes.length : nl + 1;
+    rows.push(bytes.subarray(from, end));
+    from = end;
+  }
+  const kept = rows.filter((row) => {
+    const at = rowTime(row[row.length - 1] === 0x0a ? row.subarray(0, -1) : row);
+    return at === null || at >= cutoff;
   });
   let rewrote = false;
-  if (kept.length !== lines.length) {
+  if (kept.length !== rows.length) {
     const tmp = `${file}.tmp-${process.pid}`;
     try {
-      writeFileSync(tmp, kept.map((line) => line + "\n").join(""), { mode: 0o600 });
+      writeFileSync(tmp, Buffer.concat(kept), { mode: 0o600 });
       renameSync(tmp, file);
     } catch (error) {
       try { unlinkSync(tmp); } catch { /* Already gone. */ }
