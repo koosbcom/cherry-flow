@@ -899,6 +899,7 @@ private func screenPhrases(_ state: OnboardingState, _ target: OnboardingTarget)
     case .needsConsent: return [name, text("Optional · Review terms")]
     case .notFound: return [name, text("Install and sign in")]
     case .waitingForAppleTools: return [name, text("Waiting for the Apple tools…")]
+    case .notAvailableInTestMode: return [name, text("Not available in test mode")]
     case .installing: return [name, text("Installing…")]
     case .updating: return [name, text("Updating…")]
     case .needsLogin: return [name, text("Opening sign-in…"), text("Sign in")]

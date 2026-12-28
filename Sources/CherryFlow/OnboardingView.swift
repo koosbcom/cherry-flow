@@ -23,6 +23,7 @@ struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 6) {
+                if let mode = session.testMode { OnboardingTestBanner(mode: mode) }
                 Text("Connect your providers", tableName: "Onboarding", bundle: .cherry)
                     .font(.system(size: 32, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
@@ -65,6 +66,8 @@ struct OnboardingView: View {
                 }
             }
             .font(.callout)
+
+            if session.testMode != nil { OnboardingTestPanel(session: session) }
 
             HStack {
                 Spacer()
@@ -201,7 +204,7 @@ struct OnboardingView: View {
             .accessibilityElement(children: .combine)
         }
         .buttonStyle(OnboardingButtonStyle(colors: target.colors))
-        .disabled(isBusy || state == .connected)
+        .disabled(isBusy || state == .connected || state == .notAvailableInTestMode)
     }
 
     private func status(_ state: OnboardingState?, isBusy: Bool) -> Text {
@@ -220,6 +223,7 @@ struct OnboardingView: View {
         case .needsFix: Text("Needs a quick fix", tableName: "Onboarding", bundle: .cherry)
         case .fixing: Text("Fixing…", tableName: "Onboarding", bundle: .cherry)
         case .problem: Text("Try again", tableName: "Onboarding", bundle: .cherry)
+        case .notAvailableInTestMode: Text("Not available in test mode", tableName: "Onboarding", bundle: .cherry)
         }
     }
 }

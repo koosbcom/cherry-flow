@@ -41,15 +41,19 @@ public struct LoginTools: Sendable {
     public let path: @Sendable (ManagedTool) -> String?
     public let source: @Sendable (ManagedTool) -> LoginSource?
     public let environment: [String: String]
+    /// Where the `BROWSER` program's folder is made; nil for the system's temporary folder.
+    public let scratch: URL?
 
     public init(
         path: @escaping @Sendable (ManagedTool) -> String?,
         source: @escaping @Sendable (ManagedTool) -> LoginSource? = { toolSource($0).login },
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        scratch: URL? = nil
     ) {
         self.path = path
         self.source = source
         self.environment = environment
+        self.scratch = scratch
     }
 }
 
@@ -179,7 +183,7 @@ private final class LoginAttempt: Sendable {
         }
         var urlFile: URL?
         if case let .browserEnv(name) = source.urlCapture {
-            guard let (dir, script, file) = makeBrowserScript() else { return stop(with: .problem(.loginFailed)) }
+            guard let (dir, script, file) = makeBrowserScript(in: tools.scratch ?? FileManager.default.temporaryDirectory) else { return stop(with: .problem(.loginFailed)) }
             let kept = state.withLock { current in
                 if !current.finished { current.browserDir = dir }
                 return !current.finished

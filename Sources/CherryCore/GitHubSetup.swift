@@ -60,16 +60,20 @@ public struct GitHubSetup: Sendable {
     public let arch: String
     /// Fixed English lines naming outcomes only, never command output.
     public let log: @Sendable (String) -> Void
+    /// What git and gh run with, before `ToolPaths.childEnvironment` sets their PATH: the app's own by default.
+    public let environment: [String: String]
 
     public init(
         home: String = NSHomeDirectory(), path: String = "", roots: [String]? = nil, runner: (any CommandRunner)? = nil,
         downloader: (any ToolDownloader)? = nil, clock: GitHubSetupClock = .live, arch: String = machineArchitecture(),
-        log: @escaping @Sendable (String) -> Void = { _ in }
+        log: @escaping @Sendable (String) -> Void = { _ in },
+        environment: [String: String] = ProcessInfo.processInfo.environment
     ) {
         self.home = home
         let roots = roots ?? toolSearchRoots(home: home, path: path, includeNpmGlobal: false)
         self.roots = roots
-        self.runner = runner ?? ProcessRunner(environment: ToolPaths(roots: roots).childEnvironment())
+        self.environment = environment
+        self.runner = runner ?? ProcessRunner(environment: ToolPaths(roots: roots).childEnvironment(environment))
         self.downloader = downloader ?? URLSessionToolDownloader()
         self.clock = clock
         self.arch = arch
@@ -231,6 +235,6 @@ public struct GitHubSetup: Sendable {
 
     /// The same, with this setup's folders, home, runner and log.
     public func finishGitHubLogin() -> Result<Void, OnboardingProblem> {
-        Self.finishGitHubLogin(tools: tools, runner: runner, home: home, log: log)
+        Self.finishGitHubLogin(tools: tools, runner: runner, home: home, environment: environment, log: log)
     }
 }

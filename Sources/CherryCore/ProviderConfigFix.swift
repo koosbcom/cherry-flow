@@ -187,7 +187,10 @@ public func providerConfigBackupRoot(_ provider: AgentProvider, home: URL = defa
 /// Then removes only the problem keys that are still there and signs out key logins. Nothing changes when the copy fails
 /// or a file changes after it was copied. Returns the new dated backup folder. Backups are never deleted.
 @discardableResult
-public func backupAndFix(_ issues: [ConfigIssue], home: URL = defaultHome, now: Date = Date(), runner: any CommandRunner) throws -> URL {
+public func backupAndFix(
+    _ issues: [ConfigIssue], home: URL = defaultHome, now: Date = Date(), runner: any CommandRunner,
+    locate: ((AgentProvider) -> String?)? = nil
+) throws -> URL {
     guard let provider = issues.first?.provider else { throw ConfigFixError(message: coreText("There is nothing to fix.", table: "Onboarding")) }
     guard issues.allSatisfy({ $0.provider == provider }) else {
         throw ConfigFixError(message: coreText("Fix one provider at a time.", table: "Onboarding"))
@@ -223,13 +226,14 @@ public func backupAndFix(_ issues: [ConfigIssue], home: URL = defaultHome, now: 
         try replaceAtomically(file, with: data, expecting: original)
     }
 
-    if signsOut { try signOut(provider, home: home, runner: runner) }
+    if signsOut { try signOut(provider, home: home, runner: runner, locate: locate) }
     return folder
 }
 
-private func signOut(_ provider: AgentProvider, home: URL, runner: any CommandRunner) throws {
+/// `locate` finds the CLI that signs out; without one, it is searched in `home` and the PATH.
+private func signOut(_ provider: AgentProvider, home: URL, runner: any CommandRunner, locate: ((AgentProvider) -> String?)?) throws {
     guard let arguments = provider.logoutArguments else { return }
-    let cli = locateAgentCLI(provider, home: home.path) ?? provider.binary
+    let cli = (locate.map { $0(provider) } ?? locateAgentCLI(provider, home: home.path)) ?? provider.binary
     // Only the exit status is read: sign-out output can name the account or show a key.
     guard runner.run([cli] + arguments, in: home).status == 0 else {
         throw ConfigFixError(message: coreText("Cherry Flow could not sign %@ out. Try again.", table: "Onboarding", provider.displayName))

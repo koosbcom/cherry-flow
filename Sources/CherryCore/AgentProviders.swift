@@ -211,7 +211,10 @@ public func agentChildEnvironment(base: [String: String], provider: AgentProvide
     var environment = base
     for key in removed { environment.removeValue(forKey: key) }
     let home = base["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
-    environment["PATH"] = agentSearchDirectories(home: home, path: base["PATH"] ?? "").joined(separator: ":")
+    // In `--onboarding-test` the PATH already holds only the test home's tools and the system's; Homebrew stays out.
+    if base[onboardingTestMarker] == nil {
+        environment["PATH"] = agentSearchDirectories(home: home, path: base["PATH"] ?? "").joined(separator: ":")
+    }
     if provider == .claudeAgent { environment["CLAUDE_CODE_RETRY_WATCHDOG"] = "1" }
     return environment
 }

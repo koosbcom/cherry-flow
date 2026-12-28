@@ -315,11 +315,19 @@ private final class TestModeMac: ToolDownloader, ConnectivityProbe, Sendable {
     }
 }
 
-/// Follows a sign-in to its end, as the sign-in window would.
-private func drive(_ state: OnboardingState, into ends: Mutex<[Task<Void, Never>]>) {
-    guard case .waitingForLogin(let session) = state else { return }
-    let task = Task { for await _ in session.events {} }
-    ends.withLock { $0.append(task) }
+/// The sign-in windows: each follows its sign-in to the end.
+private final class Windows: Sendable {
+    private let tasks = Mutex<[Task<Void, Never>]>([])
+
+    func follow(_ state: OnboardingState) {
+        guard case .waitingForLogin(let session) = state else { return }
+        let task = Task { for await _ in session.events {} }
+        tasks.withLock { $0.append(task) }
+    }
+
+    func closed() async {
+        for task in tasks.withLock({ $0 }) { await task.value }
+    }
 }
 
 /// S1 to S5 on the test home with fakes: Claude Code installed and signed in, Codex from its release, the invented key
@@ -327,8 +335,8 @@ private func drive(_ state: OnboardingState, into ends: Mutex<[Task<Void, Never>
 private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [OnboardingState] {
     try box.mode.create()
     let onboarding = box.mode.onboarding(pieces: mac.pieces, base: box.environment)
-    let windows = Mutex<[Task<Void, Never>]>([])
-    let onChange: @Sendable (OnboardingState) async -> Void = { drive($0, into: windows) }
+    let windows = Windows()
+    let onChange: @Sendable (OnboardingState) async -> Void = { windows.follow($0) }
     var finals: [OnboardingState] = []
     finals.append(await onboarding.connect(.agent(.claudeAgent), onChange: onChange))
     finals.append(await onboarding.connect(.agent(.codex), onChange: onChange))
@@ -339,7 +347,7 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [Onbo
     finals.append(await onboarding.connect(.github, onChange: onChange))
     mac.setOnline(true)
     finals.append(await onboarding.retry(.github, onChange: onChange))
-    for task in windows.withLock({ $0 }) { await task.value }
+    await windows.closed()
     try box.mode.saveOnboarding(connected: [.claudeAgent, .codex])
     return finals
 }
@@ -645,5 +653,47 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [Onbo
         let b = OnboardingTestMode.runName(now: Date(timeIntervalSince1970: 0))
         #expect(a != b)
         #expect(!a.contains("/") && !a.contains(".."))
+    }
+}
+
+// CF-650 AC7: the test mode's own screen reads every text from its OnboardingTest table, in English and pt-BR.
+@Suite struct OnboardingTestModeLocalizationTests {
+    static let file = "Sources/CherryFlow/OnboardingTestApp.swift"
+
+    static func strings(_ table: String) throws -> [String: Any] {
+        let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/\(table).xcstrings")
+        let root = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+        return root?["strings"] as? [String: Any] ?? [:]
+    }
+
+    @Test("CF-650 AC7 the test mode screen has no bare text") func noBareText() throws {
+        let lines = try sourceLines(Self.file)
+        let bare = unlocalizedLiterals(in: lines)
+        #expect(bare == [], "\(bare.joined(separator: "\n"))")
+        let english = untranslatedSentences(in: lines, allow: "OnboardingTest")
+        #expect(english == [], "\(english.joined(separator: "\n"))")
+    }
+
+    @Test("CF-650 AC7 every new key has en and pt-BR") func keysTranslated() throws {
+        let catalog = try Self.strings("OnboardingTest")
+        let text = try sourceLines(Self.file).joined(separator: "\n")
+        var keys: Set<String> = []
+        for m in text.matches(of: /(?:Text\(|String\(localized: )"((?:[^"\\]|\\.)*)",\s*(?:tableName|table): "OnboardingTest"/) {
+            keys.insert(String(m.1).replacing(/\\\([^)]*\)/, with: "%@"))
+        }
+        #expect(keys.count >= 18)
+        for key in keys {
+            let entry = catalog[key]
+            #expect(entry != nil, "\(key) is not in the catalog")
+            for language in ["en", "pt-BR"] {
+                let value = plainValue(entry, language)
+                #expect(value?.isEmpty == false, "\(key) has no \(language)")
+                if language == "pt-BR" { #expect(value != key, "\(key) is not translated") }
+            }
+        }
+        // The state every provider button can show in test mode.
+        let onboarding = try Self.strings("Onboarding")
+        #expect(plainValue(onboarding["Not available in test mode"], "pt-BR") == "Indisponível no modo de teste")
+        #expect(plainValue(onboarding["Not available in test mode"], "en") == "Not available in test mode")
     }
 }
