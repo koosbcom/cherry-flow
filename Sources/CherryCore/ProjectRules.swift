@@ -14,12 +14,16 @@ public struct ProjectRules: Codable, Equatable, Sendable {
     public var refactorSince: Date?
     public var lint: Bool
     public var lintSince: Date?
+    /// The Operator answers the project's technical questions with evidence and brings only the owner's to Decisions
+    /// (contract in `OperatorRuns.swift`). Off by default.
+    public var `operator`: Bool
+    public var operatorSince: Date?
     public var text: String
 
     public init(release: Bool = false, releaseSince: Date? = nil, autoMerge: Bool = false, autoMergeSince: Date? = nil,
                 autoMergeFeature: Bool = false, autoMergeFeatureSince: Date? = nil,
                 refactor: Bool = false, refactorSince: Date? = nil, lint: Bool = false, lintSince: Date? = nil,
-                text: String = "") {
+                `operator`: Bool = false, operatorSince: Date? = nil, text: String = "") {
         self.release = release
         self.releaseSince = releaseSince
         self.autoMerge = autoMerge
@@ -30,12 +34,14 @@ public struct ProjectRules: Codable, Equatable, Sendable {
         self.refactorSince = refactorSince
         self.lint = lint
         self.lintSince = lintSince
+        self.operator = `operator`
+        self.operatorSince = operatorSince
         self.text = text
     }
 
     private enum CodingKeys: String, CodingKey {
         case release, releaseSince, autoMerge, autoMergeSince, autoMergeFeature, autoMergeFeatureSince
-        case refactor, refactorSince, lint, lintSince, text
+        case refactor, refactorSince, lint, lintSince, `operator`, operatorSince, text
     }
 
     // Written by hand: synthesized Codable fails on a missing key, so an older file would load as an empty book and the
@@ -52,6 +58,8 @@ public struct ProjectRules: Codable, Equatable, Sendable {
         refactorSince = try c.decodeIfPresent(Date.self, forKey: .refactorSince)
         lint = try c.decodeIfPresent(Bool.self, forKey: .lint) ?? false
         lintSince = try c.decodeIfPresent(Date.self, forKey: .lintSince)
+        `operator` = try c.decodeIfPresent(Bool.self, forKey: .operator) ?? false
+        operatorSince = `operator` ? try c.decodeIfPresent(Date.self, forKey: .operatorSince) : nil
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
     }
 
@@ -69,6 +77,9 @@ public struct ProjectRules: Codable, Equatable, Sendable {
         try c.encodeIfPresent(refactorSince, forKey: .refactorSince)
         try c.encode(lint, forKey: .lint)
         try c.encodeIfPresent(lintSince, forKey: .lintSince)
+        // Always written, so the Operator kit reads `rules[project].operator === true` like the other rules.
+        try c.encode(`operator`, forKey: .operator)
+        try c.encodeIfPresent(operatorSince, forKey: .operatorSince)
         try c.encode(text, forKey: .text)
     }
 
@@ -84,6 +95,8 @@ public struct ProjectRules: Codable, Equatable, Sendable {
     public mutating func setRefactor(_ on: Bool, now: Date) { Self.set(on, now: now, &refactor, &refactorSince) }
     /// Same stamping as `setRelease`.
     public mutating func setLint(_ on: Bool, now: Date) { Self.set(on, now: now, &lint, &lintSince) }
+    /// Same stamping as `setRelease`.
+    public mutating func setOperator(_ on: Bool, now: Date) { Self.set(on, now: now, &`operator`, &operatorSince) }
 
     private static func set(_ on: Bool, now: Date, _ flag: inout Bool, _ since: inout Date?) {
         if on, !flag || since == nil { since = now }
@@ -92,7 +105,8 @@ public struct ProjectRules: Codable, Equatable, Sendable {
     }
 
     /// No rule on and no free text: nothing worth keeping.
-    public var isEmpty: Bool { !release && !autoMerge && !autoMergeFeature && !refactor && !lint && ruleLines(text).isEmpty }
+    public var isEmpty: Bool { !release && !autoMerge && !autoMergeFeature && !refactor && !lint && !`operator`
+        && ruleLines(text).isEmpty }
 }
 
 /// A rule judges only what happened at or after it was turned on: `at` is the moment of the fact it judges
@@ -102,7 +116,7 @@ public func ruleActive(since: Date?, at: Date) -> Bool {
     return at >= since
 }
 
-/// `project-rules.json`: `{"<project>": {"release": …, "releaseSince": …, "autoMerge": …, "lint": …, "text": …}}`, read by the app and CherryAgent.
+/// `project-rules.json`: `{"<project>": {"release": …, "releaseSince": …, "autoMerge": …, "lint": …, "operator": …, "text": …}}`, read by the app and CherryAgent.
 public struct ProjectRulesBook: Equatable, Sendable {
     public var rules: [String: ProjectRules]
 
