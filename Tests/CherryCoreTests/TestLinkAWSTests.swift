@@ -197,7 +197,7 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         #expect(link.pins == pins)
         #expect(link.expiresAt == noon.addingTimeInterval(48 * 3600))
 
-        let keys = fake.calls("s3api put-object").compactMap { $0.firstIndex(of: "--key").map { i in $0[i + 1] } }
+        let keys = fake.calls("s3api put-object").compactMap { call in call.firstIndex(of: "--key").map { call[$0 + 1] } }
         #expect(keys == ["\(fixedID)/acme-web.zip", "\(fixedID)/acme-api.zip"])
         let fetch = fake.calls("git fetch")[0]
         #expect(fetch.contains("https://github.com/acme/web.git") && fetch.contains("0123456789abcdef0123456789abcdef01234567"))
@@ -311,7 +311,7 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         #expect(to == expected)
         let ops = fake.operations
         let tag = try #require(ops.firstIndex(of: "cloudformation update-stack"))
-        let lastItemWrite = try #require(zip(ops.indices, fake.commands).last {
+        let lastItemWrite = try #require(Array(zip(ops.indices, fake.commands)).last {
             $0.1.count > 2 && $0.1[2] == "update-item" && $0.1.contains("cherry-preview-sandboxes")
         }?.0)
         #expect(tag < lastItemWrite)
@@ -405,7 +405,7 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
     @Test("redeploy: deletes the old id, then deploys the current pins under a new id with the old project and mode")
     func redeploy() throws {
         let fake = FakeCloud()
-        fake.items[fixedID] = item(id: fixedID)
+        fake.items[fixedID] = item(fixedID)
         let c = cloud(fake, ids: [otherID])
         let link = try c.redeploy(id: fixedID, pins: [pins[0]], emails: addresses, now: noon.addingTimeInterval(3600))
         #expect(link.id == otherID)
@@ -532,7 +532,9 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         let support = scratchFolder()
         try writeEnvironment(support)
         let fake = FakeCloud()
-        fake.items[fixedID] = item(extra: ["readyAt": ["N": epoch(noon.addingTimeInterval(600))]])
+        // The CLI reads the real clock, so this link was made just now.
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        fake.items[fixedID] = item(created: start, extra: ["readyAt": ["N": epoch(start.addingTimeInterval(600))]])
         for args in [["env", "status", "--id", fixedID], ["env", "extend", "--id", fixedID, "--by", "24h"], ["env", "delete", "--id", fixedID]] {
             let result = runEnvCommand(args, runner: fake, support: support, bundledKit: nil)
             #expect(result.code == 0, "\(args): \(result.output)")
