@@ -209,11 +209,13 @@ def check_condition(expr, item, names, values):
     def compare(a, op, b):
         if a is _MISSING or b is _MISSING:
             return False
+        if op == "<":
+            return a < b
         return a == b if op == "=" else a != b
 
     text = re.sub(r"attribute_not_exists\((#\w+)\)", lambda m: f"(A({m.group(1)!r}) is M)", expr)
     text = re.sub(r"attribute_exists\((#\w+)\)", lambda m: f"(A({m.group(1)!r}) is not M)", text)
-    text = re.sub(r"(#\w+)\s*(=|<>)\s*(:\w+)", lambda m: f"C(A({m.group(1)!r}), {m.group(2)!r}, V({m.group(3)!r}))",
+    text = re.sub(r"(#\w+)\s*(=|<>|<)\s*(:\w+)", lambda m: f"C(A({m.group(1)!r}), {m.group(2)!r}, V({m.group(3)!r}))",
                   text)
     text = text.replace(" AND ", " and ").replace(" OR ", " or ")
     return eval(text, {"__builtins__": {}},
@@ -648,6 +650,93 @@ class DeleteOneTests(unittest.TestCase):
         self.assertEqual(w.ops("cfn", "delete_stack"), [])
 
 
+class ScheduledEventTests(unittest.TestCase):
+    """CF-631 F3: the per-link schedule sends {"id", "expiresAt"}; a schedule that fires for an expiry the link has
+    since moved past (EventBridge may still run the old configuration right after an update) deletes nothing."""
+
+    def test_a_stale_schedule_is_skipped_and_writes_nothing(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW + HOUR)
+        reaper, _ = make(w)
+        result = reaper.run({"id": ID_A, "expiresAt": int(NOW - 60)})
+        self.assertEqual(result, {"deleted": [], "failed": [], "skipped": [ID_A]})
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+        self.assertNotIn("deleteRun", w.item(ID_A))
+        self.assertIn(ID_A, w.kvs)
+        self.assertEqual(w.ops("cfn", "delete_stack"), [])
+
+    def test_a_schedule_for_the_current_expiry_deletes(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW - 5)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A, "expiresAt": int(NOW - 5)})["deleted"], [ID_A])
+        self.assertEqual(w.item(ID_A)["status"], "deleted")
+
+    def test_a_manual_delete_without_expiresAt_still_deletes_a_live_link(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW + 5 * HOUR)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A})["deleted"], [ID_A])
+
+    def test_a_schedule_loses_to_a_live_extend_lease_and_deletes_nothing(self):
+        # CF-631 F3: extend takes its lease first; the old schedule's claim is refused while it is live.
+        w = World()
+        w.add_env(ID_A, expires=NOW - 5, extendTo=NOW + HOUR, extendRequest="req-1", extendLeaseUntil=NOW + 600)
+        reaper, _ = make(w)
+        result = reaper.run({"id": ID_A, "expiresAt": int(NOW - 5)})
+        self.assertEqual(result["deleted"], [])
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+        self.assertNotIn("deleteRun", w.item(ID_A))
+        self.assertIn(ID_A, w.kvs)
+        self.assertEqual(w.ops("cfn", "delete_stack"), [])
+
+    def test_a_lapsed_extend_lease_does_not_keep_an_expired_link(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW - 5, extendTo=NOW + HOUR, extendRequest="req-1", extendLeaseUntil=NOW - 1)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A, "expiresAt": int(NOW - 5)})["deleted"], [ID_A])
+
+    def test_the_sweep_also_waits_for_a_live_extend_lease(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW - 5, extendTo=NOW + HOUR, extendRequest="req-1", extendLeaseUntil=NOW + 600)
+        reaper, _ = make(w)
+        self.assertNotIn(ID_A, reaper.run({"sweep": True})["deleted"])
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+        self.assertIn(ID_A, w.kvs)
+
+    def test_a_delete_asked_for_by_hand_does_not_wait_for_the_lease(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW + HOUR, extendTo=NOW + 2 * HOUR, extendRequest="req-1", extendLeaseUntil=NOW + 600)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A})["deleted"], [ID_A])
+
+    def test_a_late_72h_write_after_96h_deletes_nothing_early(self):
+        # CF-631: an extend to 72 h stalled, another committed 96 h, then the stalled run's tag and schedule landed with
+        # 72 h. Scheduler and CloudFormation have no conditional write, so that late write must be harmless.
+        t72, t96 = NOW - HOUR, NOW + 23 * HOUR
+        w = World()
+        w.add_env(ID_A, expires=t72)  # stack tag and access as the late write left them
+        w.put(ID_A, status="ready", expiresAt=t96)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A, "expiresAt": int(t72)})["deleted"], [])
+        self.assertNotIn(ID_A, reaper.run({"sweep": True})["deleted"])
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+        self.assertIn(ID_A, w.kvs)
+        self.assertEqual(w.ops("cfn", "delete_stack"), [])
+        # At 96 h the sweep deletes it.
+        later, _ = make(w, now=t96 + 60)
+        self.assertEqual(later.run({"sweep": True})["deleted"], [ID_A])
+
+    def test_an_unreadable_expiresAt_is_refused(self):
+        w = World()
+        w.add_env(ID_A)
+        reaper, _ = make(w)
+        for bad in ("soon", True, None, -1):
+            with self.assertRaises(ValueError):
+                reaper.run({"id": ID_A, "expiresAt": bad})
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+
+
 class RetryTests(unittest.TestCase):
     def failed_env(self, w, failed_ago, attempts=1, result="DELETE_COMPLETE"):
         w.add_env(ID_A, expires=NOW - 30 * HOUR, delete_result=result)
@@ -705,7 +794,7 @@ class SweepTests(unittest.TestCase):
         w.add_env(ID_E, expires=NOW - 1)
         w.put(ID_E, status="ready")  # item without a readable expiry: the stack's expired tag decides
         w.add_env(ID_F, expires=NOW - 1)
-        w.put(ID_F, status="ready", expiresAt=NOW + HOUR)  # item says later, the stack's tag is past: the tag suffices
+        w.put(ID_F, status="ready", expiresAt=NOW + HOUR)  # item says later, the stack's tag is past: the item decides (CF-631)
         w.add_env(ID_G, expires=NOW + HOUR)
         w.put(ID_G, status="ready", expiresAt=NOW - 1)  # item past, tag says later: the item suffices
         w.put("counter#rulePriority", last=7)
@@ -715,11 +804,11 @@ class SweepTests(unittest.TestCase):
         w.stacks["other-app"] = dict(w.stacks["cherry-preview-edge"], StackId="arn:other")
         reaper, _ = make(w)
         result = reaper.run({"sweep": True})
-        self.assertEqual(sorted(result["deleted"]), sorted([ID_A, ID_C, ID_E, ID_F, ID_G]))
+        self.assertEqual(sorted(result["deleted"]), sorted([ID_A, ID_C, ID_E, ID_G]))
         self.assertEqual(result["failed"], [])
         deleted_stacks = sorted(kw["StackName"] for kw in w.ops("cfn", "delete_stack"))
-        self.assertEqual(deleted_stacks, sorted(f"cherry-preview-{i}" for i in (ID_A, ID_C, ID_E, ID_F, ID_G)))
-        for live in (ID_B, ID_D):
+        self.assertEqual(deleted_stacks, sorted(f"cherry-preview-{i}" for i in (ID_A, ID_C, ID_E, ID_G)))
+        for live in (ID_B, ID_D, ID_F):
             self.assertIn(live, w.kvs)
             self.assertEqual(w.item(live)["status"], "ready")
         self.assertEqual(w.item("counter#rulePriority"), {"id": "counter#rulePriority", "last": 7.0})

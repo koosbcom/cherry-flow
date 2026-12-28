@@ -18,6 +18,7 @@ Deploys cherry-preview-edge and cherry-preview-ops in the sandbox account (us-ea
 The cost tag cherry-preview-id is a manual step: setup ends with the command to run once with the
 organization's management account.
 Without --profile or --domain, the values come from environment.json.
+A test link itself: cherry-flow env deploy|extend|redeploy|delete|status (cherry-flow env deploy --help).
 """
 
 /// Runs `cherry-flow env …`. Exit codes: 0 done, 1 failed or something missing, 2 wrong use.
@@ -25,7 +26,7 @@ Without --profile or --domain, the values come from environment.json.
 public func runEnvCommand(_ args: [String], runner: CommandRunner, support: URL, bundledKit: URL?) -> (code: Int32, output: String) {
     guard args.count >= 2, args[0] == "env" else { return (2, envUsage) }
     if ["--help", "-h", "help"].contains(args[1]) { return (0, envUsage) }
-    guard args[1] == "setup" else { return (2, envUsage) }
+    guard args[1] == "setup" else { return runTestLinkCommand(args, runner: runner, support: support) }
     var options: [String: String] = [:]
     var check = false
     var tokens = args.dropFirst(2).makeIterator()

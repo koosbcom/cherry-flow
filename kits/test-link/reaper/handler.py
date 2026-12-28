@@ -1,6 +1,11 @@
 """cherry-preview-reaper: deletes a test link's environment, by request or on its expiry, and sweeps what is left.
 
-Input {"id": "<env id>"} (the app, or the per-link schedule cherry-preview-<id>) runs the delete sequence:
+Input {"id": "<env id>"} (the app) runs the delete sequence at once. The per-link schedule cherry-preview-<id> sends
+{"id": "<env id>", "expiresAt": <epoch seconds it was set for>}: when the item's expiresAt is later (the link was
+extended, and EventBridge ran the schedule's old configuration), nothing is claimed or written (CF-631). A scheduled or
+sweep claim is also refused while an extend holds a live lease on the item (extendTo with extendLeaseUntil not yet
+past), and the app's extend refuses an item that carries a claim, so an extend and an expiry delete never both go
+ahead; a delete asked for by hand does not wait. Otherwise:
   0. claim the item for this run: a write of the run's token that only succeeds while the item is exactly as this
      run last read it (no item, or the same status, expiresAt and token), so nothing is revoked on a stale read;
   1. remove the access entry from the KeyValueStore and the access table, so the link answers 404 at once;
@@ -18,7 +23,8 @@ in the same conditional write, before access is removed, so a newer build's clai
 buildRun differs or there is no item, the request is skipped and logged, and nothing is written or deleted.
 
 Input {"sweep": true} (every 15 min) runs that sequence for: items whose expiresAt is past; items left in deleting
-by a run that died; cherry-preview-* stacks with no item, or whose cherry-preview-expires tag is past; and
+by a run that died; cherry-preview-* stacks with no item, or whose cherry-preview-expires tag is past while their item
+has no readable expiresAt (a readable one decides alone); and
 delete-failed items whose first failure is under 24 h old. Older failures are skipped, stay delete-failed and get
 one log line with the id and reason. Each target is checked again against a fresh read of its item, and the claim
 is conditioned on that read, so a link created or extended at any point before the claim is left alone. One target's
@@ -171,8 +177,13 @@ class Reaper:
             build_run = event.get("buildRun")
             if "buildRun" in event and not (isinstance(build_run, str) and BUILD_RUN_PATTERN.match(build_run)):
                 raise ValueError("buildRun is not a build token")
+            scheduled_for = event.get("expiresAt")
+            if "expiresAt" in event and (isinstance(scheduled_for, bool) or not isinstance(scheduled_for, int)
+                                         or scheduled_for < 0):
+                raise ValueError("expiresAt is not epoch seconds")
             result = {"deleted": [], "failed": [], "skipped": []}
-            self._record(result, event["id"], self.delete(event["id"], build_run=build_run))
+            self._record(result, event["id"], self.delete(event["id"], build_run=build_run, scheduled_for=scheduled_for,
+                                                             wait_for_extend=scheduled_for is not None))
             return result
         if event.get("sweep") is True:
             return self.sweep()
@@ -185,7 +196,7 @@ class Reaper:
 
     # The delete sequence
 
-    def delete(self, env_id, observed=None, retries=2, build_run=None):
+    def delete(self, env_id, observed=None, retries=2, build_run=None, scheduled_for=None, wait_for_extend=False):
         """Runs the whole sequence. observed is the raw item this decision was made on ({} for no item); without it
         the item is read here and a claim lost to a concurrent change is retried with a fresh read, as the app or
         the schedule asked for this delete, unless that read shows deleted: then nothing is claimed or written. Returns "deleted", "failed" or "superseded" (another run, or a change
@@ -201,11 +212,17 @@ class Reaper:
                     self.log("delete-skipped", id=env_id,
                              reason="no item" if not seen else "the item names another build")
                     return "skipped"
+                # A schedule set for an expiry the link has moved past: checked on every read, and the claim is
+                # conditioned on that read's expiresAt, so an extend that lands later makes the claim fail and retry.
+                current = parse_time(_plain(seen.get("expiresAt", {"NULL": True})))
+                if scheduled_for is not None and current is not None and current > scheduled_for:
+                    self.log("schedule-stale", id=env_id)
+                    return "skipped"
                 if attempt > 0 and _plain(seen.get("status", {"NULL": True})) == "deleted":
                     # Lost the claim to a run that has finished: its deleted stands, so claim and write nothing.
                     self.log("delete-superseded", id=env_id, step="claim")
                     return "superseded"
-                self.claim(env_id, seen, run, build_run)
+                self.claim(env_id, seen, run, build_run, wait_for_extend=wait_for_extend)
                 break
             except Exception as exc:
                 if error_code(exc) != "ConditionalCheckFailedException":
@@ -451,7 +468,7 @@ class Reaper:
             kwargs["ConditionExpression"] = condition
         self.dynamodb.update_item(**kwargs)
 
-    def claim(self, env_id, seen, run, build_run=None):
+    def claim(self, env_id, seen, run, build_run=None, wait_for_extend=False):
         """Puts this run's token on the item, only if the item is still as seen (raw attributes, {} for none) and,
         with build_run, still names that build. With build_run the same write sets status deleting (and
         deletingAt), before any access is removed, so from then on a newer build's claim is refused."""
@@ -470,6 +487,11 @@ class Reaper:
                 else:
                     parts.append(f"attribute_not_exists(#c{n})")
             condition = "attribute_exists(#id) AND " + " AND ".join(parts)
+        if wait_for_extend:
+            # An expiry delete loses to an extend that holds a live lease (CF-631); a lapsed lease does not keep it.
+            names["#ext"] = "extendTo"
+            names["#lease"] = "extendLeaseUntil"
+            condition += " AND (attribute_not_exists(#ext) OR #lease < :now)"
         if build_run is not None:
             names["#build"] = "buildRun"
             values[":build"] = {"S": build_run}
@@ -538,6 +560,11 @@ class Reaper:
                 expires = parse_time(item.get("expiresAt"))
                 if expires is not None and expires <= now:
                     return "expired"
+                if expires is not None:
+                    # A readable expiresAt decides alone: the stack tag has no conditional write, so a late write by an
+                    # extend that lost its lease may leave it earlier than the item (CF-631). The tag only speaks for a
+                    # stack with no item, or an item with no readable expiry.
+                    return None
         if tags is None:
             return None
         if item is None or not {"status", "expiresAt"} & set(item):
@@ -570,7 +597,7 @@ class Reaper:
                 if self.due(current, tags, self.clock()) is None:
                     self.log("sweep-kept", id=env_id)
                     continue
-                outcome = self.delete(env_id, observed=seen)
+                outcome = self.delete(env_id, observed=seen, wait_for_extend=True)
             except Exception as exc:
                 self.log("sweep-target-failed", id=env_id, reason=_reason(exc))
                 outcome = "failed"

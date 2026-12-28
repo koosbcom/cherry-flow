@@ -19,10 +19,13 @@ if args.first == "clone" {
 }
 
 // `env setup` deploys the test link's shared stacks with the aws CLI; the kit ships in the app's Resources/kits/test-link.
+// `env deploy|extend|redeploy|delete|status` run one test link (CherryCore's TestLinkCloud, the same code the app calls).
 if args.first == "env" {
     let contents = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
     var awsEnvironment = env
     awsEnvironment["AWS_PAGER"] = ""
+    // deploy fetches the pinned commits with git: never wait on a password prompt.
+    awsEnvironment["GIT_TERMINAL_PROMPT"] = "0"
     let result = runEnvCommand(args, runner: ProcessRunner(environment: awsEnvironment),
                                support: URL(fileURLWithPath: home + "/Library/Application Support/Cherry Flow", isDirectory: true),
                                bundledKit: contents?.appendingPathComponent("Resources/kits/test-link", isDirectory: true))
