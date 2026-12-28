@@ -16,7 +16,7 @@ Usage: cherry-flow env setup --profile <aws profile> --domain <preview subdomain
 Deploys cherry-preview-edge and cherry-preview-ops in the sandbox account (us-east-1) and writes
 ~/Library/Application Support/Cherry Flow/test-link/environment.json. --check only reads and says what is missing.
 --billing-profile is a profile in the organization's management account, which alone can turn on cost allocation
-tags; without it the cost tag calls use --profile, which works only when the sandbox account pays its own bills.
+tags. Without it, setup leaves the cost tag off and says how to turn it on; the sandbox profile is never used for it.
 Without --profile, --domain or --billing-profile, the values come from environment.json.
 """
 
@@ -51,8 +51,9 @@ public func runEnvCommand(_ args: [String], runner: CommandRunner, support: URL,
           profile.range(of: profilePattern, options: .regularExpression) != nil,
           domain.range(of: #"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$"#, options: .regularExpression) != nil
     else { return (2, envUsage) }
-    let billingProfile = options["--billing-profile"] ?? saved?["billingProfile"] as? String ?? profile
-    guard billingProfile.range(of: profilePattern, options: .regularExpression) != nil else { return (2, envUsage) }
+    let savedBilling = (saved?["billingProfile"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    let billingProfile = options["--billing-profile"] ?? savedBilling
+    if let billingProfile, billingProfile.range(of: profilePattern, options: .regularExpression) == nil { return (2, envUsage) }
 
     let work = FileManager.default.temporaryDirectory.appendingPathComponent("cherry-env-setup-\(UUID().uuidString)", isDirectory: true)
     do { try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true) } catch {
@@ -60,7 +61,8 @@ public func runEnvCommand(_ args: [String], runner: CommandRunner, support: URL,
     }
     defer { try? FileManager.default.removeItem(at: work) }
     let aws = TestLinkAWS(runner: runner, profile: profile, work: work)
-    let billing = TestLinkAWS(runner: runner, profile: billingProfile, work: work)
+    // Cost Explorer is asked only with the management account's profile, never with the sandbox profile.
+    let billing = billingProfile.map { TestLinkAWS(runner: runner, profile: $0, work: work) }
     if check { return checkTestLinkEnvironment(aws: aws, billing: billing, domain: domain, file: file, saved: saved) }
 
     let kit = options["--kit"].map { URL(fileURLWithPath: $0, isDirectory: true) } ?? bundledKit
@@ -224,6 +226,9 @@ func awsAccessDenied(_ result: CommandResult) -> Bool {
     result.status != 0 && ["AccessDenied", "UnauthorizedOperation", "not authorized", "Linked account"].contains { result.err.contains($0) }
 }
 
+/// What setup and --check say when no billing profile is known.
+let costTagOffSentence = "The cost tag \(testLinkCostTag) is off: only the organization's management account can turn it on. Run env setup again with --billing-profile <management account profile> to turn it on."
+
 func costTagDeniedSentence(_ billing: TestLinkAWS, _ result: CommandResult) -> String {
     "AWS refused the cost tag call for profile \(billing.profile): \(awsMessage(result)) Cost allocation tags are turned on from the organization's management account, not from a member account: run again with --billing-profile <management account profile>."
 }
@@ -239,7 +244,7 @@ func costTagActive(_ billing: TestLinkAWS) throws -> Bool {
 
 // MARK: - Setup
 
-func setUpTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: String, kit: URL, file: URL, log: inout TestLinkLog) throws {
+func setUpTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS?, domain: String, kit: URL, file: URL, log: inout TestLinkLog) throws {
     // 1. Who we are; a profile that is not signed in stops here.
     let account = try testLinkAccount(aws)
     log.say("Signed in to account \(account) with profile \(aws.profile).")
@@ -264,8 +269,9 @@ func setUpTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: St
         log.say("Created the bucket \(bucket).")
     }
     var keys: [String: String] = [:]
+    var uploaded: [String] = []
     for zip in zips {
-        try uploadIfMissing(aws, bucket: bucket, key: zip.key, file: zip.file, log: &log)
+        if try uploadIfMissing(aws, bucket: bucket, key: zip.key, file: zip.file, log: &log) { uploaded.append(zip.key) }
         keys[zip.name] = zip.key
     }
 
@@ -278,7 +284,7 @@ func setUpTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: St
         do { data = try Data(contentsOf: path) } catch { throw TestLinkSetupError(sentence: "Could not read \(path.path): \(error.localizedDescription)") }
         let stem = template.name.replacingOccurrences(of: ".json", with: "")
         let key = "templates/\(stem)-\(judgeSHA256Hex(bytes: [UInt8](data))).json"
-        try uploadIfMissing(aws, bucket: bucket, key: key, file: path, log: &log)
+        if try uploadIfMissing(aws, bucket: bucket, key: key, file: path, log: &log) { uploaded.append(key) }
         templateKeys[template.name] = key
     }
     for template in templates {
@@ -294,14 +300,26 @@ func setUpTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: St
         testLinkEdgeStack: ["PreviewDomain": domain, "HostedZoneId": zone, "KitBucket": bucket, "GateCodeKey": keys["gate"] ?? ""],
         testLinkOpsStack: ["KitBucket": bucket, "BuilderCodeKey": keys["builder"] ?? "", "ReaperCodeKey": keys["reaper"] ?? ""],
     ]
+    // Both stacks are read and compared before the first deploy, so a read that fails changes no stack.
     var outputs: [String: [String: String]] = [:]
+    do {
+        for template in templates {
+            let wanted = parameters[template.stack] ?? [:]
+            if let current = try testLinkStack(aws, template.stack), current.isClean,
+               wanted.allSatisfy({ current.parameters[$0.key] == $0.value }),
+               let local = try? Data(contentsOf: kit.appendingPathComponent(template.name)),
+               try deployedTemplateMatches(aws, stack: template.stack, local: local) {
+                outputs[template.stack] = current.outputs
+            }
+        }
+    } catch let error as TestLinkSetupError {
+        let uploads = uploaded.isEmpty ? "Nothing was uploaded in this run."
+            : "Already uploaded in this run: \(uploaded.joined(separator: ", ")) (they stay in the bucket and the next run reuses them)."
+        throw TestLinkSetupError(sentence: "\(error.sentence) No stack was deployed. \(uploads)")
+    }
     for template in templates {
         let wanted = parameters[template.stack] ?? [:]
-        if let current = try testLinkStack(aws, template.stack), current.isClean,
-           wanted.allSatisfy({ current.parameters[$0.key] == $0.value }),
-           let local = try? Data(contentsOf: kit.appendingPathComponent(template.name)),
-           try deployedTemplateMatches(aws, stack: template.stack, local: local) {
-            outputs[template.stack] = current.outputs
+        if outputs[template.stack] != nil {
             log.say("\(template.stack) is up to date.")
             continue
         }
@@ -330,31 +348,23 @@ func setUpTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: St
         log.say("Turned on the e-mail rule set \(ruleSet).")
     }
 
-    // 7. The cost tag, with the billing profile: only the management account may turn it on, so a refusal fails setup.
-    // A key AWS has not seen on a resource yet comes back in Errors; that one is a note, and the next run tries again.
-    var tagActive = try costTagActive(billing)
-    if !tagActive {
-        let (result, object) = billing.json(["ce", "update-cost-allocation-tags-status", "--cost-allocation-tags-status", "TagKey=\(testLinkCostTag),Status=Active"])
-        if awsAccessDenied(result) { throw TestLinkSetupError(sentence: costTagDeniedSentence(billing, result)) }
-        guard let object else { throw TestLinkSetupError(sentence: "Could not turn on the cost tag \(testLinkCostTag): \(awsMessage(result))") }
-        let errors = object["Errors"] as? [[String: Any]] ?? []
-        // Only "AWS has not seen this key yet" is a wait; any other per-tag error is a failure.
-        if let failure = errors.first(where: { ($0["Code"] as? String) != "TagKeysNotFoundException" }) {
-            let code = failure["Code"] as? String ?? "no error code"
-            throw TestLinkSetupError(sentence: "AWS did not turn on the cost tag \(testLinkCostTag): \(code): \(failure["Message"] as? String ?? "no message")")
+    // 7. The cost tag, only with the management account's billing profile. Without one, the tag stays off with a note.
+    // With one, a refusal or a per-tag error other than "not seen yet" fails setup, after environment.json is written.
+    var tagActive = false
+    var tagFailure: TestLinkSetupError?
+    if let billing {
+        do {
+            tagActive = try turnOnCostTag(billing, log: &log)
+        } catch let error as TestLinkSetupError {
+            tagFailure = error
         }
-        if errors.isEmpty {
-            tagActive = true
-            log.say("Turned on the cost tag \(testLinkCostTag).")
-        } else {
-            let reason = errors.first.flatMap { $0["Message"] as? String } ?? "no reason given"
-            log.say("The cost tag \(testLinkCostTag) is not on yet (\(reason)). AWS turns it on only after a test link has used it; run env setup again after the first one.")
-        }
+    } else {
+        log.say(costTagOffSentence)
     }
 
     // 8. environment.json: names and outputs only, no credentials.
     let environment: [String: Any] = [
-        "profile": aws.profile, "billingProfile": billing.profile, "region": aws.region, "domain": domain, "account": account, "hostedZoneId": zone,
+        "profile": aws.profile, "region": aws.region, "domain": domain, "account": account, "hostedZoneId": zone,
         "kitBucket": bucket, "code": keys, "receiptRuleSet": ruleSet,
         "costAllocationTag": ["key": testLinkCostTag, "active": tagActive],
         "stacks": [
@@ -362,18 +372,45 @@ func setUpTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: St
             "ops": ["name": testLinkOpsStack, "outputs": outputs[testLinkOpsStack] ?? [:]],
         ],
     ]
-    try writeTestLinkEnvironment(environment, to: file)
+    var record = environment
+    if let billing { record["billingProfile"] = billing.profile }
+    try writeTestLinkEnvironment(record, to: file)
     log.say("Wrote \(file.path).")
+    if let tagFailure { throw tagFailure }
     log.say("The sandbox account is ready for test links on \(domain).")
 }
 
-func uploadIfMissing(_ aws: TestLinkAWS, bucket: String, key: String, file: URL, log: inout TestLinkLog) throws {
+/// Turns on the cost tag with the billing profile; true when it is on. "Not seen yet" is a note, anything else throws.
+func turnOnCostTag(_ billing: TestLinkAWS, log: inout TestLinkLog) throws -> Bool {
+    if try costTagActive(billing) { return true }
+    let (result, object) = billing.json(["ce", "update-cost-allocation-tags-status", "--cost-allocation-tags-status", "TagKey=\(testLinkCostTag),Status=Active"])
+    if awsAccessDenied(result) { throw TestLinkSetupError(sentence: costTagDeniedSentence(billing, result)) }
+    guard let object else { throw TestLinkSetupError(sentence: "Could not turn on the cost tag \(testLinkCostTag): \(awsMessage(result))") }
+    let errors = object["Errors"] as? [[String: Any]] ?? []
+    // Only "AWS has not seen this key yet" is a wait; any other per-tag error is a failure.
+    if let failure = errors.first(where: { ($0["Code"] as? String) != "TagKeysNotFoundException" }) {
+        let code = failure["Code"] as? String ?? "no error code"
+        throw TestLinkSetupError(sentence: "AWS did not turn on the cost tag \(testLinkCostTag): \(code): \(failure["Message"] as? String ?? "no message")")
+    }
+    if errors.isEmpty {
+        log.say("Turned on the cost tag \(testLinkCostTag).")
+        return true
+    }
+    let reason = errors.first.flatMap { $0["Message"] as? String } ?? "no reason given"
+    log.say("The cost tag \(testLinkCostTag) is not on yet (\(reason)). AWS turns it on only after a test link has used it; run env setup again after the first one.")
+    return false
+}
+
+/// Uploads the file unless the key is already there; true when it uploaded.
+@discardableResult
+func uploadIfMissing(_ aws: TestLinkAWS, bucket: String, key: String, file: URL, log: inout TestLinkLog) throws -> Bool {
     let head = aws.call(["s3api", "head-object", "--bucket", bucket, "--key", key])
-    if head.status == 0 { return }
+    if head.status == 0 { return false }
     guard awsNotFound(head) else { throw TestLinkSetupError(sentence: "Could not read s3://\(bucket)/\(key): \(awsMessage(head))") }
     let put = aws.call(["s3api", "put-object", "--bucket", bucket, "--key", key, "--body", file.path])
     guard put.status == 0 else { throw TestLinkSetupError(sentence: "Could not upload s3://\(bucket)/\(key): \(awsMessage(put))") }
     log.say("Uploaded \(key).")
+    return true
 }
 
 /// Writes the file 0600 in a 0700 folder, through a temporary file and a rename. An unchanged 0600 file is left alone;
@@ -413,7 +450,7 @@ func writeTestLinkEnvironment(_ environment: [String: Any], to file: URL,
 
 // MARK: - Check
 
-func checkTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: String, file: URL, saved: [String: Any]?) -> (code: Int32, output: String) {
+func checkTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS?, domain: String, file: URL, saved: [String: Any]?) -> (code: Int32, output: String) {
     var log = TestLinkLog()
     var missing = 0
     func lack(_ line: String) { log.say("missing: " + line); missing += 1 }
@@ -464,7 +501,12 @@ func checkTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: St
         // The code the stacks run, read from their parameters: each zip must be in the bucket the stack names, and be the
         // one environment.json recorded. A stack that is not deployed falls back to the recorded key.
         let savedCode = saved?["code"] as? [String: String] ?? [:]
-        let savedBucket = saved?["kitBucket"] as? String
+        var savedBucket: String?
+        if let saved {
+            if let text = saved["kitBucket"] as? String, !text.isEmpty { savedBucket = text } else {
+                lack("\(file.path) has no usable kitBucket (it is missing, empty or not text) (run env setup)")
+            }
+        }
         for (name, stackName, parameter) in [("gate", testLinkEdgeStack, "GateCodeKey"), ("builder", testLinkOpsStack, "BuilderCodeKey"),
                                              ("reaper", testLinkOpsStack, "ReaperCodeKey")] {
             let recorded = savedCode[name] ?? ""
@@ -496,12 +538,17 @@ func checkTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS, domain: St
                 lack("the e-mail rule set \(ruleSet) is not active, so test-link e-mail is not received (run env setup)")
             }
         }
-        do {
-            if try costTagActive(billing) { log.say("ok: the cost tag \(testLinkCostTag) is active") } else {
-                lack("the cost tag \(testLinkCostTag) is not active (run env setup after the first test link)")
+        // Without a billing profile the tag is knowingly off: a note, not something missing.
+        if let billing {
+            do {
+                if try costTagActive(billing) { log.say("ok: the cost tag \(testLinkCostTag) is active") } else {
+                    lack("the cost tag \(testLinkCostTag) is not active (run env setup after the first test link)")
+                }
+            } catch let error as TestLinkSetupError {
+                lack(error.sentence)
             }
-        } catch let error as TestLinkSetupError {
-            lack(error.sentence)
+        } else {
+            log.say("note: " + costTagOffSentence)
         }
     } catch let error as TestLinkSetupError {
         lack(error.sentence)
