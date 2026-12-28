@@ -224,6 +224,62 @@ import Testing
         }
     }
 
+    /// The three ways a reviewer copies the repo into its clone to compare or build it.
+    private func reviewCopies(_ fixture: CloneFixture, in clone: URL) throws -> [URL] {
+        try fixture.git(["worktree", "add", "-q", "--detach", ".review-worktree", "HEAD"], in: clone)
+        try fixture.git(["clone", "-q", ".", ".review-clone"], in: clone)
+        let copies = [".review-worktree", ".review-clone", ".review-files"].map { clone.appendingPathComponent($0) }
+        try FileManager.default.createDirectory(at: copies[2], withIntermediateDirectories: false)
+        try FileManager.default.copyItem(at: clone.appendingPathComponent(".gitignore"), to: copies[2].appendingPathComponent(".gitignore"))
+        for copy in copies {
+            try FileManager.default.createDirectory(at: copy.appendingPathComponent(".build"), withIntermediateDirectories: false)
+            try fixture.write("output.o", in: copy.appendingPathComponent(".build"))
+        }
+        return copies
+    }
+
+    @Test("a reviewer's unchanged copies of the repo do not keep the clone") func reviewCopiesAreNoWork() throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            _ = try reviewCopies(fixture, in: clone)
+            #expect(fixture.remove(clone) == .removed(path: clone.path))
+        }
+    }
+
+    @Test("a changed copy keeps the clone and loses its build output", arguments: 0..<3) func changedReviewCopy(_ index: Int) throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            let copies = try reviewCopies(fixture, in: clone)
+            try fixture.write("finding.txt", in: copies[index])
+            guard case .unsent(_, let files, _, _, _) = fixture.remove(clone) else {
+                Issue.record("Expected the changed copy to keep the clone")
+                return
+            }
+            #expect(files == ["?? \(copies[index].lastPathComponent)/"])
+            #expect(fixture.exists(copies[index].appendingPathComponent("finding.txt")))
+            for copy in copies { #expect(!fixture.exists(copy.appendingPathComponent(".build"))) }
+        }
+    }
+
+    @Test("a commit or stash only a copy holds keeps the clone", arguments: ["worktree", "clone", "stash"]) func commitInReviewCopy(_ kind: String) throws {
+        try withClones { fixture in
+            let clone = try fixture.clone()
+            _ = try reviewCopies(fixture, in: clone)
+            let copy = clone.appendingPathComponent(kind == "worktree" ? ".review-worktree" : ".review-clone")
+            if kind == "stash" {
+                try fixture.write(".gitignore", in: copy)
+                try fixture.git(["stash", "-q"], in: copy)
+            } else {
+                try fixture.commit(in: copy)
+            }
+            guard case .unsent = fixture.remove(clone) else {
+                Issue.record("Expected the copy's own work to keep the clone")
+                return
+            }
+            #expect(fixture.exists(copy))
+        }
+    }
+
     @Test("a sweep starts no new removal after its time is up") func sweepTimeLimit() throws {
         try withClones { fixture in
             let clone = try fixture.clone("cf-task-old")

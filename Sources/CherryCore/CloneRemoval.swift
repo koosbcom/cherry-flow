@@ -109,14 +109,13 @@ public func removeClone(path: String, root: String, tools: ToolPaths, runner: Co
         }
         let commits = log.out.split(whereSeparator: \.isNewline).map(String.init)
         let stashes = stash.out.split(whereSeparator: \.isNewline).map(String.init)
+        // A reviewer copies the repo into its clone to compare or build it. An unchanged copy is no work.
+        let copies = CloneCopies(clone: folder, runner: runner, git: git)
+        if commits.isEmpty, files.contains(where: { $0.hasPrefix("?? ") }) { files = copies.withoutUnchanged(files) }
         guard files.isEmpty, commits.isEmpty, stashes.isEmpty, tags.isEmpty else {
             // Build output is most of a clone's size and holds no work, so a kept clone stays small.
-            let ignored = runGit(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])
-            if ignored.status == 0, try cloneDirectoryIdentity(folder) == identity {
-                for entry in ignored.out.split(separator: "\0") where entry.hasSuffix("/") {
-                    let output = folder.appendingPathComponent(String(entry.dropLast()), isDirectory: true)
-                    if buildOutputNames.contains(output.lastPathComponent) { try? fs.removeItem(at: output) }
-                }
+            if try cloneDirectoryIdentity(folder) == identity {
+                for repo in [folder] + copies.repos { copies.removeBuildOutput(in: repo) }
             }
             return .unsent(path: path, files: files, commits: commits, stashes: stashes, tags: tags)
         }
@@ -129,6 +128,64 @@ public func removeClone(path: String, root: String, tools: ToolPaths, runner: Co
         return .failed(path: path, error: error.localizedDescription)
     } catch {
         return .failed(path: path, error: error.localizedDescription)
+    }
+}
+
+/// The copies of the repo an agent left inside its clone: worktrees, clones, or only the files.
+private struct CloneCopies {
+    let clone: URL
+    let runner: CommandRunner
+    let git: String
+    /// Every untracked file. Git does not look inside another repo or worktree, so that one is a single entry ending in "/".
+    let untracked: [String]
+    var repos: [URL] { untracked.filter { $0.hasSuffix("/") }.map { clone.appendingPathComponent(String($0.dropLast()), isDirectory: true) } }
+
+    init(clone: URL, runner: CommandRunner, git: String) {
+        self.clone = clone; self.runner = runner; self.git = git
+        let listed = runner.run([git, "--git-dir=.git", "--work-tree=.", "ls-files", "--others", "--exclude-standard", "-z"], in: clone)
+        untracked = listed.status == 0 ? listed.out.split(separator: "\0").map(String.init) : []
+    }
+
+    private func output(_ args: [String], in folder: URL? = nil) -> String? {
+        let result = runner.run([git, "--git-dir=.git", "--work-tree=."] + args, in: folder ?? clone)
+        return result.status == 0 ? result.out : nil
+    }
+
+    /// Drops the untracked entries that hold only what the clone's own commits hold. Call it only when all of those were sent.
+    func withoutUnchanged(_ files: [String]) -> [String] {
+        guard !untracked.isEmpty, let objects = output(["rev-list", "--objects", "HEAD", "--branches", "--tags", "--remotes=origin"]) else { return files }
+        let known = Set(objects.split(separator: "\n").compactMap { $0.split(separator: " ").first })
+        return files.filter { entry in
+            guard entry.hasPrefix("?? ") else { return true }
+            let path = String(entry.dropFirst(3))
+            let inside = untracked.filter { path.hasSuffix("/") ? $0.hasPrefix(path) : $0 == path }
+            let plain = inside.filter { !$0.hasSuffix("/") }
+            guard !inside.isEmpty else { return true }
+            for start in stride(from: 0, to: plain.count, by: 500) {
+                let part = Array(plain[start..<min(start + 500, plain.count)])
+                guard let hashes = output(["hash-object", "--no-filters", "--"] + part)?.split(separator: "\n"),
+                      hashes.count == part.count, hashes.allSatisfy(known.contains) else { return true }
+            }
+            return !inside.filter { $0.hasSuffix("/") }.allSatisfy { isUnchanged(clone.appendingPathComponent(String($0.dropLast()), isDirectory: true), known) }
+        }
+    }
+
+    private func isUnchanged(_ repo: URL, _ known: Set<Substring>) -> Bool {
+        guard let status = output(["-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"], in: repo), status.isEmpty,
+              let flags = output(["ls-files", "-v", "-z"], in: repo),
+              flags.split(separator: "\0").allSatisfy({ $0.first != "S" && $0.first?.isLowercase == false }),
+              let stash = output(["stash", "list"], in: repo), stash.isEmpty,
+              let head = output(["rev-parse", "HEAD"], in: repo),
+              let refs = output(["for-each-ref", "--format=%(objectname)", "refs/heads", "refs/tags"], in: repo) else { return false }
+        return (head + "\n" + refs).split(separator: "\n").allSatisfy(known.contains)
+    }
+
+    func removeBuildOutput(in repo: URL) {
+        let ignored = output(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], in: repo) ?? ""
+        for entry in ignored.split(separator: "\0") where entry.hasSuffix("/") {
+            let folder = repo.appendingPathComponent(String(entry.dropLast()), isDirectory: true)
+            if buildOutputNames.contains(folder.lastPathComponent) { try? FileManager.default.removeItem(at: folder) }
+        }
     }
 }
 
