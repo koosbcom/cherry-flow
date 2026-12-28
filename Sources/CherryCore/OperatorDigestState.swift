@@ -9,11 +9,17 @@ public func operatorDigestStateURL(home: URL) -> URL {
     home.appendingPathComponent("Library/Application Support/Cherry Flow/operator/digest.json")
 }
 
-/// What `digest.json` holds: the 18:00 mark of the last summary sent.
+/// What `digest.json` holds: the 18:00 mark of the last summary sent, and its local date (`2026-12-28`). The date is
+/// what stops a second summary on the same day after the Mac's time zone changes, when the next 18:00 is a later instant.
 public struct OperatorDigestState: Codable, Equatable, Sendable {
     public var lastSent: Date?
+    /// Nil in a file written before this field existed; `lastSent` alone decides then.
+    public var lastDate: String?
 
-    public init(lastSent: Date? = nil) { self.lastSent = lastSent }
+    public init(lastSent: Date? = nil, lastDate: String? = nil) {
+        self.lastSent = lastSent
+        self.lastDate = lastDate
+    }
 
     /// A missing, unreadable or broken file counts as never sent.
     public static func load(url: URL) -> OperatorDigestState {
@@ -42,11 +48,16 @@ public struct OperatorDigestState: Codable, Equatable, Sendable {
     }()
 }
 
+/// The mark's local date, `2026-12-28`. Zero-padded, so two dates compare as strings.
+public func operatorDigestDay(mark: Date, calendar: Calendar) -> String {
+    let d = calendar.dateComponents([.year, .month, .day], from: mark)
+    return String(format: "%04d-%02d-%02d", d.year ?? 0, d.month ?? 0, d.day ?? 0)
+}
+
 /// The notification id of one mark: the mark's local date, so the same mark always gives the same id and macOS
 /// replaces rather than stacks a repeat.
 public func operatorDigestNotificationID(mark: Date, calendar: Calendar) -> String {
-    let d = calendar.dateComponents([.year, .month, .day], from: mark)
-    return String(format: "operator-digest-%04d-%02d-%02d", d.year ?? 0, d.month ?? 0, d.day ?? 0)
+    "operator-digest-" + operatorDigestDay(mark: mark, calendar: calendar)
 }
 
 /// A summary to show now.
@@ -57,16 +68,20 @@ public struct OperatorDigestSend: Equatable, Sendable {
 }
 
 /// One tick of the daily summary. Returns what to show, or nil. A summary goes out only when the mark is due, a
-/// project has the Operator rule on, and there were runs between the previous mark and this one (decided 2026-12-27).
+/// project has the Operator rule on, and there were runs since the last mark sent (decided 2026-12-27). After days with
+/// the app closed, the summary covers every run since that mark; with no mark saved, the day before this mark. A mark
+/// whose local date is not after the last date sent gives nothing, so a time zone change never repeats a day.
 /// The mark is saved before returning; when the save fails nothing is shown, so the next tick tries again rather than
 /// risk a second copy after a restart.
 public func operatorDigestTick(runs: [OperatorRun], ruleOn: Bool, stateURL: URL, now: Date,
                                calendar: Calendar) throws -> OperatorDigestSend? {
     guard ruleOn else { return nil }
     let state = OperatorDigestState.load(url: stateURL)
-    guard let mark = operatorDigestDue(lastSent: state.lastSent, now: now, calendar: calendar),
-          let since = operatorDigestMark(now: mark.addingTimeInterval(-1), calendar: calendar),
+    guard let mark = operatorDigestDue(lastSent: state.lastSent, now: now, calendar: calendar) else { return nil }
+    let day = operatorDigestDay(mark: mark, calendar: calendar)
+    if let last = state.lastDate, day <= last { return nil }
+    guard let since = state.lastSent ?? operatorDigestMark(now: mark.addingTimeInterval(-1), calendar: calendar),
           let digest = operatorDigest(runs, since: since, now: mark) else { return nil }
-    try OperatorDigestState(lastSent: mark).save(url: stateURL)
+    try OperatorDigestState(lastSent: mark, lastDate: day).save(url: stateURL)
     return OperatorDigestSend(id: operatorDigestNotificationID(mark: mark, calendar: calendar), mark: mark, digest: digest)
 }

@@ -53,6 +53,47 @@ import Testing
         }
     }
 
+    @Test("F1 a summary after days closed covers every run since the last mark sent")
+    func catchesUpSeveralDays() throws {
+        try Self.withStateURL { (url: URL) throws in
+            try OperatorDigestState(lastSent: Self.local(25, 18)).save(url: url)
+            let runs = [Self.run("old", Self.local(25, 17)), Self.run("a", Self.local(26, 10)),
+                        Self.run("b", Self.local(27, 10), .escalated), Self.run("c", Self.local(28, 10), .timedOut)]
+            let sent = try operatorDigestTick(runs: runs, ruleOn: true, stateURL: url, now: Self.local(28, 19), calendar: Self.cal)
+            #expect(sent?.digest == OperatorDigest(answered: 1, escalated: 1, timedOut: 1))
+        }
+    }
+
+    @Test("F2 a time zone change on the same local date sends nothing again")
+    func zoneChangeSameDate() throws {
+        try Self.withStateURL { (url: URL) throws in
+            let east = OperatorStatsTests.calendar("America/New_York"), central = OperatorStatsTests.calendar("America/Chicago")
+            let runs = [Self.run("a", OperatorStatsTests.local("America/New_York", 2026, 12, 28, 10))]
+            let first = try operatorDigestTick(runs: runs, ruleOn: true, stateURL: url,
+                                               now: OperatorStatsTests.local("America/New_York", 2026, 12, 28, 18), calendar: east)
+            #expect(first?.id == "operator-digest-2026-12-28")
+            let late = runs + [Self.run("b", OperatorStatsTests.local("America/Chicago", 2026, 12, 28, 17, 30))]
+            #expect(try operatorDigestTick(runs: late, ruleOn: true, stateURL: url,
+                                           now: OperatorStatsTests.local("America/Chicago", 2026, 12, 28, 18), calendar: central) == nil)
+            // The next local day still sends, and picks up the run after the last mark sent.
+            let next = try operatorDigestTick(runs: late, ruleOn: true, stateURL: url,
+                                              now: OperatorStatsTests.local("America/Chicago", 2026, 12, 29, 18), calendar: central)
+            #expect(next?.id == "operator-digest-2026-12-29")
+            #expect(next?.digest.answered == 1)
+        }
+    }
+
+    @Test("F2 a state file from before lastDate still blocks its own mark")
+    func oldStateFile() throws {
+        try Self.withStateURL { (url: URL) throws in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(#"{"lastSent":"2026-12-28T18:00:00Z"}"#.utf8).write(to: url)
+            #expect(OperatorDigestState.load(url: url).lastSent != nil)
+            #expect(try operatorDigestTick(runs: [Self.run("a", Self.local(28, 10))], ruleOn: true, stateURL: url,
+                                           now: Self.local(28, 19), calendar: Self.cal) == nil)
+        }
+    }
+
     @Test("no summary and no mark saved when the rule is off or there were no runs")
     func nothingToSay() throws {
         try Self.withStateURL { (url: URL) throws in

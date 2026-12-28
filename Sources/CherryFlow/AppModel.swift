@@ -1421,6 +1421,7 @@ final class AppModel {
         project = nil
         openTask = nil
         addingProject = false
+        if featureOpen { closeFeatureFlow() } // the full-window flow would hide Operator; its draft is kept
         screen = .operator
         showWindow()
     }
