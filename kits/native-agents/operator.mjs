@@ -16,6 +16,7 @@ export const OPERATOR_CATEGORIES = Object.freeze({
 export const RUN_DAYS = 90;
 const DAY = 24 * 60 * 60 * 1000;
 const DROP = /\bdrop\s+F\d+/i;
+const FORM_START = /^[\s>*_`#~\-+|]*(?:DECISION|ESCALATE)\b[\s*_`~]*:/i;
 
 // ---- Rule ----
 
@@ -163,11 +164,15 @@ function escalation(lines) {
  */
 export function parseOperator(text, ask = "The Operator could not answer this question.") {
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").trim().split("\n").map((line) => line.trimEnd());
-  const starts = lines.flatMap((line, i) => line.startsWith("DECISION:") || line.startsWith("ESCALATE:") ? [i] : []);
+  // Any line that looks like a form start counts, however it is decorated (`**ESCALATE:**`, `> escalate :`, `- DECISION:`).
+  const starts = lines.flatMap((line, i) => FORM_START.test(line) ? [i] : []);
   if (!starts.length) return unsure(ask, "The Operator's output has no DECISION or ESCALATE form.");
   // Two forms in one output (an escalation then a decision, say) are never read as either.
   if (starts.length > 1) return unsure(ask, "The Operator's output has more than one DECISION or ESCALATE form.");
   const start = starts[0];
+  if (!lines[start].startsWith("DECISION:") && !lines[start].startsWith("ESCALATE:")) {
+    return unsure(ask, "The Operator's output is outside the closed format.");
+  }
   const block = lines.slice(start);
   const read = block[0].startsWith("DECISION:") ? decision(block) : escalation(block);
   if (!read) return unsure(ask, "The Operator's output is outside the closed format.");
@@ -251,7 +256,8 @@ export function runTime(text) {
   return Date.UTC(year, month - 1, day, hour, minute, second) + fraction - offset;
 }
 
-const utf8 = new TextDecoder("utf-8", { fatal: true });
+// ignoreBOM keeps a leading BOM in the text, so JSON.parse refuses that row as the Swift reader does.
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 // The row's `at` in ms when the row is valid UTF-8, a JSON object and `at` is a contract time; otherwise null.
 function rowTime(bytes) {

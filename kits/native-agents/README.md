@@ -203,8 +203,9 @@ dispatcher installs it next to `lib/agents.mjs` as a whole file.
   output forms.
 - `parseOperator(text, ask)` reads the one `DECISION:` or `ESCALATE:` form to
   the end of the text, strictly; prose may come before it. Anything else, two
-  forms in one output, a form without evidence or an unknown category
-  included, escalates as `unsure` without a recommendation. A decision that matches `drop F<n>` escalates as
+  forms in one output (a decorated line such as `**ESCALATE:**` or
+  `decision:` counts as a form), a form without evidence or an unknown
+  category included, escalates as `unsure` without a recommendation. A decision that matches `drop F<n>` escalates as
   `review-findings` with the decision as the recommendation.
 - `formatAnswer` and `formatEscalation` write the comment and the ask above.
   An escalation leaves out the sections it has no content for, so an `unsure`
@@ -214,7 +215,8 @@ dispatcher installs it next to `lib/agents.mjs` as a whole file.
   `pruneRuns(support, now)` drops lines whose `at` is a valid time in the form
   above and more than 90 days old, at most once per local day (the day is kept
   in `operator/runs.pruned`), through a temporary file and a rename. Every
-  other line stays byte for byte, unreadable ones included.
+  other line stays byte for byte, unreadable ones included (a line that starts
+  with a BOM is unreadable).
 
 ### Quiet window
 

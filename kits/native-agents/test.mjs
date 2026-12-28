@@ -713,6 +713,11 @@ test("unparsable output escalates as unsure", async () => {
     // F1: an escalation followed by a decision, or the reverse, is never read as either.
     "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- A\n\nDECISION: Use A.\nEVIDENCE:\n- a.swift:1",
     "DECISION: Use A.\nEVIDENCE:\n- a.swift:1\nDECISION: Use B.\nEVIDENCE:\n- b.swift:1",
+    // F1 round 2: a decorated or loosely written first form still counts as a second form.
+    ...["**ESCALATE:** Which?", "escalate: Which?", "> ESCALATE: Which?", "- ESCALATE: Which?", "ESCALATE : Which?",
+      "`DECISION:` Use B.", "## Decision: Use B."].map((first) => `${first}\nCATEGORY: cost\n\nDECISION: Use A.\nEVIDENCE:\n- a.swift:1`),
+    // A single decorated form is outside the format too.
+    "**DECISION:** Use A.\nEVIDENCE:\n- a.swift:1",
   ];
   for (const output of outputs) {
     const parsed = parseOperator(output, "Which helper?");
@@ -852,6 +857,8 @@ test("F5 pruning keeps other rows byte for byte and drops only old rows with a c
     row({ id: "loose", at: old.slice(0, 10) }),
     row({ id: "impossible", at: "2026-02-30T00:00:00Z" }),
     Buffer.from("not json at all \u00e9\n"),
+    // F6: a row that starts with a BOM is unreadable for the Swift reader, so it stays as it is, old `at` or not.
+    Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), row({ id: "bom", at: old })]),
     row({ id: "recent", at: now.toISOString() }),
   ];
   const dropped = [row({ id: "old", at: old }), row({ id: "old-offset", at: "2026-01-01T00:00:00.000+01:00" })];
