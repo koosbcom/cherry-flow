@@ -1225,6 +1225,12 @@
   },
   "probe": {
    "-": "English"
+  },
+  "Type this code on the sign-in page": {
+   "-": "Type this code on the sign-in page"
+  },
+  "Sign-in code": {
+   "-": "Sign-in code"
   }
  },
  "MarkDelivered": {
@@ -1618,9 +1624,6 @@
   "Failed": {
    "-": "Failed"
   },
-  "GitHub and the repo list": {
-   "-": "GitHub and the repo list"
-  },
   "Keep test data": {
    "-": "Keep test data"
   },
@@ -1653,6 +1656,12 @@
   },
   "probe": {
    "-": "English"
+  },
+  "GitHub from nothing": {
+   "-": "GitHub from nothing"
+  },
+  "Waiting for the test to stop…": {
+   "-": "Waiting for the test to stop…"
   }
  }
 }

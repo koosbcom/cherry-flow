@@ -42,9 +42,9 @@ private final class OnboardingTestDelegate: NSObject, NSApplicationDelegate {
         }
         let host = OnboardingTestHost(mode: mode)
         self.host = host
-        let window = OnboardingWindow(host: host, testMode: mode) { [weak self] _ in
+        let window = OnboardingWindow(host: host, testMode: mode) { [weak self] closed in
             self?.window = nil
-            DispatchQueue.main.async { Self.offerDelete(mode) }
+            DispatchQueue.main.async { Self.offerDelete(mode, stopped: { await closed.stopped() }) }
         }
         self.window = window
         window.show()
@@ -53,23 +53,34 @@ private final class OnboardingTestDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// Finish and Close both end here: Delete test data removes only this run's folder.
-    private static func offerDelete(_ mode: OnboardingTestMode) {
+    private static func offerDelete(_ mode: OnboardingTestMode, stopped: @escaping @MainActor @Sendable () async -> Void) {
         let alert = NSAlert()
         alert.messageText = String(localized: "Delete test data?", table: "OnboardingTest", bundle: .cherry)
         alert.informativeText = String(localized: "This removes only this run's folder: \(mode.home.path)", table: "OnboardingTest", bundle: .cherry)
         alert.addButton(withTitle: String(localized: "Delete test data", table: "OnboardingTest", bundle: .cherry))
         alert.addButton(withTitle: String(localized: "Keep test data", table: "OnboardingTest", bundle: .cherry))
         NSApp.activate()
-        if alert.runModal() == .alertFirstButtonReturn {
+        guard alert.runModal() == .alertFirstButtonReturn else { return NSApp.terminate(nil) }
+        // Installs, sign-ins and checks still finishing could write into the run after it is gone: wait for them first.
+        let waiting = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 70), styleMask: [.titled], backing: .buffered, defer: false)
+        waiting.title = String(localized: "Delete test data", table: "OnboardingTest", bundle: .cherry)
+        waiting.contentViewController = NSHostingController(rootView: HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text("Waiting for the test to stop…", tableName: "OnboardingTest", bundle: .cherry)
+        }.padding(20))
+        waiting.center()
+        waiting.makeKeyAndOrderFront(nil)
+        Task { @MainActor in
             do {
-                try mode.deleteTestData()
+                try await mode.deleteTestData(after: stopped)
             } catch {
+                waiting.close()
                 let failed = NSAlert()
                 failed.messageText = String(localized: "The test data could not be deleted.", table: "OnboardingTest", bundle: .cherry)
                 failed.runModal()
             }
+            NSApp.terminate(nil)
         }
-        NSApp.terminate(nil)
     }
 }
 
@@ -153,7 +164,7 @@ struct OnboardingTestPanel: View {
         case .s2: Text("Codex without npm or Homebrew", tableName: "OnboardingTest", bundle: .cherry)
         case .s3: Text("Paid key fixed with a copy", tableName: "OnboardingTest", bundle: .cherry)
         case .s4: Text("No internet and cancelled sign-in", tableName: "OnboardingTest", bundle: .cherry)
-        case .s5: Text("GitHub and the repo list", tableName: "OnboardingTest", bundle: .cherry)
+        case .s5: Text("GitHub from nothing", tableName: "OnboardingTest", bundle: .cherry)
         }
     }
 

@@ -70,12 +70,15 @@ final class OnboardingSession {
     /// Set in `--onboarding-test`: every part of the onboarding works on this test home.
     let testMode: OnboardingTestMode?
     private(set) var states: [OnboardingTarget: OnboardingState] = [:]
-    /// The last problem shown, for Copy result in test mode.
-    private(set) var lastMessage: String?
+    /// What each provider last ended on, for Copy result in test mode.
+    private var messages = OnboardingTestMessages()
+    var lastMessage: String? { messages.last }
     private(set) var busy: Set<OnboardingTarget> = []
     private(set) var saveFailed = false
     private var allowsAntigravity: Bool
     @ObservationIgnored private var running: [OnboardingTarget: Task<Void, Never>] = [:]
+    /// The checks `refresh` started; they run the CLIs' version and status commands.
+    @ObservationIgnored private var inspections: [Task<Void, Never>] = []
     /// The onboarding window, where each sign-in window is placed.
     @ObservationIgnored weak var window: NSWindow?
     /// The sign-in window open for each target, kept alive until it reports how the sign-in ended.
@@ -100,12 +103,15 @@ final class OnboardingSession {
         for target in OnboardingTarget.all where !busy.contains(target) {
             busy.insert(target)
             let onboarding = onboarding, consent = allowsAntigravity
-            Task {
-                states[target] = await Task.detached {
+            let check = Task {
+                let state = await Task.detached {
                     onboarding.inspect(target, allowsAntigravity: consent)
                 }.value
+                states[target] = state
+                note(state, for: target)
                 busy.remove(target)
             }
+            inspections.append(check)
         }
     }
 
@@ -160,7 +166,7 @@ final class OnboardingSession {
             guard !Task.isCancelled else { return }
             let settled = onboardingState(after: final, windowProblem: windowProblems.removeValue(forKey: target))
             states[target] = settled
-            note(settled)
+            note(settled, for: target)
         }
     }
 
@@ -168,17 +174,23 @@ final class OnboardingSession {
     func end() {
         for task in running.values { task.cancel() }
         // Cancelling each step stops its sign-in, and the sign-in window closes when its events end.
-        Self.unfinished += running.values
+        Self.unfinished += running.values + inspections
         running = [:]
+        inspections = []
     }
 
-    /// Keeps the sentence of a problem for Copy result.
-    private func note(_ state: OnboardingState) {
-        switch state {
-        case .problem(let problem): lastMessage = problem.message
-        case .notAvailableInTestMode: lastMessage = String(localized: "Not available in test mode", table: "Onboarding", bundle: .cherry)
-        default: break
+    /// Returns once every step and check started by any closed session has ended, with the commands it ran (a cancelled
+    /// install finishes its current command first). Delete test data waits for this.
+    func stopped() async {
+        while let task = Self.unfinished.first {
+            await task.value
+            Self.unfinished.removeAll { $0 == task }
         }
+    }
+
+    /// Keeps the latest sentence the window showed for Copy result.
+    private func note(_ state: OnboardingState, for target: OnboardingTarget) {
+        messages.record(state, for: target)
     }
 
     private func update(_ state: OnboardingState, for target: OnboardingTarget) {
@@ -254,6 +266,11 @@ final class OnboardingWindow {
                 closed(self)
             }
         }
+    }
+
+    /// Returns once the work of this and every other closed session has ended.
+    func stopped() async {
+        await session.stopped()
     }
 
     func show() {

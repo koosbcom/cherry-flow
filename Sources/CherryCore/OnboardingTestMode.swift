@@ -6,11 +6,13 @@ import Synchronization
 // the Mac were new, without touching their real settings.
 //
 // Where each CLI keeps its sign-in in this mode (measured by item name only, never by value):
-// - Codex: its own file option, `cli_auth_credentials_store = "file"`, written into the test home's `config.toml`.
+// - Codex: its own file option, `cli_auth_credentials_store = "file"`, written into the test home's `config.toml`. It
+//   signs in with `codex login --device-auth`, which opens no browser: the page and code go to the app's own window.
 // - gh: its own file option, `gh auth login --insecure-storage`: the login goes to `hosts.yml` in the test home.
-// - Claude Code: no file option; its Keychain item is named after `CLAUDE_CONFIG_DIR`, which points inside the test home,
-//   so it gets an item of its own. If a CLI still finds a sign-in the test home never made, the provider is not offered.
-// - Antigravity: keeps its sign-in in the system's credential store with no file option, so it is not offered.
+// - Claude Code and Antigravity: they keep their sign-in in the Keychain with no file option, so they are not offered
+//   and nothing of theirs runs, not even a status check.
+// If a CLI still finds a sign-in the test home never made, that provider stops being offered too.
+// GitHub uses the Mac's own git; without it GitHub is not offered, because Apple's installer changes the Mac.
 
 /// The environment variable that tells `agentChildEnvironment` the PATH is already the test home's.
 let onboardingTestMarker = "CHERRY_FLOW_ONBOARDING_TEST"
@@ -28,17 +30,40 @@ public struct OnboardingTestMode: Sendable {
     public let root: URL
     /// This run's test home, the `HOME` of everything the onboarding runs.
     public let home: URL
+    /// The person's home, where the folders leading to `root` start.
+    private let realHome: URL
     private let memory = SignIns()
 
-    /// Sign-ins made in this run, and the targets whose CLI found one the test home never made.
+    /// Sign-ins made in this run, the targets whose CLI found one the test home never made, and the run folder made.
     private final class SignIns: Sendable {
         let made = Mutex<Set<OnboardingTarget>>([])
         let fromOutside = Mutex<Set<OnboardingTarget>>([])
+        let created = Mutex<[Int]?>(nil)
     }
 
+    /// The folders between the person's home and `root`, which must all be real folders, never links.
+    private static let rootPath = ["Library", "Caches", "Cherry Flow", "onboarding-test"]
+
+    /// Claude Code and Antigravity keep their sign-in in the Keychain with no file option.
+    public static let unavailableProviders: Set<AgentProvider> = [.claudeAgent, .antigravity]
+
     public init(realHome: URL = defaultHome, run: String) {
-        root = realHome.appendingPathComponent("Library/Caches/Cherry Flow/onboarding-test", isDirectory: true)
+        self.realHome = realHome
+        root = realHome.appendingPathComponent(Self.rootPath.joined(separator: "/"), isDirectory: true)
         home = root.appendingPathComponent(run, isDirectory: true)
+    }
+
+    /// True when every folder from the home to `root` that exists is a real folder, not a link; with `complete`, they
+    /// must all exist too.
+    private func rootIsReal(complete: Bool) -> Bool {
+        var folder = realHome
+        for name in Self.rootPath {
+            folder = folder.appendingPathComponent(name, isDirectory: true)
+            var info = stat()
+            guard lstat(folder.path, &info) == 0 else { return !complete && errno == ENOENT }
+            guard info.st_mode & S_IFMT == S_IFDIR else { return false }
+        }
+        return true
     }
 
     /// True when the app was opened with `--onboarding-test`.
@@ -76,10 +101,18 @@ public struct OnboardingTestMode: Sendable {
     /// Makes the test home, new and empty, only this user can open it. A run that already exists is refused.
     public func create() throws {
         let files = FileManager.default
+        // A link anywhere on the way would send the test home, and later Delete test data, somewhere else.
+        guard rootIsReal(complete: false) else { throw OnboardingTestError(message: "The test folder leads somewhere else.") }
         try files.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard rootIsReal(complete: true) else { throw OnboardingTestError(message: "The test folder leads somewhere else.") }
         guard mkdir(home.path, 0o700) == 0 else {
             throw OnboardingTestError(message: "The test home could not be made: \(String(cString: strerror(errno)))")
         }
+        var info = stat()
+        guard lstat(home.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+            throw OnboardingTestError(message: "The test home could not be made.")
+        }
+        memory.created.withLock { $0 = [Int(info.st_dev), Int(info.st_ino)] }
         for folder in [temporary, home.appendingPathComponent(".config", isDirectory: true), home.appendingPathComponent(".codex", isDirectory: true)] {
             try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
@@ -114,7 +147,18 @@ public struct OnboardingTestMode: Sendable {
     /// False for Antigravity, which has no file option for its sign-in, and for a target whose CLI found a sign-in
     /// this run never made: it read one from outside the test home.
     public func available(_ target: OnboardingTarget) -> Bool {
-        target != .agent(.antigravity) && !memory.fromOutside.withLock { $0.contains(target) }
+        if let provider = target.provider, Self.unavailableProviders.contains(provider) { return false }
+        return !memory.fromOutside.withLock { $0.contains(target) }
+    }
+
+    /// Codex's own device sign-in: it prints the page and a one-time code and opens no browser, so the sign-in happens
+    /// only in the app's window, which keeps no data in this mode.
+    public static func codexLoginSource() -> LoginSource? {
+        guard let source = toolSource(.codex).login else { return nil }
+        return LoginSource(
+            arguments: ["login", "--device-auth"], urlCapture: .deviceCode, needsEnter: false, opensSystemBrowser: false,
+            callback: .none, allowedHosts: source.allowedHosts, window: source.window
+        )
     }
 
     /// Notes what a status check found: Connected before any sign-in in this run means the CLI reached a real login.
@@ -131,11 +175,11 @@ public struct OnboardingTestMode: Sendable {
         return true
     }
 
-    /// For S3: Claude Code's settings in the test home get an invented paid key, so the fix question shows. Other
-    /// settings there are kept. Returns the settings file.
+    /// For S3: Codex's sign-in file in the test home gets an invented paid key, so the fix question shows. What the file
+    /// already held is kept. Returns the file.
     @discardableResult
     public func addInventedAPIKey() throws -> URL {
-        let file = home.appendingPathComponent(".claude/settings.json")
+        let file = home.appendingPathComponent(".codex/auth.json")
         var settings: [String: Any] = [:]
         if let data = try? Data(contentsOf: file) {
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -143,9 +187,7 @@ public struct OnboardingTestMode: Sendable {
             }
             settings = object
         }
-        var env = settings["env"] as? [String: Any] ?? [:]
-        env["ANTHROPIC_API_KEY"] = "invented-for-the-onboarding-test"
-        settings["env"] = env
+        settings["OPENAI_API_KEY"] = "invented-for-the-onboarding-test"
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try JSONSerialization.data(withJSONObject: settings, options: [.prettyPrinted, .sortedKeys]).write(to: file, options: .atomic)
         return file
@@ -158,9 +200,22 @@ public struct OnboardingTestMode: Sendable {
         try persistAppSettings(settings, at: settingsFile)
     }
 
-    /// Delete test data: removes this run's folder, and only after checking it is inside `onboarding-test`.
+    /// Delete test data: removes this run's folder, and only after checking it is inside `onboarding-test`, that no
+    /// folder on the way is a link, and that it is the very folder `create` made.
     public func deleteTestData() throws {
+        let refused = OnboardingTestError(message: "Only this test run's own folder can be deleted.")
+        guard rootIsReal(complete: true), let made = memory.created.withLock({ $0 }) else { throw refused }
+        var info = stat()
+        guard lstat(home.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+              [Int(info.st_dev), Int(info.st_ino)] == made else { throw refused }
         try deleteOnboardingTestRun(home, root: root)
+    }
+
+    /// The same, once `stop` has returned: the window's work and the commands it started have ended, so nothing writes
+    /// into the run after it is gone.
+    public func deleteTestData(after stop: @Sendable () async -> Void) async throws {
+        await stop()
+        try deleteTestData()
     }
 }
 
@@ -170,7 +225,9 @@ public func deleteOnboardingTestRun(_ run: URL, root: URL) throws {
     func refuse() -> OnboardingTestError {
         OnboardingTestError(message: "Only a test run inside onboarding-test can be deleted.")
     }
+    var rootInfo = stat()
     guard root.standardizedFileURL.lastPathComponent == "onboarding-test",
+          lstat(root.path, &rootInfo) == 0, rootInfo.st_mode & S_IFMT == S_IFDIR,
           let realRoot = canonicalPath(root.path), (realRoot as NSString).lastPathComponent == "onboarding-test" else { throw refuse() }
     let name = run.standardizedFileURL.lastPathComponent
     guard !name.isEmpty, name != ".", name != "..", name != "onboarding-test",
@@ -195,12 +252,33 @@ public enum OnboardingTestResult: String, Sendable {
 /// What Copy result puts on the clipboard, in plain English: the commit, the five results and the last message, with any
 /// e-mail, one-time code, token or link query taken out.
 public func onboardingTestReport(commit: String?, results: [OnboardingTestScenario: OnboardingTestResult], lastMessage: String?) -> String {
-    var lines = ["Cherry Flow onboarding test", "Commit: \(commit.map(redactedForReport) ?? "unknown")"]
+    // The build's commit, whole, when it is one; nothing else is shown in its place.
+    let sha = commit.flatMap { $0.range(of: "^[0-9a-f]{7,40}$", options: .regularExpression) != nil ? $0 : nil }
+    var lines = ["Cherry Flow onboarding test", "Commit: \(sha ?? "unknown")"]
     for scenario in OnboardingTestScenario.allCases {
         lines.append("\(scenario.rawValue): \(results[scenario]?.rawValue ?? "Not run")")
     }
     lines.append("Last message: \(lastMessage.map(redactedForReport) ?? "none")")
     return lines.joined(separator: "\n")
+}
+
+/// The last message the window showed, for Copy result: what a provider ended on, and never a step in between.
+public struct OnboardingTestMessages: Sendable {
+    public private(set) var last: String?
+
+    public init() {}
+
+    public mutating func record(_ state: OnboardingState, for target: OnboardingTarget) {
+        let text: String
+        switch state {
+        case .connected: text = coreText("Connected", table: "Onboarding")
+        case .needsFix: text = coreText("Needs a quick fix", table: "Onboarding")
+        case .notAvailableInTestMode: text = coreText("Not available in test mode", table: "Onboarding")
+        case .problem(let problem): text = problem.message
+        default: return
+        }
+        last = "\(target.provider?.displayName ?? "GitHub"): \(text)"
+    }
 }
 
 /// `text` with e-mails, one-time codes, links' queries and anything that looks like a token replaced by `[removed]`.
@@ -224,7 +302,8 @@ struct OnboardingTestPieces: Sendable {
     var runner: @Sendable ([String: String]) -> any CommandRunner
     var downloader: any ToolDownloader
     var connectivity: any ConnectivityProbe
-    var loginProcess: @Sendable () -> any LoginProcess
+    /// Starts a sign-in command in the given folder.
+    var loginProcess: @Sendable (_ directory: URL) -> any LoginProcess
     var clock: GitHubSetupClock
     var pause: @Sendable (Duration) async -> Void
     var arch: String
@@ -238,7 +317,7 @@ extension OnboardingTestPieces {
             runner: { ProcessRunner(environment: $0) },
             downloader: URLSessionToolDownloader(),
             connectivity: liveConnectivity(),
-            loginProcess: { LiveLoginProcess() },
+            loginProcess: { LiveLoginProcess(directory: $0) },
             clock: .live,
             pause: { try? await Task.sleep(for: $0) },
             arch: machineArchitecture()
@@ -275,16 +354,17 @@ extension OnboardingTestMode {
         let ghEnvironment = ToolPaths(roots: roots).childEnvironment(environment)
         let gitHubSetup = GitHubSetup(
             home: home.path, roots: roots, runner: pieces.runner(ghEnvironment), downloader: pieces.downloader,
-            clock: pieces.clock, arch: pieces.arch, log: logLoginLine, environment: environment
+            clock: pieces.clock, arch: pieces.arch, log: logLoginLine, environment: environment, installsAppleTools: false
         )
         let scratch = temporary
         let ghSource = GitHubOnboarding.loginSource(insecureStorage: true)
+        let codexSource = Self.codexLoginSource()
         let github = GitHubOnboarding(
             setup: gitHubSetup,
             loggedIn: { mode.checked(.github, connected: GitHubOnboarding.readLoggedIn(gitHubSetup), duringSignIn: false) },
             login: { gh in
                 Onboarding.captureLogin(
-                    .github, cli: gh, process: pieces.loginProcess(), environment: ghEnvironment, pause: pieces.pause,
+                    .github, cli: gh, process: pieces.loginProcess(home), environment: ghEnvironment, pause: pieces.pause,
                     source: { _ in ghSource }, scratch: scratch
                 ) { _ in
                     mode.checked(.github, connected: GitHubOnboarding.readLoggedIn(gitHubSetup), duringSignIn: true) ? .connected : .signedOut
@@ -311,7 +391,8 @@ extension OnboardingTestMode {
             },
             login: { provider, cli in
                 Onboarding.captureLogin(
-                    provider, cli: cli, process: pieces.loginProcess(), environment: environment, pause: pieces.pause, scratch: scratch
+                    .agent(provider), cli: cli, process: pieces.loginProcess(home), environment: environment, pause: pieces.pause,
+                    source: { tool in tool == .codex ? codexSource : toolSource(tool).login }, scratch: scratch
                 ) { _ in
                     let state = readLoginState(provider, cli: cli, runner: runner(provider), home: home)
                     _ = mode.checked(.agent(provider), connected: state == .connected, duringSignIn: true)
@@ -320,7 +401,12 @@ extension OnboardingTestMode {
             },
             github: github,
             home: home,
-            available: { mode.available($0) }
+            available: { target in
+                guard mode.available(target) else { return false }
+                // GitHub only with the Mac's own git: Apple's installer would change the Mac outside the test home.
+                return target != .github
+                    || GitHubSetup.readyGit(tools: gitHubSetup.tools, runner: gitHubSetup.runner, in: gitHubSetup.workDir) != nil
+            }
         )
     }
 }

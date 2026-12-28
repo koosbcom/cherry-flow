@@ -55,7 +55,7 @@ final class LoginWindowController: NSObject {
         case .show(let url):
             showPage(url)
         case .showCode(let lines, let url):
-            showCode(lines)
+            showCode(deviceCodeLines(code: lines.code, for: target))
             showPage(url)
         case .close(let outcome):
             finish(outcome)
@@ -147,7 +147,9 @@ final class LoginWindowController: NSObject {
         guard codePanel == nil, done != nil else { return }
         // No close button: `LoginCapture` sends the code once, so the panel stays until the sign-in ends.
         let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .utilityWindow], backing: .buffered, defer: false)
-        panel.title = String(localized: "GitHub code", table: "LoginWindow", bundle: .cherry)
+        panel.title = target == .github
+            ? String(localized: "GitHub code", table: "LoginWindow", bundle: .cherry)
+            : String(localized: "Sign-in code", table: "LoginWindow", bundle: .cherry)
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false

@@ -145,18 +145,18 @@
         }
       }
     },
-    "GitHub and the repo list" : {
+    "GitHub from nothing" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub and the repo list"
+            "value" : "GitHub from nothing"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GitHub e a lista de repos"
+            "value" : "GitHub do zero"
           }
         }
       }
@@ -317,6 +317,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Isso apaga só a pasta desta execução: %@"
+          }
+        }
+      }
+    },
+    "Waiting for the test to stop…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for the test to stop…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aguardando o teste parar…"
           }
         }
       }

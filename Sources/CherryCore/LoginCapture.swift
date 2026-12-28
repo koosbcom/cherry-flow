@@ -284,6 +284,8 @@ private final class LoginAttempt: Sendable {
 
     /// One line of output: looked at for the page or the code, then dropped.
     private func handle(_ line: String, source: LoginSource) {
+        // Colours some CLIs print even into a pipe would end up inside the page or the code.
+        let line = line.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
         guard let url = firstAllowedPage(in: line, allowed: source.allowedHosts) else {
             if source.urlCapture == .deviceCode, let code = deviceCode(in: line) {
                 state.withLock { $0.pendingCode = code }
@@ -366,9 +368,9 @@ func firstAllowedPage(in text: String, allowed: [URL]) -> URL? {
     return allowedOrigin ? url : nil
 }
 
-/// GitHub's one-time code, such as `ABCD-1234`.
+/// A one-time code: GitHub's, such as `ABCD-1234`, or Codex's device code, such as `ABC1-2DEF3`.
 func deviceCode(in line: String) -> String? {
-    guard let range = line.range(of: #"(?<![A-Z0-9])[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Z0-9])"#, options: .regularExpression) else { return nil }
+    guard let range = line.range(of: #"(?<![A-Z0-9])[A-Z0-9]{4}-[A-Z0-9]{4,5}(?![A-Z0-9])"#, options: .regularExpression) else { return nil }
     return String(line[range])
 }
 
@@ -415,8 +417,12 @@ public final class LiveLoginProcess: LoginProcess {
     }
 
     private let state = Mutex(State())
+    /// The folder the command runs in; nil keeps the app's own (`--onboarding-test` passes the test home).
+    public let directory: URL?
 
-    public init() {}
+    public init(directory: URL? = nil) {
+        self.directory = directory
+    }
 
     public var exitStatus: Int32? { state.withLock { $0.exit } }
 
@@ -440,6 +446,7 @@ public final class LiveLoginProcess: LoginProcess {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = Array(args.dropFirst())
         process.environment = environment
+        if let directory { process.currentDirectoryURL = directory }
         let output = Pipe()
         let input = Pipe()
         process.standardOutput = output

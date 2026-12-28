@@ -451,7 +451,7 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac, windows: Windows = Wi
         _ = try await fullFakeRun(box, mac: mac)
         #expect(read() == before)
         // The test home holds its own copies instead.
-        #expect(FileManager.default.fileExists(atPath: box.mode.home.appendingPathComponent(".codex/auth.json").path))
+        #expect(FileManager.default.fileExists(atPath: providerConfigBackupRoot(.codex, home: box.mode.home).path))
         #expect(FileManager.default.fileExists(atPath: box.mode.home.appendingPathComponent(".codex/config.toml").path))
     }
 
@@ -832,7 +832,8 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac, windows: Windows = Wi
         // The setup itself refuses to open Apple's installer in test mode.
         let setup = GitHubSetup(home: box.mode.home.path, roots: box.mode.toolRoots, runner: TestModeMac.Recorder(mac: mac, environment: [:]),
                                 installsAppleTools: false)
-        #expect(await setup.ensureGit() == .failure(.appleToolsNotInstalled))
+        let ensured = await setup.ensureGit()
+        guard case .failure(.appleToolsNotInstalled) = ensured else { Issue.record("expected no Apple tools, got \(ensured)"); return }
         #expect(!mac.commands.contains { $0.args.contains("--install") })
     }
 

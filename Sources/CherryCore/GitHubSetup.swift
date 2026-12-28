@@ -62,17 +62,21 @@ public struct GitHubSetup: Sendable {
     public let log: @Sendable (String) -> Void
     /// What git and gh run with, before `ToolPaths.childEnvironment` sets their PATH: the app's own by default.
     public let environment: [String: String]
+    /// False in `--onboarding-test`: Apple's installer changes the Mac outside the test home, so it is never asked for.
+    public let installsAppleTools: Bool
 
     public init(
         home: String = NSHomeDirectory(), path: String = "", roots: [String]? = nil, runner: (any CommandRunner)? = nil,
         downloader: (any ToolDownloader)? = nil, clock: GitHubSetupClock = .live, arch: String = machineArchitecture(),
         log: @escaping @Sendable (String) -> Void = { _ in },
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        installsAppleTools: Bool = true
     ) {
         self.home = home
         let roots = roots ?? toolSearchRoots(home: home, path: path, includeNpmGlobal: false)
         self.roots = roots
         self.environment = environment
+        self.installsAppleTools = installsAppleTools
         self.runner = runner ?? ProcessRunner(environment: ToolPaths(roots: roots).childEnvironment(environment))
         self.downloader = downloader ?? URLSessionToolDownloader()
         self.clock = clock
@@ -134,6 +138,7 @@ public struct GitHubSetup: Sendable {
     /// checking every 10 s for up to 45 minutes. A check that would land past the deadline never counts.
     public func ensureGit(progress: @Sendable (GitHubSetupProgress) -> Void = { _ in }) async -> Result<Void, OnboardingProblem> {
         if Self.readyGit(tools: tools, runner: runner, in: workDir) != nil { return .success(()) }
+        guard installsAppleTools else { return .failure(.appleToolsNotInstalled) }
         let install = runner.run([Self.xcodeSelect, "--install"], in: workDir)
         if (install.out + install.err).localizedCaseInsensitiveContains("already installed") {
             log(GitHubSetupLog.appleToolsAlreadyInstalled.line())
