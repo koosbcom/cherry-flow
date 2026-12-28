@@ -23,7 +23,8 @@ in the same conditional write, before access is removed, so a newer build's clai
 buildRun differs or there is no item, the request is skipped and logged, and nothing is written or deleted.
 
 Input {"sweep": true} (every 15 min) runs that sequence for: items whose expiresAt is past; items left in deleting
-by a run that died; cherry-preview-* stacks with no item, or whose cherry-preview-expires tag is past; and
+by a run that died; cherry-preview-* stacks with no item, or whose cherry-preview-expires tag is past while their item
+has no readable expiresAt (a readable one decides alone); and
 delete-failed items whose first failure is under 24 h old. Older failures are skipped, stay delete-failed and get
 one log line with the id and reason. Each target is checked again against a fresh read of its item, and the claim
 is conditioned on that read, so a link created or extended at any point before the claim is left alone. One target's
@@ -559,6 +560,11 @@ class Reaper:
                 expires = parse_time(item.get("expiresAt"))
                 if expires is not None and expires <= now:
                     return "expired"
+                if expires is not None:
+                    # A readable expiresAt decides alone: the stack tag has no conditional write, so a late write by an
+                    # extend that lost its lease may leave it earlier than the item (CF-631). The tag only speaks for a
+                    # stack with no item, or an item with no readable expiry.
+                    return None
         if tags is None:
             return None
         if item is None or not {"status", "expiresAt"} & set(item):
