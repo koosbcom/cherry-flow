@@ -557,6 +557,48 @@ private struct Sandbox {
         #expect(result.output.contains("missing:") && result.output.contains("kitBucket"))
     }
 
+    @Test("CF-630 F8 round 4: a changed edge template and builder zip still read the ops template before any deploy")
+    func readOpsTemplateEvenWhenParametersChanged() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        try Data(#"{"Parameters":{"PreviewDomain":{},"HostedZoneId":{},"KitBucket":{},"GateCodeKey":{}},"Description":"v3"}"#.utf8)
+            .write(to: box.kit.appendingPathComponent("shared-edge.json"))
+        try Data("print('build 3')\n".utf8).write(to: box.kit.appendingPathComponent("builder/build.py"))
+        aws.getTemplateDeniedFor = ["cherry-preview-ops"]
+        aws.commands = []
+        let result = box.setup(aws)
+        #expect(result.code == 1, "\(result.output)")
+        #expect(!aws.ran("cloudformation deploy"))
+        #expect(aws.commands.contains { $0.contains("get-template") && $0.contains("cherry-preview-ops") })
+        #expect(result.output.contains("cherry-preview-ops"))
+        #expect(result.output.contains("Already uploaded in this run:"))
+        #expect(result.output.contains("builder/"))
+        #expect(result.output.contains("templates/shared-edge-"))
+    }
+
+    @Test("CF-630 F9 round 4: a bad saved kitBucket is reported even when the profile is signed out")
+    func checkBadKitBucketSignedOut() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        var saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: box.environment)) as? [String: Any])
+        saved.removeValue(forKey: "kitBucket")
+        try JSONSerialization.data(withJSONObject: saved).write(to: box.environment)
+        aws.signedIn = false
+        aws.commands = []
+        let result = runEnvCommand(["env", "setup", "--check"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(result.code == 1)
+        #expect(result.output.contains("kitBucket"))
+        #expect(result.output.contains("aws sso login --profile cherry-sandbox"))
+        // The saved file is judged before any AWS call.
+        let kitLine = result.output.components(separatedBy: "\n").firstIndex { $0.contains("kitBucket") } ?? .max
+        let loginLine = result.output.components(separatedBy: "\n").firstIndex { $0.contains("aws sso login") } ?? -1
+        #expect(kitLine < loginLine)
+    }
+
     @Test("CF-630 F8 both stacks are read before the first deploy; a read failure names the uploads that already happened")
     func readBothStacksBeforeDeploy() throws {
         let box = try Sandbox()
