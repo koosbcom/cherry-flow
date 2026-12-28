@@ -163,13 +163,15 @@ function escalation(lines) {
  * `ask` is the original question, used as the question of those escalations.
  */
 export function parseOperator(text, ask = "The Operator could not answer this question.") {
-  const lines = String(text ?? "").replace(/\r\n?/g, "\n").trim().split("\n").map((line) => line.trimEnd());
+  const raw = String(text ?? "").replace(/\r\n?/g, "\n").trim().split("\n");
+  const lines = raw.map((line) => line.trimEnd());
   // Line by line: a `- ` line right after EVIDENCE: or OPTIONS:, or after another such item, is an item and keeps its
   // text. Every other line that looks like a form start is a header, however it is decorated (`**ESCALATE:**`).
   const starts = [];
   let inList = false;
   lines.forEach((line, i) => {
-    if (inList && line.startsWith("- ")) return;
+    // The item prefix is read before trailing spaces go, so a bare `- ` line keeps the list open.
+    if (inList && raw[i].startsWith("- ")) return;
     inList = line === "EVIDENCE:" || line === "OPTIONS:";
     if (FORM_START.test(line)) starts.push(i);
   });

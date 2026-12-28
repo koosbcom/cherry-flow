@@ -885,6 +885,11 @@ test("one form header per output: items that look like headers stay items", asyn
   assert.equal(options.category, "product");
   assert.deepEqual(options.evidence, ["ESCALATE: quoted text", "a.swift:1"]);
   assert.deepEqual(options.options, ["Decision: show the chosen action", "Keep it"]);
+  // F8: a bare `- ` item keeps the list open, so the next item stays an item even when it looks like a header.
+  assert.deepEqual(parseOperator("EVIDENCE:\n- \n- ESCALATE: quoted text\nDECISION: Use A.\nEVIDENCE:\n- a.swift:1"),
+    { kind: "answer", answer: "Use A.", evidence: ["a.swift:1"] });
+  // The form's own grammar stays strict: a bare `- ` inside the form's list is outside the format.
+  assert.equal(parseOperator("DECISION: Use A.\nEVIDENCE:\n- \n- a.swift:1").category, "unsure");
   const answer = parseOperator("Some prose first.\nDECISION: Use A.\nEVIDENCE:\n- ESCALATE: quoted text\n- DECISION: old note");
   assert.deepEqual(answer, { kind: "answer", answer: "Use A.", evidence: ["ESCALATE: quoted text", "DECISION: old note"] });
 });
