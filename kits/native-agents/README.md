@@ -61,7 +61,12 @@ A decider run ends in one of two ways. The last non-empty line of its reply is
 `ESCALATE: <why>`, which goes to Decisions as `Decider escalated: <why>`. Any
 other reply escalates the same way with the whole reply: no reply, a line with
 neither word, both words anywhere in the reply, a marker with no text, or text
-after the marker line. The reply is passed on whole, however long.
+after the marker line. A word counts only when no letter, digit or `_` comes
+before it, so `MUST_ESCALATE:` is not a verdict. With CherryAgent as the card
+store, the reply is passed on whole, however long. A Trello comment holds 16,384
+characters, so on Trello the middle of a longer reply is cut. The ask and the
+reply's start and end stay, and a note names the thread that has the whole
+reply.
 
 ## Check and apply
 
