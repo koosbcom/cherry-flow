@@ -33,6 +33,9 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
     var costTagUpdateDenied = false
     var getTemplateDenied = false
     var getTemplateDeniedFor: Set<String> = []
+    /// Accounts other profiles sign in to; any other profile signs in to `account`, the sandbox.
+    var profileAccounts = ["cherry-billing": "999988887777", "cherry-member": "444455556666"]
+    var managementAccount = "999988887777"
 
     func run(_ args: [String], in dir: URL) -> CommandResult {
         commands.append(args)
@@ -46,7 +49,11 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
         switch (args[1], args[2]) {
         case ("sts", "get-caller-identity"):
             guard signedIn else { return CommandResult(status: 255, out: "", err: "Error when retrieving token from sso: Token has expired and refresh failed") }
-            return ok(#"{"UserId":"AROAFAKE:someone","Account":"\#(account)","Arn":"arn:aws:sts::\#(account):assumed-role/Admin/someone"}"#)
+            let who = profileAccounts[value("--profile") ?? ""] ?? account
+            return ok(#"{"UserId":"AROAFAKE:someone","Account":"\#(who)","Arn":"arn:aws:sts::\#(who):assumed-role/Admin/someone"}"#)
+        case ("organizations", "describe-organization"):
+            // Member accounts may read their organization too, so this tells who the management account is.
+            return ok(#"{"Organization":{"Id":"o-fake","MasterAccountId":"\#(managementAccount)"}}"#)
         case ("route53", "list-hosted-zones-by-name"):
             let list = zones.map { #"{"Id":"\#($0.id)","Name":"\#($0.name)","Config":{"PrivateZone":\#($0.isPrivate)}}"# }
             return ok(#"{"HostedZones":[\#(list.joined(separator: ","))]}"#)
@@ -202,8 +209,9 @@ private struct Sandbox {
         #expect(aws.costTagActive)
         // Every AWS call names the profile and the stacks' region.
         for args in aws.commands where args.first == "aws" {
-            let profile = args[1] == "ce" ? "cherry-billing" : "cherry-sandbox"
-            #expect(args.contains("--profile") && args.contains(profile), "\(args)")
+            let billingCall = args[1] == "ce" || args[1] == "organizations"
+            let profile = billingCall ? "cherry-billing" : "cherry-sandbox"
+            #expect(args.contains("--profile") && (args.contains(profile) || args[1] == "sts"), "\(args)")
             #expect(args.contains("--region") && args.contains("us-east-1"), "\(args)")
         }
     }
@@ -512,6 +520,55 @@ private struct Sandbox {
         #expect(saved["billingProfile"] as? String == "cherry-member")
         let mode = try FileManager.default.attributesOfItem(atPath: box.environment.path)[.posixPermissions] as? NSNumber
         #expect(mode?.intValue == 0o600)
+    }
+
+    @Test("CF-630 F1 round 5: a --billing-profile that signs in to the sandbox account is never used for Cost Explorer")
+    func billingProfileIsTheSandbox() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        // Both the same profile and another profile into the same sandbox account are refused.
+        aws.profileAccounts["cherry-sandbox-admin"] = aws.account
+        for billing in ["cherry-sandbox", "cherry-sandbox-admin"] {
+            aws.commands = []
+            let result = runEnvCommand(["env", "setup", "--profile", "cherry-sandbox", "--billing-profile", billing, "--domain", "preview.example.test", "--kit", box.kit.path],
+                                       runner: aws, support: box.support, bundledKit: nil)
+            #expect(result.code == 1, "\(result.output)")
+            #expect(result.output.contains("management account"))
+            #expect(!aws.commands.contains { $0.first == "aws" && $0[1] == "ce" }, "\(billing)")
+            let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: box.environment)) as? [String: Any])
+            #expect((saved["costAllocationTag"] as? [String: Any])?["active"] as? Bool == false)
+        }
+    }
+
+    @Test("CF-630 F1 round 5: a --billing-profile outside the management account is refused before any Cost Explorer call; --check says so")
+    func billingProfileNotManagement() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        let result = runEnvCommand(["env", "setup", "--profile", "cherry-sandbox", "--billing-profile", "cherry-member", "--domain", "preview.example.test", "--kit", box.kit.path],
+                                   runner: aws, support: box.support, bundledKit: nil)
+        #expect(result.code == 1)
+        #expect(result.output.contains("444455556666"))
+        #expect(result.output.contains("999988887777"))
+        #expect(!aws.commands.contains { $0.first == "aws" && $0[1] == "ce" })
+        aws.commands = []
+        let check = runEnvCommand(["env", "setup", "--check"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(check.code == 1)
+        #expect(check.output.contains("missing:") && check.output.contains("management account"))
+        #expect(!aws.commands.contains { $0.first == "aws" && $0[1] == "ce" })
+    }
+
+    @Test("CF-630 F1 round 5: the management account's profile refused by Cost Explorer is a denial, not a pending tag")
+    func managementProfileDenied() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        aws.billingProfile = "nobody"  // Cost Explorer refuses every profile
+        let result = box.setup(aws)
+        #expect(result.code == 1)
+        #expect(result.output.contains("AWS refused the cost tag call"))
+        #expect(!result.output.contains("not on yet"))
     }
 
     @Test("CF-630 F1 without --billing-profile setup never calls Cost Explorer, notes the tag is off, writes environment.json and exits 0")
