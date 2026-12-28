@@ -300,8 +300,29 @@ export const deciderEngine = [
     'card: s.shortLink, role: "decider", provider: who.provider, access: "full",'],
   ['card: c.shortLink, role: "decider", provider: who.provider,',
     'card: c.shortLink, role: "decider", provider: who.provider, access: "full",'],
-  // Defined in the step itself: other kits anchor on the lines around makeEngine and the imports.
+  // Defined in the step itself: other kits anchor on the lines around makeEngine and the imports. The third element lists
+  // what earlier versions of this card installed, so a dispatcher that has one gets this version in its place.
   ["      const out = parseDecision(await t3.read(d.thread));", `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      // neither word, both words anywhere in the reply, a marker with no text) escalates with the whole reply.
+      function deciderVerdict(text) {
+        const reply = String(text ?? "").trim();
+        const last = reply.split("\\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+        const marker = /^\\**(DECISION|ESCALATE):\\**\\s*(.*)$/.exec(last);
+        const both = reply.includes("DECISION:") && reply.includes("ESCALATE:");
+        if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
+        return { kind: "escalate", text: reply || "the decider gave no reply" };
+      }
+      const out = deciderVerdict(await t3.read(d.thread));`, [`      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      // neither word, both on that line, a marker with no text) escalates with the whole reply, so Sergio reads what it said.
+      function deciderVerdict(text) {
+        const reply = String(text ?? "").trim();
+        const last = reply.split("\\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+        const marker = /^\\**(DECISION|ESCALATE):\\**\\s*(.*)$/.exec(last);
+        const both = last.includes("DECISION:") && last.includes("ESCALATE:");
+        if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
+        return { kind: "escalate", text: reply || "the decider gave no reply" };
+      }
+      const out = deciderVerdict(await t3.read(d.thread));`, `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
       // neither word, both words in the reply, a marker with no text) escalates with the whole reply, so Sergio reads it.
       function deciderVerdict(text) {
         const reply = String(text ?? "").trim();
@@ -311,21 +332,24 @@ export const deciderEngine = [
         if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
         return { kind: "escalate", text: reply || "the decider gave no reply" };
       }
-      const out = deciderVerdict(await t3.read(d.thread));`],
-  // The whole reply reaches Decisions. Only a reply too long for one Trello comment (16384 characters) keeps its end.
+      const out = deciderVerdict(await t3.read(d.thread));`]],
+  // The whole reply reaches Decisions, however long.
   [`      const why = out.kind === "escalate" ? out.text : "decider gave no DECISION or ESCALATE line";
       return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why.slice(0, 800)}\`, d.resume);`,
-  `      const room = Math.max(1000, 15000 - d.ask.length);
+  "      return needSergio(card, s, `${d.ask}\\nDecider escalated: ${out.text}`, d.resume);", [`      const room = Math.max(1000, 15000 - d.ask.length);
       const why = out.text.length > room ? "…" + out.text.slice(-room) : out.text;
-      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`],
+      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`]],
 ];
 
 export function patch(source, file, edits) {
   const installedEdits = [];
-  for (const [before, after] of edits) {
+  for (const [before, after, earlier = []] of edits) {
     const occurrences = (value) => source.split(value).length - 1;
     const installed = occurrences(after);
     if (installed === 1 && occurrences(before) === Number(after.includes(before))) { installedEdits.push([before, after]); continue; }
+    // An earlier version of this edit is installed: it is replaced, and counts as installed for the backup check.
+    const old = installed ? undefined : earlier.find((text) => occurrences(text) === 1 && occurrences(before) === Number(text.includes(before)));
+    if (old !== undefined) { installedEdits.push([before, old]); source = source.replace(old, () => after); continue; }
     if (installed || occurrences(before) !== 1) {
       throw new Error(`${file}: expected one anchor for ${before.trim().split("\n")[0]}`);
     }

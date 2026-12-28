@@ -54,8 +54,8 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
                 async function liveSession(card, s, role, thread)
                 \(decider) model: who.model,
                 \(groomer) model: who.model,
-                function deciderVerdict(text)
-                const room = Math.max(1000, 15000 - d.ask.length);
+                const both = reply.includes("DECISION:") && reply.includes("ESCALATE:");
+                return needSergio(card, s, `${d.ask}\\nDecider escalated: ${out.text}`, d.resume);
 
                 """,
             ]
@@ -69,8 +69,9 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
             let earlier = [
                 engine.replacingOccurrences(of: decider, with: #"card: s.shortLink, role: "decider", provider: who.provider,"#),
                 engine.replacingOccurrences(of: groomer, with: #"card: c.shortLink, role: "decider", provider: who.provider,"#),
-                engine.replacingOccurrences(of: "function deciderVerdict(text)", with: "const out = parseDecision("),
-                engine.replacingOccurrences(of: "const room = Math.max(1000, 15000 - d.ask.length);", with: "why.slice(0, 800)"),
+                engine.replacingOccurrences(of: #"const both = reply.includes("DECISION:") && reply.includes("ESCALATE:");"#,
+                                            with: #"const both = last.includes("DECISION:") && last.includes("ESCALATE:");"#),
+                engine.replacingOccurrences(of: "Decider escalated: ${out.text}`", with: "Decider escalated: ${why}`"),
             ]
             for text in earlier {
                 #expect(text != engine)

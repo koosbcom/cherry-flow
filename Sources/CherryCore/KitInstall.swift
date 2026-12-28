@@ -24,8 +24,8 @@ private let nativeAgentsMarkers = [
     // The decider and the groomer each start with full access, and a reply outside the closed format escalates whole (CF-638).
     ("lib/engine.mjs", #"card: s.shortLink, role: "decider", provider: who.provider, access: "full","#),
     ("lib/engine.mjs", #"card: c.shortLink, role: "decider", provider: who.provider, access: "full","#),
-    ("lib/engine.mjs", "function deciderVerdict(text)"),
-    ("lib/engine.mjs", "const room = Math.max(1000, 15000 - d.ask.length);")
+    ("lib/engine.mjs", #"const both = reply.includes("DECISION:") && reply.includes("ESCALATE:");"#),
+    ("lib/engine.mjs", #"Decider escalated: ${out.text}`, d.resume);"#)
 ]
 
 private func nativeAgentsInstalled(dispatcher: URL, kit: URL, files: FileManager) -> Bool {
