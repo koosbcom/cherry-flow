@@ -46,6 +46,30 @@ once per step. If the new session is also lost, the dispatcher stops the card in
 Needs you, as it did before. Builder sessions and other agent errors work as
 before.
 
+## Decider access and closed format
+
+The decider and the groomer start with full access, like the verifier, so the
+commands their prompts ask for (`gh pr diff`, reading the repo) run. A
+read-only session gets only the Chat tools, which refuse them. The prompts still
+forbid editing files, pushing, merging and commenting. Full access runs only at
+the root of a Git work tree. A groomer, or a decider whose card has no task
+clone, starts in the project's workspace folder, so the adapter makes that
+folder an empty Git repository first.
+
+A decider run ends in one of two ways. The last non-empty line of its reply is
+`DECISION: <instruction>`, which goes to the waiting agent, or
+`ESCALATE: <why>`, which goes to Decisions as `Decider escalated: <why>`. Any
+other reply escalates the same way with the whole reply: no reply, a line with
+neither word, both words anywhere in the reply, a marker with no text, or text
+after the marker line. A word counts only when no letter, combining mark, digit
+or `_` in any script comes before it, so `MUST_ESCALATE:` and `ÉESCALATE:` are
+not verdicts. With CherryAgent as the card store, the reply is passed on whole,
+however long. A Trello comment holds 16,384 characters, counted over the whole
+posted comment. On Trello, the middle of a longer reply is cut, keeping its start
+and end. The ask is cut the same way when it alone would fill the comment, and a
+note names the thread that has the whole text. A cut never splits an emoji or any
+other character outside the Basic Multilingual Plane.
+
 ## Check and apply
 
 Run these from the repo root after task-clone is installed. `check` reads all
@@ -63,9 +87,14 @@ The kit saves the original dispatcher, engine, providers, and overrides files wi
 when `patch-dispatcher.mjs` lists its SHA-256 in `previousAdapterHashes`; a
 change to the adapter adds the hash of the version it replaces. Running
 `apply` again leaves matching files and backups untouched. A dispatcher with an
-earlier version of the kit gets only the missing edits. It keeps a backup only
+earlier version of the kit gets only the missing edits. An edit can list the
+text an earlier version of it installed; that text is replaced by the current
+one. It keeps a backup only
 when the backup has none of the kit's edits and the edits already installed,
-applied to it, give the current file exactly. The backups still hold the files
+applied to it, give the current file exactly. For `lib/engine.mjs`, they may
+give it after the bundled task-clone kit's own upgrade (`patchEngine`) and no
+other change: a task-clone upgrade rewrites its own lines in an engine that
+already has this kit. The backups still hold the files
 from before any version of the kit. A missing backup or any other backup stops
 the installation.
 
@@ -106,13 +135,17 @@ object per line. Only the dispatcher writes it, always by appending. Keys: `v`
 (1), `id`, `card`, `project`, `repo`, `at` and `endedAt` (ISO 8601), `question`,
 `outcome` (`answered`, `escalated`, `timedOut` or `failed`), `category`,
 `reason`, `evidence` (strings), `answer`, `recommendation`, `options`
-(strings), `split` and `thread`. Each line is one strict JSON object (no
+(strings), `split`, `thread` and `board`. `board` is optional: the canonical
+id of the card's board (the card's `idBoard`), so the app can tell the card
+`CF-9001` on one board from `CF-9001` on another; `v` stays 1 with it. The
+app offers 'Change this' only for a run whose `board` is the open board, so a
+line without it shows but can't be corrected from the Operator screen. Each line is one strict JSON object (no
 trailing commas), and times are `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`. Readers
 skip a line they can't read, such as a half-written last line or an impossible
 date.
 
 ```json operator-run
-{"v":1,"id":"op-1","card":"CF-9001","project":"Storefront","repo":"acme/web","at":"2026-12-27T14:00:00.000Z","endedAt":"2026-12-27T14:04:30.000Z","question":"Use the existing retry helper or add a new one?","outcome":"answered","category":null,"reason":"The repo already has a retry helper with tests.","evidence":["Sources/Net/Retry.swift:12 retry(times:delay:)"],"answer":"Use the existing retry helper.","recommendation":null,"options":[],"split":null,"thread":"cf-1234"}
+{"v":1,"id":"op-1","card":"CF-9001","project":"Storefront","repo":"acme/web","at":"2026-12-27T14:00:00.000Z","endedAt":"2026-12-27T14:04:30.000Z","question":"Use the existing retry helper or add a new one?","outcome":"answered","category":null,"reason":"The repo already has a retry helper with tests.","evidence":["Sources/Net/Retry.swift:12 retry(times:delay:)"],"answer":"Use the existing retry helper.","recommendation":null,"options":[],"split":null,"thread":"cf-1234","board":"5f00000000000000000000a1"}
 ```
 
 ### Agent output

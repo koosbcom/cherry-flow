@@ -16,6 +16,7 @@ let userVisibleCoreFiles: [String: [String]] = [
     "Alerts": ["Watcher", "Nudges"],
     "AddProject": ["AddProject", "ProjectSetup", "CardParsing", "ProjectDetect", "ProjectPrompts"],
     "Feature": ["FeatureStart", "FeatureProgress", "Stages", "FeaturePlanChecks"],
+    "Operator": ["OperatorStats", "OperatorScreen"],
 ].mapValues { $0.map { "Sources/CherryCore/\($0).swift" } }
 
 /// The invented board `--sample` opens. Its card titles, comments and decisions stand in for the user's own cards and agents'

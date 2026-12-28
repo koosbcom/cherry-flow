@@ -9,7 +9,8 @@ import Foundation
 // a) Runs file: `~/Library/Application Support/Cherry Flow/operator/runs.jsonl`, one JSON object per line:
 //    `v` (1), `id`, `card`, `project`, `repo`, `at` (ISO 8601), `endedAt` (ISO 8601), `question`,
 //    `outcome` (`answered` | `escalated` | `timedOut` | `failed`), `category`, `reason`, `evidence` [string], `answer`,
-//    `recommendation`, `options` [string], `split`, `thread`. Only the dispatcher writes it, always by appending.
+//    `recommendation`, `options` [string], `split`, `thread`, and the optional `board` (the canonical id of the card's
+//    board, its `idBoard`; `v` stays 1). Only the dispatcher writes it, always by appending.
 //    Readers skip any line they can't read (a half-written last line, an unknown `outcome` or `v`).
 //
 // b) Agent output, one of two closed forms:
@@ -93,8 +94,12 @@ public struct OperatorRun: Codable, Equatable, Sendable {
     public var options: [String]
     public var split: String?
     public var thread: String?
+    /// The canonical id of the board the card was on (its `idBoard`). Nil on lines written before the key existed;
+    /// 'Change this' stays off for those, since a card number alone names a card only on its own board.
+    public var board: String?
 
-    public init(v: Int = OperatorRun.version, id: String, card: String, project: String, repo: String? = nil, at: Date,
+    public init(v: Int = OperatorRun.version, id: String, card: String, project: String, repo: String? = nil,
+                board: String? = nil, at: Date,
                 endedAt: Date? = nil, question: String, outcome: OperatorOutcome, category: String? = nil,
                 reason: String? = nil, evidence: [String] = [], answer: String? = nil, recommendation: String? = nil,
                 options: [String] = [], split: String? = nil, thread: String? = nil) {
@@ -103,6 +108,7 @@ public struct OperatorRun: Codable, Equatable, Sendable {
         self.card = card
         self.project = project
         self.repo = repo
+        self.board = board
         self.at = at
         self.endedAt = endedAt
         self.question = question
@@ -119,7 +125,7 @@ public struct OperatorRun: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case v, id, card, project, repo, at, endedAt, question, outcome, category, reason, evidence, answer
-        case recommendation, options, split, thread
+        case recommendation, options, split, thread, board
     }
 
     // Written by hand: dates are ISO 8601 text whatever the decoder's strategy, and missing lists or optional keys
@@ -143,6 +149,7 @@ public struct OperatorRun: Codable, Equatable, Sendable {
         options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
         split = try c.decodeIfPresent(String.self, forKey: .split)
         thread = try c.decodeIfPresent(String.self, forKey: .thread)
+        board = try c.decodeIfPresent(String.self, forKey: .board)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -164,6 +171,7 @@ public struct OperatorRun: Codable, Equatable, Sendable {
         try c.encode(options, forKey: .options)
         try c.encodeIfPresent(split, forKey: .split)
         try c.encodeIfPresent(thread, forKey: .thread)
+        try c.encodeIfPresent(board, forKey: .board)
     }
 
     private static func date(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) throws -> Date {

@@ -432,4 +432,23 @@ private func bearer(_ token: String) -> [String: String] { ["Authorization": "Be
         #expect(card?["name"] as? String == "[Shop] One")
         #expect(try store.changes(since: .distantPast).count == before)
     }
+
+    // CF-644: the Operator screen reads runs.jsonl on the Mac. No route serves it, under remote/ or anywhere else.
+    @Test("paired iPad cannot reach Operator routes") func operatorRoutesClosed() throws {
+        let folder = try tempFolder(), devices = Devices(folder: folder)
+        let token = try devices.add(name: "Test iPad")
+        let path = folder.appendingPathComponent("a.sock").path
+        let running = try Running { log in try AgentServer(socket: path, router: Router(store: try filled(), dispatcher: { nil }, devices: devices), remotePort: 0, log: log) }
+        defer { running.stop() }
+        let port = try #require(running.server.remotePort)
+        #expect(try tcp(port, raw("GET", "/operator/runs", headers: bearer(token))).0 == 403)
+        #expect(try tcp(port, raw("GET", "/operator", headers: bearer(token))).0 == 403)
+        let json = ["Content-Type": "application/json"].merging(bearer(token)) { $1 }
+        #expect(try tcp(port, raw("POST", "/operator/change", headers: json, body: Data(#"{"text":"x"}"#.utf8))).0 == 403)
+        for target in ["/remote/operator", "/remote/operator/runs"] {
+            let (status, body) = try tcp(port, raw("GET", target, headers: bearer(token)))
+            #expect(status != 200 && !body.contains("CF-9001"), "\(target)")
+        }
+        #expect(!RemoteListener.allowed(HTTPRequest(method: "GET", path: "/operator/runs", headers: [:])))
+    }
 }

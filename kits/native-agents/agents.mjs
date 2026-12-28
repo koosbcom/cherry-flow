@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
@@ -30,6 +30,14 @@ function workingDirectory(clone, project) {
   return join(support(), "workspaces", project);
 }
 
+async function gitRoot(dir) {
+  try {
+    const { stdout } = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: dir, timeout: 30_000 });
+    if (await realpath(stdout.trim()) === await realpath(dir)) return;
+  } catch {}
+  await exec("git", ["init", "--quiet", dir], { timeout: 30_000 });
+}
+
 export function agentCli({ bin = join(support(), "bin/cherry-flow") } = {}) {
   async function agent(args) {
     let stdout;
@@ -49,7 +57,11 @@ export function agentCli({ bin = join(support(), "bin/cherry-flow") } = {}) {
     async start({ project, workspaceProject = project, clone, title, prompt, card, role, access, ...pick }) {
       const cwd = workingDirectory(clone, workspaceProject);
       // A project without task clones yet may have no workspace, and CherryAgent refuses a missing folder.
-      if (clone == null) await mkdir(cwd, { recursive: true });
+      if (clone == null) {
+        await mkdir(cwd, { recursive: true });
+        // Full access runs only at the root of a Git work tree (ClaudeDriver), so a workspace becomes an empty repository.
+        if (access === "full") await gitRoot(cwd);
+      }
       const result = await withPrompt(prompt, (file) => agent([
         "new", "--cwd", cwd, "--prompt-file", file, ...selection(pick),
         ...flag("title", title), ...flag("card", card), ...flag("role", role), ...flag("access", access),
