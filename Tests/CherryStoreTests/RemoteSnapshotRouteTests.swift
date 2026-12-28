@@ -237,6 +237,30 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         #expect(after.window is NSNull)
     }
 
+    @Test("S3 iPad snapshot leaves Split out") func operatorSplit() throws {
+        // CF-643: the Operator's options reach the iPad as replies; its Split opens the Mac's Chat, so it stays on the Mac.
+        let ask = """
+        Operator escalated: Charge the new export by page or by file?
+        Why it is yours: product
+        Evidence:
+        - Sources/Export/Exporter.swift:40 writes one file per order.
+        Recommendation: Charge by file; pages vary too much between customers.
+        Options:
+        1. Charge by file
+        2. Charge by page
+        Split: Ship export without billing first, then a card for billing.
+        """
+        let agent = try Running(withState: true, store: try filled(ask: ask))
+        defer { agent.stop() }
+        let snapshot = try object(tcp(agent.port, raw("GET", "/remote/snapshot", headers: ["Authorization": "Bearer \(agent.token)"])).1)
+        let d = try #require((snapshot["decisions"] as? [[String: Any]])?.first)
+        let options = (d["options"] as? [[String: Any]]) ?? []
+        let replies = options.filter { $0["action"] as? String == "reply" }.compactMap { $0["text"] as? String }
+        #expect(replies == ["Charge by file; pages vary too much between customers.", "Charge by file", "Charge by page"])
+        #expect(options.allSatisfy { ["reply", "openPR", "openCard"].contains($0["action"] as? String ?? "") })
+        #expect(!options.contains { ($0["label"] as? String)?.contains("Split") == true || ($0["text"] as? String)?.contains("billing first") == true })
+    }
+
     @Test("S5 the fixture file is the route's output for the test board") func fixtureMatches() throws {
         let agent = try Running(withState: true)
         defer { agent.stop() }
