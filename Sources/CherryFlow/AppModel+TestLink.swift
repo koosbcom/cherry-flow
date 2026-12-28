@@ -89,7 +89,7 @@ extension AppModel {
                 testLink.errors[id] = testLinkSentence(error)
                 say(testLinkSentence(error))
                 // A redeploy deletes the old link first; read where it got to.
-                readTestLinkStatus(id, force: true)
+                readTestLinkStatus(id, opening: true)
             }
         }
     }
@@ -170,21 +170,20 @@ extension AppModel {
 
     // MARK: Status and cost
 
-    /// Every 15 s while the panel is open: the status of links that build or are being deleted, and, apart from it and at
-    /// most hourly, the current link's cost.
-    func tickTestLink(_ id: String) {
+    /// Every 15 s while the panel is open (`opening` on the first tick): statuses first, applied as they come, and apart
+    /// from them, at most hourly per link, costs.
+    func tickTestLink(_ id: String, opening: Bool = false) {
         guard !sample, hasTestLinkEnvironment else { return }
-        readTestLinkStatus(id)
-        readTestLinkCost(id)
+        readTestLinkStatus(id, opening: opening)
+        readTestLinkCosts(id)
     }
 
-    /// Reads the status of the links that build or are being deleted (`force`: the current link too) and applies each at
-    /// once. Each read keeps the time it began, so one begun before a delete started is dropped.
-    func readTestLinkStatus(_ id: String, force: Bool = false) {
+    /// Reads the status of the links that build, are being deleted or are past their expiry (`opening`: the current link
+    /// too, so an expired or deleted one never stays offered) and applies each at once. Each read keeps the time it
+    /// began, so one begun before a delete started is dropped.
+    func readTestLinkStatus(_ id: String, opening: Bool = false) {
         guard !sample, !testLink.reading.contains(id), let d = book.deliverables.first(where: { $0.id == id }) else { return }
-        var links = testLinksToPoll(d).map(\.id)
-        if force, let current = devStage(d)?.testLink?.id, !links.contains(current) { links.append(current) }
-        links.removeAll { testLink.deleting.contains($0) }
+        let links = testLinksToRead(d, opening: opening, now: Date()).map(\.id).filter { !testLink.deleting.contains($0) }
         guard !links.isEmpty else { return }
         let support = AppModel.support
         testLink.reading.insert(id)
@@ -198,30 +197,50 @@ extension AppModel {
         }
     }
 
-    private func readTestLinkCost(_ id: String) {
-        guard let d = book.deliverables.first(where: { $0.id == id }), let link = devStage(d)?.testLink,
-              !testLink.costReading.contains(link.id), testLinkCostDue(link, lastAsked: testLink.costAt[link.id], now: Date()) else { return }
-        let support = AppModel.support, linkID = link.id
+    private func readTestLinkCosts(_ id: String) {
+        guard let d = book.deliverables.first(where: { $0.id == id }) else { return }
+        for link in d.devTestLinks where testLinkCostDue(link, lastAsked: testLink.costAt[link.id], now: Date()) {
+            Task { await askTestLinkCost(id, linkID: link.id) }
+        }
+    }
+
+    /// One Cost Explorer request for `linkID` (none while another is on its way), written into the book.
+    private func askTestLinkCost(_ id: String, linkID: String) async {
+        guard !testLink.costReading.contains(linkID) else { return }
         testLink.costReading.insert(linkID)
         testLink.costAt[linkID] = Date()
+        defer { testLink.costReading.remove(linkID) }
+        guard case .success(let cost) = await testLinkCall(AppModel.support, { try $0.cost(id: linkID, now: Date()) }) else { return }
+        changeTestLinks(id) { $0.setTestLinkCost(id: linkID, cost: cost) }
+    }
+
+    /// After a link ends its cost keeps coming in, with or without the panel open: asked now, then every 6 hours for up
+    /// to 3 days, until final. Each step it moves (first estimate, final) is its own vault event.
+    private func followTestLinkCost(_ id: String, linkID: String) {
         Task {
-            defer { testLink.costReading.remove(linkID) }
-            guard case .success(let cost) = await testLinkCall(support, { try $0.cost(id: linkID, now: Date()) }) else { return }
-            changeTestLinks(id) { $0.setTestLinkCost(id: linkID, cost: cost) }
+            let until = Date().addingTimeInterval(72 * 3600)
+            while Date() < until, !Task.isCancelled {
+                guard let link = book.deliverables.first(where: { $0.id == id })?.devTestLinks.first(where: { $0.id == linkID }) else { return }
+                if case .final = link.cost { return }
+                if testLinkCostDue(link, lastAsked: testLink.costAt[linkID], now: Date()) { await askTestLinkCost(id, linkID: linkID) }
+                try? await Task.sleep(for: .seconds(6 * 3600))
+            }
         }
     }
 
     // MARK: Plumbing
 
     /// Every change to a test link goes through here: when a link reaches deleted or deleteFailed, the vault gets the
-    /// event with its time to ready, cost and access (never an address).
+    /// event with its time to ready, cost so far and access (never an address); a cost that comes in after that gets its own.
     private func changeTestLinks(_ id: String, _ body: (inout Deliverable) -> Void) {
         let before = book.deliverables.first { $0.id == id }
         edit { $0.change(id, body) }
         guard let after = book.deliverables.first(where: { $0.id == id }) else { return }
         for link in testLinksEnded(before: before, after: after) {
             vaultAdd(testLinkDeletedEvent(after, link: link, failure: link.state == .deleteFailed ? link.failure ?? "" : nil, at: Date()))
+            followTestLinkCost(id, linkID: link.id)
         }
+        for link in testLinkCostsSettled(before: before, after: after) { vaultAdd(testLinkCostEvent(after, link: link, at: Date())) }
     }
 
     private func saveEmails(_ emails: [String], project: String) {

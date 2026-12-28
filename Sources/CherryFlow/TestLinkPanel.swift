@@ -27,9 +27,12 @@ struct TestLinkPanel: View {
             .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 12))
             .padding(.top, 8)
             .task(id: deliverable.id) {
-                // While the panel is open: statuses of links that build or are being deleted, and the cost at most hourly.
+                // While the panel is open: statuses of links that build, are being deleted or expired, and costs at most hourly.
+                // The first tick reads the current link too, so one that expired or was deleted while closed shows so.
+                var opening = true
                 while !Task.isCancelled {
-                    model.tickTestLink(deliverable.id)
+                    model.tickTestLink(deliverable.id, opening: opening)
+                    opening = false
                     try? await Task.sleep(for: .seconds(testLinkPollSeconds))
                 }
             }

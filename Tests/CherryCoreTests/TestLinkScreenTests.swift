@@ -429,17 +429,20 @@ import Testing
         #expect(s.actions.isEmpty)
         #expect(s.polls)
         // The open panel reads the current link once, whatever its state.
-        #expect(testLinksToRead(deliverable(link(.ready, readyAfter: 5)), opening: true).map { $0.id } == [Self.linkID])
-        #expect(testLinksToRead(deliverable(link(.ready, readyAfter: 5)), opening: false).isEmpty)
-        #expect(testLinksToRead(deliverable(link(.building)), opening: false).map { $0.id } == [Self.linkID])
+        #expect(testLinksToRead(deliverable(link(.ready, readyAfter: 5)), opening: true, now: noon).map { $0.id } == [Self.linkID])
+        #expect(testLinksToRead(deliverable(link(.ready, readyAfter: 5)), opening: false, now: noon).isEmpty)
+        #expect(testLinksToRead(deliverable(link(.building)), opening: false, now: noon).map { $0.id } == [Self.linkID])
     }
 
-    @Test("CF-632 F4 a cost that settles after the link ended gets its own vault event") func costAfterEnd() {
+    @Test("CF-632 F4 a cost that arrives after the link ended (first estimate, then final) gets its own vault event") func costAfterEnd() {
         var ended = link(.deleted, readyAfter: 14, cost: .pending)
         let before = deliverable(ended, decided: .approved)
         var after = before
         _ = after.setTestLinkCost(id: Self.linkID, cost: .estimated(2.5))
-        #expect(testLinkCostsSettled(before: before, after: after).isEmpty)
+        #expect(testLinkCostsSettled(before: before, after: after).map { $0.id } == [Self.linkID])
+        var revised = after
+        _ = revised.setTestLinkCost(id: Self.linkID, cost: .estimated(2.6))
+        #expect(testLinkCostsSettled(before: after, after: revised).isEmpty, "a revised estimate is not news")
         var settled = after
         _ = settled.setTestLinkCost(id: Self.linkID, cost: .final(2.75))
         #expect(testLinkCostsSettled(before: after, after: settled).map { $0.id } == [Self.linkID])
@@ -451,7 +454,7 @@ import Testing
         #expect(testLinkCostsSettled(before: live, after: liveFinal).isEmpty)
         ended.cost = .final(2.75)
         let e = testLinkCostEvent(settled, link: ended, at: noon)
-        #expect(e.id == "testlink/d1/\(Self.linkID)/cost")
+        #expect(e.id == "testlink/d1/\(Self.linkID)/cost/final")
         #expect("\(e.changes)".contains("Cost: US$ 2.75"))
         #expect(!"\(e.changes)".contains("@"))
         // Ended links keep being asked for their cost until it is final.
@@ -459,4 +462,3 @@ import Testing
         #expect(testLinkCostDue(link(.deleted, cost: .estimated(1)), lastAsked: ago(61), now: noon))
     }
 }
-

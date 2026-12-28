@@ -90,6 +90,9 @@ public func testLinkScreen(_ stage: Stage?, currentPins: [String], hasEnvironmen
         switch link.state {
         case .building:
             s.status = .building(elapsed: max(0, now.timeIntervalSince(link.deployedAt))); s.polls = true
+        case .ready where now >= link.expiresAt:
+            // Expired: the account removes it, so there is nothing to open or extend; it is read until it shows deleted.
+            s.status = .deleting; s.polls = true
         case .ready:
             s.status = .ready
             s.actions = [.copy, .open] + (link.expiresAt < link.maxExpiresAt ? [.extend] : []) + [.delete]
@@ -176,8 +179,10 @@ extension Deliverable {
             outgoing.append(late)
             return false
         }
+        // Only a redeploy replaces a link that is not deleted, and it has asked the account to delete it (again, after a
+        // failed delete): the old link shows deleting from now, and a read from before is dropped.
         if var old = stages[i].testLink, old.id != link.id, old.state != .deleted {
-            if old.state.isLive { old.state = .deleting; old.deletingAt = now }
+            if old.state != .deleting { old.state = .deleting; old.deletingAt = now; old.deletionInferred = false }
             outgoing.append(old)
         }
         stages[i].testLink = link
@@ -239,9 +244,23 @@ public func testLinksEnded(before: Deliverable?, after: Deliverable) -> [TestLin
     return after.devTestLinks.filter { ($0.state == .deleted || $0.state == .deleteFailed) && was[$0.id] != $0.state }
 }
 
-/// The links whose status the open panel reads every 15 s: building or being deleted.
-public func testLinksToPoll(_ d: Deliverable) -> [TestLink] {
-    d.devTestLinks.filter { $0.state == .building || $0.state == .deleting }
+/// The links whose status the open panel reads every 15 s: building, being deleted, or ready past their expiry (the
+/// account removes them). `opening`: the panel just opened, so the current link is read too, whatever its state.
+public func testLinksToRead(_ d: Deliverable, opening: Bool, now: Date = Date()) -> [TestLink] {
+    let current = d.stages.first { $0.kind == .dev && $0.decided != .skipped }?.testLink?.id
+    return d.devTestLinks.filter { l in
+        l.state == .building || l.state == .deleting || (l.state == .ready && now >= l.expiresAt)
+            || (opening && l.id == current && l.state != .deleted)
+    }
+}
+
+/// Links that ended (deleted or deleteFailed) and whose cost moved after that: the first estimate, then the final cost.
+/// The vault hears of each, since Cost Explorer often answers only after the link is gone.
+public func testLinkCostsSettled(before: Deliverable?, after: Deliverable) -> [TestLink] {
+    let was = Dictionary((before?.devTestLinks ?? []).map { ($0.id, $0.cost.rank) }, uniquingKeysWith: { a, _ in a })
+    return after.devTestLinks.filter { l in
+        (l.state == .deleted || l.state == .deleteFailed) && l.cost.rank > 0 && was[l.id].map { $0 < l.cost.rank } == true
+    }
 }
 
 /// Cost Explorer bills each request: ask at most hourly per link, once it has run (not while building), until final.
@@ -274,6 +293,16 @@ public func testLinkDeletedEvent(_ d: Deliverable, link: TestLink, failure: Stri
     let text = testLinkFacts(link) + (failure.map { " Delete failed: \($0)" } ?? "")
     return VaultEvent(id: id, project: d.project, message: "\(d.feature): \(what)",
                       changes: [.log(line: decisionLine(at: at, card: d.feature, what: what, text: text, id: id), id: id)], at: at)
+}
+
+/// The cost of a link that already ended, once Cost Explorer has it: the first estimate, then the final one.
+public func testLinkCostEvent(_ d: Deliverable, link: TestLink, at: Date) -> VaultEvent {
+    let kind: String
+    switch link.cost { case .final: kind = "final"; case .estimated: kind = "estimated"; case .pending: kind = "pending" }
+    let id = "testlink/\(d.id)/\(link.id)/cost/\(kind)"
+    let what = "test link cost"
+    return VaultEvent(id: id, project: d.project, message: "\(d.feature): \(what)",
+                      changes: [.log(line: decisionLine(at: at, card: d.feature, what: what, text: testLinkFacts(link), id: id), id: id)], at: at)
 }
 
 // MARK: Files on this Mac
