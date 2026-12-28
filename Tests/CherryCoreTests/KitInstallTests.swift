@@ -36,6 +36,34 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
         }
     }
 
+    @Test("kitInstallPlan reapplies without the decider marker", .enabled(if: realNode != nil, "Node is required to exercise the real kit"))
+    func nativeAgentsPlanReappliesWithoutTheDeciderMarker() throws {
+        try withFixture { fixture in
+            let kit = fixture.kit.deletingLastPathComponent().appendingPathComponent("native-agents")
+            let dispatcher = fixture.dispatcher
+            for name in ["dispatcher.mjs", "lib/overrides.mjs", "lib/providers.mjs", "lib/engine.mjs"] {
+                let installed = try Data(contentsOf: kit.appendingPathComponent("fixtures/" + name))
+                try installed.write(to: dispatcher.appendingPathComponent(name))
+            }
+            let node = try #require(realNode)
+            #expect(applyKit(dispatcher: dispatcher, kit: kit, node: node, runner: ProcessRunner()) == .applied)
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .alreadyApplied)
+            let engine = dispatcher.appendingPathComponent("lib/engine.mjs")
+            let applied = try String(contentsOf: engine, encoding: .utf8)
+            // An engine from the kit before CF-638: the decider starts without access, and the old parser reads its reply.
+            let withoutAccess = applied.replacingOccurrences(of: #"provider: who.provider, access: "full","#, with: "provider: who.provider,")
+            #expect(withoutAccess != applied)
+            try withoutAccess.write(to: engine, atomically: true, encoding: .utf8)
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
+            let start = try #require(applied.range(of: "      // The decider's closed format"))
+            let end = try #require(applied.range(of: "      const out = deciderVerdict("))
+            var withoutVerdict = applied
+            withoutVerdict.replaceSubrange(start.lowerBound..<end.upperBound, with: "      const out = parseDecision(")
+            try withoutVerdict.write(to: engine, atomically: true, encoding: .utf8)
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
+        }
+    }
+
     @Test func missingDispatcherDoesNotRunAnything() throws {
         try withFixture { fixture in
             let runner = FakeRunner()

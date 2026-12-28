@@ -231,20 +231,23 @@ const claudePick = { provider: "claudeAgent", model: "garden-claude" };
 async function lostSessionEngine(t, { failure = lost, dir = undefined, state = undefined, repo = {} } = {}) {
   if (!dir) { dir = setup(t); runPatch("apply", dir); }
   const { makeEngine } = await import(pathToFileURL(join(dir, "lib/engine.mjs")));
-  const f = { dir, gone: new Set(), starts: [], comments: [], events: [], saved: [], failStart: null, failComment: null };
+  const f = { dir, gone: new Set(), starts: [], comments: [], events: [], saved: [], sent: [], settled: [], failStart: null, failComment: null };
   let next = 0;
   f.t3 = {
     start: async (args) => {
       if (f.failStart) throw f.failStart;
       f.starts.push(args); return `cf-session-${++next}`;
     },
-    status: async (id) => { if (f.gone.has(id)) throw failure(); return { state: "running" }; },
-    read: async () => "VERDICT: PASS",
+    status: async (id) => { if (f.gone.has(id)) throw failure(); return { state: f.idle?.has(id) ? "idle" : "running" }; },
+    read: async (id) => f.replies?.[id] ?? "VERDICT: PASS",
+    send: async (id, text) => { f.sent.push({ id, text }); },
+    settle: async (id) => { f.settled.push(id); },
     limits: async () => [],
   };
   f.cfg = { repo: { builder: claudePick, verifier: codexPick, decider: claudePick, ...repo }, configJson: {}, maxDecisions: 2 };
   f.state = state ?? { cards: { card: { shortLink: "CF-9", repo: "example/garden", head: "abc1234", reviews: 2, decisions: 0 } } };
-  const trello = { comment: async (text) => { if (f.failComment?.test(text)) throw new Error("Trello is down"); f.comments.push(text); } };
+  // say() passes the text alone; the decider's decision comment passes the card id first, as the real engine does.
+  const trello = { comment: async (...args) => { const text = args.at(-1); if (f.failComment?.test(text)) throw new Error("Trello is down"); f.comments.push(text); } };
   f.make = () => makeEngine({ cfg: f.cfg, state: f.state, t3: f.t3, trello, log: (o) => f.events.push(o),
     save: () => f.saved.push(JSON.parse(JSON.stringify(f.state))) });
   f.engine = f.make();
@@ -632,4 +635,149 @@ test("CF-597 AC6 apply upgrades a dispatcher with today's kit, and applying agai
       assert.deepEqual(snapshot(copy), before);
     }
   }
+});
+
+// CF-638: the decider runs the commands its prompt asks for, and every run ends in DECISION or ESCALATE.
+const earlierKit = (patches, added) => patches.map(([file, edits]) => [file, edits.filter((edit) => !added.includes(edit))]);
+
+test("S4 decider launch carries full access", async (t) => {
+  const f = await lostSessionEngine(t);
+  await f.engine.decide(f.card, f.s, "Builder asks: thyme or basil?", { to: "building" });
+  await f.engine.groomStart({ id: "todo", shortLink: "CF-10", name: "Garden Office: plant" }, f.cfg.repo);
+  assert.equal(f.starts.length, 2);
+  assert.deepEqual(f.starts.map(({ title, role, access }) => ({ title, role, access })), [
+    { title: "DSP CF-9 decide", role: "decider", access: "full" },
+    { title: "DSP CF-10 groom", role: "decider", access: "full" },
+  ]);
+});
+
+test("S4 a dispatcher with the earlier kit gets only the decider pairs, and applying again changes nothing", async (t) => {
+  const { run, patches, deciderEngine } = await import("./patch-dispatcher.mjs");
+  const dir = setup(t);
+  const original = snapshot(dir);
+  run(["apply", dir], earlierKit(patches, deciderEngine));
+  const earlier = snapshot(dir);
+  const engine = join(dir, "lib/engine.mjs");
+  assert.ok(!earlier[engine].includes('access: "full", prompt: decisions'));
+  runPatch("check", dir);
+  assert.deepEqual(snapshot(dir), earlier);
+  runPatch("apply", dir);
+  const upgraded = snapshot(dir);
+  const { patch } = await import("./patch-dispatcher.mjs");
+  assert.equal(upgraded[engine], patch(earlier[engine], "lib/engine.mjs", deciderEngine).output, "only the new pairs were applied");
+  assert.equal(upgraded[engine + ".before-native-agents"], original[engine], "the backup keeps the file from before any kit");
+  for (const path of Object.keys(earlier)) if (path !== engine) assert.equal(upgraded[path], earlier[path], path);
+  runPatch("apply", dir);
+  assert.deepEqual(snapshot(dir), upgraded);
+});
+
+test("S4 an engine that task-clone upgraded after the earlier kit still gets the decider pairs", async (t) => {
+  const { run, patches, deciderEngine } = await import("./patch-dispatcher.mjs");
+  const engineOf = (dir) => join(dir, "lib/engine.mjs");
+  const withRevision = (dir, revision) => {
+    const source = readFileSync(engineOf(dir), "utf8");
+    writeFileSync(engineOf(dir), source.replace("  const dry = false;\n", `  const dry = false;\n  // task-clone kit revision ${revision}\n`));
+  };
+  const dir = setup(t);
+  withRevision(dir, 3);
+  const original = readFileSync(engineOf(dir), "utf8");
+  run(["apply", dir], earlierKit(patches, deciderEngine));
+  // task-clone's later revision rewrites its own lines in the engine this kit already patched.
+  writeFileSync(engineOf(dir), readFileSync(engineOf(dir), "utf8")
+    .replace("revision 3\n", "revision 4\n  const sweepTaskClones = async () => {};\n"));
+  runPatch("apply", dir);
+  const upgraded = readFileSync(engineOf(dir), "utf8");
+  assert.ok(upgraded.includes('role: "decider", provider: who.provider, access: "full",'));
+  assert.ok(upgraded.includes("const sweepTaskClones"));
+  assert.equal(readFileSync(engineOf(dir) + ".before-native-agents", "utf8"), original);
+  const again = snapshot(dir);
+  runPatch("apply", dir);
+  assert.deepEqual(snapshot(dir), again);
+
+  // The same change without a later task-clone revision is someone's edit: the backup is still refused.
+  const edited = setup(t);
+  withRevision(edited, 3);
+  run(["apply", edited], earlierKit(patches, deciderEngine));
+  writeFileSync(engineOf(edited), readFileSync(engineOf(edited), "utf8").replace("revision 3\n", "revision 3\n  const edited = true;\n"));
+  const before = snapshot(edited);
+  assert.throws(() => runPatch("apply", edited), /existing backup differs/);
+  assert.deepEqual(snapshot(edited), before);
+});
+
+test("S4 check stops on a missing decider anchor", async (t) => {
+  const { run, patches, deciderEngine } = await import("./patch-dispatcher.mjs");
+  const dir = setup(t);
+  run(["apply", dir], earlierKit(patches, deciderEngine));
+  const engine = join(dir, "lib/engine.mjs");
+  writeFileSync(engine, readFileSync(engine, "utf8").replace('card: s.shortLink, role: "decider", provider: who.provider,', 'card: s.shortLink, role: "decider", provider: pick.provider,'));
+  const before = snapshot(dir);
+  for (const mode of ["check", "apply"]) {
+    let failure;
+    try { runPatch(mode, dir); } catch (error) { failure = error; }
+    assert.ok(failure, `${mode} must fail`);
+    assert.notEqual(failure.status, 0);
+    assert.match(String(failure.stderr), /lib\/engine\.mjs: expected one anchor for card: s\.shortLink, role: "decider", provider: who\.provider,/);
+    assert.deepEqual(snapshot(dir), before);
+  }
+});
+
+async function decided(t, reply) {
+  const f = await lostSessionEngine(t);
+  f.s.builder = "cf-builder";
+  await f.engine.decide(f.card, f.s, "Builder asks: thyme or basil?", { to: "building" });
+  f.idle = new Set(["cf-session-1"]);
+  f.replies = { "cf-session-1": reply };
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.deepEqual(f.settled, ["cf-session-1"]);
+  return f;
+}
+
+test("S4 DECISION resumes the builder", async (t) => {
+  const f = await decided(t, "I read the diff with gh pr diff.\n\nDECISION: Plant thyme in the north bed.\n");
+  assert.equal(f.s.phase, "building");
+  assert.deepEqual(f.sent, [{ id: "cf-builder", text: "Answer from the decider (acting under the authority Sergio gave root): Plant thyme in the north bed." }]);
+  assert.ok(f.comments.some((text) => text.includes("Decision: Plant thyme in the north bed.")));
+  assert.equal(f.s.ask, undefined);
+});
+
+test("S4 ESCALATE asks with Decider escalated", async (t) => {
+  const f = await decided(t, "Basil costs money.\n**ESCALATE:** a new seed vendor; I recommend thyme.");
+  assert.equal(f.s.phase, "asking");
+  assert.equal(f.s.ask, "Builder asks: thyme or basil?\nDecider escalated: a new seed vendor; I recommend thyme.");
+  assert.deepEqual(f.s.resume, { to: "building" });
+  assert.deepEqual(f.sent, []);
+});
+
+test("S4 output without DECISION or ESCALATE escalates", async (t) => {
+  const replies = {
+    "no marker": ["I could not run gh pr diff.", "I could not run gh pr diff."],
+    empty: ["  \n", "the decider gave no reply"],
+    "a marker with no text": ["DECISION:", "DECISION:"],
+    "both on the last line": ["DECISION: thyme ESCALATE: basil", "DECISION: thyme ESCALATE: basil"],
+    "text after the decision": ["DECISION: plant thyme.\nLet me know if you need more.", "DECISION: plant thyme.\nLet me know if you need more."],
+    "lowercase marker": ["decision: plant thyme", "decision: plant thyme"],
+  };
+  for (const [name, [reply, why]] of Object.entries(replies)) {
+    const f = await decided(t, reply);
+    assert.equal(f.s.phase, "asking", name);
+    assert.equal(f.s.ask, `Builder asks: thyme or basil?\nDecider escalated: ${why}`, name);
+    assert.deepEqual(f.sent, [], name);
+    assert.ok(f.comments.some((text) => text.startsWith("Sergio ask: Builder asks: thyme or basil?\nDecider escalated:")), name);
+  }
+});
+
+test("CF-597 with S4 a replaced decider keeps one decision, starts with full access, and its DECISION resumes the builder", async (t) => {
+  const f = await lostSessionEngine(t);
+  f.s.builder = "cf-builder";
+  await f.engine.decide(f.card, f.s, "Builder asks: thyme or basil?", { to: "building" });
+  f.gone.add("cf-session-1");
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.equal(f.s.decisions, 1, "the swap does not count as a second decision");
+  assert.deepEqual(f.starts.map(({ access }) => access), ["full", "full"]);
+  f.idle = new Set(["cf-session-2"]);
+  f.replies = { "cf-session-2": "DECISION: Plant thyme." };
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.equal(f.s.decisions, 1);
+  assert.equal(f.s.phase, "building");
+  assert.deepEqual(f.sent.map(({ id }) => id), ["cf-builder"]);
 });

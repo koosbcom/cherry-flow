@@ -288,6 +288,29 @@ export const lostSessionEngine = [
     "    // A new question ends the last question's swap record; the replacement of the active question keeps it.\n    if (!replacing || !replacedSession(s, \"decider\", tid)) { if (s.sessionSwaps) delete s.sessionSwaps.decider; if (ruling) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1; }"],
 ];
 
+// The decider and the groomer run the commands their prompts ask for (`gh pr diff`, reading code), so they start with
+// full access, as the verifier does; the prompts forbid editing files, pushing and commenting. Every decider run ends in
+// DECISION or ESCALATE: any other reply is escalated (CF-638). These pairs are anchored on text the kit already
+// installs, so a dispatcher with an earlier kit receives only them.
+export const deciderEngine = [
+  ['card: s.shortLink, role: "decider", provider: who.provider,',
+    'card: s.shortLink, role: "decider", provider: who.provider, access: "full",'],
+  ['card: c.shortLink, role: "decider", provider: who.provider,',
+    'card: c.shortLink, role: "decider", provider: who.provider, access: "full",'],
+  // Defined in the step itself: other kits anchor on the lines around makeEngine and the imports.
+  ["      const out = parseDecision(await t3.read(d.thread));", `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      // neither word, both on that line, a marker with no text) escalates with the whole reply, so Sergio reads what it said.
+      function deciderVerdict(text) {
+        const reply = String(text ?? "").trim();
+        const last = reply.split("\\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+        const marker = /^\\**(DECISION|ESCALATE):\\**\\s*(.*)$/.exec(last);
+        const both = last.includes("DECISION:") && last.includes("ESCALATE:");
+        if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
+        return { kind: "escalate", text: reply || "the decider gave no reply" };
+      }
+      const out = deciderVerdict(await t3.read(d.thread));`],
+];
+
 export function patch(source, file, edits) {
   const installedEdits = [];
   for (const [before, after] of edits) {
@@ -302,12 +325,18 @@ export function patch(source, file, edits) {
   return { output: source, installedEdits };
 }
 
-// A backup from an earlier kit has none of the kit's edits, and the edits that kit installed, applied to it, give the
-// current file exactly.
+// A backup from an earlier kit has none of the kit's edits, and the edits that kit installed apply to it. They give the
+// current file exactly unless a task-clone upgrade has since rewritten its own lines in lib/engine.mjs (CF-638).
 function earlierInstall(backup, file, edits, source, installedEdits) {
   if (edits.some(([, after]) => backup.includes(after))) return false;
-  try { return patch(backup, file, installedEdits).output === source; }
+  try { return patch(backup, file, installedEdits).output === source || (file === "lib/engine.mjs" && taskCloneUpgraded(backup, source)); }
   catch { return false; }
+}
+
+// Both files carry the task-clone kit, and the current one a later revision of it.
+function taskCloneUpgraded(backup, source) {
+  const revision = (text) => Number(/^ {2}\/\/ task-clone kit revision (\d+)$/m.exec(text)?.[1]);
+  return revision(source) > revision(backup);
 }
 
 function readIfPresent(path) {
@@ -318,7 +347,7 @@ function readIfPresent(path) {
 export const patches = [
   ["lib/overrides.mjs", overrides],
   ["lib/providers.mjs", providers],
-  ["lib/engine.mjs", [...engine, ...additionalEngine, ...lostSessionEngine]],
+  ["lib/engine.mjs", [...engine, ...additionalEngine, ...lostSessionEngine, ...deciderEngine]],
   ["dispatcher.mjs", dispatcher],
 ];
 
