@@ -870,3 +870,21 @@ test("F5 pruning keeps other rows byte for byte and drops only old rows with a c
     assert.equal(runTime(bad), null, String(bad));
   }
 });
+
+test("one form header per output: items that look like headers stay items", async () => {
+  const { parseOperator } = await operator();
+  const escalate = "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- A";
+  const decide = "DECISION: Use A.\nEVIDENCE:\n- a.swift:1";
+  for (const output of [`${escalate}\n\n${decide}`, `${decide}\n**ESCALATE:** Which?`, `${decide}\n> decision : Use B.`]) {
+    const parsed = parseOperator(output, "Q?");
+    assert.deepEqual([parsed.category, parsed.recommendation], ["unsure", null], output);
+  }
+  const options = parseOperator("I looked.\n\nESCALATE: Which?\nCATEGORY: product\nEVIDENCE:\n- ESCALATE: quoted text\n" +
+    "- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- Decision: show the chosen action\n- Keep it");
+  assert.equal(options.kind, "escalate");
+  assert.equal(options.category, "product");
+  assert.deepEqual(options.evidence, ["ESCALATE: quoted text", "a.swift:1"]);
+  assert.deepEqual(options.options, ["Decision: show the chosen action", "Keep it"]);
+  const answer = parseOperator("Some prose first.\nDECISION: Use A.\nEVIDENCE:\n- ESCALATE: quoted text\n- DECISION: old note");
+  assert.deepEqual(answer, { kind: "answer", answer: "Use A.", evidence: ["ESCALATE: quoted text", "DECISION: old note"] });
+});

@@ -164,8 +164,15 @@ function escalation(lines) {
  */
 export function parseOperator(text, ask = "The Operator could not answer this question.") {
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").trim().split("\n").map((line) => line.trimEnd());
-  // Any line that looks like a form start counts, however it is decorated (`**ESCALATE:**`, `> escalate :`, `- DECISION:`).
-  const starts = lines.flatMap((line, i) => FORM_START.test(line) ? [i] : []);
+  // Line by line: a `- ` line right after EVIDENCE: or OPTIONS:, or after another such item, is an item and keeps its
+  // text. Every other line that looks like a form start is a header, however it is decorated (`**ESCALATE:**`).
+  const starts = [];
+  let inList = false;
+  lines.forEach((line, i) => {
+    if (inList && line.startsWith("- ")) return;
+    inList = line === "EVIDENCE:" || line === "OPTIONS:";
+    if (FORM_START.test(line)) starts.push(i);
+  });
   if (!starts.length) return unsure(ask, "The Operator's output has no DECISION or ESCALATE form.");
   // Two forms in one output (an escalation then a decision, say) are never read as either.
   if (starts.length > 1) return unsure(ask, "The Operator's output has more than one DECISION or ESCALATE form.");
