@@ -233,6 +233,26 @@ func costTagDeniedSentence(_ billing: TestLinkAWS, _ result: CommandResult) -> S
     "AWS refused the cost tag call for profile \(billing.profile): \(awsMessage(result)) Cost allocation tags are turned on from the organization's management account, not from a member account: run again with --billing-profile <management account profile>."
 }
 
+/// Proves the billing profile is the organization's management account before any Cost Explorer call: it must sign in
+/// to an account other than the sandbox, and the organization must name that account as its management account.
+func confirmManagementAccount(_ billing: TestLinkAWS, sandboxAccount: String) throws {
+    let (who, identity) = billing.json(["sts", "get-caller-identity"])
+    guard let account = identity?["Account"] as? String, !account.isEmpty else {
+        throw TestLinkSetupError(sentence: "AWS did not accept the billing profile \(billing.profile): \(awsMessage(who)) Sign in with `aws sso login --profile \(billing.profile)`, then run this again.")
+    }
+    guard account != sandboxAccount else {
+        throw TestLinkSetupError(sentence: "The billing profile \(billing.profile) signs in to the sandbox account \(account), so it was not used for the cost tag. Cost allocation tags are turned on from the organization's management account: run again with --billing-profile <management account profile>.")
+    }
+    let (result, object) = billing.json(["organizations", "describe-organization"])
+    let organization = object?["Organization"] as? [String: Any]
+    guard let management = organization?["MasterAccountId"] as? String, !management.isEmpty else {
+        throw TestLinkSetupError(sentence: "Could not confirm that the billing profile \(billing.profile) is the organization's management account: \(awsMessage(result)) Run again with --billing-profile <management account profile>.")
+    }
+    guard management == account else {
+        throw TestLinkSetupError(sentence: "The billing profile \(billing.profile) signs in to account \(account), but the organization's management account is \(management). Only the management account can turn on cost allocation tags: run again with --billing-profile <a profile in \(management)>.")
+    }
+}
+
 /// Whether the cost tag is active, read with the billing profile. A refusal or an error throws a plain sentence.
 func costTagActive(_ billing: TestLinkAWS) throws -> Bool {
     let (result, object) = billing.json(["ce", "list-cost-allocation-tags", "--tag-keys", testLinkCostTag])
@@ -359,6 +379,7 @@ func setUpTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS?, domain: S
     var tagFailure: TestLinkSetupError?
     if let billing {
         do {
+            try confirmManagementAccount(billing, sandboxAccount: account)
             tagActive = try turnOnCostTag(billing, log: &log)
         } catch let error as TestLinkSetupError {
             tagFailure = error
@@ -547,6 +568,7 @@ func checkTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS?, domain: S
         // Without a billing profile the tag is knowingly off: a note, not something missing.
         if let billing {
             do {
+                try confirmManagementAccount(billing, sandboxAccount: account)
                 if try costTagActive(billing) { log.say("ok: the cost tag \(testLinkCostTag) is active") } else {
                     lack("the cost tag \(testLinkCostTag) is not active (run env setup after the first test link)")
                 }
