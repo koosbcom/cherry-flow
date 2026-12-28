@@ -403,4 +403,60 @@ import Testing
         #expect(!testLinkCostDue(link(.ready, cost: .final(2)), lastAsked: nil, now: noon))
         #expect(testLinkCostDue(link(.deleted), lastAsked: nil, now: noon))
     }
+
+    // MARK: verifier round 2
+
+    @Test("CF-632 F5 a redeploy that queues the old link's teardown again shows it deleting, not its stale failure") func redeployRequeuesFailed() throws {
+        var d = deliverable(link(.deleteFailed, failure: "Bucket not empty"))
+        var fresh = link(.building, pins: ["acme/shop@3333333"]); fresh.id = Self.otherID
+        let r = d.recordTestLink(fresh, now: noon)
+        #expect(r)
+        let old = try #require(d.stages[1].outgoingTestLinks?.first)
+        #expect(old.id == Self.linkID && old.state == .deleting && old.deletingAt == noon)
+        let s = try #require(testLinkScreen(d.stages[1], currentPins: ["acme/shop@3333333"], hasEnvironment: true, now: noon))
+        #expect(s.previous == [TestLinkScreen.Previous(id: Self.linkID, deleting: true, failure: nil)])
+        #expect(s.polls && !s.isError)
+        // The failure read before the redeploy queued it again is dropped.
+        let stale = d.applyTestLinkStatus(SandboxStatus(id: Self.linkID, state: .deleteFailed, failure: "Bucket not empty"), readAt: ago(1), now: noon)
+        #expect(!stale)
+    }
+
+    @Test("CF-632 F9 a ready link past its expiry offers no Copy, Open or Extend and is read until the account removes it") func expiredReady() throws {
+        var l = link(.ready, readyAfter: 5)
+        l.expiresAt = ago(1)
+        let s = try #require(screen(dev(l)))
+        #expect(s.status == .deleting)
+        #expect(s.actions.isEmpty)
+        #expect(s.polls)
+        // The open panel reads the current link once, whatever its state.
+        #expect(testLinksToRead(deliverable(link(.ready, readyAfter: 5)), opening: true).map { $0.id } == [Self.linkID])
+        #expect(testLinksToRead(deliverable(link(.ready, readyAfter: 5)), opening: false).isEmpty)
+        #expect(testLinksToRead(deliverable(link(.building)), opening: false).map { $0.id } == [Self.linkID])
+    }
+
+    @Test("CF-632 F4 a cost that settles after the link ended gets its own vault event") func costAfterEnd() {
+        var ended = link(.deleted, readyAfter: 14, cost: .pending)
+        let before = deliverable(ended, decided: .approved)
+        var after = before
+        _ = after.setTestLinkCost(id: Self.linkID, cost: .estimated(2.5))
+        #expect(testLinkCostsSettled(before: before, after: after).isEmpty)
+        var settled = after
+        _ = settled.setTestLinkCost(id: Self.linkID, cost: .final(2.75))
+        #expect(testLinkCostsSettled(before: after, after: settled).map { $0.id } == [Self.linkID])
+        #expect(testLinkCostsSettled(before: settled, after: settled).isEmpty)
+        // A live link's final cost waits for its end event.
+        let live = deliverable(link(.ready, cost: .estimated(1)))
+        var liveFinal = live
+        _ = liveFinal.setTestLinkCost(id: Self.linkID, cost: .final(1))
+        #expect(testLinkCostsSettled(before: live, after: liveFinal).isEmpty)
+        ended.cost = .final(2.75)
+        let e = testLinkCostEvent(settled, link: ended, at: noon)
+        #expect(e.id == "testlink/d1/\(Self.linkID)/cost")
+        #expect("\(e.changes)".contains("Cost: US$ 2.75"))
+        #expect(!"\(e.changes)".contains("@"))
+        // Ended links keep being asked for their cost until it is final.
+        #expect(testLinkCostDue(ended, lastAsked: nil, now: noon) == false)
+        #expect(testLinkCostDue(link(.deleted, cost: .estimated(1)), lastAsked: ago(61), now: noon))
+    }
 }
+
