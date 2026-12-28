@@ -33,6 +33,8 @@ public struct OnboardingTestMode: Sendable {
     /// The person's home, where the folders leading to `root` start.
     private let realHome: URL
     private let memory = SignIns()
+    /// Runs between the checks on the folders and the change made in them. Only tests set it, to move a folder there.
+    var racing: @Sendable () -> Void = {}
 
     /// Sign-ins made in this run, the targets whose CLI found one the test home never made, and the run folder made.
     private final class SignIns: Sendable {
@@ -105,6 +107,7 @@ public struct OnboardingTestMode: Sendable {
         guard rootIsReal(complete: false) else { throw OnboardingTestError(message: "The test folder leads somewhere else.") }
         try files.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard rootIsReal(complete: true) else { throw OnboardingTestError(message: "The test folder leads somewhere else.") }
+        racing()
         guard mkdir(home.path, 0o700) == 0 else {
             throw OnboardingTestError(message: "The test home could not be made: \(String(cString: strerror(errno)))")
         }
@@ -208,7 +211,7 @@ public struct OnboardingTestMode: Sendable {
         var info = stat()
         guard lstat(home.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
               [Int(info.st_dev), Int(info.st_ino)] == made else { throw refused }
-        try deleteOnboardingTestRun(home, root: root)
+        try deleteOnboardingTestRun(home, root: root, racing: racing)
     }
 
     /// The same, once `stop` has returned: the window's work and the commands it started have ended, so nothing writes
@@ -222,6 +225,10 @@ public struct OnboardingTestMode: Sendable {
 /// Removes one run folder. Refused unless `root` is a real folder named `onboarding-test` and `run` is a real folder (not
 /// a link) directly inside it, both checked after every link in their path is followed.
 public func deleteOnboardingTestRun(_ run: URL, root: URL) throws {
+    try deleteOnboardingTestRun(run, root: root, racing: {})
+}
+
+func deleteOnboardingTestRun(_ run: URL, root: URL, racing: () -> Void) throws {
     func refuse() -> OnboardingTestError {
         OnboardingTestError(message: "Only a test run inside onboarding-test can be deleted.")
     }
@@ -236,6 +243,7 @@ public func deleteOnboardingTestRun(_ run: URL, root: URL) throws {
     guard lstat(run.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
           let realRun = canonicalPath(run.path), (realRun as NSString).deletingLastPathComponent == realRoot,
           realRun != realRoot else { throw refuse() }
+    racing()
     try FileManager.default.removeItem(atPath: realRun)
 }
 

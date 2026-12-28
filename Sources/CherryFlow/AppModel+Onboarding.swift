@@ -85,10 +85,6 @@ final class OnboardingSession {
     @ObservationIgnored private var logins: [OnboardingTarget: LoginWindowController] = [:]
     /// A problem the sign-in window reported itself, which says more than the step's own ending.
     @ObservationIgnored private var windowProblems: [OnboardingTarget: OnboardingProblem] = [:]
-    /// Work from closed sessions that was cancelled but may still be finishing a step that already started.
-    /// A reopened session waits for it, so the two never run at once.
-    private static var unfinished: [Task<Void, Never>] = []
-
     init(host: any OnboardingHost, testMode: OnboardingTestMode? = nil) {
         self.host = host
         self.testMode = testMode
@@ -150,10 +146,10 @@ final class OnboardingSession {
         guard busy.insert(target).inserted else { return }
         windowProblems[target] = nil
         let onboarding = onboarding, consent = allowsAntigravity
-        let earlier = Self.unfinished
+        let earlier = OnboardingLeftovers.shared.beforeStep()
         running[target] = Task {
             for task in earlier { await task.value }
-            Self.unfinished.removeAll { earlier.contains($0) }
+            OnboardingLeftovers.shared.waited(for: earlier)
             guard !Task.isCancelled else {
                 busy.remove(target)
                 return
@@ -174,7 +170,7 @@ final class OnboardingSession {
     func end() {
         for task in running.values { task.cancel() }
         // Cancelling each step stops its sign-in, and the sign-in window closes when its events end.
-        Self.unfinished += running.values + inspections
+        OnboardingLeftovers.shared.closed(steps: Array(running.values), checks: inspections, keepsChecks: testMode != nil)
         running = [:]
         inspections = []
     }
@@ -182,10 +178,7 @@ final class OnboardingSession {
     /// Returns once every step and check started by any closed session has ended, with the commands it ran (a cancelled
     /// install finishes its current command first). Delete test data waits for this.
     func stopped() async {
-        while let task = Self.unfinished.first {
-            await task.value
-            Self.unfinished.removeAll { $0 == task }
-        }
+        await OnboardingLeftovers.shared.untilStopped()
     }
 
     /// Keeps the latest sentence the window showed for Copy result.

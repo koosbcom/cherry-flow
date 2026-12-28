@@ -899,3 +899,144 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac, windows: Windows = Wi
         #expect(plainValue(strings["GitHub from nothing"], "pt-BR") == "GitHub do zero")
     }
 }
+
+// CF-650 round 2: the findings still open, each reproduced before its fix.
+@Suite struct OnboardingTestModeRound2Tests {
+    /// Moves the real onboarding-test aside and puts a link to `elsewhere` in its place.
+    private static func swap(_ root: URL, to elsewhere: URL, aside: URL) {
+        try? FileManager.default.moveItem(at: root, to: aside)
+        try? FileManager.default.createSymbolicLink(at: root, withDestinationURL: elsewhere)
+    }
+
+    @Test("CF-650 F1 a root swapped for a link after the checks cannot send the new test home elsewhere")
+    func rootSwappedDuringCreate() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let elsewhere = box.base.appendingPathComponent("elsewhere/onboarding-test", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        var mode = box.mode
+        let root = mode.root, aside = box.base.appendingPathComponent("aside", isDirectory: true)
+        mode.racing = { Self.swap(root, to: elsewhere, aside: aside) }
+        _ = try? mode.create()
+        let made = (try? FileManager.default.contentsOfDirectory(atPath: elsewhere.path)) ?? []
+        #expect(made.isEmpty, "\(made)")
+    }
+
+    @Test("CF-650 F1 a root swapped for a link after the checks cannot send Delete test data elsewhere")
+    func rootSwappedDuringDelete() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        var mode = box.mode
+        try mode.create()
+        let elsewhere = box.base.appendingPathComponent("elsewhere/onboarding-test", isDirectory: true)
+        let decoyRun = elsewhere.appendingPathComponent(mode.home.lastPathComponent, isDirectory: true)
+        try FileManager.default.createDirectory(at: decoyRun, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: decoyRun.appendingPathComponent("keep.txt"))
+        let root = mode.root, aside = box.base.appendingPathComponent("aside", isDirectory: true)
+        mode.racing = { Self.swap(root, to: elsewhere, aside: aside) }
+        _ = try? mode.deleteTestData()
+        #expect(FileManager.default.fileExists(atPath: decoyRun.appendingPathComponent("keep.txt").path))
+    }
+
+    #if os(macOS) || os(Linux)
+    /// A real sign-in command that, once stopped, takes a moment to exit and writes into the test home on its way out.
+    private final class SlowExit: LoginProcess {
+        let live: LiveLoginProcess
+        let script: String
+        init(directory: URL, home: URL) {
+            live = LiveLoginProcess(directory: directory)
+            let quoted = "'" + home.path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+            script = """
+            trap 'sleep 0.5; mkdir -p \(quoted)/late-exit; exit 0' TERM
+            touch \(quoted)/started
+            echo 'https://auth.openai.com/codex/device'
+            echo 'ABC1-2DEF3'
+            while :; do sleep 0.05; done
+            """
+        }
+        var exitStatus: Int32? { live.exitStatus }
+        func start(_ args: [String], environment: [String: String]) -> AsyncStream<String> {
+            live.start(["/bin/sh", "-c", script], environment: environment)
+        }
+        func write(_ text: String) { live.write(text) }
+        func terminate() { live.terminate() }
+    }
+
+    private final class Flag: Sendable {
+        let on = Mutex(false)
+    }
+
+    @Test("CF-650 F6 Delete test data waits for a stopped sign-in's CLI and status check to end")
+    func deleteWaitsForSignIn() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let mode = box.mode
+        try mode.create()
+        let home = mode.home
+        let mac = TestModeMac()
+        let slow = Flag()
+        var pieces = mac.pieces
+        pieces.loginProcess = { directory in
+            slow.on.withLock { $0 = true }
+            return SlowExit(directory: directory, home: home)
+        }
+        let agentRunner = pieces.agentRunner
+        pieces.agentRunner = { provider, environment in
+            SlowStatusRunnerBox.make(agentRunner(provider, environment), home: home, slow: slow)
+        }
+        let onboarding = mode.onboarding(pieces: pieces, base: box.environment)
+        let step = Task { await onboarding.connect(.agent(.codex)) { _ in } }
+        let started = home.appendingPathComponent("started")
+        for _ in 0..<200 where !FileManager.default.fileExists(atPath: started.path) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(FileManager.default.fileExists(atPath: started.path))
+        // Let a status check begin while the sign-in waits.
+        try await Task.sleep(for: .milliseconds(100))
+        step.cancel()
+        try await mode.deleteTestData { _ = await step.value }
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(!FileManager.default.fileExists(atPath: home.path), "\((try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? [])")
+    }
+
+    /// The Codex status check, slow once the sign-in started, writing into the test home when it ends.
+    private enum SlowStatusRunnerBox {
+        static func make(_ inner: any CommandRunner, home: URL, slow: Flag) -> any CommandRunner {
+            Forward(inner: inner, home: home, slow: slow)
+        }
+        struct Forward: CommandRunner {
+            let inner: any CommandRunner
+            let home: URL
+            let slow: Flag
+            func run(_ args: [String], in dir: URL) -> CommandResult {
+                if Array(args.dropFirst()) == ["login", "status"], slow.on.withLock({ $0 }) {
+                    Thread.sleep(forTimeInterval: 0.5)
+                    try? FileManager.default.createDirectory(at: home.appendingPathComponent("late-status"), withIntermediateDirectories: true)
+                }
+                return inner.run(args, in: dir)
+            }
+        }
+    }
+    #endif
+
+    @MainActor
+    @Test("CF-650 F10 without the flag, a check left by a closed window never holds up a new window's step")
+    func checksDoNotHoldSteps() async {
+        let leftovers = OnboardingLeftovers()
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let check = Task { for await _ in gate {} }
+        let step = Task {}
+        leftovers.closed(steps: [step], checks: [check], keepsChecks: false)
+        #expect(leftovers.beforeStep() == [step])
+        // In test mode a check is still waited for before the test data goes, but it never holds up a step either.
+        let testCheck = Task { for await _ in gate {} }
+        leftovers.closed(steps: [], checks: [testCheck], keepsChecks: true)
+        #expect(!leftovers.beforeStep().contains(testCheck))
+        let stopped = Task { await leftovers.untilStopped() }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(!leftovers.isEmpty)
+        open.finish()
+        await stopped.value
+        #expect(leftovers.isEmpty)
+    }
+}
