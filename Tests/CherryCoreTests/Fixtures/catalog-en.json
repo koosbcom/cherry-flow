@@ -1299,6 +1299,9 @@
   "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up.": {
    "-": "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up."
   },
+  "Answers technical questions on cards with evidence. Decisions that are yours come to Decisions with a recommendation.": {
+   "-": "Answers technical questions on cards with evidence. Decisions that are yours come to Decisions with a recommendation."
+  },
   "Auto-merge": {
    "-": "Auto-merge"
   },
@@ -1316,6 +1319,9 @@
   },
   "Merges PRs with green required checks when the base is outside main and the repo's default branch.": {
    "-": "Merges PRs with green required checks when the base is outside main and the repo's default branch."
+  },
+  "Operator answers technical decisions": {
+   "-": "Operator answers technical decisions"
   },
   "Publish a GitHub release on every merge into the base branch, also merges made outside the app.": {
    "-": "Publish a GitHub release on every merge into the base branch, also merges made outside the app."
@@ -1516,6 +1522,11 @@
   "Works": {
    "-": "Works"
   },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "Operator": {
   "probe": {
    "-": "English"
   }
