@@ -24,7 +24,15 @@ private let pr = URL(string: "https://github.com/acme/storefront/pull/7")!
     var chatOpen = false
     var chatDraft = "an old draft"
     var sent: [String] = []
+    /// The project this conversation has read, nil before the first question.
+    var chatProject: String?
+    var newChats: [String] = []
     func askChat(_ question: String) async { sent.append(question) }
+    func newChat(changingTo project: String?) {
+        newChats.append(project ?? "")
+        chatProject = project
+        chatDraft = ""
+    }
 }
 
 @Suite struct OperatorDecisionsTests {
@@ -108,10 +116,34 @@ private let pr = URL(string: "https://github.com/acme/storefront/pull/7")!
         guard case .openChat(let project, let draft) = split.action else { Issue.record("not openChat"); return }
         let chat = FakeChat()
         #expect(project == "Storefront")
-        prefillChat(chat, draft: draft)
+        prefillChat(chat, project: project, draft: draft)
         #expect(chat.chatOpen)
         #expect(chat.chatDraft == "Ship export without billing first, then a card for billing.")
         await Task.yield()
         #expect(chat.sent.isEmpty)
+    }
+
+    @MainActor @Test("S3 Split on project B after a chat on project A opens B's Chat, unsent") func splitSwitchesProject() async {
+        let chat = FakeChat()
+        chat.chatProject = "Garden"
+        prefillChat(chat, project: "Storefront", draft: "Two cards")
+        #expect(chat.newChats == ["Storefront"])
+        #expect(chat.chatProject == "Storefront")
+        #expect(chat.chatDraft == "Two cards")
+        #expect(chat.chatOpen)
+        await Task.yield()
+        #expect(chat.sent.isEmpty)
+    }
+
+    @MainActor @Test("S3 Split on the chat's own project keeps the conversation") func splitSameProject() {
+        let chat = FakeChat()
+        chat.chatProject = "Storefront"
+        prefillChat(chat, project: "Storefront", draft: "Two cards")
+        #expect(chat.newChats.isEmpty)
+        #expect(chat.chatDraft == "Two cards")
+        let fresh = FakeChat()
+        prefillChat(fresh, project: "Storefront", draft: "Two cards")
+        #expect(fresh.newChats.isEmpty) // nothing asked yet: the first question picks the project
+        #expect(fresh.chatDraft == "Two cards")
     }
 }

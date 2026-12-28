@@ -238,7 +238,7 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
     }
 
     @Test("S3 iPad snapshot leaves Split out") func operatorSplit() throws {
-        // CF-643: the Operator's options reach the iPad as replies; its Split opens the Mac's Chat, so it stays on the Mac.
+        // CF-643: nothing of the Operator's reaches the paired iPad: not its Split, not its recommendation, not its replies.
         let ask = """
         Operator escalated: Charge the new export by page or by file?
         Why it is yours: product
@@ -253,12 +253,12 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         let agent = try Running(withState: true, store: try filled(ask: ask))
         defer { agent.stop() }
         let snapshot = try object(tcp(agent.port, raw("GET", "/remote/snapshot", headers: ["Authorization": "Bearer \(agent.token)"])).1)
-        let d = try #require((snapshot["decisions"] as? [[String: Any]])?.first)
-        let options = (d["options"] as? [[String: Any]]) ?? []
-        let replies = options.filter { $0["action"] as? String == "reply" }.compactMap { $0["text"] as? String }
-        #expect(replies == ["Charge by file; pages vary too much between customers.", "Charge by file", "Charge by page"])
-        #expect(options.allSatisfy { ["reply", "openPR", "openCard"].contains($0["action"] as? String ?? "") })
-        #expect(!options.contains { ($0["label"] as? String)?.contains("Split") == true || ($0["text"] as? String)?.contains("billing first") == true })
+        #expect(snapshot["dispatcher"] as? String == "ok")
+        #expect((snapshot["decisions"] as? [Any])?.isEmpty == true)
+        let body = String(decoding: try JSONSerialization.data(withJSONObject: snapshot), as: UTF8.self)
+        for text in ["Charge by file", "Charge by page", "billing first", "Split into cards"] { #expect(!body.contains(text), "\(text)") }
+        // The card itself stays on the board.
+        #expect(card(snapshot, "CF-1") != nil)
     }
 
     @Test("S5 the fixture file is the route's output for the test board") func fixtureMatches() throws {
