@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Adapters an earlier kit installed. Such a file is replaced; any other is left alone.
-const previousAdapterHashes = ["308c430c97d0347b55416e45a43cf03ecade6718bd81caebaae22ff1cf66c853"];
+const previousAdapterHashes = [
+  "308c430c97d0347b55416e45a43cf03ecade6718bd81caebaae22ff1cf66c853",
+  "3b1863ebe2bfc7a9b88b1bbf07e0fd8d8a2ac669455b4eeeb7d3aae51e470608",
+];
 
 const dispatcher = [
   ['import { makeEngine } from "./lib/engine.mjs";',
@@ -299,16 +302,22 @@ export const deciderEngine = [
     'card: c.shortLink, role: "decider", provider: who.provider, access: "full",'],
   // Defined in the step itself: other kits anchor on the lines around makeEngine and the imports.
   ["      const out = parseDecision(await t3.read(d.thread));", `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
-      // neither word, both on that line, a marker with no text) escalates with the whole reply, so Sergio reads what it said.
+      // neither word, both words in the reply, a marker with no text) escalates with the whole reply, so Sergio reads it.
       function deciderVerdict(text) {
         const reply = String(text ?? "").trim();
         const last = reply.split("\\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
         const marker = /^\\**(DECISION|ESCALATE):\\**\\s*(.*)$/.exec(last);
-        const both = last.includes("DECISION:") && last.includes("ESCALATE:");
+        const both = /^\\s*\\**DECISION:/m.test(reply) && /^\\s*\\**ESCALATE:/m.test(reply) || (last.includes("DECISION:") && last.includes("ESCALATE:"));
         if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
         return { kind: "escalate", text: reply || "the decider gave no reply" };
       }
       const out = deciderVerdict(await t3.read(d.thread));`],
+  // The whole reply reaches Decisions. Only a reply too long for one Trello comment (16384 characters) keeps its end.
+  [`      const why = out.kind === "escalate" ? out.text : "decider gave no DECISION or ESCALATE line";
+      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why.slice(0, 800)}\`, d.resume);`,
+  `      const room = Math.max(1000, 15000 - d.ask.length);
+      const why = out.text.length > room ? "…" + out.text.slice(-room) : out.text;
+      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`],
 ];
 
 export function patch(source, file, edits) {
@@ -325,18 +334,18 @@ export function patch(source, file, edits) {
   return { output: source, installedEdits };
 }
 
-// A backup from an earlier kit has none of the kit's edits, and the edits that kit installed apply to it. They give the
-// current file exactly unless a task-clone upgrade has since rewritten its own lines in lib/engine.mjs (CF-638).
-function earlierInstall(backup, file, edits, source, installedEdits) {
-  if (edits.some(([, after]) => backup.includes(after))) return false;
-  try { return patch(backup, file, installedEdits).output === source || (file === "lib/engine.mjs" && taskCloneUpgraded(backup, source)); }
-  catch { return false; }
-}
+// The task-clone kit bundled next to this one. It upgrades lib/engine.mjs in place, after this kit was installed.
+const taskClone = await import(new URL("../task-clone/patch-engine.mjs", import.meta.url).href).catch(() => null);
+const taskCloneUpgrade = (source) => taskClone ? taskClone.patchEngine(source) : source;
 
-// Both files carry the task-clone kit, and the current one a later revision of it.
-function taskCloneUpgraded(backup, source) {
-  const revision = (text) => Number(/^ {2}\/\/ task-clone kit revision (\d+)$/m.exec(text)?.[1]);
-  return revision(source) > revision(backup);
+// A backup from an earlier kit has none of the kit's edits, and the edits that kit installed, applied to it, give the
+// current file exactly. In lib/engine.mjs, they may give it after task-clone's own upgrade and nothing else (CF-638).
+function earlierInstall(backup, file, edits, source, installedEdits, upgrade) {
+  if (edits.some(([, after]) => backup.includes(after))) return false;
+  try {
+    const earlier = patch(backup, file, installedEdits).output;
+    return earlier === source || (file === "lib/engine.mjs" && upgrade(earlier) === source);
+  } catch { return false; }
 }
 
 function readIfPresent(path) {
@@ -351,7 +360,7 @@ export const patches = [
   ["dispatcher.mjs", dispatcher],
 ];
 
-export function run([mode, dir, extra], files = patches) {
+export function run([mode, dir, extra], files = patches, { upgrade = taskCloneUpgrade } = {}) {
   if (!["check", "apply"].includes(mode) || !dir || extra) {
     throw new Error("usage: node patch-dispatcher.mjs check|apply <dispatcher>");
   }
@@ -376,7 +385,7 @@ export function run([mode, dir, extra], files = patches) {
     if (installedEdits.length) {
       // An earlier kit installed part of these edits. Its backup stays only if it is the file from before that kit.
       if (existing === undefined) throw new Error(`${file}: an earlier kit is installed but its backup is missing`);
-      if (!earlierInstall(existing, file, edits, source, installedEdits)) {
+      if (!earlierInstall(existing, file, edits, source, installedEdits, upgrade)) {
         throw new Error(`${file}: the existing backup differs from the current file`);
       }
     } else if (existing !== undefined && existing !== source) {

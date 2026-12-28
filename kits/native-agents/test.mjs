@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -52,14 +53,22 @@ test("apply upgrades the adapter an earlier kit installed and refuses any other"
   runPatch("apply", dir);
   const adapter = join(dir, "lib/agents.mjs");
   const current = readFileSync(adapter, "utf8");
-  const earlier = current
+  // The adapter before CF-638 made a workspace a Git root for full access, and the one before it made no workspace.
+  const previous = current
+    .replace("import { mkdir, mkdtemp, realpath, rm,", "import { mkdir, mkdtemp, rm,")
+    .replace(/async function gitRoot\(dir\) \{\n(?:.*\n)*?\}\n\n/, "")
+    .replace(/      if \(clone == null\) \{\n        (await mkdir\(cwd, \{ recursive: true \}\);)\n(?:        .*\n)*      \}\n/, "      if (clone == null) $1\n");
+  assert.equal(createHash("sha256").update(previous).digest("hex"), "3b1863ebe2bfc7a9b88b1bbf07e0fd8d8a2ac669455b4eeeb7d3aae51e470608");
+  const earliest = previous
     .replace("import { mkdir, mkdtemp,", "import { mkdtemp,")
     .replace(/      \/\/ A project without task clones[^\n]*\n      if \(clone == null\)[^\n]*\n/, "");
-  writeFileSync(adapter, earlier);
-  runPatch("check", dir);
-  assert.equal(readFileSync(adapter, "utf8"), earlier);
-  runPatch("apply", dir);
-  assert.equal(readFileSync(adapter, "utf8"), current);
+  for (const earlier of [previous, earliest]) {
+    writeFileSync(adapter, earlier);
+    runPatch("check", dir);
+    assert.equal(readFileSync(adapter, "utf8"), earlier);
+    runPatch("apply", dir);
+    assert.equal(readFileSync(adapter, "utf8"), current);
+  }
   writeFileSync(adapter, current + "// edited by hand\n");
   assert.throws(() => runPatch("apply", dir), /already exists with different contents/);
 });
@@ -674,34 +683,42 @@ test("S4 a dispatcher with the earlier kit gets only the decider pairs, and appl
 test("S4 an engine that task-clone upgraded after the earlier kit still gets the decider pairs", async (t) => {
   const { run, patches, deciderEngine } = await import("./patch-dispatcher.mjs");
   const engineOf = (dir) => join(dir, "lib/engine.mjs");
-  const withRevision = (dir, revision) => {
-    const source = readFileSync(engineOf(dir), "utf8");
-    writeFileSync(engineOf(dir), source.replace("  const dry = false;\n", `  const dry = false;\n  // task-clone kit revision ${revision}\n`));
-  };
-  const dir = setup(t);
-  withRevision(dir, 3);
-  const original = readFileSync(engineOf(dir), "utf8");
-  run(["apply", dir], earlierKit(patches, deciderEngine));
-  // task-clone's later revision rewrites its own lines in the engine this kit already patched.
-  writeFileSync(engineOf(dir), readFileSync(engineOf(dir), "utf8")
-    .replace("revision 3\n", "revision 4\n  const sweepTaskClones = async () => {};\n"));
-  runPatch("apply", dir);
-  const upgraded = readFileSync(engineOf(dir), "utf8");
+  const read = (path) => readFileSync(path, "utf8");
+  // Stands in for task-clone's patchEngine: its later revision rewrites its own lines in an engine this kit patched.
+  const upgrade = (source) => source.replace("  // task-clone kit revision 3\n", "  // task-clone kit revision 4\n  const sweepTaskClones = async () => {};\n");
+  function earlierDispatcher() {
+    const dir = setup(t);
+    writeFileSync(engineOf(dir), read(engineOf(dir)).replace("  const dry = false;\n", "  const dry = false;\n  // task-clone kit revision 3\n"));
+    run(["apply", dir], earlierKit(patches, deciderEngine));
+    writeFileSync(engineOf(dir), upgrade(read(engineOf(dir))));
+    return dir;
+  }
+
+  const dir = earlierDispatcher();
+  const backup = read(engineOf(dir) + ".before-native-agents");
+  run(["check", dir], patches, { upgrade });
+  run(["apply", dir], patches, { upgrade });
+  const upgraded = read(engineOf(dir));
   assert.ok(upgraded.includes('role: "decider", provider: who.provider, access: "full",'));
   assert.ok(upgraded.includes("const sweepTaskClones"));
-  assert.equal(readFileSync(engineOf(dir) + ".before-native-agents", "utf8"), original);
+  assert.equal(read(engineOf(dir) + ".before-native-agents"), backup);
   const again = snapshot(dir);
-  runPatch("apply", dir);
+  run(["apply", dir], patches, { upgrade });
   assert.deepEqual(snapshot(dir), again);
 
-  // The same change without a later task-clone revision is someone's edit: the backup is still refused.
-  const edited = setup(t);
-  withRevision(edited, 3);
-  run(["apply", edited], earlierKit(patches, deciderEngine));
-  writeFileSync(engineOf(edited), readFileSync(engineOf(edited), "utf8").replace("revision 3\n", "revision 3\n  const edited = true;\n"));
-  const before = snapshot(edited);
-  assert.throws(() => runPatch("apply", edited), /existing backup differs/);
-  assert.deepEqual(snapshot(edited), before);
+  // Any difference beyond task-clone's upgrade is refused: a backup whose settings changed, or an engine edited by hand.
+  const changedBackup = earlierDispatcher();
+  writeFileSync(engineOf(changedBackup) + ".before-native-agents",
+    read(engineOf(changedBackup) + ".before-native-agents").replace("const dry = false;", "const dry = true;"));
+  const editedEngine = earlierDispatcher();
+  writeFileSync(engineOf(editedEngine), read(engineOf(editedEngine)).replace("revision 4\n", "revision 4\n  const edited = true;\n"));
+  for (const refused of [changedBackup, editedEngine]) {
+    const before = snapshot(refused);
+    for (const mode of ["check", "apply"]) {
+      assert.throws(() => run([mode, refused], patches, { upgrade }), /existing backup differs/);
+      assert.deepEqual(snapshot(refused), before);
+    }
+  }
 });
 
 test("S4 check stops on a missing decider anchor", async (t) => {
@@ -756,6 +773,8 @@ test("S4 output without DECISION or ESCALATE escalates", async (t) => {
     "both on the last line": ["DECISION: thyme ESCALATE: basil", "DECISION: thyme ESCALATE: basil"],
     "text after the decision": ["DECISION: plant thyme.\nLet me know if you need more.", "DECISION: plant thyme.\nLet me know if you need more."],
     "lowercase marker": ["decision: plant thyme", "decision: plant thyme"],
+    "ESCALATE then DECISION": ["ESCALATE: Ask Sergio.\nDECISION: Proceed.", "ESCALATE: Ask Sergio.\nDECISION: Proceed."],
+    "DECISION then ESCALATE": ["DECISION: Proceed.\n**ESCALATE:** Ask Sergio.", "DECISION: Proceed.\n**ESCALATE:** Ask Sergio."],
   };
   for (const [name, [reply, why]] of Object.entries(replies)) {
     const f = await decided(t, reply);
@@ -780,4 +799,49 @@ test("CF-597 with S4 a replaced decider keeps one decision, starts with full acc
   assert.equal(f.s.decisions, 1);
   assert.equal(f.s.phase, "building");
   assert.deepEqual(f.sent.map(({ id }) => id), ["cf-builder"]);
+});
+
+test("S4 a malformed reply longer than 800 characters reaches Decisions whole", async (t) => {
+  const reply = `${"I compared both beds. ".repeat(60)}The final detail: basil needs a new vendor.`;
+  assert.ok(reply.length > 800);
+  const f = await decided(t, reply);
+  assert.equal(f.s.ask, `Builder asks: thyme or basil?\nDecider escalated: ${reply}`);
+  // Only a reply too long for one Trello comment is cut, and it keeps its end.
+  const huge = `${"x".repeat(20_000)} The final detail.`;
+  const g = await decided(t, huge);
+  assert.ok(g.s.ask.length < 16_384);
+  assert.ok(g.s.ask.endsWith("x The final detail."));
+  assert.ok(g.s.ask.includes("Decider escalated: …"));
+});
+
+test("S4 a full-access session without a clone starts at the root of a Git work tree", async (t) => {
+  const { agentCli } = await import("./agents.mjs");
+  const home = mkdtempSync(join(tmpdir(), "native-agents-home-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome; });
+  const log = join(home, "args.log");
+  const bin = join(home, "cherry-flow");
+  writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nprintf '{"thread":"cf-1"}\\n'\n`, { mode: 0o700 });
+  const agents = agentCli({ bin });
+  const workspace = (name) => join(home, "Library/Application Support/Cherry Flow/workspaces", name);
+  // The check ClaudeDriver makes before a full-access session.
+  const driverAccepts = (dir) => execFileSync("git", ["rev-parse", "--is-inside-work-tree", "--show-prefix"], { cwd: dir, encoding: "utf8" }) === "true\n\n";
+
+  await agents.start({ workspaceProject: "Garden Office", title: "DSP CF-10 groom", prompt: "Decide.", role: "decider", access: "full", provider: "claudeAgent" });
+  assert.ok(driverAccepts(workspace("Garden Office")));
+  await agents.start({ workspaceProject: "Garden Office", title: "DSP CF-9 decide", prompt: "Decide.", role: "decider", access: "full", provider: "claudeAgent" });
+  assert.ok(driverAccepts(workspace("Garden Office")), "a second start keeps the same repository");
+
+  await agents.start({ workspaceProject: "Seed Shop", title: "Chat", prompt: "Hi.", provider: "claudeAgent" });
+  assert.throws(() => readdirSync(join(workspace("Seed Shop"), ".git")), { code: "ENOENT" }, "a read-only session gets no repository");
+
+  const clone = join(home, "clone");
+  execFileSync("git", ["init", "--quiet", clone]);
+  await agents.start({ workspaceProject: "Garden Office", clone: { path: clone }, title: "DSP CF-9 decide", prompt: "Decide.", role: "decider", access: "full", provider: "claudeAgent" });
+  const lines = readFileSync(log, "utf8").trim().split("\n");
+  assert.equal(lines.length, 4);
+  assert.ok(lines[3].includes(`--cwd ${clone} `));
+  assert.ok(lines[3].includes("--access=full"));
 });

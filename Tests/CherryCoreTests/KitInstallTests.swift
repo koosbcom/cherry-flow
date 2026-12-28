@@ -36,30 +36,49 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
         }
     }
 
-    @Test("kitInstallPlan reapplies without the decider marker", .enabled(if: realNode != nil, "Node is required to exercise the real kit"))
+    @Test("kitInstallPlan reapplies without the decider marker")
     func nativeAgentsPlanReappliesWithoutTheDeciderMarker() throws {
         try withFixture { fixture in
             let kit = fixture.kit.deletingLastPathComponent().appendingPathComponent("native-agents")
             let dispatcher = fixture.dispatcher
-            for name in ["dispatcher.mjs", "lib/overrides.mjs", "lib/providers.mjs", "lib/engine.mjs"] {
-                let installed = try Data(contentsOf: kit.appendingPathComponent("fixtures/" + name))
-                try installed.write(to: dispatcher.appendingPathComponent(name))
+            // A dispatcher with today's kit, written by hand so the test needs no Node: the adapter and every marker.
+            try Data(contentsOf: kit.appendingPathComponent("agents.mjs")).write(to: dispatcher.appendingPathComponent("lib/agents.mjs"))
+            let decider = #"card: s.shortLink, role: "decider", provider: who.provider, access: "full","#
+            let groomer = #"card: c.shortLink, role: "decider", provider: who.provider, access: "full","#
+            let installed = [
+                "dispatcher.mjs": "t3: routedAgents({ native: agentCli(), legacy: t3Cli({ t3ctl: cfg.t3ctl }) })\n",
+                "lib/providers.mjs": "async function refreshLimits()\n",
+                "lib/overrides.mjs": "out.soleProvider = o.connectedProviders[0]\nan added business's WIP must be 1 to 20; ignored\n",
+                "lib/engine.mjs": """
+                async function waitForQuota(card, role, until)
+                async function liveSession(card, s, role, thread)
+                \(decider) model: who.model,
+                \(groomer) model: who.model,
+                function deciderVerdict(text)
+                const room = Math.max(1000, 15000 - d.ask.length);
+
+                """,
+            ]
+            func write(_ files: [String: String]) throws {
+                for (name, text) in files { try text.write(to: dispatcher.appendingPathComponent(name), atomically: true, encoding: .utf8) }
             }
-            let node = try #require(realNode)
-            #expect(applyKit(dispatcher: dispatcher, kit: kit, node: node, runner: ProcessRunner()) == .applied)
+            try write(installed)
             #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .alreadyApplied)
-            let engine = dispatcher.appendingPathComponent("lib/engine.mjs")
-            let applied = try String(contentsOf: engine, encoding: .utf8)
-            // An engine from the kit before CF-638: the decider starts without access, and the old parser reads its reply.
-            let withoutAccess = applied.replacingOccurrences(of: #"provider: who.provider, access: "full","#, with: "provider: who.provider,")
-            #expect(withoutAccess != applied)
-            try withoutAccess.write(to: engine, atomically: true, encoding: .utf8)
-            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
-            let start = try #require(applied.range(of: "      // The decider's closed format"))
-            let end = try #require(applied.range(of: "      const out = deciderVerdict("))
-            var withoutVerdict = applied
-            withoutVerdict.replaceSubrange(start.lowerBound..<end.upperBound, with: "      const out = parseDecision(")
-            try withoutVerdict.write(to: engine, atomically: true, encoding: .utf8)
+            let engine = try #require(installed["lib/engine.mjs"])
+            // Each part on its own: only the decider's access, only the groomer's, the verdict, the whole escalation.
+            let earlier = [
+                engine.replacingOccurrences(of: decider, with: #"card: s.shortLink, role: "decider", provider: who.provider,"#),
+                engine.replacingOccurrences(of: groomer, with: #"card: c.shortLink, role: "decider", provider: who.provider,"#),
+                engine.replacingOccurrences(of: "function deciderVerdict(text)", with: "const out = parseDecision("),
+                engine.replacingOccurrences(of: "const room = Math.max(1000, 15000 - d.ask.length);", with: "why.slice(0, 800)"),
+            ]
+            for text in earlier {
+                #expect(text != engine)
+                try write(["lib/engine.mjs": text])
+                #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
+            }
+            try write(installed)
+            try Data("// the adapter before CF-638\n".utf8).write(to: dispatcher.appendingPathComponent("lib/agents.mjs"))
             #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
         }
     }
