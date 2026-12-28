@@ -304,6 +304,17 @@ export const deciderEngine = [
   // what earlier versions of this card installed, so a dispatcher that has one gets this version in its place.
   ["      const out = parseDecision(await t3.read(d.thread));", `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
       // neither word, both words anywhere in the reply, a marker with no text) escalates with the whole reply. A word
+      // counts only when no letter, mark, digit or _ in any script comes before it: MUST_ESCALATE: and ÉESCALATE: are not verdicts.
+      function deciderVerdict(text) {
+        const reply = String(text ?? "").trim();
+        const last = reply.split("\\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+        const marker = /^\\**(DECISION|ESCALATE):\\**\\s*(.*)$/.exec(last);
+        const both = /(?<![\\p{L}\\p{M}\\p{N}_])DECISION:/u.test(reply) && /(?<![\\p{L}\\p{M}\\p{N}_])ESCALATE:/u.test(reply);
+        if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
+        return { kind: "escalate", text: reply || "the decider gave no reply" };
+      }
+      const out = deciderVerdict(await t3.read(d.thread));`, [`      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      // neither word, both words anywhere in the reply, a marker with no text) escalates with the whole reply. A word
       // counts only when no letter, digit or _ comes before it: MUST_ESCALATE: is not a verdict.
       function deciderVerdict(text) {
         const reply = String(text ?? "").trim();
@@ -313,7 +324,7 @@ export const deciderEngine = [
         if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
         return { kind: "escalate", text: reply || "the decider gave no reply" };
       }
-      const out = deciderVerdict(await t3.read(d.thread));`, [`      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      const out = deciderVerdict(await t3.read(d.thread));`, `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
       // neither word, both words anywhere in the reply, a marker with no text) escalates with the whole reply.
       function deciderVerdict(text) {
         const reply = String(text ?? "").trim();
@@ -344,10 +355,28 @@ export const deciderEngine = [
         return { kind: "escalate", text: reply || "the decider gave no reply" };
       }
       const out = deciderVerdict(await t3.read(d.thread));`]],
-  // The whole reply reaches Decisions through CherryAgent; a Trello comment keeps its start and end.
+  // The whole reply reaches Decisions through CherryAgent; the whole Trello comment stays within its limit.
   [`      const why = out.kind === "escalate" ? out.text : "decider gave no DECISION or ESCALATE line";
       return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why.slice(0, 800)}\`, d.resume);`,
-  `      // CherryAgent takes the whole reply. A Trello comment holds 16,384 characters, so on Trello the middle of a longer
+  `      // CherryAgent takes the whole reply. A Trello comment holds 16,384 characters, and needSergio adds fewer than 200
+      // around the text ("Dispatcher | Sergio ask: …\\nReply with a comment …"). On Trello, a text too long has its middle
+      // cut: the reply keeps its start and end, the ask too when it alone would fill the comment, and a note names the thread.
+      let ask = d.ask, why = out.text;
+      if (cfg.store?.kind !== "cherry") {
+        const budget = 16384 - 200 - "\\nDecider escalated: ".length;
+        const cut = (text, room) => {
+          if (text.length <= room) return text;
+          const note = \`\\n[… \${text.length} characters, cut here. The whole text is in thread \${d.thread}. …]\\n\`;
+          const keep = Math.max(0, room - note.length), start = Math.ceil(keep / 2);
+          return text.slice(0, start) + note + text.slice(text.length - (keep - start));
+        };
+        if (ask.length + why.length > budget) {
+          const half = Math.floor(budget / 2);
+          ask = cut(ask, ask.length <= half ? ask.length : Math.max(half, budget - why.length));
+          why = cut(why, budget - ask.length);
+        }
+      }
+      return needSergio(card, s, \`\${ask}\\nDecider escalated: \${why}\`, d.resume);`, [`      // CherryAgent takes the whole reply. A Trello comment holds 16,384 characters, so on Trello the middle of a longer
       // reply is cut: the ask and the reply's start and end stay, and the note names the thread that has it whole.
       let why = out.text;
       if (cfg.store?.kind !== "cherry") {
@@ -357,7 +386,7 @@ export const deciderEngine = [
           why = why.slice(0, start) + cut(why.length - keep) + why.slice(why.length - (keep - start));
         }
       }
-      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`, ["      return needSergio(card, s, `${d.ask}\\nDecider escalated: ${out.text}`, d.resume);", `      const room = Math.max(1000, 15000 - d.ask.length);
+      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`, "      return needSergio(card, s, `${d.ask}\\nDecider escalated: ${out.text}`, d.resume);", `      const room = Math.max(1000, 15000 - d.ask.length);
       const why = out.text.length > room ? "…" + out.text.slice(-room) : out.text;
       return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`]],
 ];

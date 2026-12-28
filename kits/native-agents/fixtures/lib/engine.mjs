@@ -17,7 +17,7 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
   const enter = (s, phase) => { log({ card: s.shortLink, from: s.phase, to: phase }); s.phase = phase; s.phaseAt = now(); };
   const pi34Scoped = (s) => s.pi34 === true;
   async function removeTaskClone(card, s) { if (s.clone) s.removedClones = [...(s.removedClones || []), s.clone]; delete s.clone; }
-  async function needSergio(card, s, ask, resume) { s.ask = ask; s.resume = resume; enter(s, "asking"); await say(card, `Sergio ask: ${ask}`); }
+  async function needSergio(card, s, ask, resume) { s.ask = ask; s.resume = resume; enter(s, "asking"); await say(card, `Sergio ask: ${ask}\nReply with a comment on this card; I pass it on and resume.`); }
 
   async function deliver(card, s, ans, r, who) {
     if (r.to === "building") await sendTaskBuilder(s, `send answer ${s.shortLink}`, `Answer from ${who}: ${ans}`);

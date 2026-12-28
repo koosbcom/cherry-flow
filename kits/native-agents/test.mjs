@@ -738,11 +738,13 @@ test("S4 check stops on a missing decider anchor", async (t) => {
   }
 });
 
-async function decided(t, reply, repoConfig = {}) {
+async function decided(t, reply, repoConfig = {}, ask = "Builder asks: thyme or basil?") {
   const f = await lostSessionEngine(t);
   Object.assign(f.cfg, repoConfig);
+  // Like Trello, the card store refuses a comment over 16,384 characters, counting the "Dispatcher | " the engine adds.
+  if (!repoConfig.store) f.failComment = { test: (text) => `Dispatcher | ${text}`.length > 16_384 };
   f.s.builder = "cf-builder";
-  await f.engine.decide(f.card, f.s, "Builder asks: thyme or basil?", { to: "building" });
+  await f.engine.decide(f.card, f.s, ask, { to: "building" });
   f.idle = new Set(["cf-session-1"]);
   f.replies = { "cf-session-1": reply };
   await f.engine.steps.deciding(f.card, f.s);
@@ -812,7 +814,7 @@ test("S4 a malformed reply longer than 800 characters reaches Decisions whole", 
     assert.ok(reply.length > 800);
     const f = await decided(t, reply);
     assert.equal(f.s.ask, `Builder asks: thyme or basil?\nDecider escalated: ${reply}`);
-    assert.ok(f.comments.includes(`Sergio ask: Builder asks: thyme or basil?\nDecider escalated: ${reply}`));
+    assert.ok(f.comments.includes(`Sergio ask: Builder asks: thyme or basil?\nDecider escalated: ${reply}\nReply with a comment on this card; I pass it on and resume.`));
   }
 });
 
@@ -826,8 +828,9 @@ test("S4 a dispatcher with an earlier version of this card's kit is upgraded, an
   const [verdict, escalation] = deciderEngine.slice(2);
   const versions = {
     df405d7: deciderEngine.filter((edit) => edit !== escalation).map((edit) => edit === verdict ? [edit[0], edit[2][0]] : edit),
-    "72cfa37": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][1]] : edit === escalation ? [edit[0], edit[2][1]] : edit),
-    "6c52597": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][2]] : edit === escalation ? [edit[0], edit[2][0]] : edit),
+    "72cfa37": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][1]] : edit === escalation ? [edit[0], edit[2][2]] : edit),
+    "6c52597": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][2]] : edit === escalation ? [edit[0], edit[2][1]] : edit),
+    bbc1091: deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][3]] : edit === escalation ? [edit[0], edit[2][0]] : edit),
   };
   for (const [name, earlier] of Object.entries(versions)) {
     const dir = setup(t);
@@ -878,26 +881,41 @@ test("S4 a full-access session without a clone starts at the root of a Git work 
 });
 
 test("S4 a word that only ends in a verdict word is not one", async (t) => {
-  const f = await decided(t, "The card says MUST_ESCALATE: only for spend, and NOESCALATE: is a label.\nDECISION: Plant thyme.");
-  assert.equal(f.s.phase, "building");
-  assert.deepEqual(f.sent.map(({ text }) => text), ["Answer from the decider (acting under the authority Sergio gave root): Plant thyme."]);
+  for (const word of ["MUST_ESCALATE:", "NOESCALATE:", "ÉESCALATE:", "E\u0301ESCALATE:", "٣ESCALATE:", "日ESCALATE:", "x_DECISION:"]) {
+    const f = await decided(t, `I checked ${word} it is false.\nDECISION: Plant thyme.`);
+    assert.equal(f.s.phase, "building", word);
+    assert.deepEqual(f.sent.map(({ text }) => text), ["Answer from the decider (acting under the authority Sergio gave root): Plant thyme."], word);
+  }
+  // Two real verdict words still escalate, after punctuation or a space in any script.
+  for (const reply of ["I checked «ESCALATE: no».\nDECISION: Plant thyme.", "Primeiro ESCALATE: não.\nDECISION: Plant thyme."]) {
+    const f = await decided(t, reply);
+    assert.equal(f.s.ask, `Builder asks: thyme or basil?\nDecider escalated: ${reply}`);
+  }
 });
 
 test("S4 a 20,000-character reply reaches CherryAgent whole and a Trello comment within 16,384 characters", async (t) => {
   const reply = `The opening detail: thyme is cheaper. ${"x".repeat(20_000)} The final detail: basil needs a new vendor.`;
-  const ask = "Builder asks: thyme or basil?";
-  // CherryAgent: the whole reply.
+  const shortAsk = "Builder asks: thyme or basil?";
+  // CherryAgent: the whole ask and the whole reply.
   const cherry = await decided(t, reply, { store: { kind: "cherry", socket: "/tmp/cherry.sock" } });
-  assert.equal(cherry.s.ask, `${ask}\nDecider escalated: ${reply}`);
-  assert.ok(cherry.comments.includes(`Sergio ask: ${ask}\nDecider escalated: ${reply}`));
-  // Trello: the middle is cut; the ask, the start and the end stay, and the note names the thread.
-  const trello = await decided(t, reply);
-  const comment = trello.comments.find((text) => text.startsWith("Sergio ask:"));
-  assert.ok(comment.length <= 16_384, `${comment.length} characters`);
-  assert.ok(comment.startsWith(`Sergio ask: ${ask}\nDecider escalated: The opening detail: thyme is cheaper. x`));
-  assert.ok(comment.endsWith("x The final detail: basil needs a new vendor."));
-  assert.match(comment, /\n\[… \d+ characters cut here\. The whole reply is in thread cf-session-1\. …\]\n/);
-  assert.equal(trello.s.ask, comment.slice("Sergio ask: ".length));
+  assert.equal(cherry.s.ask, `${shortAsk}\nDecider escalated: ${reply}`);
+  assert.ok(cherry.comments.some((text) => text.includes(`Decider escalated: ${reply}\n`)));
+  // Trello refuses a comment over 16,384 characters. The posted comment is "Dispatcher | " and needSergio's whole text.
+  const longAsk = `Builder asks: the opening of the question. ${"q".repeat(16_250)} The end of the question?`;
+  for (const [ask, answer] of [[shortAsk, reply], [longAsk, reply], [longAsk, "A short reply with no verdict."]]) {
+    const f = await decided(t, answer, {}, ask);
+    const comment = f.comments.find((text) => text.startsWith("Sergio ask:"));
+    assert.ok(comment, "the request for a decision was posted");
+    assert.ok(`Dispatcher | ${comment}`.length <= 16_384, `${`Dispatcher | ${comment}`.length} characters`);
+    assert.equal(f.s.phase, "asking");
+    assert.ok(f.s.ask.startsWith(ask.slice(0, 40)), "the ask keeps its start");
+    assert.ok(f.s.ask.includes(ask.slice(-25) + "\nDecider escalated: "), "the ask keeps its end");
+    const why = f.s.ask.slice(f.s.ask.indexOf("\nDecider escalated: ") + "\nDecider escalated: ".length);
+    assert.ok(why.startsWith(answer.slice(0, 30)), "the reply keeps its start");
+    assert.ok(why.endsWith(answer.slice(-30)), "the reply keeps its end");
+    if (ask.length + answer.length > 16_000) assert.match(comment, /\[… \d+ characters, cut here\. The whole text is in thread cf-session-1\. …\]/);
+    else assert.equal(why, answer);
+  }
 });
 
 test("S4 a groomer and a decider without a clone start where the driver's full-access check passes", async (t) => {
