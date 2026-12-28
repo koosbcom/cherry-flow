@@ -172,12 +172,12 @@ import Testing
     }
 
     @Test("CF-632 a deploy or redeploy puts its link on the open dev stage, replacing the old one") func record() {
-        var d = deliverable(link(.deleted))
+        var d = deliverable(link(.deleted, cost: .final(1)))
         var fresh = link(.building); fresh.id = "zyxwvutsrqponmlkjihgfedcba"
         let r1 = d.recordTestLink(fresh, now: noon)
         #expect(r1)
         #expect(d.stages[1].testLink?.id == fresh.id)
-        // A deleted link is gone: nothing is left to follow.
+        // A deleted link whose cost is final is gone: nothing is left to follow.
         #expect((d.stages[1].outgoingTestLinks ?? []).isEmpty)
     }
 
@@ -461,4 +461,59 @@ import Testing
         #expect(testLinkCostDue(ended, lastAsked: nil, now: noon) == false)
         #expect(testLinkCostDue(link(.deleted, cost: .estimated(1)), lastAsked: ago(61), now: noon))
     }
+
+    // MARK: round 3
+
+    @Test("CF-632 F9 an opening read asked while another read runs is kept and runs when that one ends") func openingReadQueued() {
+        var reads = TestLinkReads()
+        #expect(reads.begin("d1", opening: false))
+        #expect(!reads.begin("d1", opening: true))
+        #expect(!reads.begin("d1", opening: false))
+        #expect(reads.end("d1") == true)
+        #expect(reads.begin("d1", opening: true))
+        #expect(reads.end("d1") == false)
+        // The owed read reads the current ready link, not only the links that build or are being deleted.
+        var d = deliverable(link(.ready, readyAfter: 5))
+        var old = link(.deleting); old.id = Self.otherID
+        d.stages[1].outgoingTestLinks = [old]
+        #expect(testLinksToRead(d, opening: true, now: noon).map { $0.id } == [Self.linkID, Self.otherID])
+    }
+
+    @Test("CF-632 F11 a replaced link whose cost is not final is kept, hidden, until final or 3 days after it ended") func replacedKeepsCost() throws {
+        var gone = link(.deleted, cost: .pending); gone.deletingAt = noon
+        var d = deliverable(gone)
+        var fresh = link(.building, pins: ["acme/shop@3333333"]); fresh.id = Self.otherID
+        let r = d.recordTestLink(fresh, now: noon.addingTimeInterval(60))
+        #expect(r)
+        #expect(d.stages[1].outgoingTestLinks?.map { $0.id } == [Self.linkID])
+        let s = try #require(testLinkScreen(d.stages[1], currentPins: ["acme/shop@3333333"], hasEnvironment: true, now: noon))
+        #expect(s.previous.isEmpty)
+        let costed = d.setTestLinkCost(id: Self.linkID, cost: .estimated(1.5))
+        #expect(costed)
+        // A final cost lets it go at the next record.
+        var settled = d
+        _ = settled.setTestLinkCost(id: Self.linkID, cost: .final(1.6))
+        var newer = link(.building); newer.id = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
+        _ = settled.recordTestLink(newer, now: noon.addingTimeInterval(120))
+        #expect(!(settled.stages[1].outgoingTestLinks ?? []).contains { $0.id == Self.linkID })
+        // So does the end of the 3 days.
+        var late = d
+        _ = late.recordTestLink(newer, now: noon.addingTimeInterval(72 * 3600 + 1))
+        #expect(!(late.stages[1].outgoingTestLinks ?? []).contains { $0.id == Self.linkID })
+        var early = d
+        _ = early.recordTestLink(newer, now: noon.addingTimeInterval(71 * 3600))
+        #expect((early.stages[1].outgoingTestLinks ?? []).contains { $0.id == Self.linkID })
+    }
+
+    @Test("CF-632 F11 a deleted outgoing link with a pending cost is kept too") func outgoingDeletedKeepsCost() {
+        var old = link(.deleted, cost: .pending); old.id = Self.otherID; old.deletingAt = noon
+        var d = deliverable(link(.ready))
+        d.stages[1].outgoingTestLinks = [old]
+        var fresh = link(.building); fresh.id = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
+        _ = d.recordTestLink(fresh, now: noon.addingTimeInterval(60))
+        #expect(d.stages[1].outgoingTestLinks?.map { $0.id } == [Self.otherID, Self.linkID])
+        let costed = d.setTestLinkCost(id: Self.otherID, cost: .final(2))
+        #expect(costed)
+    }
 }
+
