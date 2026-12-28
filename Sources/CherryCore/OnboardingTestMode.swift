@@ -36,11 +36,13 @@ public struct OnboardingTestMode: Sendable {
     /// Runs between the checks on the folders and the change made in them. Only tests set it, to move a folder there.
     var racing: @Sendable () -> Void = {}
 
-    /// Sign-ins made in this run, the targets whose CLI found one the test home never made, and the run folder made.
+    /// Sign-ins made in this run, the targets whose CLI found one the test home never made, the folders made (device and
+    /// inode of `root`, then of the run), and every sign-in started, which Delete test data waits for.
     private final class SignIns: Sendable {
         let made = Mutex<Set<OnboardingTarget>>([])
         let fromOutside = Mutex<Set<OnboardingTarget>>([])
         let created = Mutex<[Int]?>(nil)
+        let sessions = Mutex<[LoginSession]>([])
     }
 
     /// The folders between the person's home and `root`, which must all be real folders, never links.
@@ -55,17 +57,16 @@ public struct OnboardingTestMode: Sendable {
         home = root.appendingPathComponent(run, isDirectory: true)
     }
 
-    /// True when every folder from the home to `root` that exists is a real folder, not a link; with `complete`, they
-    /// must all exist too.
-    private func rootIsReal(complete: Bool) -> Bool {
-        var folder = realHome
+    /// Opens `root`, one folder at a time from the person's home without following a link; with `making`, the folders
+    /// missing on the way are made. Nil when one is a link or not a folder: the test home would end up somewhere else.
+    private func openRoot(making: Bool) -> OpenFolder? {
+        guard var folder = OpenFolder(path: realHome.path) else { return nil }
         for name in Self.rootPath {
-            folder = folder.appendingPathComponent(name, isDirectory: true)
-            var info = stat()
-            guard lstat(folder.path, &info) == 0 else { return !complete && errno == ENOENT }
-            guard info.st_mode & S_IFMT == S_IFDIR else { return false }
+            if making { _ = mkdirat(folder.fd, name, 0o700) }
+            guard let next = OpenFolder(in: folder, name) else { return nil }
+            folder = next
         }
-        return true
+        return folder
     }
 
     /// True when the app was opened with `--onboarding-test`.
@@ -102,26 +103,26 @@ public struct OnboardingTestMode: Sendable {
 
     /// Makes the test home, new and empty, only this user can open it. A run that already exists is refused.
     public func create() throws {
-        let files = FileManager.default
-        // A link anywhere on the way would send the test home, and later Delete test data, somewhere else.
-        guard rootIsReal(complete: false) else { throw OnboardingTestError(message: "The test folder leads somewhere else.") }
-        try files.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        guard rootIsReal(complete: true) else { throw OnboardingTestError(message: "The test folder leads somewhere else.") }
+        // Everything is made inside folders already open, never by path again: a link put anywhere on the way, even after
+        // the checks, cannot send the test home, and later Delete test data, somewhere else.
+        guard let rootFolder = openRoot(making: true) else { throw OnboardingTestError(message: "The test folder leads somewhere else.") }
         racing()
-        guard mkdir(home.path, 0o700) == 0 else {
+        let run = home.lastPathComponent
+        guard mkdirat(rootFolder.fd, run, 0o700) == 0 else {
             throw OnboardingTestError(message: "The test home could not be made: \(String(cString: strerror(errno)))")
         }
-        var info = stat()
-        guard lstat(home.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+        guard let runFolder = OpenFolder(in: rootFolder, run), let rootID = rootFolder.identity, let runID = runFolder.identity else {
             throw OnboardingTestError(message: "The test home could not be made.")
         }
-        memory.created.withLock { $0 = [Int(info.st_dev), Int(info.st_ino)] }
-        for folder in [temporary, home.appendingPathComponent(".config", isDirectory: true), home.appendingPathComponent(".codex", isDirectory: true)] {
-            try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        memory.created.withLock { $0 = rootID + runID }
+        for name in ["tmp", ".config", ".codex"] where mkdirat(runFolder.fd, name, 0o700) != 0 {
+            throw OnboardingTestError(message: "The test home could not be made: \(String(cString: strerror(errno)))")
         }
         // Codex's own option to keep its sign-in in a file, never the Keychain.
         let config = "cli_auth_credentials_store = \"file\"\nmcp_oauth_credentials_store = \"file\"\n"
-        try Data(config.utf8).write(to: home.appendingPathComponent(".codex/config.toml"), options: .withoutOverwriting)
+        guard let codex = OpenFolder(in: runFolder, ".codex"), codex.writeNew(Data(config.utf8), named: "config.toml") else {
+            throw OnboardingTestError(message: "The test home could not be made.")
+        }
     }
 
     /// Variables kept from the app's own environment; everything else, keys and tokens included, is left out.
@@ -203,48 +204,132 @@ public struct OnboardingTestMode: Sendable {
         try persistAppSettings(settings, at: settingsFile)
     }
 
-    /// Delete test data: removes this run's folder, and only after checking it is inside `onboarding-test`, that no
-    /// folder on the way is a link, and that it is the very folder `create` made.
+    /// Delete test data: removes this run's folder, and only after checking that no folder on the way is a link and
+    /// that `onboarding-test` and the run are the very folders `create` made. The removal then works inside the folders
+    /// it opened and checked, never by path, so a link put there afterwards changes nothing.
     public func deleteTestData() throws {
         let refused = OnboardingTestError(message: "Only this test run's own folder can be deleted.")
-        guard rootIsReal(complete: true), let made = memory.created.withLock({ $0 }) else { throw refused }
-        var info = stat()
-        guard lstat(home.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
-              [Int(info.st_dev), Int(info.st_ino)] == made else { throw refused }
-        try deleteOnboardingTestRun(home, root: root, racing: racing)
+        let run = home.lastPathComponent
+        guard let made = memory.created.withLock({ $0 }), let rootFolder = openRoot(making: false), rootFolder.identity == Array(made.prefix(2)),
+              let runFolder = OpenFolder(in: rootFolder, run), runFolder.identity == Array(made.suffix(2)) else { throw refused }
+        racing()
+        try runFolder.removeContents()
+        guard unlinkat(rootFolder.fd, run, AT_REMOVEDIR) == 0 else {
+            throw OnboardingTestError(message: "The test data could not be deleted: \(String(cString: strerror(errno)))")
+        }
     }
 
-    /// The same, once `stop` has returned: the window's work and the commands it started have ended, so nothing writes
-    /// into the run after it is gone.
+    /// The same, once `stop` has returned and every sign-in this run started has ended, its command and status checks
+    /// included: nothing writes into the run after it is gone.
     public func deleteTestData(after stop: @Sendable () async -> Void) async throws {
         await stop()
+        for session in memory.sessions.withLock({ $0 }) {
+            session.cancel()
+            await session.ended()
+        }
         try deleteTestData()
     }
-}
 
-/// Removes one run folder. Refused unless `root` is a real folder named `onboarding-test` and `run` is a real folder (not
-/// a link) directly inside it, both checked after every link in their path is followed.
-public func deleteOnboardingTestRun(_ run: URL, root: URL) throws {
-    try deleteOnboardingTestRun(run, root: root, racing: {})
-}
-
-func deleteOnboardingTestRun(_ run: URL, root: URL, racing: () -> Void) throws {
-    func refuse() -> OnboardingTestError {
-        OnboardingTestError(message: "Only a test run inside onboarding-test can be deleted.")
+    /// Keeps a sign-in this run started, so Delete test data can wait for it.
+    func tracked(_ session: LoginSession) -> LoginSession {
+        memory.sessions.withLock { $0.append(session) }
+        return session
     }
-    var rootInfo = stat()
-    guard root.standardizedFileURL.lastPathComponent == "onboarding-test",
-          lstat(root.path, &rootInfo) == 0, rootInfo.st_mode & S_IFMT == S_IFDIR,
-          let realRoot = canonicalPath(root.path), (realRoot as NSString).lastPathComponent == "onboarding-test" else { throw refuse() }
+
+    /// How many sign-ins this run started.
+    var signInsStarted: Int { memory.sessions.withLock { $0.count } }
+}
+
+/// Removes one run folder. Refused unless `root` is a folder named `onboarding-test`, not a link itself, and `run` is a
+/// folder (not a link) directly inside it. The removal works inside the folders it opened, never by path.
+public func deleteOnboardingTestRun(_ run: URL, root: URL) throws {
+    let refused = OnboardingTestError(message: "Only a test run inside onboarding-test can be deleted.")
     let name = run.standardizedFileURL.lastPathComponent
-    guard !name.isEmpty, name != ".", name != "..", name != "onboarding-test",
-          run.standardizedFileURL.deletingLastPathComponent().path == root.standardizedFileURL.path else { throw refuse() }
-    var info = stat()
-    guard lstat(run.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
-          let realRun = canonicalPath(run.path), (realRun as NSString).deletingLastPathComponent == realRoot,
-          realRun != realRoot else { throw refuse() }
-    racing()
-    try FileManager.default.removeItem(atPath: realRun)
+    guard root.standardizedFileURL.lastPathComponent == "onboarding-test",
+          !name.isEmpty, name != ".", name != "..", name != "onboarding-test",
+          run.standardizedFileURL.deletingLastPathComponent().path == root.standardizedFileURL.path,
+          let rootFolder = OpenFolder(path: root.path, followsLink: false), let runFolder = OpenFolder(in: rootFolder, name) else { throw refused }
+    try runFolder.removeContents()
+    guard unlinkat(rootFolder.fd, name, AT_REMOVEDIR) == 0 else {
+        throw OnboardingTestError(message: "The test data could not be deleted: \(String(cString: strerror(errno)))")
+    }
+}
+
+/// A folder kept open while it is worked in, so a link put in its place later changes nothing. Closed when released.
+final class OpenFolder {
+    let fd: Int32
+
+    /// `path` itself; its last step must not be a link unless `followsLink`.
+    init?(path: String, followsLink: Bool = true) {
+        let fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | (followsLink ? 0 : O_NOFOLLOW))
+        guard fd >= 0 else { return nil }
+        self.fd = fd
+    }
+
+    /// The folder `name` inside `parent`; nil when it is a link or not a folder.
+    init?(in parent: OpenFolder, _ name: String) {
+        let fd = openat(parent.fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        self.fd = fd
+    }
+
+    deinit { close(fd) }
+
+    /// Device and inode.
+    var identity: [Int]? {
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return nil }
+        return [Int(info.st_dev), Int(info.st_ino)]
+    }
+
+    /// Writes a new file only this user can read; false when it exists already or cannot be written.
+    func writeNew(_ data: Data, named name: String) -> Bool {
+        let file = openat(fd, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard file >= 0 else { return false }
+        defer { close(file) }
+        return data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let written = write(file, bytes.baseAddress! + offset, bytes.count - offset)
+                guard written > 0 else { return false }
+                offset += written
+            }
+            return true
+        }
+    }
+
+    /// Removes everything inside, a folder at a time; links are removed, never followed.
+    func removeContents() throws {
+        let failed = { OnboardingTestError(message: "The test data could not be deleted: \(String(cString: strerror(errno)))") }
+        let copy = dup(fd)
+        guard copy >= 0 else { throw failed() }
+        guard let listing = fdopendir(copy) else {
+            close(copy)
+            throw failed()
+        }
+        var names: [String] = []
+        while let entry = readdir(listing) {
+            let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
+                String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+            }
+            if name != "." && name != ".." { names.append(name) }
+        }
+        closedir(listing)
+        for name in names {
+            var info = stat()
+            guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+                if errno == ENOENT { continue }
+                throw failed()
+            }
+            if info.st_mode & S_IFMT == S_IFDIR {
+                guard let folder = OpenFolder(in: self, name) else { throw failed() }
+                try folder.removeContents()
+                guard unlinkat(fd, name, AT_REMOVEDIR) == 0 || errno == ENOENT else { throw failed() }
+            } else {
+                guard unlinkat(fd, name, 0) == 0 || errno == ENOENT else { throw failed() }
+            }
+        }
+    }
 }
 
 /// The scenarios of the feature, tried one by one in test mode.
@@ -371,12 +456,12 @@ extension OnboardingTestMode {
             setup: gitHubSetup,
             loggedIn: { mode.checked(.github, connected: GitHubOnboarding.readLoggedIn(gitHubSetup), duringSignIn: false) },
             login: { gh in
-                Onboarding.captureLogin(
+                mode.tracked(Onboarding.captureLogin(
                     .github, cli: gh, process: pieces.loginProcess(home), environment: ghEnvironment, pause: pieces.pause,
                     source: { _ in ghSource }, scratch: scratch
                 ) { _ in
                     mode.checked(.github, connected: GitHubOnboarding.readLoggedIn(gitHubSetup), duringSignIn: true) ? .connected : .signedOut
-                }
+                })
             }
         )
         /// A status check outside a sign-in: Connected from a sign-in this run never made counts as signed out, and the
@@ -398,14 +483,14 @@ extension OnboardingTestMode {
                 try backupAndFix(issues, home: home, runner: runner(provider), locate: locate)
             },
             login: { provider, cli in
-                Onboarding.captureLogin(
+                mode.tracked(Onboarding.captureLogin(
                     .agent(provider), cli: cli, process: pieces.loginProcess(home), environment: environment, pause: pieces.pause,
                     source: { tool in tool == .codex ? codexSource : toolSource(tool).login }, scratch: scratch
                 ) { _ in
                     let state = readLoginState(provider, cli: cli, runner: runner(provider), home: home)
                     _ = mode.checked(.agent(provider), connected: state == .connected, duringSignIn: true)
                     return state
-                }
+                })
             },
             github: github,
             home: home,

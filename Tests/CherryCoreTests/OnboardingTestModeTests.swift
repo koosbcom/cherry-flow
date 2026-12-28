@@ -940,26 +940,29 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac, windows: Windows = Wi
 
     #if os(macOS) || os(Linux)
     /// A real sign-in command that, once stopped, takes a moment to exit and writes into the test home on its way out.
+    /// Perl sets its own handler: a shell cannot trap SIGTERM when the test runner starts it with the signal ignored.
     private final class SlowExit: LoginProcess {
         let live: LiveLoginProcess
-        let script: String
+        let home: URL
         init(directory: URL, home: URL) {
             live = LiveLoginProcess(directory: directory)
-            let quoted = "'" + home.path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
-            script = """
-            trap 'sleep 0.5; mkdir -p \(quoted)/late-exit; exit 0' TERM
-            touch \(quoted)/started
-            echo 'https://auth.openai.com/codex/device'
-            echo 'ABC1-2DEF3'
-            while :; do sleep 0.05; done
-            """
+            self.home = home
         }
         var exitStatus: Int32? { live.exitStatus }
         func start(_ args: [String], environment: [String: String]) -> AsyncStream<String> {
-            live.start(["/bin/sh", "-c", script], environment: environment)
+            let script = """
+            use File::Path qw(make_path);
+            $SIG{TERM} = sub { select(undef, undef, undef, 0.5); make_path("$ARGV[0]/late-exit"); exit 0 };
+            open(my $f, ">", "$ARGV[0]/started"); close($f);
+            $| = 1;
+            print "https://auth.openai.com/codex/device\nABC1-2DEF3\n";
+            while (1) { select(undef, undef, undef, 0.05) }
+            """
+            return live.start(["/usr/bin/perl", "-e", script, home.path], environment: environment)
         }
         func write(_ text: String) { live.write(text) }
         func terminate() { live.terminate() }
+        func forceStop() { live.forceStop() }
     }
 
     private final class Flag: Sendable {
@@ -997,6 +1000,16 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac, windows: Windows = Wi
         try await mode.deleteTestData { _ = await step.value }
         try await Task.sleep(for: .milliseconds(1200))
         #expect(!FileManager.default.fileExists(atPath: home.path), "\((try? FileManager.default.contentsOfDirectory(atPath: home.path)) ?? [])")
+    }
+
+    @Test("CF-650 F6 every sign-in the test mode starts, GitHub's included, is one Delete test data waits for")
+    func signInsTracked() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let mac = TestModeMac()
+        _ = try await fullFakeRun(box, mac: mac)
+        #expect(box.mode.signInsStarted == mac.logins.count)
+        #expect(mac.logins.contains { $0.args.first?.hasSuffix("/gh") == true })
     }
 
     /// The Codex status check, slow once the sign-in started, writing into the test home when it ends.

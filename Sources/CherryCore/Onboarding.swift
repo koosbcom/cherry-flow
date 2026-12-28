@@ -27,11 +27,14 @@ public func connectedAgents(_ states: [OnboardingTarget: OnboardingState]) -> [A
 public struct LoginSession: Sendable {
     public let events: AsyncStream<LoginEvent>
     public let cancel: @Sendable () -> Void
+    /// Returns once the sign-in's command and status checks have ended, after a cancel or its last event.
+    public let ended: @Sendable () async -> Void
     private let id = UUID()
 
-    public init(events: AsyncStream<LoginEvent>, cancel: @escaping @Sendable () -> Void) {
+    public init(events: AsyncStream<LoginEvent>, cancel: @escaping @Sendable () -> Void, ended: @escaping @Sendable () async -> Void = {}) {
         self.events = events
         self.cancel = cancel
+        self.ended = ended
     }
 }
 
@@ -595,7 +598,7 @@ extension Onboarding {
             status: { target in await Task.detached { status(target) }.value },
             pause: pause
         )
-        return LoginSession(events: events, cancel: { capture.cancel() })
+        return LoginSession(events: events, cancel: { capture.cancel() }, ended: { await capture.ended() })
     }
 }
 
