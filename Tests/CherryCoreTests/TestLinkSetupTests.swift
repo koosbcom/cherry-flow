@@ -32,6 +32,7 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
     /// Reading the tags works, but turning one on is refused (a role that may only read billing data).
     var costTagUpdateDenied = false
     var getTemplateDenied = false
+    var getTemplateDeniedFor: Set<String> = []
 
     func run(_ args: [String], in dir: URL) -> CommandResult {
         commands.append(args)
@@ -97,7 +98,7 @@ private final class FakeAWS: CommandRunner, @unchecked Sendable {
             return ok(#"{"Stacks":[{"StackName":"\#(stack)","StackStatus":"\#(found.status)","Parameters":[\#(parameters.joined(separator: ","))],"Outputs":\#(outputs)}]}"#)
         case ("cloudformation", "get-template"):
             let stack = value("--stack-name") ?? ""
-            if getTemplateDenied {
+            if getTemplateDenied || getTemplateDeniedFor.contains(stack) {
                 return CommandResult(status: 254, out: "", err: "An error occurred (AccessDenied) when calling the GetTemplate operation: User is not authorized to perform: cloudformation:GetTemplate")
             }
             guard let found = stacks[stack] else { return CommandResult(status: 254, out: "", err: "An error occurred (ValidationError) when calling the GetTemplate operation: Stack with id \(stack) does not exist") }
@@ -431,7 +432,7 @@ private struct Sandbox {
         #expect(result.code == 1)
         #expect(result.output.contains("--billing-profile"))
         #expect(!result.output.contains("not on yet"))
-        #expect(!FileManager.default.fileExists(atPath: box.environment.path))
+        #expect(FileManager.default.fileExists(atPath: box.environment.path))
     }
 
     @Test("CF-630 F7 a per-tag failure other than TagKeysNotFoundException fails setup")
@@ -444,7 +445,8 @@ private struct Sandbox {
         #expect(result.code == 1)
         #expect(result.output.contains("TooManyTagsException"))
         #expect(!result.output.contains("is ready"))
-        #expect(!FileManager.default.fileExists(atPath: box.environment.path))
+        let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: box.environment)) as? [String: Any])
+        #expect((saved["costAllocationTag"] as? [String: Any])?["active"] as? Bool == false)
     }
 
     @Test("CF-630 F6 --check verifies the code the deployed stacks name, and a key that differs from environment.json")
@@ -496,13 +498,89 @@ private struct Sandbox {
         let box = try Sandbox()
         defer { box.cleanup() }
         let aws = FakeAWS()
-        let result = runEnvCommand(["env", "setup", "--profile", "cherry-sandbox", "--domain", "preview.example.test", "--kit", box.kit.path],
+        // A billing profile that turns out to be in a member account: Cost Explorer refuses it.
+        let result = runEnvCommand(["env", "setup", "--profile", "cherry-sandbox", "--billing-profile", "cherry-member", "--domain", "preview.example.test", "--kit", box.kit.path],
                                    runner: aws, support: box.support, bundledKit: nil)
         #expect(result.code == 1)
         #expect(result.output.contains("--billing-profile"))
         #expect(result.output.contains("management account"))
         #expect(!result.output.contains("not on yet"))
         #expect(!aws.costTagActive)
+        // Sergio, round 3: a refusal exits 1 only after environment.json is written, with the tag inactive.
+        let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: box.environment)) as? [String: Any])
+        #expect((saved["costAllocationTag"] as? [String: Any])?["active"] as? Bool == false)
+        #expect(saved["billingProfile"] as? String == "cherry-member")
+        let mode = try FileManager.default.attributesOfItem(atPath: box.environment.path)[.posixPermissions] as? NSNumber
+        #expect(mode?.intValue == 0o600)
+    }
+
+    @Test("CF-630 F1 without --billing-profile setup never calls Cost Explorer, notes the tag is off, writes environment.json and exits 0")
+    func noBillingProfileSkipsCostTag() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        // Even an account whose own profile could reach Cost Explorer is not asked: the sandbox profile is never used for it.
+        aws.billingProfile = "cherry-sandbox"
+        let result = runEnvCommand(["env", "setup", "--profile", "cherry-sandbox", "--domain", "preview.example.test", "--kit", box.kit.path],
+                                   runner: aws, support: box.support, bundledKit: nil)
+        #expect(result.code == 0, "\(result.output)")
+        #expect(!aws.commands.contains { $0.first == "aws" && $0[1] == "ce" })
+        #expect(result.output.contains("cost tag cherry-preview-id is off"))
+        #expect(result.output.contains("--billing-profile"))
+        let saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: box.environment)) as? [String: Any])
+        #expect((saved["costAllocationTag"] as? [String: Any])?["active"] as? Bool == false)
+        #expect(saved["billingProfile"] == nil)
+        // --check prints the same note and does not count it as missing.
+        aws.commands = []
+        let check = runEnvCommand(["env", "setup", "--check"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(check.code == 0, "\(check.output)")
+        #expect(check.output.contains("cost tag cherry-preview-id is off"))
+        #expect(!check.output.contains("missing: the cost tag"))
+        #expect(!aws.commands.contains { $0.first == "aws" && $0[1] == "ce" })
+    }
+
+    @Test("CF-630 F9 --check fails when environment.json has a missing, empty or non-text kitBucket", arguments: ["missing", "empty", "number"])
+    func checkBadKitBucket(_ kind: String) throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        var saved = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: box.environment)) as? [String: Any])
+        switch kind {
+        case "missing": saved.removeValue(forKey: "kitBucket")
+        case "empty": saved["kitBucket"] = ""
+        default: saved["kitBucket"] = 42
+        }
+        try JSONSerialization.data(withJSONObject: saved).write(to: box.environment)
+        let result = runEnvCommand(["env", "setup", "--check"], runner: aws, support: box.support, bundledKit: nil)
+        #expect(result.code == 1, "\(result.output)")
+        #expect(result.output.contains("missing:") && result.output.contains("kitBucket"))
+    }
+
+    @Test("CF-630 F8 both stacks are read before the first deploy; a read failure names the uploads that already happened")
+    func readBothStacksBeforeDeploy() throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let aws = FakeAWS()
+        #expect(box.setup(aws).code == 0)
+        // The edge template changed, and the ops stack's template cannot be read: nothing deploys, not even the edge.
+        try Data(#"{"Parameters":{"PreviewDomain":{},"HostedZoneId":{},"KitBucket":{},"GateCodeKey":{}},"Description":"v2"}"#.utf8)
+            .write(to: box.kit.appendingPathComponent("shared-edge.json"))
+        aws.getTemplateDeniedFor = ["cherry-preview-ops"]
+        aws.commands = []
+        let result = box.setup(aws)
+        #expect(result.code == 1)
+        #expect(!aws.ran("cloudformation deploy"))
+        #expect(result.output.contains("cherry-preview-ops"))
+        let uploaded = try #require(aws.commands.first { $0.contains("put-object") }.flatMap { args in args.firstIndex(of: "--key").map { args[$0 + 1] } })
+        #expect(uploaded.hasPrefix("templates/shared-edge-"))
+        #expect(result.output.contains("Already uploaded in this run: \(uploaded)"))
+        // With nothing uploaded, the sentence says so.
+        aws.commands = []
+        let again = box.setup(aws)
+        #expect(again.code == 1)
+        #expect(again.output.contains("Nothing was uploaded in this run"))
+        #expect(!aws.ran("cloudformation deploy"))
     }
 
     @Test("CF-630 F1 the billing calls use --billing-profile, which environment.json keeps for the next run and --check")
@@ -683,8 +761,6 @@ private struct Sandbox {
         let box = try Sandbox()
         defer { box.cleanup() }
         let aws = FakeAWS()
-        // A sandbox account that pays its own bills: without --billing-profile the cost tag calls use --profile.
-        aws.billingProfile = "cherry-sandbox"
         let bundled = runEnvCommand(["env", "setup", "--profile", "cherry-sandbox", "--domain", "preview.example.test"],
                                     runner: aws, support: box.support, bundledKit: box.kit)
         #expect(bundled.code == 0, "\(bundled.output)")
