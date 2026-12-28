@@ -7,6 +7,8 @@ import UserNotifications
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// Called when the user clicks one, with its kind and card.
     var clicked: (CherryCore.Alert.Kind, String?) -> Void = { _, _ in }
+    /// Called when the user clicks the daily Operator summary (CF-646).
+    var clickedOperator: () -> Void = {}
     /// Called when macOS refuses one.
     var failed: (String) -> Void = { _ in }
     private let center = UNUserNotificationCenter.current()
@@ -37,6 +39,20 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// CF-646: the daily Operator summary. Its kind is not an `Alert.Kind`, so the click goes to `clickedOperator`.
+    func showOperatorDigest(id: String, title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.userInfo = ["kind": Self.operatorKind]
+        let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        Task {
+            do { try await center.add(request) } catch { failed(String(localized: "A notification could not be shown: \(error.localizedDescription)", table: "Alerts", bundle: .cherry)) }
+        }
+    }
+
+    nonisolated static let operatorKind = "operator-digest"
+
     func remove(_ ids: [String]) {
         guard !ids.isEmpty else { return }
         center.removeDeliveredNotifications(withIdentifiers: ids)
@@ -53,6 +69,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
+        if info["kind"] as? String == Self.operatorKind {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self.clickedOperator() }
+                done()
+            }
+            return
+        }
         let kind = (info["kind"] as? String).flatMap(CherryCore.Alert.Kind.init(rawValue:)) ?? .dispatcher, card = info["card"] as? String
         DispatchQueue.main.async {
             MainActor.assumeIsolated { self.clicked(kind, card?.isEmpty == false ? card : nil) }

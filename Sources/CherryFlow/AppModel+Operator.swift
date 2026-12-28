@@ -58,4 +58,16 @@ extension AppModel {
             if sent { operatorDrafts[row.id] = nil }
         }
     }
+
+    /// CF-646: on each tick, the daily 18:00 summary when it is due, at most once per mark. A project must have the
+    /// Operator rule on and there must have been runs. The mark is saved before the notification is asked for; a save
+    /// that fails shows nothing and the next tick tries again. While runs.jsonl cannot be read, it waits.
+    func sendOperatorDigest() {
+        guard !sample, operatorRunsProblem == nil, let notifier else { return } // stale runs would undercount
+        let ruleOn = ProjectRulesBook.load(url: projectRulesFile).rules.values.contains { $0.operator }
+        let url = operatorDigestStateURL(home: FileManager.default.homeDirectoryForCurrentUser)
+        guard let send = try? operatorDigestTick(runs: operatorRuns, ruleOn: ruleOn, stateURL: url, now: now,
+                                                 calendar: .current) else { return }
+        notifier.showOperatorDigest(id: send.id, title: send.digest.title, body: send.digest.body)
+    }
 }

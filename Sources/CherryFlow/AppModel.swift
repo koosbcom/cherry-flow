@@ -401,6 +401,7 @@ final class AppModel {
         if now.timeIntervalSince(lastTick) > 90 { awakeSince = now } // slept without telling us
         readFiles()
         readOperatorRuns()
+        sendOperatorDigest()
         followAnswers()
         guard await readBoardAndActivity(initial: initial, includeT3: !BoardPerf.active) else { return }
         let version = boardReadVersion
@@ -1371,6 +1372,7 @@ final class AppModel {
         guard !BoardPerf.active else { return }
         let n = Notifier()
         n.clicked = { [weak self] kind, card in self?.show(kind, card) }
+        n.clickedOperator = { [weak self] in self?.showOperator() }
         n.failed = { [weak self] in self?.notificationProblem = $0 }
         n.start()
         notifier = n
@@ -1411,6 +1413,15 @@ final class AppModel {
         case .dispatcher, .disk: screen = .overview
         case .plan: if let card { openFeatureFlow(card) } // the draft whose plan is ready for review
         }
+        showWindow()
+    }
+
+    /// CF-646: the daily Operator summary was clicked.
+    private func showOperator() {
+        project = nil
+        openTask = nil
+        addingProject = false
+        screen = .operator
         showWindow()
     }
 
