@@ -648,6 +648,44 @@ class DeleteOneTests(unittest.TestCase):
         self.assertEqual(w.ops("cfn", "delete_stack"), [])
 
 
+class ScheduledEventTests(unittest.TestCase):
+    """CF-631 F3: the per-link schedule sends {"id", "expiresAt"}; a schedule that fires for an expiry the link has
+    since moved past (EventBridge may still run the old configuration right after an update) deletes nothing."""
+
+    def test_a_stale_schedule_is_skipped_and_writes_nothing(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW + HOUR)
+        reaper, _ = make(w)
+        result = reaper.run({"id": ID_A, "expiresAt": int(NOW - 60)})
+        self.assertEqual(result, {"deleted": [], "failed": [], "skipped": [ID_A]})
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+        self.assertNotIn("deleteRun", w.item(ID_A))
+        self.assertIn(ID_A, w.kvs)
+        self.assertEqual(w.ops("cfn", "delete_stack"), [])
+
+    def test_a_schedule_for_the_current_expiry_deletes(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW - 5)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A, "expiresAt": int(NOW - 5)})["deleted"], [ID_A])
+        self.assertEqual(w.item(ID_A)["status"], "deleted")
+
+    def test_a_manual_delete_without_expiresAt_still_deletes_a_live_link(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW + 5 * HOUR)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A})["deleted"], [ID_A])
+
+    def test_an_unreadable_expiresAt_is_refused(self):
+        w = World()
+        w.add_env(ID_A)
+        reaper, _ = make(w)
+        for bad in ("soon", True, None, -1):
+            with self.assertRaises(ValueError):
+                reaper.run({"id": ID_A, "expiresAt": bad})
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+
+
 class RetryTests(unittest.TestCase):
     def failed_env(self, w, failed_ago, attempts=1, result="DELETE_COMPLETE"):
         w.add_env(ID_A, expires=NOW - 30 * HOUR, delete_result=result)

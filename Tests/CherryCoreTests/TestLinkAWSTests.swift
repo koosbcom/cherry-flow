@@ -20,6 +20,11 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
     var costAnswer = #"{"ResultsByTime":[]}"#
     /// "service operation" -> how many more calls fail, and with what.
     var failing: [String: (times: Int, err: String)] = [:]
+    /// The final expiresAt write is applied, but its answer is lost (an ambiguous failure).
+    var loseFinalAnswer = 0
+    /// Commits GitHub knows: a short sha resolves to the one full sha it starts.
+    var commits = ["0123456789abcdef0123456789abcdef01234567", "89abcdef0123456789abcdef0123456789abcdef",
+                   "0123abc456789abcdef0123456789abcdef01234"]
 
     func run(_ args: [String], in dir: URL) -> CommandResult {
         commands.append(args)
@@ -40,6 +45,7 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
         }
         let key = args.count > 2 ? "\(args[1]) \(args[2])" : args.joined(separator: " ")
         if args.first == "git" { return git(args) }
+        if args.first == "gh" { return gh(args) }
         if var f = failing[key], f.times > 0 {
             f.times -= 1
             failing[key] = f
@@ -62,7 +68,31 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
             }
             let values = object("--expression-attribute-values")
             let expression = value("--update-expression") ?? ""
-            if expression.contains("expiresAt"), let exp = values[":exp"] { items[id]?["expiresAt"] = exp }
+            let failed = CommandResult(status: 254, out: "", err: "An error occurred (ConditionalCheckFailedException) when calling the UpdateItem operation: The conditional request failed")
+            func field(_ name: String) -> String? {
+                guard let v = items[id]?[name] as? [String: Any] else { return nil }
+                return (v["N"] ?? v["S"]) as? String
+            }
+            func given(_ name: String) -> String? {
+                guard let v = values[name] as? [String: Any] else { return nil }
+                return (v["N"] ?? v["S"]) as? String
+            }
+            if expression.contains("extendTo = :to") {
+                // The lease: only on a ready item still at the expiry it was read with, with no other lease on it.
+                guard items[id] != nil, field("status") == "ready", field("expiresAt") == given(":old"), field("extendTo") == nil else { return failed }
+                items[id]?["extendTo"] = values[":to"]; items[id]?["extendFrom"] = values[":old"]; items[id]?["extendRequest"] = values[":req"]
+                return ok("{}")
+            }
+            if expression.contains("SET expiresAt") {
+                guard field("extendRequest") == given(":req"), field("expiresAt") == given(":old") else { return failed }
+                items[id]?["expiresAt"] = values[":to"]; items[id]?["extendDone"] = values[":req"]
+                for name in ["extendTo", "extendFrom", "extendRequest"] { items[id]?.removeValue(forKey: name) }
+                if loseFinalAnswer > 0 {
+                    loseFinalAnswer -= 1
+                    return CommandResult(status: 255, out: "", err: "Could not connect to the endpoint URL: \"https://dynamodb.us-east-1.amazonaws.com/\"")
+                }
+                return ok("{}")
+            }
             if let status = values[":deleting"] { items[id]?["status"] = status; items[id]?["deletingAt"] = values[":now"] }
             return ok("{}")
         case "dynamodb put-item":
@@ -97,11 +127,23 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
             let data = try? JSONSerialization.data(withJSONObject: ["Key": value("--key") ?? "", "Value": kvsValue])
             return ok(String(data: data ?? Data(), encoding: .utf8) ?? "{}")
         case "cloudfront-keyvaluestore put-key":
-            kvsValue = value("--value")
+            kvsValue = text("--value")
             return ok(#"{"ETag":"KV2"}"#)
         case "ce get-cost-and-usage": return ok(costAnswer)
         default: return CommandResult(status: 127, out: "", err: "unexpected \(args)")
         }
+    }
+
+    var ghFails = false
+    /// `gh api repos/<owner>/<repo>/commits/<sha> --jq .sha`: the full sha, or GitHub's 422.
+    func gh(_ args: [String]) -> CommandResult {
+        let path = args.count > 2 ? args[2] : ""
+        let short = String(path.split(separator: "/").last ?? "").lowercased()
+        guard !ghFails, args.count > 2, args[1] == "api", path.contains("/commits/"),
+              let full = commits.first(where: { $0.hasPrefix(short) }) else {
+            return CommandResult(status: 1, out: "", err: "gh: No commit found for SHA: \(short) (HTTP 422)")
+        }
+        return CommandResult(status: 0, out: full + "\n", err: "")
     }
 
     func git(_ args: [String]) -> CommandResult {
@@ -122,7 +164,7 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
 
     /// "service operation" of each aws call, and "git <verb>" of each git call, in order.
     var operations: [String] {
-        commands.map { $0.first == "git" ? "git " + ($0[1] == "init" ? "init" : $0[3]) : "\($0[1]) \($0[2])" }
+        commands.map { $0.first == "git" ? "git " + ($0[1] == "init" ? "init" : $0[3]) : $0.first == "gh" ? "gh api" : "\($0[1]) \($0[2])" }
     }
     func calls(_ operation: String) -> [[String]] { zip(operations, commands).filter { $0.0 == operation }.map(\.1) }
 }
@@ -557,6 +599,202 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         #expect(wrong.code == 2)
         #expect(!wrong.output.contains("ana.lima"))
         #expect(fake.commands.isEmpty)
+    }
+
+    // MARK: verifier round 1
+
+    @Test("F1 extend: a missing access-table entry or KeyValueStore entry is not a success, and a rerun completes the five")
+    func extendNeedsBothAccessRecords() throws {
+        for missing in ["table", "kvs"] {
+            let fake = FakeCloud()
+            fake.items[fixedID] = item()
+            if missing == "table" { fake.accessExists = false } else { fake.kvsValue = nil }
+            let c = cloud(fake)
+            #expect(throws: TestLinkError.self) { _ = try c.extend(id: fixedID, by: .h24, now: noon.addingTimeInterval(3600)) }
+            #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(48 * 3600)), "\(missing)")
+
+            fake.accessExists = true
+            fake.kvsValue = #"{"exp":1796904000,"mode":"emails"}"#
+            let to = try c.extend(id: fixedID, by: .h24, now: noon.addingTimeInterval(7200))
+            #expect(to == noon.addingTimeInterval(72 * 3600), "the rerun keeps the date the first run chose")
+            #expect(fake.kvsValue?.contains(epoch(to)) == true)
+            #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(to))
+        }
+    }
+
+    @Test("F1 extend: refused while the link is still building, before anything is written")
+    func extendRefusedWhileBuilding() {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item(status: "building")
+        #expect(throws: TestLinkError.self) { _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon) }
+        #expect(!fake.commands.contains { $0.count > 2 && ($0[2] == "update-item" || $0[2] == "update-stack" || $0[2] == "update-schedule") })
+    }
+
+    @Test("F2 extend: a lease taken by another extend is finished with its date, not a second one")
+    func extendAdoptsPendingLease() throws {
+        let fake = FakeCloud()
+        let pending = noon.addingTimeInterval(72 * 3600)
+        fake.items[fixedID] = item(extra: ["extendTo": ["N": epoch(pending)], "extendFrom": ["N": epoch(noon.addingTimeInterval(48 * 3600))],
+                                           "extendRequest": ["S": "other-request"]])
+        let to = try cloud(fake).extend(id: fixedID, by: .d7, now: noon)
+        #expect(to == pending)
+        #expect(fake.calls("cloudformation update-stack")[0].joined(separator: " ").contains(isoTime(pending)))
+        #expect(fake.calls("scheduler update-schedule")[0].contains("at(\(scheduleTime(pending)))"))
+        #expect(fake.kvsValue?.contains(epoch(pending)) == true)
+        #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(pending))
+        #expect(fake.items[fixedID]?["extendTo"] == nil)
+    }
+
+    @Test("F2 extend: the lease is taken before any outside write")
+    func extendLeaseFirst() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon)
+        let ops = fake.operations
+        let lease = try #require(ops.firstIndex(of: "dynamodb update-item"))
+        let tag = try #require(ops.firstIndex(of: "cloudformation update-stack"))
+        #expect(lease < tag)
+        #expect(fake.commands[lease].contains("cherry-preview-sandboxes"))
+    }
+
+    @Test("F2 extend: a lost answer to the last write is finished by the same request, without extending twice")
+    func extendAmbiguousFinalWrite() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        fake.loseFinalAnswer = 1
+        let c = cloud(fake)
+        var token = ""
+        do {
+            _ = try c.extend(id: fixedID, by: .h24, now: noon)
+            Issue.record("extend should report the lost answer")
+        } catch let error as TestLinkError {
+            token = error.sentence.firstMatch(of: /--request ([A-Za-z0-9-]+)/).map { String($0.1) } ?? ""
+        }
+        #expect(!token.isEmpty)
+        fake.commands = []
+        let to = try c.extend(id: fixedID, by: .h24, now: noon.addingTimeInterval(60), request: token)
+        #expect(to == noon.addingTimeInterval(72 * 3600))
+        #expect(!fake.operations.contains("cloudformation update-stack"))
+        #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(to))
+    }
+
+    @Test("F3 the schedule's event carries the expiry it was set for")
+    func scheduleCarriesExpiry() throws {
+        let fake = FakeCloud()
+        _ = try cloud(fake).deploy(pins: pins, project: "P", deliverable: "D", expiry: .h48, mode: .link, emails: [], now: noon)
+        let create = fake.calls("scheduler create-schedule")[0]
+        let target = create[try #require(create.firstIndex(of: "--target")) + 1]
+        let object = try #require((try? JSONSerialization.jsonObject(with: Data(target.utf8))) as? [String: Any])
+        let input = try #require((try? JSONSerialization.jsonObject(with: Data((object["Input"] as? String ?? "").utf8))) as? [String: Any])
+        #expect(input["id"] as? String == fixedID)
+        #expect(input["expiresAt"] as? Int == Int(noon.addingTimeInterval(48 * 3600).timeIntervalSince1970))
+
+        let moved = FakeCloud()
+        moved.items[fixedID] = item()
+        _ = try cloud(moved).extend(id: fixedID, by: .h24, now: noon)
+        #expect(moved.calls("scheduler update-schedule")[0].joined(separator: " ").contains(#"\"expiresAt\":\#(epoch(noon.addingTimeInterval(72 * 3600)))"#))
+        // A delete asked for by hand still goes at once: no expiry in its event.
+        let invoke = try cloud(moved).delete(id: fixedID, now: noon)
+        #expect(invoke == .deleting)
+        #expect(moved.calls("lambda invoke")[0].joined(separator: " ").contains(#"{"id":"\#(fixedID)"}"#))
+    }
+
+    @Test("F4 extend: a KeyValueStore value that is not a JSON object is an error and is left as it was")
+    func extendUnreadableKVS() {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        fake.kvsValue = "not json"
+        #expect(throws: TestLinkError.self) { _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon) }
+        #expect(fake.kvsValue == "not json")
+        #expect(!fake.operations.contains("cloudfront-keyvaluestore put-key"))
+        #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(48 * 3600)))
+    }
+
+    @Test("F5 extend: the KeyValueStore value goes through a file, so a probe token stays out of arguments and output")
+    func extendKVSValueByFile() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        fake.kvsValue = #"{"exp":1796904000,"mode":"emails","probe":"secret-probe-0042"}"#
+        _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon)
+        let put = try #require(fake.calls("cloudfront-keyvaluestore put-key").first)
+        let value = put[try #require(put.firstIndex(of: "--value")) + 1]
+        #expect(value.hasPrefix("file://"))
+        #expect(!fake.commands.flatMap { $0 }.joined(separator: " ").contains("secret-probe-0042"))
+        #expect(fake.kvsValue?.contains("secret-probe-0042") == true, "the other fields are kept")
+        #expect(!FileManager.default.fileExists(atPath: String(value.dropFirst(7))))
+
+        let support = scratchFolder()
+        try writeEnvironment(support)
+        let failing = FakeCloud()
+        failing.items[fixedID] = item()
+        failing.kvsValue = #"{"exp":1,"mode":"emails","probe":"secret-probe-0042"}"#
+        failing.failing["cloudfront-keyvaluestore put-key"] = (9, "An error occurred (ValidationException) when calling the PutKey operation: bad")
+        let start = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        failing.items[fixedID] = item(created: start)
+        let result = runEnvCommand(["env", "extend", "--id", fixedID], runner: failing, support: support, bundledKit: nil)
+        #expect(result.code == 1)
+        #expect(!result.output.contains("secret-probe-0042"))
+    }
+
+    @Test("F6 redeploy keeps the old expiry exactly, even under an hour")
+    func redeployKeepsExpiry() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item(expires: noon.addingTimeInterval(30 * 60))
+        let link = try cloud(fake, ids: [otherID]).redeploy(id: fixedID, pins: pins, emails: addresses, now: noon)
+        #expect(link.expiresAt == noon.addingTimeInterval(30 * 60))
+        #expect((fake.items[otherID]?["expiresAt"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(30 * 60)))
+    }
+
+    @Test("F6 redeploy of an expired link is refused before anything is touched")
+    func redeployExpired() {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item(expires: noon.addingTimeInterval(-60))
+        do {
+            _ = try cloud(fake, ids: [otherID]).redeploy(id: fixedID, pins: pins, emails: addresses, now: noon)
+            Issue.record("redeploy should fail")
+        } catch let error as TestLinkError {
+            #expect(error.sentence.contains("expired"))
+        } catch { Issue.record("unexpected \(error)") }
+        #expect(fake.operations == ["dynamodb get-item"])
+    }
+
+    @Test("F6 redeploy of a link left in deleting invokes the reaper again before the new id; a failed invoke publishes nothing")
+    func redeployFromDeleting() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item(status: "deleting")
+        _ = try cloud(fake, ids: [otherID]).redeploy(id: fixedID, pins: pins, emails: addresses, now: noon)
+        let ops = fake.operations
+        let invoke = try #require(ops.firstIndex(of: "lambda invoke"))
+        #expect(invoke < (ops.firstIndex(of: "git init") ?? -1))
+
+        let failing = FakeCloud()
+        failing.items[fixedID] = item(status: "deleting")
+        failing.failing["lambda invoke"] = (1, "An error occurred (TooManyRequestsException) when calling the Invoke operation: Rate exceeded")
+        #expect(throws: TestLinkError.self) { _ = try cloud(failing, ids: [otherID]).redeploy(id: fixedID, pins: pins, emails: addresses, now: noon) }
+        #expect(!failing.operations.contains("git init"))
+        #expect(failing.items[otherID] == nil)
+    }
+
+    @Test("F7 short and upper-case pins are resolved to full shas before anything is fetched or deleted")
+    func pinsResolved() throws {
+        let fake = FakeCloud()
+        let link = try cloud(fake).deploy(pins: ["acme/web@0123ABC", "acme/api@89abcdef0123456789abcdef0123456789abcdef"], project: "P",
+                                          deliverable: "D", expiry: .h1, mode: .link, emails: [], now: noon)
+        #expect(link.pins == ["acme/web@0123ABC", "acme/api@89abcdef0123456789abcdef0123456789abcdef"])
+        let ops = fake.operations
+        #expect(ops.first == "gh api")
+        let fetch = fake.calls("git fetch")[0]
+        #expect(fetch.contains("0123abc456789abcdef0123456789abcdef01234"))
+        #expect(fake.calls("git archive")[0].contains("0123abc456789abcdef0123456789abcdef01234"))
+        #expect(fake.calls("codebuild start-build")[0].joined(separator: " ").contains("acme/web@0123abc456789abcdef0123456789abcdef01234"))
+
+        let old = FakeCloud()
+        old.items[fixedID] = item()
+        #expect(throws: TestLinkError.self) {
+            _ = try cloud(old, ids: [otherID]).redeploy(id: fixedID, pins: ["acme/web@fffffff"], emails: addresses, now: noon)
+        }
+        #expect(!old.operations.contains("lambda invoke"))
+        #expect(!old.operations.contains("dynamodb update-item"))
     }
 }
 
