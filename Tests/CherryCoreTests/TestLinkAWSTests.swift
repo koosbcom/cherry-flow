@@ -109,6 +109,7 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
                 guard live, field("expiresAt") == given(":old"), field("extendTo") == nil else { return failed }
                 items[id]?["extendTo"] = values[":to"]; items[id]?["extendFrom"] = values[":old"]; items[id]?["extendRequest"] = values[":req"]
                 items[id]?["extendHolder"] = values[":req"]; items[id]?["extendLeaseUntil"] = values[":until"]
+                items[id]?["extendTokens"] = values[":tokens"]
                 return ok("{}")
             }
             if expression.hasPrefix("SET extendHolder") {
@@ -116,6 +117,9 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
                 let lapsed = (Int(field("extendLeaseUntil") ?? "0") ?? 0) < (Int(given(":now") ?? "0") ?? 0)
                 guard live, field("extendTo") == given(":to"), field("extendHolder") == given(":me") || lapsed else { return failed }
                 items[id]?["extendHolder"] = values[":me"]; items[id]?["extendLeaseUntil"] = values[":until"]
+                let tokens = Set(((items[id]?["extendTokens"] as? [String: Any])?["SS"] as? [String]) ?? [])
+                    .union(((values[":tokens"] as? [String: Any])?["SS"] as? [String]) ?? [])
+                items[id]?["extendTokens"] = ["SS": tokens.sorted()]
                 return ok("{}")
             }
             if expression.hasPrefix("SET extendLeaseUntil") {
@@ -129,7 +133,7 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
                 let done = Set(((items[id]?["extendDone"] as? [String: Any])?["SS"] as? [String]) ?? [])
                     .union(((values[":done"] as? [String: Any])?["SS"] as? [String]) ?? [])
                 items[id]?["extendDone"] = ["SS": done.sorted()]
-                for name in ["extendTo", "extendFrom", "extendRequest", "extendHolder", "extendLeaseUntil"] { items[id]?.removeValue(forKey: name) }
+                for name in ["extendTo", "extendFrom", "extendRequest", "extendHolder", "extendLeaseUntil", "extendTokens"] { items[id]?.removeValue(forKey: name) }
                 if loseFinalAnswer > 0 {
                     loseFinalAnswer -= 1
                     return CommandResult(status: 255, out: "", err: "Could not connect to the endpoint URL: \"https://dynamodb.us-east-1.amazonaws.com/\"")
@@ -977,7 +981,11 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
     @Test("F9 extend: the KeyValueStore exp is taken only as an exact integer; anything else is refused and left as it is")
     func extendRefusesInexactKVSExp() {
         for value in [#"{"exp":1796904000.5,"mode":"emails"}"#, #"{"exp":"1796904000","mode":"emails"}"#,
-                      #"{"exp":true,"mode":"emails"}"#, #"{"mode":"emails"}"#, #"{"exp":1e30,"mode":"emails"}"#] {
+                      #"{"exp":true,"mode":"emails"}"#, #"{"mode":"emails"}"#, #"{"exp":1e30,"mode":"emails"}"#,
+                      #"{"exp":1e100,"mode":"emails"}"#, #"{"exp":1796904000.00000001,"mode":"emails"}"#,
+                      #"{"exp":1796904000.000000000000000000000000000000000000000001,"mode":"emails"}"#,
+                      #"{"exp":9223372036854775808,"mode":"emails"}"#, #"{"exp":null,"mode":"emails"}"#,
+                      #"{"mode":"emails","note":"\"exp\":1796904000"}"#] {
             let fake = FakeCloud()
             fake.items[fixedID] = item()
             fake.kvsValue = value
@@ -988,13 +996,44 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         }
     }
 
-    @Test("F9 extend: an exp written as a whole number in decimal form is accepted")
+    @Test("F9 extend: an exp written as a whole number in decimal or exponent form is accepted")
     func extendAcceptsWholeDecimalExp() throws {
+        for value in [#"{"exp":1796904000.0,"mode":"emails"}"#, #"{"exp":1.796904e9,"mode":"emails"}"#,
+                      #"{"mode":"emails","note":"\"exp\":9e99","exp":1796904000}"#] {
+            let fake = FakeCloud()
+            fake.items[fixedID] = item()
+            fake.kvsValue = value
+            _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon)
+            #expect(fake.kvsValue?.contains(epoch(noon.addingTimeInterval(72 * 3600))) == true, "\(value)")
+        }
+    }
+
+    @Test("F2 every resume token of an extend stays until it is in extendDone: B takes over and fails, C finishes, B again writes nothing")
+    func extendKeepsEveryResumeToken() throws {
         let fake = FakeCloud()
-        fake.items[fixedID] = item()
-        fake.kvsValue = #"{"exp":1796904000.0,"mode":"emails"}"#
-        _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon)
-        #expect(fake.kvsValue?.contains(epoch(noon.addingTimeInterval(72 * 3600))) == true)
+        let pending = noon.addingTimeInterval(72 * 3600)
+        // A fixed 72 h and stopped; its lease lapsed.
+        fake.items[fixedID] = item(extra: ["extendTo": ["N": epoch(pending)], "extendFrom": ["N": epoch(noon.addingTimeInterval(48 * 3600))],
+                                           "extendRequest": ["S": "run-a"], "extendHolder": ["S": "run-a"], "extendTokens": ["SS": ["run-a"]],
+                                           "extendLeaseUntil": ["N": epoch(noon.addingTimeInterval(-1))]])
+        fake.failing["scheduler update-schedule"] = (1, "An error occurred (ThrottlingException) when calling the UpdateSchedule operation: slow down")
+        var hint = ""
+        do {
+            _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon, request: "run-b")
+            Issue.record("B should fail")
+        } catch let error as TestLinkError {
+            hint = error.sentence
+        }
+        #expect(hint.contains("--request run-b"))
+        #expect(try cloud(fake).extend(id: fixedID, by: .h24, now: noon.addingTimeInterval(60), request: "run-c") == pending)
+        let done = Set(((fake.items[fixedID]?["extendDone"] as? [String: Any])?["SS"] as? [String]) ?? [])
+        #expect(done.isSuperset(of: ["run-a", "run-b", "run-c"]))
+        for token in ["run-a", "run-b", "run-c"] {
+            let before = fake.commands.count
+            #expect(try cloud(fake).extend(id: fixedID, by: .d7, now: noon.addingTimeInterval(120), request: token) == pending, "\(token)")
+            #expect(fake.operations[before...] == ["dynamodb get-item"], "\(token)")
+        }
+        #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(pending))
     }
 }
 
