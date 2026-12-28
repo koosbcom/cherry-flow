@@ -368,7 +368,11 @@ export const deciderEngine = [
           if (text.length <= room) return text;
           const note = \`\\n[… \${text.length} characters, cut here. The whole text is in thread \${d.thread}. …]\\n\`;
           const keep = Math.max(0, room - note.length), start = Math.ceil(keep / 2);
-          return text.slice(0, start) + note + text.slice(text.length - (keep - start));
+          // Never cut between the two halves of a surrogate pair, so an emoji stays whole on both sides of the note.
+          const pairHalf = (i, high) => (text.charCodeAt(i) & 0xfc00) === (high ? 0xd800 : 0xdc00);
+          const head = pairHalf(start - 1, true) ? start - 1 : start;
+          const tail = text.length - (keep - start), from = pairHalf(tail, false) ? tail + 1 : tail;
+          return text.slice(0, head) + note + text.slice(from);
         };
         if (ask.length + why.length > budget) {
           const half = Math.floor(budget / 2);
@@ -388,7 +392,25 @@ export const deciderEngine = [
       }
       return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`, "      return needSergio(card, s, `${d.ask}\\nDecider escalated: ${out.text}`, d.resume);", `      const room = Math.max(1000, 15000 - d.ask.length);
       const why = out.text.length > room ? "…" + out.text.slice(-room) : out.text;
-      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`]],
+      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`, `      // CherryAgent takes the whole reply. A Trello comment holds 16,384 characters, and needSergio adds fewer than 200
+      // around the text ("Dispatcher | Sergio ask: …\\nReply with a comment …"). On Trello, a text too long has its middle
+      // cut: the reply keeps its start and end, the ask too when it alone would fill the comment, and a note names the thread.
+      let ask = d.ask, why = out.text;
+      if (cfg.store?.kind !== "cherry") {
+        const budget = 16384 - 200 - "\\nDecider escalated: ".length;
+        const cut = (text, room) => {
+          if (text.length <= room) return text;
+          const note = \`\\n[… \${text.length} characters, cut here. The whole text is in thread \${d.thread}. …]\\n\`;
+          const keep = Math.max(0, room - note.length), start = Math.ceil(keep / 2);
+          return text.slice(0, start) + note + text.slice(text.length - (keep - start));
+        };
+        if (ask.length + why.length > budget) {
+          const half = Math.floor(budget / 2);
+          ask = cut(ask, ask.length <= half ? ask.length : Math.max(half, budget - why.length));
+          why = cut(why, budget - ask.length);
+        }
+      }
+      return needSergio(card, s, \`\${ask}\\nDecider escalated: \${why}\`, d.resume);`]],
 ];
 
 export function patch(source, file, edits) {

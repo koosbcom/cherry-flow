@@ -67,7 +67,8 @@ not verdicts. With CherryAgent as the card store, the reply is passed on whole,
 however long. A Trello comment holds 16,384 characters, counted over the whole
 posted comment. On Trello, the middle of a longer reply is cut, keeping its start
 and end. The ask is cut the same way when it alone would fill the comment, and a
-note names the thread that has the whole text.
+note names the thread that has the whole text. A cut never splits an emoji or any
+other character outside the Basic Multilingual Plane.
 
 ## Check and apply
 

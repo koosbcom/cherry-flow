@@ -831,6 +831,7 @@ test("S4 a dispatcher with an earlier version of this card's kit is upgraded, an
     "72cfa37": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][1]] : edit === escalation ? [edit[0], edit[2][2]] : edit),
     "6c52597": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][2]] : edit === escalation ? [edit[0], edit[2][1]] : edit),
     bbc1091: deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][3]] : edit === escalation ? [edit[0], edit[2][0]] : edit),
+    "5bf3d64": deciderEngine.map((edit) => edit === escalation ? [edit[0], edit[2][3]] : edit),
   };
   for (const [name, earlier] of Object.entries(versions)) {
     const dir = setup(t);
@@ -915,6 +916,25 @@ test("S4 a 20,000-character reply reaches CherryAgent whole and a Trello comment
     assert.ok(why.endsWith(answer.slice(-30)), "the reply keeps its end");
     if (ask.length + answer.length > 16_000) assert.match(comment, /\[… \d+ characters, cut here\. The whole text is in thread cf-session-1\. …\]/);
     else assert.equal(why, answer);
+  }
+});
+
+test("S4 a Trello cut through emoji keeps each emoji whole", async (t) => {
+  // 🪴 is two UTF-16 units: 7,000 of them, with a long reply, force the question's middle to be cut. Prefixes of both parities put the cut points on either half of a pair.
+  for (const pad of ["", "a"]) {
+    const ask = `Builder asks: ${pad}${"🪴".repeat(7_000)} Which bed?`;
+    const reply = `${pad}${"🌿".repeat(10_000)} No verdict here.`;
+    for (const [question, answer] of [[ask, "A short reply with no verdict."], [ask, reply], ["Builder asks: thyme or basil?", reply]]) {
+      const f = await decided(t, answer, {}, question);
+      const comment = f.comments.find((text) => text.startsWith("Sergio ask:"));
+      assert.ok(comment, "the request for a decision was posted");
+      // A lone half of a surrogate pair reaches Trello as "�".
+      assert.ok(comment.isWellFormed() && f.s.ask.isWellFormed(), "no emoji is split");
+      assert.ok(`Dispatcher | ${comment}`.length <= 16_384, `${`Dispatcher | ${comment}`.length} characters`);
+      if (question.length + answer.length > 16_200) assert.match(comment, /\[… \d+ characters, cut here\. The whole text is in thread cf-session-1\. …\]/);
+      assert.ok(f.s.ask.includes(" Which bed?\nDecider escalated: ") || question.endsWith("basil?"));
+      assert.equal(f.s.phase, "asking");
+    }
   }
 });
 
