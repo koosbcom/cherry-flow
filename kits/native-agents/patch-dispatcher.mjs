@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Adapters an earlier kit installed. Such a file is replaced; any other is left alone.
-const previousAdapterHashes = ["308c430c97d0347b55416e45a43cf03ecade6718bd81caebaae22ff1cf66c853"];
+const previousAdapterHashes = [
+  "308c430c97d0347b55416e45a43cf03ecade6718bd81caebaae22ff1cf66c853",
+  "3b1863ebe2bfc7a9b88b1bbf07e0fd8d8a2ac669455b4eeeb7d3aae51e470608",
+];
 
 const dispatcher = [
   ['import { makeEngine } from "./lib/engine.mjs";',
@@ -288,12 +291,137 @@ export const lostSessionEngine = [
     "    // A new question ends the last question's swap record; the replacement of the active question keeps it.\n    if (!replacing || !replacedSession(s, \"decider\", tid)) { if (s.sessionSwaps) delete s.sessionSwaps.decider; if (ruling) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1; }"],
 ];
 
+// The decider and the groomer run the commands their prompts ask for (`gh pr diff`, reading code), so they start with
+// full access, as the verifier does; the prompts forbid editing files, pushing and commenting. Every decider run ends in
+// DECISION or ESCALATE: any other reply is escalated (CF-638). These pairs are anchored on text the kit already
+// installs, so a dispatcher with an earlier kit receives only them.
+export const deciderEngine = [
+  ['card: s.shortLink, role: "decider", provider: who.provider,',
+    'card: s.shortLink, role: "decider", provider: who.provider, access: "full",'],
+  ['card: c.shortLink, role: "decider", provider: who.provider,',
+    'card: c.shortLink, role: "decider", provider: who.provider, access: "full",'],
+  // Defined in the step itself: other kits anchor on the lines around makeEngine and the imports. The third element lists
+  // what earlier versions of this card installed, so a dispatcher that has one gets this version in its place.
+  ["      const out = parseDecision(await t3.read(d.thread));", `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      // neither word, both words anywhere in the reply, a marker with no text) escalates with the whole reply. A word
+      // counts only when no letter, mark, digit or _ in any script comes before it: MUST_ESCALATE: and ÉESCALATE: are not verdicts.
+      function deciderVerdict(text) {
+        const reply = String(text ?? "").trim();
+        const last = reply.split("\\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+        const marker = /^\\**(DECISION|ESCALATE):\\**\\s*(.*)$/.exec(last);
+        const both = /(?<![\\p{L}\\p{M}\\p{N}_])DECISION:/u.test(reply) && /(?<![\\p{L}\\p{M}\\p{N}_])ESCALATE:/u.test(reply);
+        if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
+        return { kind: "escalate", text: reply || "the decider gave no reply" };
+      }
+      const out = deciderVerdict(await t3.read(d.thread));`, [`      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      // neither word, both words anywhere in the reply, a marker with no text) escalates with the whole reply. A word
+      // counts only when no letter, digit or _ comes before it: MUST_ESCALATE: is not a verdict.
+      function deciderVerdict(text) {
+        const reply = String(text ?? "").trim();
+        const last = reply.split("\\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+        const marker = /^\\**(DECISION|ESCALATE):\\**\\s*(.*)$/.exec(last);
+        const both = /(?<![A-Za-z0-9_])DECISION:/.test(reply) && /(?<![A-Za-z0-9_])ESCALATE:/.test(reply);
+        if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
+        return { kind: "escalate", text: reply || "the decider gave no reply" };
+      }
+      const out = deciderVerdict(await t3.read(d.thread));`, `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      // neither word, both words anywhere in the reply, a marker with no text) escalates with the whole reply.
+      function deciderVerdict(text) {
+        const reply = String(text ?? "").trim();
+        const last = reply.split("\\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+        const marker = /^\\**(DECISION|ESCALATE):\\**\\s*(.*)$/.exec(last);
+        const both = reply.includes("DECISION:") && reply.includes("ESCALATE:");
+        if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
+        return { kind: "escalate", text: reply || "the decider gave no reply" };
+      }
+      const out = deciderVerdict(await t3.read(d.thread));`, `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      // neither word, both on that line, a marker with no text) escalates with the whole reply, so Sergio reads what it said.
+      function deciderVerdict(text) {
+        const reply = String(text ?? "").trim();
+        const last = reply.split("\\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+        const marker = /^\\**(DECISION|ESCALATE):\\**\\s*(.*)$/.exec(last);
+        const both = last.includes("DECISION:") && last.includes("ESCALATE:");
+        if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
+        return { kind: "escalate", text: reply || "the decider gave no reply" };
+      }
+      const out = deciderVerdict(await t3.read(d.thread));`, `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      // neither word, both words in the reply, a marker with no text) escalates with the whole reply, so Sergio reads it.
+      function deciderVerdict(text) {
+        const reply = String(text ?? "").trim();
+        const last = reply.split("\\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+        const marker = /^\\**(DECISION|ESCALATE):\\**\\s*(.*)$/.exec(last);
+        const both = /^\\s*\\**DECISION:/m.test(reply) && /^\\s*\\**ESCALATE:/m.test(reply) || (last.includes("DECISION:") && last.includes("ESCALATE:"));
+        if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
+        return { kind: "escalate", text: reply || "the decider gave no reply" };
+      }
+      const out = deciderVerdict(await t3.read(d.thread));`]],
+  // The whole reply reaches Decisions through CherryAgent; the whole Trello comment stays within its limit.
+  [`      const why = out.kind === "escalate" ? out.text : "decider gave no DECISION or ESCALATE line";
+      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why.slice(0, 800)}\`, d.resume);`,
+  `      // CherryAgent takes the whole reply. A Trello comment holds 16,384 characters, and needSergio adds fewer than 200
+      // around the text ("Dispatcher | Sergio ask: …\\nReply with a comment …"). On Trello, a text too long has its middle
+      // cut: the reply keeps its start and end, the ask too when it alone would fill the comment, and a note names the thread.
+      let ask = d.ask, why = out.text;
+      if (cfg.store?.kind !== "cherry") {
+        const budget = 16384 - 200 - "\\nDecider escalated: ".length;
+        const cut = (text, room) => {
+          if (text.length <= room) return text;
+          const note = \`\\n[… \${text.length} characters, cut here. The whole text is in thread \${d.thread}. …]\\n\`;
+          const keep = Math.max(0, room - note.length), start = Math.ceil(keep / 2);
+          // Never cut between the two halves of a surrogate pair, so an emoji stays whole on both sides of the note.
+          const pairHalf = (i, high) => (text.charCodeAt(i) & 0xfc00) === (high ? 0xd800 : 0xdc00);
+          const head = pairHalf(start - 1, true) ? start - 1 : start;
+          const tail = text.length - (keep - start), from = pairHalf(tail, false) ? tail + 1 : tail;
+          return text.slice(0, head) + note + text.slice(from);
+        };
+        if (ask.length + why.length > budget) {
+          const half = Math.floor(budget / 2);
+          ask = cut(ask, ask.length <= half ? ask.length : Math.max(half, budget - why.length));
+          why = cut(why, budget - ask.length);
+        }
+      }
+      return needSergio(card, s, \`\${ask}\\nDecider escalated: \${why}\`, d.resume);`, [`      // CherryAgent takes the whole reply. A Trello comment holds 16,384 characters, so on Trello the middle of a longer
+      // reply is cut: the ask and the reply's start and end stay, and the note names the thread that has it whole.
+      let why = out.text;
+      if (cfg.store?.kind !== "cherry") {
+        const room = 16384 - 300 - d.ask.length, cut = (n) => \`\\n[… \${n} characters cut here. The whole reply is in thread \${d.thread}. …]\\n\`;
+        if (why.length > room) {
+          const keep = Math.max(0, room - cut(why.length).length), start = Math.ceil(keep / 2);
+          why = why.slice(0, start) + cut(why.length - keep) + why.slice(why.length - (keep - start));
+        }
+      }
+      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`, "      return needSergio(card, s, `${d.ask}\\nDecider escalated: ${out.text}`, d.resume);", `      const room = Math.max(1000, 15000 - d.ask.length);
+      const why = out.text.length > room ? "…" + out.text.slice(-room) : out.text;
+      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`, `      // CherryAgent takes the whole reply. A Trello comment holds 16,384 characters, and needSergio adds fewer than 200
+      // around the text ("Dispatcher | Sergio ask: …\\nReply with a comment …"). On Trello, a text too long has its middle
+      // cut: the reply keeps its start and end, the ask too when it alone would fill the comment, and a note names the thread.
+      let ask = d.ask, why = out.text;
+      if (cfg.store?.kind !== "cherry") {
+        const budget = 16384 - 200 - "\\nDecider escalated: ".length;
+        const cut = (text, room) => {
+          if (text.length <= room) return text;
+          const note = \`\\n[… \${text.length} characters, cut here. The whole text is in thread \${d.thread}. …]\\n\`;
+          const keep = Math.max(0, room - note.length), start = Math.ceil(keep / 2);
+          return text.slice(0, start) + note + text.slice(text.length - (keep - start));
+        };
+        if (ask.length + why.length > budget) {
+          const half = Math.floor(budget / 2);
+          ask = cut(ask, ask.length <= half ? ask.length : Math.max(half, budget - why.length));
+          why = cut(why, budget - ask.length);
+        }
+      }
+      return needSergio(card, s, \`\${ask}\\nDecider escalated: \${why}\`, d.resume);`]],
+];
+
 export function patch(source, file, edits) {
   const installedEdits = [];
-  for (const [before, after] of edits) {
+  for (const [before, after, earlier = []] of edits) {
     const occurrences = (value) => source.split(value).length - 1;
     const installed = occurrences(after);
     if (installed === 1 && occurrences(before) === Number(after.includes(before))) { installedEdits.push([before, after]); continue; }
+    // An earlier version of this edit is installed: it is replaced, and counts as installed for the backup check.
+    const old = installed ? undefined : earlier.find((text) => occurrences(text) === 1 && occurrences(before) === Number(text.includes(before)));
+    if (old !== undefined) { installedEdits.push([before, old]); source = source.replace(old, () => after); continue; }
     if (installed || occurrences(before) !== 1) {
       throw new Error(`${file}: expected one anchor for ${before.trim().split("\n")[0]}`);
     }
@@ -302,12 +430,18 @@ export function patch(source, file, edits) {
   return { output: source, installedEdits };
 }
 
+// The task-clone kit bundled next to this one. It upgrades lib/engine.mjs in place, after this kit was installed.
+const taskClone = await import(new URL("../task-clone/patch-engine.mjs", import.meta.url).href).catch(() => null);
+const taskCloneUpgrade = (source) => taskClone ? taskClone.patchEngine(source) : source;
+
 // A backup from an earlier kit has none of the kit's edits, and the edits that kit installed, applied to it, give the
-// current file exactly.
-function earlierInstall(backup, file, edits, source, installedEdits) {
+// current file exactly. In lib/engine.mjs, they may give it after task-clone's own upgrade and nothing else (CF-638).
+function earlierInstall(backup, file, edits, source, installedEdits, upgrade) {
   if (edits.some(([, after]) => backup.includes(after))) return false;
-  try { return patch(backup, file, installedEdits).output === source; }
-  catch { return false; }
+  try {
+    const earlier = patch(backup, file, installedEdits).output;
+    return earlier === source || (file === "lib/engine.mjs" && upgrade(earlier) === source);
+  } catch { return false; }
 }
 
 function readIfPresent(path) {
@@ -318,11 +452,11 @@ function readIfPresent(path) {
 export const patches = [
   ["lib/overrides.mjs", overrides],
   ["lib/providers.mjs", providers],
-  ["lib/engine.mjs", [...engine, ...additionalEngine, ...lostSessionEngine]],
+  ["lib/engine.mjs", [...engine, ...additionalEngine, ...lostSessionEngine, ...deciderEngine]],
   ["dispatcher.mjs", dispatcher],
 ];
 
-export function run([mode, dir, extra], files = patches) {
+export function run([mode, dir, extra], files = patches, { upgrade = taskCloneUpgrade } = {}) {
   if (!["check", "apply"].includes(mode) || !dir || extra) {
     throw new Error("usage: node patch-dispatcher.mjs check|apply <dispatcher>");
   }
@@ -347,7 +481,7 @@ export function run([mode, dir, extra], files = patches) {
     if (installedEdits.length) {
       // An earlier kit installed part of these edits. Its backup stays only if it is the file from before that kit.
       if (existing === undefined) throw new Error(`${file}: an earlier kit is installed but its backup is missing`);
-      if (!earlierInstall(existing, file, edits, source, installedEdits)) {
+      if (!earlierInstall(existing, file, edits, source, installedEdits, upgrade)) {
         throw new Error(`${file}: the existing backup differs from the current file`);
       }
     } else if (existing !== undefined && existing !== source) {
