@@ -11,8 +11,8 @@ struct TestLinkState {
     var work: [String: TestLinkWork] = [:]
     /// The sentence of the last deploy or redeploy that failed, per deliverable.
     var errors: [String: String] = [:]
-    /// Deliverables whose status reads are on their way, so two polls never overlap.
-    var reading: Set<String> = []
+    /// Status reads on their way per deliverable, so two never overlap, and opening reads owed until they can run.
+    var reads = TestLinkReads()
     /// Links whose delete call is on its way: no status read is taken for them until it answers.
     var deleting: Set<String> = []
     /// Links whose cost is being asked, and when Cost Explorer (billed per request) was last asked, by link id.
@@ -182,13 +182,13 @@ extension AppModel {
     /// too, so an expired or deleted one never stays offered) and applies each at once. Each read keeps the time it
     /// began, so one begun before a delete started is dropped.
     func readTestLinkStatus(_ id: String, opening: Bool = false) {
-        guard !sample, !testLink.reading.contains(id), let d = book.deliverables.first(where: { $0.id == id }) else { return }
+        guard !sample, let d = book.deliverables.first(where: { $0.id == id }) else { return }
         let links = testLinksToRead(d, opening: opening, now: Date()).map(\.id).filter { !testLink.deleting.contains($0) }
-        guard !links.isEmpty else { return }
+        guard !links.isEmpty, testLink.reads.begin(id, opening: opening) else { return }
         let support = AppModel.support
-        testLink.reading.insert(id)
         Task {
-            defer { testLink.reading.remove(id) }
+            // An opening read asked meanwhile runs now, so the current link is read once the panel opened.
+            defer { if testLink.reads.end(id) { readTestLinkStatus(id, opening: true) } }
             for linkID in links {
                 let readAt = Date()
                 guard case .success(let status) = await testLinkCall(support, { try $0.status(id: linkID) }) else { continue }
@@ -218,7 +218,7 @@ extension AppModel {
     /// to 3 days, until final. Each step it moves (first estimate, final) is its own vault event.
     private func followTestLinkCost(_ id: String, linkID: String) {
         Task {
-            let until = Date().addingTimeInterval(72 * 3600)
+            let until = Date().addingTimeInterval(testLinkCostFollowSeconds)
             while Date() < until, !Task.isCancelled {
                 guard let link = book.deliverables.first(where: { $0.id == id })?.devTestLinks.first(where: { $0.id == linkID }) else { return }
                 if case .final = link.cost { return }

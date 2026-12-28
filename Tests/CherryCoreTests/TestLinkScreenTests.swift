@@ -466,12 +466,15 @@ import Testing
 
     @Test("CF-632 F9 an opening read asked while another read runs is kept and runs when that one ends") func openingReadQueued() {
         var reads = TestLinkReads()
-        #expect(reads.begin("d1", opening: false))
-        #expect(!reads.begin("d1", opening: true))
-        #expect(!reads.begin("d1", opening: false))
-        #expect(reads.end("d1") == true)
-        #expect(reads.begin("d1", opening: true))
-        #expect(reads.end("d1") == false)
+        let first = reads.begin("d1", opening: false)
+        let opening = reads.begin("d1", opening: true)
+        let tick = reads.begin("d1", opening: false)
+        let owed = reads.end("d1")
+        let owedRun = reads.begin("d1", opening: true)
+        let nothingOwed = reads.end("d1")
+        #expect(first && !opening && !tick)
+        #expect(owed)
+        #expect(owedRun && !nothingOwed)
         // The owed read reads the current ready link, not only the links that build or are being deleted.
         var d = deliverable(link(.ready, readyAfter: 5))
         var old = link(.deleting); old.id = Self.otherID

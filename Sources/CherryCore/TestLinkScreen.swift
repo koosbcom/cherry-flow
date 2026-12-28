@@ -171,7 +171,7 @@ extension Deliverable {
     /// followed as deleting, and false tells the caller to delete it.
     @discardableResult public mutating func recordTestLink(_ link: TestLink, now: Date) -> Bool {
         guard let i = devStageIndex else { return false }
-        var outgoing = (stages[i].outgoingTestLinks ?? []).filter { $0.state != .deleted && $0.id != link.id }
+        var outgoing = (stages[i].outgoingTestLinks ?? []).filter { $0.id != link.id && Self.keepsTestLink($0, now: now) }
         defer { stages[i].outgoingTestLinks = outgoing.isEmpty ? nil : outgoing }
         guard i == openDevIndex else {
             var late = link
@@ -181,12 +181,20 @@ extension Deliverable {
         }
         // Only a redeploy replaces a link that is not deleted, and it has asked the account to delete it (again, after a
         // failed delete): the old link shows deleting from now, and a read from before is dropped.
-        if var old = stages[i].testLink, old.id != link.id, old.state != .deleted {
-            if old.state != .deleting { old.state = .deleting; old.deletingAt = now; old.deletionInferred = false }
-            outgoing.append(old)
+        if var old = stages[i].testLink, old.id != link.id {
+            if old.state != .deleted, old.state != .deleting { old.state = .deleting; old.deletingAt = now; old.deletionInferred = false }
+            if Self.keepsTestLink(old, now: now) { outgoing.append(old) }
         }
         stages[i].testLink = link
         return true
+    }
+
+    /// A link stays on the stage while it is not deleted, and once deleted (hidden from the panel) until its cost is final
+    /// or 3 days after it ended (when deleting began, or its expiry), so the cost that arrives late still finds it.
+    static func keepsTestLink(_ l: TestLink, now: Date) -> Bool {
+        guard l.state == .deleted else { return true }
+        if case .final = l.cost { return false }
+        return now < (l.deletingAt ?? l.expiresAt).addingTimeInterval(testLinkCostFollowSeconds)
     }
 
     /// The expiry the cloud set after an extend, never past the link's cap. False for another id.
@@ -260,6 +268,33 @@ public func testLinkCostsSettled(before: Deliverable?, after: Deliverable) -> [T
     let was = Dictionary((before?.devTestLinks ?? []).map { ($0.id, $0.cost.rank) }, uniquingKeysWith: { a, _ in a })
     return after.devTestLinks.filter { l in
         (l.state == .deleted || l.state == .deleteFailed) && l.cost.rank > 0 && was[l.id].map { $0 < l.cost.rank } == true
+    }
+}
+
+/// How long the cost of a link that ended is still followed.
+public let testLinkCostFollowSeconds: TimeInterval = 72 * 3600
+
+/// Status reads per deliverable: one at a time. An opening read asked while another runs is owed, and runs when it ends,
+/// so the current link is always read when the panel opens.
+public struct TestLinkReads: Sendable {
+    public private(set) var reading: Set<String> = []
+    private var owedOpening: Set<String> = []
+    public init() {}
+
+    /// True when the read may start now. Otherwise an opening read is remembered for when the running one ends.
+    public mutating func begin(_ id: String, opening: Bool) -> Bool {
+        guard !reading.contains(id) else {
+            if opening { owedOpening.insert(id) }
+            return false
+        }
+        reading.insert(id)
+        return true
+    }
+
+    /// The read ended. True when an opening read is owed: the caller runs it now.
+    public mutating func end(_ id: String) -> Bool {
+        reading.remove(id)
+        return owedOpening.remove(id) != nil
     }
 }
 
