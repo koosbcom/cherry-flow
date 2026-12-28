@@ -7,10 +7,13 @@ import Testing
 private let runsFixture = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/operator/runs.jsonl")
 private let dayAfter = operatorDate("2026-12-28T12:00:00Z")!
 
+/// Before every run in these tests: the card was already on the dispatcher's board.
+private let longAgo = Date(timeIntervalSince1970: 1_700_000_000)
+
 private func fixtureRuns() throws -> [OperatorRun] { parseOperatorRuns(try Data(contentsOf: runsFixture)) }
 
 private func dispatcher(_ phases: [String: Phase]) -> DispatcherData {
-    DispatcherData(cards: phases.mapValues { CardState(shortLink: "", phase: $0) })
+    DispatcherData(cards: phases.mapValues { CardState(shortLink: "", phase: $0, startedAt: longAgo) })
 }
 
 /// The open board: every card the tests name, in the runs' project.
@@ -84,7 +87,7 @@ private func run(_ id: String, _ card: String, _ at: Date, _ outcome: OperatorOu
 
     @Test("Change this finds the dispatcher's key by short link")
     func changeByShortLink() throws {
-        let data = DispatcherData(cards: ["6f00aa": CardState(shortLink: "CF-9001", phase: .building)])
+        let data = DispatcherData(cards: ["6f00aa": CardState(shortLink: "CF-9001", phase: .building, startedAt: longAgo)])
         let row = try #require(operatorScreen(runs: [run("r", "CF-9001", ago(5))], dispatcher: data, board: openBoard, now: noon).rows.first)
         #expect(row.target == "6f00aa" && row.changeThis == .available)
     }
@@ -149,7 +152,7 @@ private func run(_ id: String, _ card: String, _ at: Date, _ outcome: OperatorOu
 
 // CF-644 review round 1: F1–F4.
 @Suite struct OperatorScreenReviewTests {
-    private static let building = DispatcherData(cards: ["CF-9001": CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building)])
+    private static let building = DispatcherData(cards: ["CF-9001": CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building, startedAt: longAgo)])
     private static func runOn(_ project: String, repo: String? = "acme/web") -> OperatorRun {
         OperatorRun(id: "r", card: "CF-9001", project: project, repo: repo, at: ago(5), question: "q", outcome: .answered)
     }
@@ -167,11 +170,11 @@ private func run(_ id: String, _ card: String, _ at: Date, _ outcome: OperatorOu
         #expect(try change(Self.runOn("Storefront"), OperatorBoard(projects: [:])) == .unavailable(elsewhere))
         #expect(try change(Self.runOn("Storefront"), nil) == .unavailable(elsewhere))
         // Same project name, other repo in the dispatcher's state: not the run's card either.
-        let other = DispatcherData(cards: ["CF-9001": CardState(shortLink: "CF-9001", repo: "acme/api", phase: .building)])
+        let other = DispatcherData(cards: ["CF-9001": CardState(shortLink: "CF-9001", repo: "acme/api", phase: .building, startedAt: longAgo)])
         #expect(try change(Self.runOn("Storefront"), open, other) == .unavailable(elsewhere))
         #expect(try change(Self.runOn("Storefront", repo: nil), open, other) == .available)
         // The card's short link as the board's key counts too.
-        let byLink = DispatcherData(cards: ["6f00aa": CardState(shortLink: "CF-9001", phase: .building)])
+        let byLink = DispatcherData(cards: ["6f00aa": CardState(shortLink: "CF-9001", phase: .building, startedAt: longAgo)])
         #expect(try change(Self.runOn("Storefront"), OperatorBoard(projects: ["6f00aa": "Storefront"]), byLink) == .available)
     }
 
@@ -214,5 +217,39 @@ private func run(_ id: String, _ card: String, _ at: Date, _ outcome: OperatorOu
         #expect(operatorOverride(twice).utf16.count > 16_384)
         #expect(operatorChangeProblem(twice) != nil)
         #expect(operatorChangeProblem(body + "a") != nil)
+    }
+
+    @Test("F1 round 2: Change this only when the open dispatcher wrote the runs and had the card before the run")
+    func f1SameDispatcherAndBoard() throws {
+        let open = OperatorBoard(projects: ["CF-9001": "Storefront"])
+        let run = Self.runOn("Storefront") // at ago(5)
+        func change(_ card: CardState, events: [PhaseEvent] = [], board: OperatorBoard? = open) throws -> OperatorChangeThis {
+            let data = DispatcherData(cards: ["CF-9001": card], events: events)
+            return try #require(operatorScreen(runs: [run], dispatcher: data, board: board, now: noon).rows.first).changeThis
+        }
+        let elsewhere = coreText("This run's card is not on the board that is open now.", table: "Operator")
+        // The board was switched after the run: the open board's CF-9001, same project and repo, came later.
+        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building, startedAt: ago(2))) == .unavailable(elsewhere))
+        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building),
+                           events: [PhaseEvent(at: ago(2), card: "CF-9001", to: .building)]) == .unavailable(elsewhere))
+        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building)) == .unavailable(elsewhere))
+        // The dispatcher had the card before the run: by its start, or by an earlier phase event.
+        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building, startedAt: ago(30))) == .available)
+        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building),
+                           events: [PhaseEvent(at: ago(30), card: "CF-9001", to: .building)]) == .available)
+        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building),
+                           events: [PhaseEvent(at: ago(30), card: "CF-7", to: .building)]) == .unavailable(elsewhere))
+        // An event that names the card by its short link counts too.
+        let byLink = DispatcherData(cards: ["6f00aa": CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building)],
+                                    events: [PhaseEvent(at: ago(30), card: "CF-9001", to: .building)])
+        #expect(try #require(operatorScreen(runs: [run], dispatcher: byLink, board: OperatorBoard(projects: ["6f00aa": "Storefront"]), now: noon).rows.first).changeThis == .available)
+
+        // The runs file belongs to the standard dispatcher only; another dispatcher folder serves another board.
+        let home = URL(fileURLWithPath: "/Users/x")
+        #expect(operatorRunsBelong(toDispatcher: DispatcherFolder.standard(home: home), home: home))
+        #expect(!operatorRunsBelong(toDispatcher: "/Users/x/other-dispatcher", home: home))
+        #expect(!operatorRunsBelong(toDispatcher: DispatcherFolder.standard(home: URL(fileURLWithPath: "/Users/y")), home: home))
+        #expect(operatorRunsURL(home: home).deletingLastPathComponent().deletingLastPathComponent().path
+                == URL(fileURLWithPath: DispatcherFolder.standard(home: home)).deletingLastPathComponent().path)
     }
 }

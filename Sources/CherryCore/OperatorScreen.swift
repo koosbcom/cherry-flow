@@ -73,12 +73,24 @@ public struct OperatorBoard: Equatable, Sendable {
     public init(projects: [String: String]) { self.projects = projects }
 }
 
-/// Whether the run's card is the open board's card of that number: same project on the board, and the same repo in the
-/// dispatcher's state when both name one.
+/// Whether the runs file speaks for this dispatcher folder. Only the standard dispatcher writes
+/// `operator/runs.jsonl`, beside its own folder, so a run's card number means a card of that dispatcher's board and of
+/// no other.
+public func operatorRunsBelong(toDispatcher folder: String, home: URL) -> Bool {
+    folder == DispatcherFolder.standard(home: home)
+}
+
+/// Whether the run's card is the open board's card of that number: same project on the board, the same repo in the
+/// dispatcher's state when both name one, and on the dispatcher's board by the time of the run.
 func operatorSameCard(_ run: OperatorRun, target: String, dispatcher: DispatcherData, board: OperatorBoard?) -> Bool {
     guard let board, board.projects[target] == run.project || board.projects[run.card] == run.project else { return false }
     if let repo = run.repo, let known = dispatcher.cards[target]?.repo, repo.lowercased() != known.lowercased() { return false }
-    return true
+    // The dispatcher must have had this card when the run took place: a card that came with a later board switch
+    // carries the same number but is not the run's card.
+    if let started = dispatcher.cards[target]?.startedAt, started <= run.at { return true }
+    // events.jsonl names a card by its id or its short link.
+    let names: Set<String> = [target, run.card, dispatcher.cards[target]?.shortLink].compactMap { $0 }.reduce(into: []) { $0.insert($1) }
+    return dispatcher.events.contains { names.contains($0.card) && $0.at <= run.at }
 }
 
 /// The screen for these runs at `now`. `dispatcher` is nil when its files could not be read, and `board` when no board

@@ -5,9 +5,12 @@ import Foundation
 // route serves it, so a paired iPad cannot reach it. 'Change this' posts `override: <text>` through `sendOverride`.
 
 extension AppModel {
-    /// The open board's cards by id and short link, with their project; nil until the board that is open has been read.
+    /// The open board's cards by id and short link, with their project. Nil until the board that is open has been read,
+    /// and nil while the app follows a dispatcher folder other than the one that writes runs.jsonl: its board is not
+    /// the runs' board (CF-644 F1).
     var operatorBoard: OperatorBoard? {
-        guard snapshotIsCurrent || sample else { return nil }
+        guard sample || (snapshotIsCurrent && operatorRunsBelong(toDispatcher: folder, home: FileManager.default.homeDirectoryForCurrentUser))
+        else { return nil }
         var projects: [String: String] = [:]
         for t in snapshot.tasks {
             projects[t.id] = t.project
