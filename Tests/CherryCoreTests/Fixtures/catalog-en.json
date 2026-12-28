@@ -1525,5 +1525,10 @@
   "probe": {
    "-": "English"
   }
+ },
+ "Operator": {
+  "probe": {
+   "-": "English"
+  }
  }
 }
