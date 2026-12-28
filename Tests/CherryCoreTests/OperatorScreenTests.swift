@@ -1,0 +1,145 @@
+import Foundation
+import Testing
+@testable import CherryCore
+
+// CF-644: the Operator screen's model, read from the CF-639 fixture and the dispatcher's state. Every sample is invented.
+
+private let runsFixture = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/operator/runs.jsonl")
+private let dayAfter = operatorDate("2026-12-28T12:00:00Z")!
+
+private func fixtureRuns() throws -> [OperatorRun] { parseOperatorRuns(try Data(contentsOf: runsFixture)) }
+
+private func dispatcher(_ phases: [String: Phase]) -> DispatcherData {
+    DispatcherData(cards: phases.mapValues { CardState(shortLink: "", phase: $0) })
+}
+
+private func run(_ id: String, _ card: String, _ at: Date, _ outcome: OperatorOutcome = .answered) -> OperatorRun {
+    OperatorRun(id: id, card: card, project: "Storefront", at: at, question: "q \(id)", outcome: outcome)
+}
+
+@Suite struct OperatorScreenTests {
+    @Test("S2 Operator screen lists runs with reason and evidence")
+    func listsRuns() throws {
+        let screen = operatorScreen(runs: try fixtureRuns(), dispatcher: dispatcher([:]), now: dayAfter)
+        // The broken op-4 line is skipped; the rest is newest first.
+        #expect(screen.rows.map(\.id) == ["op-5", "op-3", "op-2", "op-1"])
+        #expect(screen.header == "Resolved in 14 days: 1 of 4 (25%)")
+        #expect(screen.share == OperatorShare(answered: 1, received: 4))
+
+        let answered = try #require(screen.rows.last)
+        #expect(answered.card == "CF-9001" && answered.project == "Storefront")
+        #expect(answered.question == "Use the existing retry helper or add a new one?")
+        #expect(answered.result == "Answered")
+        #expect(answered.reason == "The repo already has a retry helper with tests.")
+        #expect(answered.evidence == ["Sources/Net/Retry.swift:12 retry(times:delay:)"])
+        #expect(answered.replyTitle == "Answer" && answered.reply == "Use the existing retry helper.")
+
+        let escalated = screen.rows[2]
+        #expect(escalated.result == "Brought to you" && escalated.reason == "Pricing is the owner's.")
+        #expect(escalated.replyTitle == "Recommendation" && escalated.reply == "Charge by file; pages vary too much between customers.")
+        #expect(escalated.options == ["Charge by file", "Charge by page"])
+        #expect(escalated.evidence == ["Sources/Export/Exporter.swift:40 writes one file per order."])
+
+        #expect(screen.rows[1].result == "Timed out" && screen.rows[1].reply == nil)
+        #expect(screen.rows[0].result == "Failed" && screen.rows[0].reason == "Agent exited with code 1." && screen.rows[0].evidence.isEmpty)
+    }
+
+    @Test("Operator header: 7 of 9 rounds to 78 %, none in 14 days, and runs past 14 or 90 days")
+    func header() {
+        var runs = (0..<7).map { run("a\($0)", "CF-1", ago(Double($0) * 60)) }
+        runs += (0..<2).map { run("e\($0)", "CF-1", ago(Double($0) * 60), .escalated) }
+        runs.append(run("old", "CF-1", noon.addingTimeInterval(-20 * 86_400)))      // shown, not counted
+        runs.append(run("gone", "CF-1", noon.addingTimeInterval(-91 * 86_400)))     // neither
+        let screen = operatorScreen(runs: runs, dispatcher: nil, now: noon)
+        #expect(screen.header == "Resolved in 14 days: 7 of 9 (78%)")
+        #expect(screen.rows.count == 10 && screen.rows.last?.id == "old")
+
+        let quiet = operatorScreen(runs: [run("old", "CF-1", noon.addingTimeInterval(-20 * 86_400))], dispatcher: nil, now: noon)
+        #expect(quiet.header == "No questions in 14 days" && quiet.rows.count == 1)
+        #expect(operatorScreen(runs: [], dispatcher: nil, now: noon).header == "No questions in 14 days")
+    }
+
+    @Test("S2 Change this while building sends an override")
+    func changeWhileBuilding() throws {
+        for phase in [Phase.building, .ci, .verifying] {
+            let screen = operatorScreen(runs: [run("r", "CF-9001", ago(5))], dispatcher: dispatcher(["CF-9001": phase]), now: noon)
+            let row = try #require(screen.rows.first)
+            #expect(row.changeThis == .available, "\(phase)")
+            #expect(row.target == "CF-9001")
+            #expect(operatorChange(row, text: "  Keep the old helper name.\n") == .success("override: Keep the old helper name."))
+        }
+        let row = try #require(operatorScreen(runs: [run("r", "CF-9001", ago(5))], dispatcher: dispatcher(["CF-9001": .building]), now: noon).rows.first)
+        // Typed with its own prefix: not doubled. Empty, or only the prefix: nothing to send.
+        #expect(operatorChange(row, text: "override: use v2") == .success("override: use v2"))
+        #expect(operatorChange(row, text: "   ") == .failure(OperatorChangeRefusal(reason: "Write what the builder should change.")))
+        #expect(operatorChange(row, text: "Override:  ") == .failure(OperatorChangeRefusal(reason: "Write what the builder should change.")))
+        // A text the dispatcher would read as an agent's signed message, and one too long for a comment.
+        #expect(operatorChangeProblem("x | y") != nil)
+        #expect(operatorChangeProblem(String(repeating: "a", count: 16_384)) != nil)
+        #expect(operatorChangeProblem(String(repeating: "a", count: 16_000)) == nil)
+    }
+
+    @Test("Change this finds the dispatcher's key by short link")
+    func changeByShortLink() throws {
+        let data = DispatcherData(cards: ["6f00aa": CardState(shortLink: "CF-9001", phase: .building)])
+        let row = try #require(operatorScreen(runs: [run("r", "CF-9001", ago(5))], dispatcher: data, now: noon).rows.first)
+        #expect(row.target == "6f00aa" && row.changeThis == .available)
+    }
+
+    @Test("S2 Change this after the builder finished is unavailable")
+    func changeAfterDone() throws {
+        let data = dispatcher(["CF-9001": .done])
+        let row = try #require(operatorScreen(runs: [run("r", "CF-9001", ago(5))], dispatcher: data, now: noon).rows.first)
+        let why = try #require(overrideProblem(card: "CF-9001", dispatcher: data))
+        #expect(row.changeThis == .unavailable(why))
+        #expect(operatorChange(row, text: "Keep the old name.") == .failure(OperatorChangeRefusal(reason: why)))
+
+        // A card the dispatcher no longer follows, and unreadable dispatcher files: off too, each with its reason.
+        let gone = try #require(operatorScreen(runs: [run("r", "CF-7", ago(5))], dispatcher: data, now: noon).rows.first)
+        #expect(gone.changeThis == .unavailable(overrideProblem(card: "CF-7", dispatcher: data)!))
+        let unread = try #require(operatorScreen(runs: [run("r", "CF-9001", ago(5))], dispatcher: nil, now: noon).rows.first)
+        #expect(unread.changeThis == .unavailable("The dispatcher's files could not be read."))
+    }
+
+    @Test("S2 Operator screen in pt-BR and en")
+    func bothLanguages() throws {
+        let runs = try fixtureRuns(), data = dispatcher(["CF-9001": .building, "CF-9002": .done])
+        let pt = try withCoreText(try catalogHook("pt-BR")) { operatorScreen(runs: runs, dispatcher: data, now: dayAfter) }
+        #expect(pt.header == "Resolvidas em 14 dias: 1 de 4 (25%)")
+        #expect(pt.rows.map(\.result) == ["Falhou", "Vencida", "Trazida para você", "Respondida"])
+        #expect(pt.rows[3].replyTitle == "Resposta" && pt.rows[2].replyTitle == "Recomendação")
+        #expect(pt.rows[3].changeThis == .available)
+        #expect(pt.rows[2].changeThis == .unavailable("O cartão não está com o builder nem nas verificações agora, então o dispatcher não o leria."))
+        #expect(withCoreText(try catalogHook("pt-BR")) { operatorShareHeader(OperatorShare(answered: 0, received: 0)) } == "Nenhuma pergunta em 14 dias")
+        #expect(withCoreText(try catalogHook("pt-BR")) { operatorChangeProblem("") } == "Escreva o que o builder deve mudar.")
+
+        let en = try withCoreText(try catalogHook("en")) { operatorScreen(runs: runs, dispatcher: data, now: dayAfter) }
+        #expect(en == operatorScreen(runs: runs, dispatcher: data, now: dayAfter))
+        #expect(en.header == "Resolved in 14 days: 1 of 4 (25%)")
+        #expect(en.rows.map(\.result) == ["Failed", "Timed out", "Brought to you", "Answered"])
+        #expect(en.rows[2].changeThis == .unavailable("The card is not with the builder or the checks now, so the dispatcher would not read it."))
+        // The run's own words (question, reason, evidence) are the dispatcher's and stay as written.
+        #expect(pt.rows.map(\.question) == en.rows.map(\.question) && pt.rows.map(\.evidence) == en.rows.map(\.evidence))
+    }
+
+    @Test("Operator localization: every key of Operator.xcstrings has en and pt-BR, and every coreText key is in it")
+    func everyKeyBothLanguages() throws {
+        let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/Operator.xcstrings")
+        let root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let strings = try #require(root["strings"] as? [String: Any])
+        #expect(strings.count > 10)
+        for (key, entry) in strings {
+            #expect(!(plainValue(entry, "en") ?? "").isEmpty, "\(key) has no en value")
+            #expect(!(plainValue(entry, "pt-BR") ?? "").isEmpty, "\(key) has no pt-BR value")
+        }
+        #expect(catalogProblems(try Data(contentsOf: url)) == [])
+        let text = try sourceLines("Sources/CherryCore/OperatorScreen.swift").joined(separator: "\n")
+        let asked = text.matches(of: /coreText\(\s*"((?:[^"\\]|\\.)*)",\s*table: "Operator"/).map { String($0.1) }
+        #expect(asked.count >= 10)
+        #expect(asked.filter { strings[$0] == nil } == [])
+        // The view's own literals: no English sentence untranslated, no literal without the bundle.
+        let view = try sourceLines("Sources/CherryFlow/OperatorView.swift") + sourceLines("Sources/CherryFlow/AppModel+Operator.swift")
+        #expect(unlocalizedLiterals(in: view) == [])
+        #expect(untranslatedSentences(in: view, allow: "None") == [])
+    }
+}

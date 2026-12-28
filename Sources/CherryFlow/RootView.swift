@@ -11,6 +11,7 @@ extension Screen {
         case .deliverables: String(localized: "Deliverables", table: "Shell", bundle: .cherry)
         case .backlog: String(localized: "Backlog", table: "Shell", bundle: .cherry)
         case .discarded: String(localized: "Discarded", table: "Shell", bundle: .cherry)
+        case .operator: String(localized: "Operator", table: "Shell", bundle: .cherry)
         }
     }
 }
@@ -129,6 +130,7 @@ struct RootView: View {
             case .deliverables: DeliverablesView()
             case .backlog: TaskListView(kind: .backlog, hint: String(localized: "Ideas and work that waits on someone else. Nothing here starts by itself.", table: "Shell", bundle: .cherry))
             case .discarded: TaskListView(kind: .discarded, hint: String(localized: "Dropped tasks. You can still open them.", table: "Shell", bundle: .cherry))
+            case .operator: OperatorView()
             }
         }
     }
@@ -245,6 +247,7 @@ private struct Sidebar: View {
         case .deliverables: model.deliverables.filter { !$0.shipped }.count
         case .backlog: model.boardProjection.otherCount(in: .backlog, project: model.project)
         case .discarded: model.boardProjection.otherCount(in: .discarded, project: model.project)
+        case .operator: nil
         }
     }
 

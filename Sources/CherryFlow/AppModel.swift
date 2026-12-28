@@ -5,6 +5,7 @@ import ServiceManagement
 
 enum Screen: String, CaseIterable, Identifiable {
     case overview = "Overview", decisions = "Decisions", board = "Board", deliverables = "Deliverables", backlog = "Backlog", discarded = "Discarded"
+    case `operator` = "Operator" // CF-644: Mac only, see AppModel+Operator.swift
     var id: String { rawValue }
 }
 
@@ -70,6 +71,13 @@ final class AppModel {
     private var settling: Set<String> = [] // just answered, and still on screen while the choice lights up
 
     var screen = Screen.overview
+    /// CF-644: the Operator screen's runs, read from runs.jsonl on each tick (AppModel+Operator.swift).
+    var operatorRuns: [OperatorRun] = []
+    var operatorRunsProblem: String?
+    @ObservationIgnored var operatorRunsStamp: String?
+    /// 'Change this' text by run id, and the runs whose correction is on its way.
+    var operatorDrafts: [String: String] = [:]
+    var operatorSending: Set<String> = []
     var project: String? {
         get { boardSelection.project }
         set { selectBoard(project: newValue, topic: topic) }
@@ -392,6 +400,7 @@ final class AppModel {
         now = Date()
         if now.timeIntervalSince(lastTick) > 90 { awakeSince = now } // slept without telling us
         readFiles()
+        readOperatorRuns()
         followAnswers()
         guard await readBoardAndActivity(initial: initial, includeT3: !BoardPerf.active) else { return }
         let version = boardReadVersion
@@ -1597,19 +1606,21 @@ final class AppModel {
     }
 
     /// Carries a typed answer's text to the builder after the dispatcher resumed the card to the checks, which pass it to nobody.
-    private func sendOverride(_ card: String, _ text: String, title: String) async {
-        guard let data = files.value else { overrideFailed(card, text, title, String(localized: "The dispatcher's files could not be read.", table: "AppMessages", bundle: .cherry)); return }
-        if let why = overrideProblem(card: card, dispatcher: data) { overrideFailed(card, text, title, why); return }
+    /// Internal for CF-644's 'Change this'. True once the comment is on the card.
+    @discardableResult func sendOverride(_ card: String, _ text: String, title: String) async -> Bool {
+        guard let data = files.value else { overrideFailed(card, text, title, String(localized: "The dispatcher's files could not be read.", table: "AppMessages", bundle: .cherry)); return false }
+        if let why = overrideProblem(card: card, dispatcher: data) { overrideFailed(card, text, title, why); return false }
         let source = detailSource, store = store
         do {
             let t = try await trelloAccess()
-            guard source == detailSource else { return }
+            guard source == detailSource else { return false }
             let r = await Web.load(t.writer.comment(card: card, text: text), store: store)
-            guard source == detailSource else { return }
-            guard r.status == 200 else { overrideFailed(card, text, title, r.status.map { String(localized: "The comment was refused (error \($0)).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "The comment could not be sent.", table: "AppMessages", bundle: .cherry)); return }
+            guard source == detailSource else { return false }
+            guard r.status == 200 else { overrideFailed(card, text, title, r.status.map { String(localized: "The comment was refused (error \($0)).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "The comment could not be sent.", table: "AppMessages", bundle: .cherry)); return false }
             noteSentComment(card, (try? decodeComment(r.data)) ?? TrelloComment(at: Date(), text: text))
             say(String(localized: "Your text went to the builder as an override.", table: "AppMessages", bundle: .cherry))
-        } catch { overrideFailed(card, text, title, "\(error).") }
+            return true
+        } catch { overrideFailed(card, text, title, "\(error)."); return false }
     }
 
     private func overrideFailed(_ card: String, _ text: String, _ title: String, _ why: String) {

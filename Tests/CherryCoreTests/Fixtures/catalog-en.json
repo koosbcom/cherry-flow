@@ -1362,6 +1362,9 @@
   }
  },
  "Shell": {
+  "Operator": {
+   "-": "Operator"
+  },
   "%lld asks to you": {
    "plural.one": "%lld ask to you",
    "plural.other": "%lld asks to you"
@@ -1527,6 +1530,81 @@
   }
  },
  "Operator": {
+  "%lld answered, %lld brought to you, %lld timed out.": {
+   "-": "%lld answered, %lld brought to you, %lld timed out."
+  },
+  "A comment holds at most 16,384 characters.": {
+   "-": "A comment holds at most 16,384 characters."
+  },
+  "Answer": {
+   "-": "Answer"
+  },
+  "Answered": {
+   "-": "Answered"
+  },
+  "Brought to you": {
+   "-": "Brought to you"
+  },
+  "Change this": {
+   "-": "Change this"
+  },
+  "Evidence": {
+   "-": "Evidence"
+  },
+  "Failed": {
+   "-": "Failed"
+  },
+  "No Operator runs in the last 90 days.": {
+   "-": "No Operator runs in the last 90 days."
+  },
+  "No questions in 14 days": {
+   "-": "No questions in 14 days"
+  },
+  "Operator summary": {
+   "-": "Operator summary"
+  },
+  "Options": {
+   "-": "Options"
+  },
+  "Question": {
+   "-": "Question"
+  },
+  "Reason": {
+   "-": "Reason"
+  },
+  "Recommendation": {
+   "-": "Recommendation"
+  },
+  "Resolved in 14 days: %lld of %lld (%lld%%)": {
+   "-": "Resolved in 14 days: %lld of %lld (%lld%%)"
+  },
+  "Runs in the last 90 days": {
+   "-": "Runs in the last 90 days"
+  },
+  "Send to the builder": {
+   "-": "Send to the builder"
+  },
+  "Sending…": {
+   "-": "Sending…"
+  },
+  "Tell the builder what to change": {
+   "-": "Tell the builder what to change"
+  },
+  "The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar.": {
+   "-": "The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar."
+  },
+  "The dispatcher's files could not be read.": {
+   "-": "The dispatcher's files could not be read."
+  },
+  "The runs file could not be read: %@": {
+   "-": "The runs file could not be read: %@"
+  },
+  "Timed out": {
+   "-": "Timed out"
+  },
+  "Write what the builder should change.": {
+   "-": "Write what the builder should change."
+  },
   "probe": {
    "-": "English"
   }
