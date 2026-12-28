@@ -300,15 +300,20 @@ func setUpTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS?, domain: S
         testLinkEdgeStack: ["PreviewDomain": domain, "HostedZoneId": zone, "KitBucket": bucket, "GateCodeKey": keys["gate"] ?? ""],
         testLinkOpsStack: ["KitBucket": bucket, "BuilderCodeKey": keys["builder"] ?? "", "ReaperCodeKey": keys["reaper"] ?? ""],
     ]
-    // Both stacks are read and compared before the first deploy, so a read that fails changes no stack.
+    // Every existing stack is read and its template compared before the first deploy, whatever its parameters, so a
+    // read that fails changes no stack.
     var outputs: [String: [String: String]] = [:]
     do {
         for template in templates {
+            guard let current = try testLinkStack(aws, template.stack) else { continue }
+            let path = kit.appendingPathComponent(template.name)
+            let local: Data
+            do { local = try Data(contentsOf: path) } catch {
+                throw TestLinkSetupError(sentence: "Could not read \(path.path): \(error.localizedDescription)")
+            }
+            let sameTemplate = try deployedTemplateMatches(aws, stack: template.stack, local: local)
             let wanted = parameters[template.stack] ?? [:]
-            if let current = try testLinkStack(aws, template.stack), current.isClean,
-               wanted.allSatisfy({ current.parameters[$0.key] == $0.value }),
-               let local = try? Data(contentsOf: kit.appendingPathComponent(template.name)),
-               try deployedTemplateMatches(aws, stack: template.stack, local: local) {
+            if sameTemplate, current.isClean, wanted.allSatisfy({ current.parameters[$0.key] == $0.value }) {
                 outputs[template.stack] = current.outputs
             }
         }
@@ -462,6 +467,13 @@ func checkTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS?, domain: S
     } else {
         lack("\(file.path) (run env setup)")
     }
+    // The saved file is judged before any AWS call, so a signed-out profile does not hide a broken file.
+    var savedBucket: String?
+    if let saved {
+        if let text = saved["kitBucket"] as? String, !text.isEmpty { savedBucket = text } else {
+            lack("\(file.path) has no usable kitBucket (it is missing, empty or not text) (run env setup)")
+        }
+    }
     do {
         let account = try testLinkAccount(aws)
         log.say("ok: signed in to account \(account) with profile \(aws.profile)")
@@ -501,12 +513,6 @@ func checkTestLinkEnvironment(aws: TestLinkAWS, billing: TestLinkAWS?, domain: S
         // The code the stacks run, read from their parameters: each zip must be in the bucket the stack names, and be the
         // one environment.json recorded. A stack that is not deployed falls back to the recorded key.
         let savedCode = saved?["code"] as? [String: String] ?? [:]
-        var savedBucket: String?
-        if let saved {
-            if let text = saved["kitBucket"] as? String, !text.isEmpty { savedBucket = text } else {
-                lack("\(file.path) has no usable kitBucket (it is missing, empty or not text) (run env setup)")
-            }
-        }
         for (name, stackName, parameter) in [("gate", testLinkEdgeStack, "GateCodeKey"), ("builder", testLinkOpsStack, "BuilderCodeKey"),
                                              ("reaper", testLinkOpsStack, "ReaperCodeKey")] {
             let recorded = savedCode[name] ?? ""
