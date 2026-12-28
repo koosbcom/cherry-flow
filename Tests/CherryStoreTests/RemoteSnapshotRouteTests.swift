@@ -72,9 +72,9 @@ private final class Running: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false, done = false
 
-    init(withState: Bool, store: Store? = nil) throws {
+    init(withState: Bool, store: Store? = nil, stateJSON: String = state) throws {
         let folder = try tempFolder()
-        if withState { try Data(state.utf8).write(to: folder.appendingPathComponent("state.json")) }
+        if withState { try Data(stateJSON.utf8).write(to: folder.appendingPathComponent("state.json")) }
         let devices = Devices(folder: folder)
         token = try devices.add(name: "Test iPad")
         socket = folder.appendingPathComponent("a.sock").path
@@ -259,6 +259,45 @@ private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent(
         for text in ["Charge by file", "Charge by page", "billing first", "Split into cards"] { #expect(!body.contains(text), "\(text)") }
         // The card itself stays on the board.
         #expect(card(snapshot, "CF-1") != nil)
+    }
+
+    @Test("S3 iPad snapshot leaves an Operator question out while its pull request is being checked") func operatorWhileChecked() throws {
+        // CF-643 F1: a question with a builder and a PR is first shown as "being checked", rebuilt from the decision.
+        // That stand-in must not carry an Operator decision to the iPad either.
+        let ask = """
+        Operator escalated: Charge the new export by page or by file?
+        Why it is yours: product
+        Evidence:
+        - Sources/Export/Exporter.swift:40 writes one file per order.
+        Recommendation: Charge by file; pages vary too much between customers.
+        Options:
+        1. Charge by file
+        2. Charge by page
+        """
+        let checking = """
+        {"cards":{
+          "CF-1":{"shortLink":"Aaaa1111","repo":"acme/shop","phase":"asking","phaseAt":\(ms(2)),"askAt":\(ms(2)),"pr":"https://github.com/acme/shop/pull/7","builder":"thread-a","resume":{"to":"building"}}
+        }}
+        """
+        let store = try Store(path: ":memory:")
+        _ = try store.importBoard(Data(board.utf8), actions: Data("[]".utf8))
+        try store.comment("CF-1", "Dispatcher | Sergio ask: \(ask)\nReply with a comment on this card; I pass it on and resume.", by: .dispatcher, at: noon.addingTimeInterval(-2 * 60))
+        let agent = try Running(withState: true, store: store, stateJSON: checking)
+        defer { agent.stop() }
+        let snapshot = try object(tcp(agent.port, raw("GET", "/remote/snapshot", headers: ["Authorization": "Bearer \(agent.token)"])).1)
+        #expect(snapshot["dispatcher"] as? String == "ok")
+        #expect((snapshot["decisions"] as? [Any])?.isEmpty == true)
+        #expect(card(snapshot, "CF-1") != nil)
+
+        // The same setup with a builder's question still shows its stand-in, so the test reaches the path it guards.
+        let other = try Store(path: ":memory:")
+        _ = try other.importBoard(Data(board.utf8), actions: Data("[]".utf8))
+        try other.comment("CF-1", "Dispatcher | Sergio ask: \(question)\nReply with a comment on this card; I pass it on and resume.", by: .dispatcher, at: noon.addingTimeInterval(-2 * 60))
+        let control = try Running(withState: true, store: other, stateJSON: checking)
+        defer { control.stop() }
+        let shown = try object(tcp(control.port, raw("GET", "/remote/snapshot", headers: ["Authorization": "Bearer \(control.token)"])).1)
+        let stand = (shown["decisions"] as? [[String: Any]])?.first
+        #expect(stand?["card"] as? String == "CF-1")
     }
 
     @Test("S5 the fixture file is the route's output for the test board") func fixtureMatches() throws {
