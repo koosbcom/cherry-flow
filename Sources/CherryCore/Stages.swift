@@ -195,6 +195,9 @@ public struct Stage: Codable, Equatable, Sendable {
     public var shipPins: [String]?
     /// CF-622: the dev stage's test link. Nil for other stages, before a deploy, and in data saved before it existed.
     public var testLink: TestLink?
+    /// CF-632: earlier links of this stage still being torn down (replaced by a redeploy, or finished after dev was decided),
+    /// followed until they are deleted so a failed teardown shows. Nil in data saved before it existed.
+    public var outgoingTestLinks: [TestLink]?
     /// True when this stage's name is Cherry Flow's generated default rather than a configured environment name.
     public var usesDefaultEnvironment: Bool { usesDefaultEnvironment(settings: nil) }
     /// Stages saved before `defaultEnvironment` existed (nil) are read against the project's settings, as `shownDeliverable` does:

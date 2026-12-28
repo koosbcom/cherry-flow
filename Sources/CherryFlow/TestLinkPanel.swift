@@ -8,7 +8,7 @@ import SwiftUI
 struct TestLinkPanel: View {
     let deliverable: Deliverable
     @Environment(AppModel.self) private var model
-    @State private var deploying = false
+    @State private var sheet: TestLinkSheet?
     @State private var confirmDelete = false
 
     var body: some View {
@@ -19,24 +19,27 @@ struct TestLinkPanel: View {
                 status(screen, now: now)
                 details(screen)
                 buttons(screen)
+                previous(screen)
                 hint(screen)
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.white.opacity(0.05), in: .rect(cornerRadius: 12))
             .padding(.top, 8)
-            .task(id: screen.polls) {
-                // Once when it opens, then every 15 s while the link builds or is being deleted.
-                model.refreshTestLink(deliverable.id)
-                while screen.polls, !Task.isCancelled {
+            .task(id: deliverable.id) {
+                // While the panel is open: statuses of links that build or are being deleted, and the cost at most hourly.
+                while !Task.isCancelled {
+                    model.tickTestLink(deliverable.id)
                     try? await Task.sleep(for: .seconds(testLinkPollSeconds))
-                    if Task.isCancelled { break }
-                    model.refreshTestLink(deliverable.id)
                 }
             }
-            .sheet(isPresented: $deploying) {
-                DeployTestLinkSheet(saved: model.savedTestLinkEmails(deliverable.project)) { mode, emails, expiry in
-                    model.deployTestLink(deliverable.id, mode: mode, emails: emails, expiry: expiry)
+            .sheet(item: $sheet) { kind in
+                DeployTestLinkSheet(saved: model.savedTestLinkEmails(deliverable.project), redeploy: kind == .redeploy) { mode, emails, expiry in
+                    if kind == .redeploy {
+                        model.redeployTestLink(deliverable.id, emails: emails)
+                    } else {
+                        model.deployTestLink(deliverable.id, mode: mode, emails: emails, expiry: expiry)
+                    }
                 }
             }
             .confirmationDialog(Text("Delete the test link?", tableName: "TestLink", bundle: .cherry), isPresented: $confirmDelete) {
@@ -142,7 +145,7 @@ struct TestLinkPanel: View {
     @ViewBuilder private func button(_ action: TestLinkAction, _ s: TestLinkScreen) -> some View {
         switch action {
         case .deploy:
-            Button { deploying = true } label: { Text("Deploy test link", tableName: "TestLink", bundle: .cherry) }
+            Button { sheet = .deploy } label: { Text("Deploy test link", tableName: "TestLink", bundle: .cherry) }
         case .copy:
             Button { if let url = s.url { model.copy(url) } } label: { Text("Copy", tableName: "TestLink", bundle: .cherry) }
         case .open:
@@ -157,7 +160,7 @@ struct TestLinkPanel: View {
         case .delete:
             Button { confirmDelete = true } label: { Text("Delete", tableName: "TestLink", bundle: .cherry) }
         case .redeploy:
-            Button { model.redeployTestLink(deliverable.id) } label: { Text("Redeploy", tableName: "TestLink", bundle: .cherry) }
+            Button { redeploy(s) } label: { Text("Redeploy", tableName: "TestLink", bundle: .cherry) }
         case .retry:
             Button { retry(s) } label: { Text("Try again", tableName: "TestLink", bundle: .cherry) }
         }
@@ -167,8 +170,34 @@ struct TestLinkPanel: View {
     private func retry(_ s: TestLinkScreen) {
         switch model.devStage(deliverable)?.testLink?.state {
         case .deleteFailed: model.deleteTestLink(deliverable.id)
-        case .failed: model.redeployTestLink(deliverable.id)
-        default: deploying = true
+        case .failed: redeploy(s)
+        default: sheet = .deploy
+        }
+    }
+
+    /// A link with an e-mail list asks for the list again first, so only addresses he sees get the new link.
+    private func redeploy(_ s: TestLinkScreen) {
+        if s.redeployAsksEmails { sheet = .redeploy } else { model.redeployTestLink(deliverable.id) }
+    }
+
+    /// Earlier links still being torn down: deleting, or the reason the delete failed and Try again.
+    @ViewBuilder private func previous(_ s: TestLinkScreen) -> some View {
+        ForEach(s.previous, id: \.id) { p in
+            if p.deleting {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Deleting the previous test link…", tableName: "TestLink", bundle: .cherry)
+                }
+                .font(.system(size: 12)).foregroundStyle(Color.soft)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    failure(p.failure.map { Text("The previous test link could not be deleted: \($0)", tableName: "TestLink", bundle: .cherry) }
+                        ?? Text("The previous test link could not be deleted.", tableName: "TestLink", bundle: .cherry))
+                    Button { model.deleteTestLink(deliverable.id, linkID: p.id) } label: { Text("Try again", tableName: "TestLink", bundle: .cherry) }
+                        .controlSize(.small)
+                        .disabled(!model.canEditDeliverables || !model.hasTestLinkEnvironment)
+                }
+            }
         }
     }
 
@@ -194,9 +223,16 @@ func expiryText(_ expiry: TestLinkExpiry) -> Text {
     }
 }
 
-/// Who may open the link and for how long. The e-mail list starts with the one saved for this project.
+enum TestLinkSheet: String, Identifiable {
+    case deploy, redeploy
+    var id: String { rawValue }
+}
+
+/// Who may open the link and for how long. The e-mail list starts with the one saved for this project. For a redeploy of
+/// an e-mail-list link only the list shows: he confirms who gets the new link.
 private struct DeployTestLinkSheet: View {
     let saved: [String]
+    let redeploy: Bool
     let deploy: (TestLinkMode, [String], TestLinkExpiry) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var mode: TestLinkMode = .link
@@ -205,28 +241,36 @@ private struct DeployTestLinkSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Deploy test link", tableName: "TestLink", bundle: .cherry).font(.system(size: 15, weight: .semibold))
-            Picker(selection: $mode) {
-                Text("Link", tableName: "TestLink", bundle: .cherry).tag(TestLinkMode.link)
-                Text("E-mail list", tableName: "TestLink", bundle: .cherry).tag(TestLinkMode.emails)
-            } label: { Text("Access", tableName: "TestLink", bundle: .cherry) }
-            .pickerStyle(.segmented)
+            (redeploy ? Text("Redeploy test link", tableName: "TestLink", bundle: .cherry) : Text("Deploy test link", tableName: "TestLink", bundle: .cherry))
+                .font(.system(size: 15, weight: .semibold))
+            if redeploy {
+                Text("Check the e-mail list: these addresses get the new link.", tableName: "TestLink", bundle: .cherry)
+                    .font(.system(size: 12)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Picker(selection: $mode) {
+                    Text("Link", tableName: "TestLink", bundle: .cherry).tag(TestLinkMode.link)
+                    Text("E-mail list", tableName: "TestLink", bundle: .cherry).tag(TestLinkMode.emails)
+                } label: { Text("Access", tableName: "TestLink", bundle: .cherry) }
+                .pickerStyle(.segmented)
+            }
             if mode == .emails {
                 Text("E-mails, one per line. Only they can sign in; the list stays on this Mac.", tableName: "TestLink", bundle: .cherry)
                     .font(.system(size: 12)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                 TextEditor(text: $emails).font(.system(size: 13)).frame(minHeight: 90)
             }
-            Picker(selection: $expiry) {
-                ForEach(TestLinkExpiry.allCases, id: \.self) { expiryText($0).tag($0) }
-            } label: { Text("Expires after", tableName: "TestLink", bundle: .cherry) }
-            .pickerStyle(.segmented)
+            if !redeploy {
+                Picker(selection: $expiry) {
+                    ForEach(TestLinkExpiry.allCases, id: \.self) { expiryText($0).tag($0) }
+                } label: { Text("Expires after", tableName: "TestLink", bundle: .cherry) }
+                .pickerStyle(.segmented)
+            }
             HStack {
                 Spacer()
                 Button { dismiss() } label: { Text("Cancel", tableName: "TestLink", bundle: .cherry) }.keyboardShortcut(.cancelAction)
                 Button {
                     deploy(mode, normalizedTestLinkEmails(emails), expiry)
                     dismiss()
-                } label: { Text("Deploy", tableName: "TestLink", bundle: .cherry) }
+                } label: { redeploy ? Text("Redeploy", tableName: "TestLink", bundle: .cherry) : Text("Deploy", tableName: "TestLink", bundle: .cherry) }
                 .keyboardShortcut(.defaultAction)
                 .disabled(mode == .emails && normalizedTestLinkEmails(emails).isEmpty)
             }
@@ -235,7 +279,7 @@ private struct DeployTestLinkSheet: View {
         .frame(width: 420)
         .onAppear {
             emails = saved.joined(separator: "\n")
-            if !saved.isEmpty { mode = .emails }
+            if !saved.isEmpty || redeploy { mode = .emails }
         }
     }
 }

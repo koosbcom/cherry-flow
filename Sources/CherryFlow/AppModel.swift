@@ -3512,11 +3512,15 @@ extension AppModel {
         let note = stage.kind == .prod && d.isSinglePR ? withMergedLines(note: rawNote, comments: cardTexts(card)) : rawNote
         // Step 13: the record always says which code went to production.
         if let problem = prodApprovalProblem(stage.kind, pins: pins) { say(problem); return }
-        // CF-632: approving dev deletes its test link; CherryCore decides which one.
-        let testLinkToDelete = testLinkToDeleteOnApproval(stage)
         Task {
             guard await postComment(card, stageApprovalAnswer(pins: pins)) else { return }
-            edit { $0.approveStage(id, pins: pins, link: link, now: Date(), note: note.isEmpty ? nil : note) }
+            // CF-632: approving dev deletes its test link. CherryCore picks it in the same change that records the approval, so a
+            // deploy that finishes while the comment is posted is either picked here or, once dev is decided, torn down on its own.
+            var testLinkToDelete: String?
+            edit { book in
+                testLinkToDelete = book.deliverables.first { $0.id == id }?.awaiting.flatMap { $0.kind == stage.kind ? testLinkToDeleteOnApproval($0) : nil }
+                book.approveStage(id, pins: pins, link: link, now: Date(), note: note.isEmpty ? nil : note)
+            }
             if let testLinkToDelete { deleteTestLinkOnApproval(id, linkID: testLinkToDelete) }
             notifier?.remove(["deliverable-\(id)"])
             guard let after = book.deliverables.first(where: { $0.id == id }) else { return }

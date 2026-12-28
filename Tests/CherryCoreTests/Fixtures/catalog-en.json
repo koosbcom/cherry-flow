@@ -1598,6 +1598,9 @@
   "Cancel": {
    "-": "Cancel"
   },
+  "Check the e-mail list: these addresses get the new link.": {
+   "-": "Check the e-mail list: these addresses get the new link."
+  },
   "Copy": {
    "-": "Copy"
   },
@@ -1621,6 +1624,9 @@
   },
   "Deleted": {
    "-": "Deleted"
+  },
+  "Deleting the previous test link…": {
+   "-": "Deleting the previous test link…"
   },
   "Deleting…": {
    "-": "Deleting…"
@@ -1658,17 +1664,26 @@
   "Redeploy": {
    "-": "Redeploy"
   },
+  "Redeploy test link": {
+   "-": "Redeploy test link"
+  },
   "Run cherry-flow env setup to deploy test links.": {
    "-": "Run cherry-flow env setup to deploy test links."
   },
   "Test link": {
    "-": "Test link"
   },
-  "The e-mail list for this project is gone. Delete the link and deploy a new one.": {
-   "-": "The e-mail list for this project is gone. Delete the link and deploy a new one."
+  "The e-mail list could not be saved on this Mac: %@": {
+   "-": "The e-mail list could not be saved on this Mac: %@"
   },
   "The pinned commits changed since this deploy. Redeploy to test them.": {
    "-": "The pinned commits changed since this deploy. Redeploy to test them."
+  },
+  "The previous test link could not be deleted.": {
+   "-": "The previous test link could not be deleted."
+  },
+  "The previous test link could not be deleted: %@": {
+   "-": "The previous test link could not be deleted: %@"
   },
   "The sandbox and its link are removed.": {
    "-": "The sandbox and its link are removed."

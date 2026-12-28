@@ -49,6 +49,18 @@ public struct TestLinkScreen: Equatable, Sendable {
     public var isError = false
     /// Ask the sandbox list for news every 15 s while the panel is open.
     public var polls = false
+    /// Redeploy (or Try again on a failed link) asks for the e-mail list again before it runs, so another list saved for the
+    /// project never gets access unseen.
+    public var redeployAsksEmails = false
+    /// Earlier links still being torn down: each shows until it is deleted, with its reason and Try again when that failed.
+    public var previous: [Previous] = []
+
+    public struct Previous: Equatable, Sendable {
+        public var id: String
+        public var deleting: Bool
+        public var failure: String?
+        public init(id: String, deleting: Bool, failure: String?) { self.id = id; self.deleting = deleting; self.failure = failure }
+    }
 }
 
 /// How often the open panel asks for the link's status while it builds or is being deleted.
@@ -61,9 +73,17 @@ public func testLinkScreen(_ stage: Stage?, currentPins: [String], hasEnvironmen
     guard let stage, stage.kind == .dev else { return nil }
     let open = stage.decided == nil
     let link = stage.testLink
-    if link == nil && !open { return nil }
+    let previous: [TestLinkScreen.Previous] = (stage.outgoingTestLinks ?? []).compactMap { l in
+        switch l.state {
+        case .deleteFailed: TestLinkScreen.Previous(id: l.id, deleting: false, failure: l.failure)
+        case .deleted: nil
+        default: TestLinkScreen.Previous(id: l.id, deleting: true, failure: nil)
+        }
+    }
+    if link == nil && !open && previous.isEmpty { return nil }
 
     var s = TestLinkScreen(status: .none)
+    s.previous = previous
     if let link {
         s.url = link.url; s.expiresAt = link.expiresAt; s.timeToReady = link.timeToReady; s.cost = link.cost
         s.notes = targets.notes(for: link)
@@ -93,6 +113,11 @@ public func testLinkScreen(_ stage: Stage?, currentPins: [String], hasEnvironmen
         s.status = .failed(reason: error); s.isError = true; s.actions = [.retry]
     }
     if s.actions.contains(.deploy), currentPins.isEmpty { s.actions.removeAll { $0 == .deploy }; s.hint = .noPins }
+    if previous.contains(where: \.deleting) { s.polls = true }
+    if previous.contains(where: { !$0.deleting }) { s.isError = true }
+    if let link, link.mode == .emails, s.actions.contains(.redeploy) || (link.state == .failed && s.actions.contains(.retry)) {
+        s.redeployAsksEmails = true
+    }
 
     let local: Set<TestLinkAction> = [.copy, .open]
     if !hasEnvironment {
@@ -118,9 +143,43 @@ extension Deliverable {
     private var openDevIndex: Int? { stages.firstIndex { $0.kind == .dev && $0.decided == nil } }
     private var devStageIndex: Int? { stages.firstIndex { $0.kind == .dev && $0.decided != .skipped } }
 
-    /// Puts a link the cloud just deployed on the open dev stage, in place of the one it replaced. False once dev is decided.
-    @discardableResult public mutating func recordTestLink(_ link: TestLink) -> Bool {
-        guard let i = openDevIndex else { return false }
+    /// Every link of the dev stage: the current one, then those still being torn down.
+    public var devTestLinks: [TestLink] {
+        guard let i = devStageIndex else { return [] }
+        return (stages[i].testLink.map { [$0] } ?? []) + (stages[i].outgoingTestLinks ?? [])
+    }
+
+    /// Changes the link `id`, current or outgoing. False when there is none or `body` changed nothing.
+    private mutating func changeTestLink(_ id: String, _ body: (inout TestLink) -> Bool) -> Bool {
+        guard let i = devStageIndex else { return false }
+        if var l = stages[i].testLink, l.id == id {
+            let changed = body(&l)
+            stages[i].testLink = l
+            return changed
+        }
+        guard var outgoing = stages[i].outgoingTestLinks, let j = outgoing.firstIndex(where: { $0.id == id }) else { return false }
+        let changed = body(&outgoing[j])
+        stages[i].outgoingTestLinks = outgoing
+        return changed
+    }
+
+    /// Puts a link the cloud just deployed on the open dev stage. The link it replaces is followed until it is gone (a
+    /// redeploy has asked the account to delete it). Once dev is decided the new link is not shown as current: it is
+    /// followed as deleting, and false tells the caller to delete it.
+    @discardableResult public mutating func recordTestLink(_ link: TestLink, now: Date) -> Bool {
+        guard let i = devStageIndex else { return false }
+        var outgoing = (stages[i].outgoingTestLinks ?? []).filter { $0.state != .deleted && $0.id != link.id }
+        defer { stages[i].outgoingTestLinks = outgoing.isEmpty ? nil : outgoing }
+        guard i == openDevIndex else {
+            var late = link
+            late.state = .deleting; late.deletingAt = now
+            outgoing.append(late)
+            return false
+        }
+        if var old = stages[i].testLink, old.id != link.id, old.state != .deleted {
+            if old.state.isLive { old.state = .deleting; old.deletingAt = now }
+            outgoing.append(old)
+        }
         stages[i].testLink = link
         return true
     }
@@ -132,12 +191,64 @@ extension Deliverable {
         return true
     }
 
+    /// One status read of link `id`, begun at `readAt`. A read begun before the latest delete started is dropped, so an
+    /// old deleteFailed never undoes Try again; the status counts for the link's own deploy.
+    @discardableResult public mutating func applyTestLinkStatus(_ status: SandboxStatus, readAt: Date, now: Date) -> Bool {
+        changeTestLink(status.id) { l in
+            if let started = l.deletingAt, readAt < started { return false }
+            var s = status
+            s.deploy = l.deploy
+            return l.update(from: SandboxList(statuses: [s], complete: false, readAt: readAt), now: now)
+        }
+    }
+
+    /// Delete, or Try again after a failed delete, on link `id`: it shows deleting from now on.
+    @discardableResult public mutating func startTestLinkDelete(id: String, now: Date) -> Bool {
+        changeTestLink(id) { l in
+            guard l.state.isLive || l.state == .deleteFailed else { return false }
+            l.state = .deleting; l.deletingAt = now; l.deletionInferred = false
+            return true
+        }
+    }
+
     /// A delete that could not be started: the stage shows it with the reason, and Try again starts it once more.
     @discardableResult public mutating func markTestLinkDeleteFailed(id: String, reason: String, now: Date) -> Bool {
-        guard let i = devStageIndex, stages[i].testLink?.id == id else { return false }
-        if stages[i].testLink?.state != .deleting { markTestLinkDeleting(now: now) }
-        return updateTestLink(from: [SandboxStatus(id: id, state: .deleteFailed, failure: reason)], now: now)
+        if devTestLinks.first(where: { $0.id == id })?.state != .deleting { startTestLinkDelete(id: id, now: now) }
+        return applyTestLinkStatus(SandboxStatus(id: id, state: .deleteFailed, failure: reason), readAt: now, now: now)
     }
+
+    /// The account said the link is already gone.
+    @discardableResult public mutating func markTestLinkDeleted(id: String, now: Date) -> Bool {
+        if devTestLinks.first(where: { $0.id == id })?.state != .deleting { startTestLinkDelete(id: id, now: now) }
+        return applyTestLinkStatus(SandboxStatus(id: id, state: .deleted), readAt: now, now: now)
+    }
+
+    /// The cost Cost Explorer gave: pending, then estimated, then final, never a step back.
+    @discardableResult public mutating func setTestLinkCost(id: String, cost: TestLinkCost) -> Bool {
+        changeTestLink(id) { l in
+            guard cost.rank > l.cost.rank || (cost.rank == 1 && l.cost.rank == 1), cost != l.cost else { return false }
+            l.cost = cost
+            return true
+        }
+    }
+}
+
+/// The links that reached deleted or deleteFailed between `before` and `after`: the moments the vault hears of.
+public func testLinksEnded(before: Deliverable?, after: Deliverable) -> [TestLink] {
+    let was = Dictionary((before?.devTestLinks ?? []).map { ($0.id, $0.state) }, uniquingKeysWith: { a, _ in a })
+    return after.devTestLinks.filter { ($0.state == .deleted || $0.state == .deleteFailed) && was[$0.id] != $0.state }
+}
+
+/// The links whose status the open panel reads every 15 s: building or being deleted.
+public func testLinksToPoll(_ d: Deliverable) -> [TestLink] {
+    d.devTestLinks.filter { $0.state == .building || $0.state == .deleting }
+}
+
+/// Cost Explorer bills each request: ask at most hourly per link, once it has run (not while building), until final.
+public func testLinkCostDue(_ link: TestLink, lastAsked: Date?, now: Date) -> Bool {
+    if link.state == .building { return false }
+    if case .final = link.cost { return false }
+    return lastAsked.map { now.timeIntervalSince($0) >= 3600 } ?? true
 }
 
 // MARK: The vault
@@ -155,11 +266,11 @@ public func testLinkFacts(_ link: TestLink) -> String {
     return "Access: \(access). Time to ready: \(ready). Cost: \(cost)."
 }
 
-/// Approving dev deleted its test link (or the delete could not start, with AWS's sentence).
+/// A test link reached its end: deleted, or its delete failed with AWS's sentence. Written once the account says so.
 public func testLinkDeletedEvent(_ d: Deliverable, link: TestLink, failure: String?, at: Date) -> VaultEvent {
     let outcome = failure == nil ? "deleted" : "delete-failed"
     let id = "testlink/\(d.id)/\(link.id)/\(outcome)"
-    let what = failure == nil ? "test link deleted on dev approval" : "test link delete failed on dev approval"
+    let what = failure == nil ? "test link deleted" : "test link delete failed"
     let text = testLinkFacts(link) + (failure.map { " Delete failed: \($0)" } ?? "")
     return VaultEvent(id: id, project: d.project, message: "\(d.feature): \(what)",
                       changes: [.log(line: decisionLine(at: at, card: d.feature, what: what, text: text, id: id), id: id)], at: at)
@@ -172,12 +283,13 @@ public func testLinkEnvironmentExists(support: URL) -> Bool {
     FileManager.default.fileExists(atPath: testLinkEnvironmentFile(support: support).path)
 }
 
-/// `<support>/test-link-emails/<project>.json`. The name is escaped, so a project never reaches outside the folder.
+/// `<support>/test-link-emails/<project>.json`. Only lowercase ASCII letters, digits, `-` and `_` stay as they are; every
+/// other byte (capitals, accents, `.`, `/`, `%`, spaces) becomes `%XX`. So the name never leaves the folder, and two projects
+/// never share a file on a disk that ignores case or Unicode normalization.
 public func testLinkEmailsFile(support: URL, project: String) -> URL {
-    var allowed = CharacterSet.alphanumerics
-    allowed.insert(charactersIn: " -_")
-    let name = project.addingPercentEncoding(withAllowedCharacters: allowed) ?? "project"
-    return support.appendingPathComponent("test-link-emails", isDirectory: true).appendingPathComponent(name + ".json")
+    let plain = Set("abcdefghijklmnopqrstuvwxyz0123456789-_".utf8)
+    let name = project.utf8.map { plain.contains($0) ? String(UnicodeScalar($0)) : String(format: "%%%02X", $0) }.joined()
+    return support.appendingPathComponent("test-link-emails", isDirectory: true).appendingPathComponent((name.isEmpty ? "%" : name) + ".json")
 }
 
 /// Addresses split on new lines, commas, semicolons and spaces, trimmed, lowercased and kept once each, in order.

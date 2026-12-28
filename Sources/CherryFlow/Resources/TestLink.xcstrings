@@ -154,6 +154,23 @@
         }
       }
     },
+    "Check the e-mail list: these addresses get the new link.": {
+      "comment": "Help on the redeploy sheet of an e-mail-list link.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the e-mail list: these addresses get the new link."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confira a lista de e-mails: estes endereços recebem o novo link."
+          }
+        }
+      }
+    },
     "Copy": {
       "comment": "Copies the test link.",
       "localizations": {
@@ -286,6 +303,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Apagado"
+          }
+        }
+      }
+    },
+    "Deleting the previous test link…": {
+      "comment": "An earlier link, replaced by a redeploy or finished after approval, is being deleted.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleting the previous test link…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagando o link de teste anterior…"
           }
         }
       }
@@ -494,6 +528,23 @@
         }
       }
     },
+    "Redeploy test link": {
+      "comment": "Sheet title: confirms the e-mail list before a redeploy.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redeploy test link"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redeploy do link de teste"
+          }
+        }
+      }
+    },
     "Run cherry-flow env setup to deploy test links.": {
       "comment": "Hint when environment.json is missing; cherry-flow env setup is a command, not translated.",
       "localizations": {
@@ -528,19 +579,19 @@
         }
       }
     },
-    "The e-mail list for this project is gone. Delete the link and deploy a new one.": {
-      "comment": "Redeploy of an e-mail-list link when the saved list is missing.",
+    "The e-mail list could not be saved on this Mac: %@": {
+      "comment": "The argument is the system's reason.",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The e-mail list for this project is gone. Delete the link and deploy a new one."
+            "value": "The e-mail list could not be saved on this Mac: %@"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A lista de e-mails deste projeto sumiu. Apague o link e publique um novo."
+            "value": "Não foi possível salvar a lista de e-mails neste Mac: %@"
           }
         }
       }
@@ -558,6 +609,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Os commits fixados mudaram desde este deploy. Faça o redeploy para testá-los."
+          }
+        }
+      }
+    },
+    "The previous test link could not be deleted.": {
+      "comment": "An earlier link's delete failed with no reason given.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The previous test link could not be deleted."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível apagar o link de teste anterior."
+          }
+        }
+      }
+    },
+    "The previous test link could not be deleted: %@": {
+      "comment": "An earlier link's delete failed; the argument is the reason, in English from AWS.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The previous test link could not be deleted: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível apagar o link de teste anterior: %@"
           }
         }
       }

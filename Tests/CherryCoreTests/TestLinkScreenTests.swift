@@ -293,7 +293,9 @@ import Testing
     @Test("CF-632 F1 approval picks the live link in the same change that records it") func approvalPicksLink() throws {
         var (book, id) = bookAwaitingDev(link(.ready))
         #expect(book.deliverables[0].awaiting?.kind == .dev)
-        let picked = book.approveStageDeletingTestLink(id, pins: Self.pins, link: nil, now: noon)
+        // As AppModel.approveStage does it, in one change: pick the link, then record the approval.
+        let picked = book.deliverables[0].awaiting.flatMap(testLinkToDeleteOnApproval)
+        book.approveStage(id, pins: Self.pins, link: nil, now: noon)
         #expect(picked == Self.linkID)
         #expect(book.deliverables[0].stages[1].decided == .approved)
         #expect(book.deliverables[0].stages[1].testLink?.state == .deleting)
@@ -302,7 +304,9 @@ import Testing
     @Test("CF-632 F2 approving dev keeps a link whose delete failed as it is, reason and Try again") func approveKeepsDeleteFailed() throws {
         var (book, id) = bookAwaitingDev(link(.deleteFailed, failure: "Bucket not empty"))
         #expect(book.deliverables[0].awaiting?.kind == .dev)
-        let picked = book.approveStageDeletingTestLink(id, pins: Self.pins, link: nil, now: noon)
+        // As AppModel.approveStage does it, in one change: pick the link, then record the approval.
+        let picked = book.deliverables[0].awaiting.flatMap(testLinkToDeleteOnApproval)
+        book.approveStage(id, pins: Self.pins, link: nil, now: noon)
         #expect(picked == nil)
         #expect(book.deliverables[0].stages[1].testLink?.state == .deleteFailed)
         #expect(book.deliverables[0].stages[1].testLink?.failure == "Bucket not empty")
