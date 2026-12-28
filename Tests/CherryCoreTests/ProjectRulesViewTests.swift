@@ -62,6 +62,8 @@ import Testing
          "When a delivery ends, an agent creates and dispatches one card that improves only the code that delivery changed."),
         ("Lint required",
          "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up."),
+        ("Operator answers technical decisions",
+         "Answers technical questions on cards with evidence. Decisions that are yours come to Decisions with a recommendation."),
     ]
 
     @Test("AC2 Rules… shows every rule switch in order with its description")
@@ -94,6 +96,27 @@ import Testing
             #expect(golden[key] == ["-": key], "\(key)")
         }
         #expect(strings["Publish a GitHub release when work merges"] == nil)
+    }
+
+    @Test("ProjectRules table has en and pt-BR for the Operator rule")
+    func operatorRuleTranslated() throws {
+        let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/ProjectRules.xcstrings")
+        let strings = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["strings"] as? [String: Any] ?? [:]
+        let expected = [
+            "Operator answers technical decisions": "O Operator responde decisões técnicas",
+            "Answers technical questions on cards with evidence. Decisions that are yours come to Decisions with a recommendation.":
+                "Responde as perguntas técnicas dos cards com provas. As decisões que são suas chegam em Decisões com recomendação.",
+        ]
+        for (key, pt) in expected {
+            let localizations = (strings[key] as? [String: Any])?["localizations"] as? [String: Any]
+            func unit(_ language: String) -> [String: Any]? {
+                (localizations?[language] as? [String: Any])?["stringUnit"] as? [String: Any]
+            }
+            #expect(unit("en")?["value"] as? String == key, "\(key)")
+            #expect(unit("en")?["state"] as? String == "translated", "\(key)")
+            #expect(unit("pt-BR")?["value"] as? String == pt, "\(key)")
+            #expect(unit("pt-BR")?["state"] as? String == "translated", "\(key)")
+        }
     }
 
     @Test("CF-469 saving tells auto-merge, then lint, what changed, each from its own file")

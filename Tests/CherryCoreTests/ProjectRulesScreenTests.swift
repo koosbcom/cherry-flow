@@ -88,6 +88,45 @@ private func opened(_ project: String, _ url: URL) -> ProjectRulesScreen {
         #expect(!off.autoMergeFeature && off.autoMergeFeatureSince == nil)
     }
 
+    @Test("ProjectRulesScreen shows Operator off by default") func operatorOffByDefault() {
+        let url = rulesFile(); defer { cleanUp(url) }
+        let screen = opened("Storefront", url)
+        #expect(screen.operator == false)
+        #expect(screen.canSave == false)
+        #expect(FileManager.default.fileExists(atPath: url.path) == false)
+    }
+
+    @Test("toggle writes operator and operatorSince") func operatorToggle() throws {
+        let url = rulesFile(); defer { cleanUp(url) }
+        var screen = opened("Storefront", url)
+        screen.operator = true
+        #expect(screen.canSave)
+        screen.save(now: ago(30))
+        #expect(screen.problem == nil && !screen.canSave)
+        let on = try #require(ProjectRulesBook.load(url: url)["Storefront"])
+        #expect(on.operator && on.operatorSince == ago(30))
+        #expect(!on.release && !on.autoMerge && !on.autoMergeFeature && !on.refactor && !on.lint)
+        let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [String: Any]]
+        #expect(raw?["Storefront"]?["operator"] as? Bool == true)
+        #expect(raw?["Storefront"]?["operatorSince"] != nil)
+
+        // Staying on keeps the first date.
+        var again = opened("Storefront", url)
+        #expect(again.operator)
+        again.text = "Keep PRs small"
+        again.save(now: noon)
+        #expect(ProjectRulesBook.load(url: url)["Storefront"]?.operatorSince == ago(30))
+
+        again.operator = false
+        #expect(again.canSave)
+        again.save(now: noon)
+        let off = try #require(ProjectRulesBook.load(url: url)["Storefront"])
+        #expect(!off.operator && off.operatorSince == nil)
+        let rawOff = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [String: Any]]
+        #expect(rawOff?["Storefront"]?["operator"] as? Bool == false)
+        #expect(rawOff?["Storefront"]?["operatorSince"] == nil)
+    }
+
     @Test("D3 refactor and lint each enable Save and are written with their dates; turning one off clears it") func refactorAndLint() throws {
         let url = rulesFile(); defer { cleanUp(url) }
         var screen = opened("Storefront", url)
