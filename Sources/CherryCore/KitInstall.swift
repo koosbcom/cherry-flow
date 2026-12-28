@@ -27,7 +27,10 @@ private let nativeAgentsMarkers = [
     ("lib/engine.mjs", #"const both = /(?<![\p{L}\p{M}\p{N}_])DECISION:/u.test(reply)"#),
     ("lib/engine.mjs", "characters, cut here. The whole text is in thread"),
     // The Trello cut keeps each surrogate pair (an emoji) whole.
-    ("lib/engine.mjs", "const pairHalf = (i, high) =>")
+    ("lib/engine.mjs", "const pairHalf = (i, high) =>"),
+    // The Operator answers or escalates the decider's questions when the project's rule is on (CF-645).
+    ("lib/engine.mjs", "async function operatorDone(card, s, d, text)"),
+    ("lib/operator.mjs", "export function operatorOn(")
 ]
 
 private func nativeAgentsInstalled(dispatcher: URL, kit: URL, files: FileManager) -> Bool {

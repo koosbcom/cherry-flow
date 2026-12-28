@@ -413,6 +413,112 @@ export const deciderEngine = [
       return needSergio(card, s, \`\${ask}\\nDecider escalated: \${why}\`, d.resume);`]],
 ];
 
+// The Operator (CF-645): with the project's `operator` rule on, a question for the decider goes to the Operator in the
+// decider's slot, with the same counters, quota wait and session swap, its own prompt and a quiet window of 60 minutes
+// saved in s.operator. With the rule off, decide() and the deciding step run as before. Every pair is anchored on text
+// this kit already installs (CF-638 included) and inserts next to it, so the pairs before them still read as installed.
+export const operatorEngine = [
+  ['  async function decide(card, s, ask, resume, kind = "question", findings = "") {\n    const rc = rcOf(s);',
+    `  // ---- Operator (CF-645) ----
+  const operatorKit = () => import("./operator.mjs");
+  const operatorAgents = t3;
+  const OPERATOR_QUIET_MS = 60 * 60 * 1000;
+  async function operatorSupport() {
+    if (cfg.supportDir) return cfg.supportDir;
+    const { homedir } = await import("node:os");
+    return \`\${homedir()}/Library/Application Support/Cherry Flow\`;
+  }
+  // The dispatcher's "- line" lists (decisions, findings) as items, without the "none" placeholder.
+  const operatorLines = (text) => String(text ?? "").split("\\n").map((line) => line.replace(/^\\s*-\\s+/, "").trim())
+    .filter((line) => line && line !== "none");
+
+  // The quiet window of this question: the saved one when the same question starts again (a session swap or a quota
+  // retry), a new one when the rule is on, otherwise none. A window a question left without an end is recorded as failed.
+  async function operatorFor(card, s, ask) {
+    if (s.operator && s.decision?.ask === ask) return s.operator;
+    if (s.operator) await operatorEnd(card, s, s.decision || {}, "failed", { reason: "The question ended before the Operator finished." });
+    const { operatorOn } = await operatorKit();
+    if (!operatorOn({ support: await operatorSupport(), repo: s.repo, business: s.business })) return null;
+    const at = now();
+    return { until: new Date(at + OPERATOR_QUIET_MS).toISOString(), startedAt: new Date(at).toISOString() };
+  }
+
+  // The agents with one change: the session starts with the card's context and the Operator's prompt, not the decider's.
+  function operatorAgent(card, s, ask, kind, findings) {
+    return Object.create(operatorAgents, { start: { value: async (args) => {
+      const { operatorPrompt } = await operatorKit();
+      const prompt = operatorPrompt({ ask, kind, findings: operatorLines(findings), decisions: operatorLines(await decisionsOf(card)) });
+      const context = [\`Card: \${card.name || s.shortLink}\${card.shortUrl ? \` (\${card.shortUrl})\` : ""}\`, \`Repo: \${s.repo || "unknown"}\`, \`PR: \${s.pr || "none yet"}\`];
+      return operatorAgents.start({ ...args, prompt: \`\${context.join("\\n")}\\n\\n\${prompt}\` });
+    } } });
+  }
+
+  // One line in operator/runs.jsonl per run that ended, written after the card moved on, then the window is gone. A
+  // session swap is not an end, so a swapped run still writes one line.
+  async function operatorEnd(card, s, d, outcome, fields = {}) {
+    const window = s.operator;
+    delete s.operator;
+    if (!window) return;
+    const record = { v: 1, id: \`op-\${s.shortLink}-\${Date.parse(window.startedAt)}\`, card: s.shortLink, project: s.business ?? null,
+      repo: s.repo ?? null, at: window.startedAt, endedAt: new Date(now()).toISOString(), question: d.ask ?? null, outcome,
+      category: null, reason: null, evidence: [], answer: null, recommendation: null, options: [], split: null,
+      thread: d.thread ?? null, ...fields };
+    if (typeof card.idBoard === "string" && card.idBoard) record.board = card.idBoard;
+    try { (await operatorKit()).appendRun(await operatorSupport(), record); }
+    catch (error) { log({ card: s.shortLink, warn: \`operator runs: \${error.message}\` }); }
+  }
+
+  // Past the window (an unreadable time counts as past), the session stops and the question reaches Decisions as before.
+  async function operatorTimedOut(card, s, d) {
+    const until = Date.parse(s.operator.until);
+    if (Number.isFinite(until) && now() <= until) return false;
+    for (const verb of ["stop", "settle"]) {
+      try { await act(\`\${verb} operator \${d.thread}\`, () => t3[verb]?.(d.thread)); }
+      catch (error) { log({ card: s.shortLink, warn: \`operator \${verb}: \${error.message}\` }); }
+    }
+    await needSergio(card, s, d.ask, d.resume);
+    await operatorEnd(card, s, d, "timedOut", { reason: "The Operator did not finish within 60 minutes." });
+    return true;
+  }
+
+  // The Operator's run ended: an answer is posted and resumes the waiting agent as a DECISION does; an escalation goes
+  // to Decisions in the contract format.
+  async function operatorDone(card, s, d, text) {
+    const { parseOperator, formatAnswer, formatEscalation } = await operatorKit();
+    const r = parseOperator(text, d.ask);
+    await act(\`settle operator \${d.thread}\`, () => t3.settle(d.thread));
+    if (r.kind === "answer") {
+      await say(card, formatAnswer(r));
+      await deliver(card, s, r.answer, d.resume, "the Operator");
+      return operatorEnd(card, s, d, "answered", { answer: r.answer, evidence: r.evidence });
+    }
+    await needSergio(card, s, formatEscalation(r), d.resume);
+    return operatorEnd(card, s, d, "escalated", { category: r.category, reason: r.reason ?? null, evidence: r.evidence,
+      recommendation: r.recommendation, options: r.options, split: r.split });
+  }
+
+  async function decide(card, s, ask, resume, kind = "question", findings = "") {
+    const rc = rcOf(s);
+    const operatorWindow = await operatorFor(card, s, ask);
+    const t3 = operatorWindow ? operatorAgent(card, s, ask, kind, findings) : operatorAgents;`],
+  ["    s.decision = { thread: tid, ask, resume, kind, findings };",
+    "    s.decision = { thread: tid, ask, resume, kind, findings };\n    if (operatorWindow) { s.operator = operatorWindow; save(); }"],
+  ["    async deciding(card, s) {",
+    "    async deciding(card, s) {\n      if (s.operator && (await operatorTimedOut(card, s, s.decision))) return;"],
+  ["      // The decider's closed format: the last non-empty line is \"DECISION: …\" or \"ESCALATE: …\". Anything else (no reply,",
+    "      if (s.operator) return operatorDone(card, s, d, await t3.read(d.thread));\n      // The decider's closed format: the last non-empty line is \"DECISION: …\" or \"ESCALATE: …\". Anything else (no reply,"],
+  ["return needSergio(card, s, `${d.ask} (decider could not run: ${st.lastError || st.state})`, d.resume);",
+    "{\n        await needSergio(card, s, `${d.ask} (decider could not run: ${st.lastError || st.state})`, d.resume);\n        return operatorEnd(card, s, d, \"failed\", { reason: `The Operator could not run: ${st.lastError || st.state}` });\n      }"],
+  ["      catch (error) { log({ warn: `agent limits: ${error.message}` }); }\n    }",
+    `      catch (error) { log({ warn: \`agent limits: \${error.message}\` }); }
+    }
+    // Runs older than 90 days leave operator/runs.jsonl, at most once a day (CF-645).
+    if (!dry) {
+      try { (await operatorKit()).pruneRuns(await operatorSupport(), new Date(now())); }
+      catch (error) { log({ warn: \`operator runs: \${error.message}\` }); }
+    }`],
+];
+
 export function patch(source, file, edits) {
   const installedEdits = [];
   for (const [before, after, earlier = []] of edits) {
@@ -452,7 +558,7 @@ function readIfPresent(path) {
 export const patches = [
   ["lib/overrides.mjs", overrides],
   ["lib/providers.mjs", providers],
-  ["lib/engine.mjs", [...engine, ...additionalEngine, ...lostSessionEngine, ...deciderEngine]],
+  ["lib/engine.mjs", [...engine, ...additionalEngine, ...lostSessionEngine, ...deciderEngine, ...operatorEngine]],
   ["dispatcher.mjs", dispatcher],
 ];
 
@@ -469,8 +575,17 @@ export function run([mode, dir, extra], files = patches, { upgrade = taskCloneUp
     throw new Error("lib/agents.mjs already exists with different contents");
   }
 
+  // The Operator's module (CF-645) is installed whole, next to the adapter; a different file there is never replaced.
+  const operatorModule = join(dir, "lib/operator.mjs");
+  const operatorSource = readFileSync(new URL("operator.mjs", import.meta.url), "utf8");
+  const existingOperator = readIfPresent(operatorModule);
+  if (existingOperator !== undefined && existingOperator !== operatorSource) {
+    throw new Error("lib/operator.mjs already exists with different contents");
+  }
+
   const changes = [];
   if (existingAdapter === undefined || earlierAdapter) changes.push({ path: adapter, output: adapterSource, mode: 0o644 });
+  if (existingOperator === undefined) changes.push({ path: operatorModule, output: operatorSource, mode: 0o644 });
   for (const [file, edits] of files) {
     const path = join(dir, file);
     const source = readFileSync(path, "utf8");

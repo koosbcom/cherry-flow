@@ -116,8 +116,8 @@ for file in dispatcher.mjs lib/engine.mjs lib/providers.mjs lib/overrides.mjs; d
 done
 ```
 
-The restored dispatcher does not import `lib/agents.mjs`. Keep the backups for
-another installation.
+The restored dispatcher does not import `lib/agents.mjs` or `lib/operator.mjs`.
+Keep the backups for another installation.
 
 ## Operator
 
@@ -257,6 +257,43 @@ While the Operator works on a question, the dispatcher keeps it quiet: the
 card's state holds `s.operator.until`, an absolute ISO 8601 time 60 minutes
 after the run started. A restart never extends it. After that time the question
 reaches the owner as before.
+
+### In the dispatcher
+
+The kit installs `operator.mjs` as `lib/operator.mjs`, as it installs
+`lib/agents.mjs`, and refuses to replace a `lib/operator.mjs` with other
+contents. The engine changes only where a question goes to the decider:
+
+- `decide()` reads the rule on every new question (`operatorOn` with the
+  card's repo and project). With the rule on, the decider's session starts with
+  `operatorPrompt` in place of the decider's prompt, and the card's state gets
+  `s.operator = { until, startedAt }`, saved with the start. Everything else is
+  the decider's: `providers.pick("decider", …)`, the quota wait, the
+  `maxDecisions` and `maxRulings` caps (a question past the cap reaches the
+  owner without the Operator) and the session swap. The same question started
+  again, after a session swap or a quota retry, keeps its window and does not
+  count as a second decision.
+- In the `deciding` step, a question past `until` (or with an unreadable
+  `until`) stops its session and reaches Decisions as the plain question, as it
+  does today. When the session is idle, `parseOperator` reads its output. An
+  answer is posted as the `Operator answer:` comment (`formatAnswer`) and goes
+  to the waiting agent as a decider's `DECISION:` does (`Answer from the
+  Operator: <answer>`), so nothing is asked and the app notifies nothing. An
+  escalation goes to Decisions through the usual ask, whose text is exactly the
+  `formatEscalation` block; the agent is not resumed.
+- Every run that ends writes one line to `operator/runs.jsonl` with `appendRun`:
+  `answered`, `escalated`, `timedOut`, or `failed` when the session fails or the
+  question left the `deciding` step another way (recorded when the card's next
+  question starts). A session swap is not an end, so a swapped run writes one
+  line. The line carries `board`, the card's `idBoard`, when the card has one.
+  The line is written after the card moved on; a write that fails is logged and
+  never stops the card.
+- Each tick runs `pruneRuns`, which works at most once per local day.
+
+With the rule off, none of this runs: the same question gives the same
+comments, state and agent calls as the engine without the Operator. The engine
+reads the rule and the runs under `~/Library/Application Support/Cherry Flow`;
+tests set `cfg.supportDir` instead.
 
 ## Tests
 
