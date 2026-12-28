@@ -1096,6 +1096,16 @@
         }
       }
     },
+    "Recommended by the Operator." : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recomendado pelo Operator."
+          }
+        }
+      }
+    },
     "Recommended by the agent that looked into it." : {
       "localizations" : {
         "pt-BR" : {
@@ -1216,6 +1226,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Algumas tarefas precisam de acessos que este Mac não tem"
+          }
+        }
+      }
+    },
+    "Split into cards in Chat" : {
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dividir em cards no Chat"
           }
         }
       }

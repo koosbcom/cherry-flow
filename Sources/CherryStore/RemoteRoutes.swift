@@ -30,7 +30,9 @@ extension Router {
         // CF-287: an approval sent back to the builder on the Mac (send-backs.json) leaves the iPad too, as on the Mac.
         let folder = support ?? devices?.file.deletingLastPathComponent()
         let ledger = folder.flatMap { try? Data(contentsOf: sendBackLedgerFile(folder: $0)) }.flatMap { try? JSONDecoder().decode(SendBackLedger.self, from: $0) } ?? SendBackLedger()
-        let shown = withoutSentBack(snapshot.decisions, ledger: ledger)
+        // CF-643: nothing of the Operator's can be used from the paired iPad, so its decisions stay on the Mac. They go before
+        // the checks below, which may rebuild a decision (a question being checked) without saying where it came from.
+        let shown = withoutSentBack(snapshot.decisions, ledger: ledger).filter { !$0.fromOperator }
         let decisions: [[String: Any]] = data == nil ? [] : withPendingApprovals(shown, offered: questionCheckedDecisions(conflictCheckedDecisions(
             shown,
             cards: data?.cards ?? [:],
@@ -39,12 +41,12 @@ extension Router {
             baseHeads: ledger.baseHeads,
             now: now()
         ), cards: data?.cards ?? [:], ledger: ledger, now: now())).compactMap { d in
-            guard let card = d.card else { return nil }
+            guard let card = d.card, !d.fromOperator else { return nil }
             // The options the Mac shows: a reply nobody would read, or that would be misread, is left out.
             var recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
             // On a question that resumes to the checks, only the Mac passes an answer's text on to the builder.
             if case .copyAndOpen(let text)? = recommended?.action, case .yes(let w) = d.answer, w.resumeTo == "ci", carriesConflict(text) { recommended = nil }
-            let options = (recommended.map { [Router.option($0, recommended: true)] } ?? []) + d.alternatives.filter(d.offers).map { Router.option($0, recommended: false) }
+            let options = (recommended.map { [Router.option($0, recommended: true)] } ?? []) + d.alternatives.filter { d.offers($0) && !Router.macOnly($0) }.map { Router.option($0, recommended: false) }
             var window: Any = NSNull()
             if case .yes(let w) = d.answer { window = Router.window(w) }
             let escalated = d.kind == .question && ledger.conflictHelp[card.id] != nil
@@ -62,9 +64,13 @@ extension Router {
         case .openPR(let url): out["action"] = "openPR"; out["url"] = url.absoluteString
         case .openCard: out["action"] = "openCard"
         case .openCredentials: break // CF-308: only the Mac app makes it, never from snapshot.decisions
+        case .openChat: break // CF-643: left out by `macOnly`
         }
         return out
     }
+
+    /// CF-643: the Operator's Split opens the Mac's Chat, which the paired iPad has no way to reach.
+    static func macOnly(_ o: DecisionOption) -> Bool { if case .openChat = o.action { true } else { false } }
 
     /// The Mac's limit when it reads a card's comments from Trello (`TrelloReader.comments`).
     static let commentsRead = 200

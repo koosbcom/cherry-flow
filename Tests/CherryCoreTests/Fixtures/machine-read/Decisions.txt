@@ -12,6 +12,7 @@ Verifier failed it # part of a dispatcher ask, matched by classify and failedRev
 The builder disputes # part of a dispatcher ask, matched by classify
 Dispatcher | Sergio ask: # the dispatcher's signature on an ask comment, matched by latestAsk
 Reply with a comment on this card; I pass it on and resume. # the dispatcher's closing line, removed by latestAsk
+Why it is yours: # label of the Operator's escalation block (CF-643), shown as the Operator wrote it, like the rest of its ask
 # Decisions.swift: replies posted on the card for the dispatcher to read.
 retry # reply text posted to the card; the dispatcher only understands this word while starting
 go on waiting # reply text posted to the card for the dispatcher
