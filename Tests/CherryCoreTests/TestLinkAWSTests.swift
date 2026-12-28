@@ -1,0 +1,575 @@
+import Foundation
+import Testing
+@testable import CherryCore
+
+// CF-631: deploy, extend, redeploy, delete, status and cost of a test link against a fake aws, git and account.
+// Every id, account, address and repo here is invented.
+
+/// A fake shell: git makes the clone folder and the zip, aws answers from a small in-memory account.
+private final class FakeCloud: CommandRunner, @unchecked Sendable {
+    var commands: [[String]] = []
+    /// The text of every `file://` argument, read while the file still existed.
+    var files: [String: String] = [:]
+    /// cherry-preview-sandboxes, raw DynamoDB JSON per id.
+    var items: [String: [String: Any]] = [:]
+    var counter = 41
+    var stackExists = true
+    var stackStatus = "CREATE_COMPLETE"
+    var kvsValue: String? = #"{"exp":1796904000,"mode":"emails"}"#
+    var accessExists = true
+    var costAnswer = #"{"ResultsByTime":[]}"#
+    /// "service operation" -> how many more calls fail, and with what.
+    var failing: [String: (times: Int, err: String)] = [:]
+
+    func run(_ args: [String], in dir: URL) -> CommandResult {
+        commands.append(args)
+        for arg in args where arg.hasPrefix("file://") {
+            files[arg] = (try? String(contentsOfFile: String(arg.dropFirst(7)), encoding: .utf8)) ?? ""
+        }
+        let ok = { (out: String) in CommandResult(status: 0, out: out, err: "") }
+        func value(_ flag: String) -> String? {
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        func text(_ flag: String) -> String {
+            let raw = value(flag) ?? ""
+            return raw.hasPrefix("file://") ? files[raw] ?? "" : raw
+        }
+        func object(_ flag: String) -> [String: Any] {
+            (try? JSONSerialization.jsonObject(with: Data(text(flag).utf8))) as? [String: Any] ?? [:]
+        }
+        let key = args.count > 2 ? "\(args[1]) \(args[2])" : args.joined(separator: " ")
+        if args.first == "git" { return git(args) }
+        if var f = failing[key], f.times > 0 {
+            f.times -= 1
+            failing[key] = f
+            return CommandResult(status: 254, out: "", err: f.err)
+        }
+        guard args.first == "aws" else { return CommandResult(status: 127, out: "", err: "unexpected \(args)") }
+        switch key {
+        case "s3api put-object": return ok(#"{"ETag":"\"e1\""}"#)
+        case "dynamodb update-item":
+            let id = ((object("--key")["id"] as? [String: Any])?["S"] as? String) ?? ""
+            if id == "counter#rulePriority" {
+                counter += 1
+                return ok(#"{"Attributes":{"rulePriority":{"N":"\#(counter)"}}}"#)
+            }
+            guard value("--table-name") == "cherry-preview-sandboxes" else {
+                if (value("--condition-expression") ?? "").contains("attribute_exists"), !accessExists {
+                    return CommandResult(status: 254, out: "", err: "An error occurred (ConditionalCheckFailedException) when calling the UpdateItem operation: The conditional request failed")
+                }
+                return ok("{}")
+            }
+            let values = object("--expression-attribute-values")
+            let expression = value("--update-expression") ?? ""
+            if expression.contains("expiresAt"), let exp = values[":exp"] { items[id]?["expiresAt"] = exp }
+            if let status = values[":deleting"] { items[id]?["status"] = status; items[id]?["deletingAt"] = values[":now"] }
+            return ok("{}")
+        case "dynamodb put-item":
+            let item = object("--item")
+            if let id = (item["id"] as? [String: Any])?["S"] as? String { items[id] = item }
+            return ok("{}")
+        case "dynamodb get-item":
+            let id = ((object("--key")["id"] as? [String: Any])?["S"] as? String) ?? ""
+            guard let item = items[id] else { return ok("{}") }
+            let data = try? JSONSerialization.data(withJSONObject: ["Item": item])
+            return ok(String(data: data ?? Data(), encoding: .utf8) ?? "{}")
+        case "scheduler create-schedule", "scheduler update-schedule":
+            return ok(#"{"ScheduleArn":"arn:aws:scheduler:us-east-1:111122223333:schedule/cherry-preview/x"}"#)
+        case "codebuild start-build": return ok(#"{"build":{"id":"cherry-preview-builder:0001"}}"#)
+        case "lambda invoke": return ok(#"{"StatusCode":202}"#)
+        case "cloudformation describe-stacks":
+            guard stackExists else {
+                return CommandResult(status: 254, out: "", err: "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id \(value("--stack-name") ?? "") does not exist")
+            }
+            return ok(#"""
+            {"Stacks":[{"StackName":"\#(value("--stack-name") ?? "")","StackStatus":"\#(stackStatus)","Capabilities":["CAPABILITY_IAM"],
+              "Parameters":[{"ParameterKey":"EnvId","ParameterValue":"x"},{"ParameterKey":"RulePriority","ParameterValue":"42"}],
+              "Tags":[{"Key":"cherry-preview-id","Value":"x"},{"Key":"cherry-preview-expires","Value":"2026-12-10T12:00:00Z"}]}]}
+            """#)
+        case "cloudformation update-stack": return ok(#"{"StackId":"arn:aws:cloudformation:us-east-1:111122223333:stack/x/1"}"#)
+        case "cloudformation wait": return ok("")
+        case "cloudfront-keyvaluestore describe-key-value-store": return ok(#"{"ETag":"KV1"}"#)
+        case "cloudfront-keyvaluestore get-key":
+            guard let kvsValue else {
+                return CommandResult(status: 254, out: "", err: "An error occurred (ResourceNotFoundException) when calling the GetKey operation: key not found")
+            }
+            let data = try? JSONSerialization.data(withJSONObject: ["Key": value("--key") ?? "", "Value": kvsValue])
+            return ok(String(data: data ?? Data(), encoding: .utf8) ?? "{}")
+        case "cloudfront-keyvaluestore put-key":
+            kvsValue = value("--value")
+            return ok(#"{"ETag":"KV2"}"#)
+        case "ce get-cost-and-usage": return ok(costAnswer)
+        default: return CommandResult(status: 127, out: "", err: "unexpected \(args)")
+        }
+    }
+
+    func git(_ args: [String]) -> CommandResult {
+        if args.count > 2, args[1] == "init" {
+            try? FileManager.default.createDirectory(atPath: args.last ?? "", withIntermediateDirectories: true)
+        }
+        let key = args.count > 3 ? "git \(args[3])" : "git \(args[1])"
+        if var f = failing[key], f.times > 0 {
+            f.times -= 1
+            failing[key] = f
+            return CommandResult(status: 128, out: "", err: f.err)
+        }
+        if args.count > 3, args[3] == "archive", let i = args.firstIndex(of: "--output") {
+            FileManager.default.createFile(atPath: args[i + 1], contents: Data("PK".utf8))
+        }
+        return CommandResult(status: 0, out: "", err: "")
+    }
+
+    /// "service operation" of each aws call, and "git <verb>" of each git call, in order.
+    var operations: [String] {
+        commands.map { $0.first == "git" ? "git " + ($0[1] == "init" ? "init" : $0[3]) : "\($0[1]) \($0[2])" }
+    }
+    func calls(_ operation: String) -> [[String]] { zip(operations, commands).filter { $0.0 == operation }.map(\.1) }
+}
+
+private let fixedID = "abcdefghijklmnopqrstuvwxyz"
+private let otherID = "zyxwvutsrqponmlkjihgfedcba"
+private let pins = ["acme/web@0123456789abcdef0123456789abcdef01234567", "acme/api@89abcdef0123456789abcdef0123456789abcdef"]
+private let addresses = ["ana.lima@example.test", "Bruno@Example.Test"]
+
+private let environment = TestLinkEnvironment(
+    profile: "sandbox-test", region: "us-east-1", domain: "preview.example.test",
+    artifactsBucket: "cherry-preview-artifacts-111122223333", sandboxesTable: "cherry-preview-sandboxes",
+    accessTable: "cherry-preview-access", accessKvsArn: "arn:aws:cloudfront::111122223333:key-value-store/kvs-1",
+    reaper: "arn:aws:lambda:us-east-1:111122223333:function:cherry-preview-reaper",
+    schedulerRoleArn: "arn:aws:iam::111122223333:role/cherry-preview-scheduler",
+    builderProject: "cherry-preview-builder", scheduleGroup: "cherry-preview")
+
+private func scratchFolder() -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("cf631-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}
+
+private func cloud(_ fake: FakeCloud, scratch: URL = scratchFolder(), ids: [String] = [fixedID, otherID]) -> TestLinkCloud {
+    let box = IDBox(ids)
+    return TestLinkCloud(runner: fake, environment: environment, scratch: scratch, makeID: { box.next() })
+}
+
+private final class IDBox: @unchecked Sendable {
+    var ids: [String]
+    init(_ ids: [String]) { self.ids = ids }
+    func next() -> String { ids.isEmpty ? "qqqqqqqqqqqqqqqqqqqqqqqqqq" : ids.removeFirst() }
+}
+
+private func epoch(_ date: Date) -> String { String(Int(date.timeIntervalSince1970)) }
+
+/// A sandbox item as the builder would leave it.
+private func item(_ id: String = fixedID, status: String = "ready", created: Date = noon, expires: Date? = nil,
+                  extra: [String: Any] = [:]) -> [String: Any] {
+    var item: [String: Any] = [
+        "id": ["S": id], "status": ["S": status], "mode": ["S": "emails"], "project": ["S": "Storefront"],
+        "deliverable": ["S": "Checkout"], "createdAt": ["N": epoch(created)],
+        "expiresAt": ["N": epoch(expires ?? created.addingTimeInterval(48 * 3600))],
+        "maxExpiresAt": ["N": epoch(created.addingTimeInterval(7 * 24 * 3600))],
+        "previewDomain": ["S": "preview.example.test"],
+    ]
+    for (k, v) in extra { item[k] = v }
+    return item
+}
+
+@Suite struct TestLinkAWSTests {
+    // MARK: deploy
+
+    @Test("deploy: clone, zip, upload, item, access, schedule before start-build, then the link")
+    func deployOrder() throws {
+        let fake = FakeCloud()
+        let link = try cloud(fake).deploy(pins: pins, project: "Storefront", deliverable: "Checkout", expiry: .h48,
+                                          mode: .emails, emails: addresses, now: noon)
+        let ops = fake.operations
+        #expect(ops == ["git init", "git fetch", "git archive", "git init", "git fetch", "git archive",
+                        "s3api put-object", "s3api put-object",
+                        "dynamodb update-item", "dynamodb put-item", "dynamodb update-item",
+                        "scheduler create-schedule", "codebuild start-build"])
+        let schedule = try #require(ops.firstIndex(of: "scheduler create-schedule"))
+        let build = try #require(ops.firstIndex(of: "codebuild start-build"))
+        #expect(schedule < build)
+
+        #expect(link.id == fixedID)
+        #expect(link.url == "https://\(fixedID).preview.example.test")
+        #expect(link.state == .building)
+        #expect(link.mode == .emails && link.emailCount == 2)
+        #expect(link.pins == pins)
+        #expect(link.expiresAt == noon.addingTimeInterval(48 * 3600))
+
+        let keys = fake.calls("s3api put-object").compactMap { $0.firstIndex(of: "--key").map { i in $0[i + 1] } }
+        #expect(keys == ["\(fixedID)/acme-web.zip", "\(fixedID)/acme-api.zip"])
+        let fetch = fake.calls("git fetch")[0]
+        #expect(fetch.contains("https://github.com/acme/web.git") && fetch.contains("0123456789abcdef0123456789abcdef01234567"))
+
+        let stored = try #require(fake.items[fixedID])
+        #expect((stored["status"] as? [String: String])?["S"] == "building")
+        #expect((stored["expiresAt"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(48 * 3600)))
+        #expect((stored["rulePriority"] as? [String: String])?["N"] == "42")
+        #expect((stored["mode"] as? [String: String])?["S"] == "emails")
+        #expect((stored["project"] as? [String: String])?["S"] == "Storefront")
+
+        let create = fake.calls("scheduler create-schedule")[0]
+        #expect(create.contains("cherry-preview-\(fixedID)"))
+        #expect(create.contains("at(2026-12-10T12:00:00)"))
+        #expect(create.joined(separator: " ").contains(environment.reaper))
+        let start = fake.calls("codebuild start-build")[0].joined(separator: " ")
+        #expect(start.contains("ENV_ID") && start.contains(fixedID) && start.contains("PINS"))
+    }
+
+    @Test("deploy: emailHashes go to the access table by update-item SET, never put-item")
+    func emailHashesByUpdate() throws {
+        let fake = FakeCloud()
+        _ = try cloud(fake).deploy(pins: pins, project: "Storefront", deliverable: "Checkout", expiry: .h48,
+                                   mode: .emails, emails: addresses, now: noon)
+        let access = fake.commands.filter { $0.contains(environment.accessTable) }
+        #expect(!access.isEmpty)
+        #expect(access.allSatisfy { $0[2] == "update-item" })
+        #expect(!fake.commands.contains { $0.contains("put-item") && $0.contains(environment.accessTable) })
+        let update = try #require(access.first)
+        let expression = update[try #require(update.firstIndex(of: "--update-expression")) + 1]
+        #expect(expression.contains("SET") && expression.contains("emailHashes"))
+        #expect(!expression.contains("mode") && !expression.contains("exp"))
+        let valuesArg = update[try #require(update.firstIndex(of: "--expression-attribute-values")) + 1]
+        let values = try #require(fake.files[valuesArg])
+        for hash in emailHashes(addresses) { #expect(values.contains(hash)) }
+    }
+
+    @Test("no command argument carries an e-mail, in deploy, redeploy or the CLI")
+    func noEmailInArguments() throws {
+        let fake = FakeCloud()
+        let c = cloud(fake)
+        _ = try c.deploy(pins: pins, project: "Storefront", deliverable: "Checkout", expiry: .h48, mode: .emails, emails: addresses, now: noon)
+        _ = try c.redeploy(id: fixedID, pins: pins, emails: addresses, now: noon.addingTimeInterval(3600))
+
+        let support = scratchFolder()
+        try writeEnvironment(support)
+        let list = support.appendingPathComponent("emails.txt")
+        try addresses.joined(separator: "\n").write(to: list, atomically: true, encoding: .utf8)
+        let result = runEnvCommand(["env", "deploy", "--pins", pins.joined(separator: ","), "--project", "Storefront",
+                                    "--deliverable", "Checkout", "--mode", "emails", "--emails-file", list.path],
+                                   runner: fake, support: support, bundledKit: nil)
+        #expect(result.code == 0, "\(result.output)")
+        let all = fake.commands.flatMap { $0 }.joined(separator: "\n").lowercased()
+        for address in addresses { #expect(!all.contains(address.lowercased())) }
+        #expect(!all.contains("@example.test"))
+        #expect(!result.output.lowercased().contains("@example.test"))
+    }
+
+    @Test("deploy: the temporary clone folder is removed after success and after a failure")
+    func cloneRemoved() throws {
+        let scratch = scratchFolder()
+        let fake = FakeCloud()
+        _ = try cloud(fake, scratch: scratch).deploy(pins: pins, project: "P", deliverable: "D", expiry: .h1, mode: .link, emails: [], now: noon)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
+
+        let failing = FakeCloud()
+        failing.failing["git archive"] = (1, "fatal: not a valid object name")
+        #expect(throws: TestLinkError.self) {
+            _ = try cloud(failing, scratch: scratch).deploy(pins: pins, project: "P", deliverable: "D", expiry: .h1, mode: .link, emails: [], now: noon)
+        }
+        #expect(failing.commands.contains { $0.first == "git" && $0[1] == "init" })
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
+        #expect(!failing.operations.contains("codebuild start-build"))
+    }
+
+    @Test("deploy: a failed start-build hands the id to the reaper and says what happened")
+    func deployFailureCleansUp() throws {
+        let fake = FakeCloud()
+        fake.failing["codebuild start-build"] = (1, "An error occurred (AccessDeniedException) when calling the StartBuild operation: not allowed")
+        do {
+            _ = try cloud(fake).deploy(pins: pins, project: "P", deliverable: "D", expiry: .h1, mode: .link, emails: [], now: noon)
+            Issue.record("deploy should fail")
+        } catch let error as TestLinkError {
+            #expect(error.sentence.contains("not allowed"))
+        }
+        let invoke = try #require(fake.calls("lambda invoke").first)
+        #expect(invoke.contains("Event"))
+        #expect(invoke.joined(separator: " ").contains(fixedID))
+    }
+
+    @Test("deploy: e-mails mode with no readable address, or a bad pin, fails before any AWS call")
+    func deployRefusals() {
+        let fake = FakeCloud()
+        #expect(throws: TestLinkError.self) {
+            _ = try cloud(fake).deploy(pins: pins, project: "P", deliverable: "D", expiry: .h1, mode: .emails, emails: ["not an address"], now: noon)
+        }
+        #expect(throws: TestLinkError.self) {
+            _ = try cloud(fake).deploy(pins: ["acme/web"], project: "P", deliverable: "D", expiry: .h1, mode: .link, emails: [], now: noon)
+        }
+        #expect(fake.commands.isEmpty)
+    }
+
+    // MARK: extend
+
+    @Test("extend: the five places get the same date, the tag before expiresAt, and the date comes back")
+    func extendFivePlaces() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        let to = try cloud(fake).extend(id: fixedID, by: .h24, now: noon.addingTimeInterval(3600))
+        let expected = noon.addingTimeInterval(72 * 3600)
+        #expect(to == expected)
+        let ops = fake.operations
+        let tag = try #require(ops.firstIndex(of: "cloudformation update-stack"))
+        let lastItemWrite = try #require(zip(ops.indices, fake.commands).last {
+            $0.1.count > 2 && $0.1[2] == "update-item" && $0.1.contains("cherry-preview-sandboxes")
+        }?.0)
+        #expect(tag < lastItemWrite)
+        #expect(lastItemWrite == ops.count - 1)
+
+        let update = fake.calls("cloudformation update-stack")[0].joined(separator: " ")
+        #expect(update.contains("cherry-preview-expires") && update.contains("2026-12-11T12:00:00Z"))
+        #expect(update.contains("UsePreviousValue") && update.contains("--use-previous-template"))
+        #expect(fake.calls("scheduler update-schedule")[0].contains("at(2026-12-11T12:00:00)"))
+        let access = fake.commands.first { $0.contains(environment.accessTable) }?.joined(separator: " ") ?? ""
+        #expect(access.contains(epoch(expected)))
+        #expect(!access.contains("mode") && !access.contains("emailHashes"))
+        #expect(fake.kvsValue?.contains(epoch(expected)) == true)
+        #expect(fake.kvsValue?.contains(#""mode":"emails""#) == true)
+        #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(expected))
+    }
+
+    @Test("extend past 7 days sends maxExpiresAt to all five")
+    func extendCapped() throws {
+        let fake = FakeCloud()
+        let created = noon.addingTimeInterval(-6 * 24 * 3600)
+        fake.items[fixedID] = item(created: created, expires: noon.addingTimeInterval(12 * 3600))
+        let to = try cloud(fake).extend(id: fixedID, by: .d7, now: noon)
+        let cap = created.addingTimeInterval(7 * 24 * 3600)
+        #expect(to == cap)
+        #expect(fake.calls("cloudformation update-stack")[0].joined(separator: " ").contains("2026-12-09T12:00:00Z"))
+        #expect(fake.calls("scheduler update-schedule")[0].contains("at(2026-12-09T12:00:00)"))
+        #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(cap))
+        #expect(fake.kvsValue?.contains(epoch(cap)) == true)
+    }
+
+    @Test("extend: a failed tag update is not a success, writes no expiresAt, and running it again completes the five")
+    func extendTagFailsThenRetry() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        fake.failing["cloudformation update-stack"] = (1, "An error occurred (Throttling) when calling the UpdateStack operation: Rate exceeded")
+        let c = cloud(fake)
+        do {
+            _ = try c.extend(id: fixedID, by: .h24, now: noon.addingTimeInterval(3600))
+            Issue.record("extend should fail")
+        } catch let error as TestLinkError {
+            #expect(error.sentence.contains("Rate exceeded"))
+            #expect(!error.sentence.contains("2026-12-11"))
+        }
+        #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(48 * 3600)))
+        #expect(!fake.commands.contains { $0.contains(environment.accessTable) })
+
+        fake.commands = []
+        let to = try c.extend(id: fixedID, by: .h24, now: noon.addingTimeInterval(3700))
+        #expect(to == noon.addingTimeInterval(72 * 3600))
+        let ops = fake.operations
+        #expect(ops.contains("cloudformation update-stack"))
+        #expect(ops.contains("scheduler update-schedule"))
+        #expect(ops.contains("cloudfront-keyvaluestore put-key"))
+        #expect(fake.commands.contains { $0.contains(environment.accessTable) })
+        #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(to))
+    }
+
+    @Test("extend: a failure on any later place is not a success either")
+    func extendLaterFailures() throws {
+        for op in ["scheduler update-schedule", "dynamodb update-item", "cloudfront-keyvaluestore put-key"] {
+            let fake = FakeCloud()
+            fake.items[fixedID] = item()
+            fake.failing[op] = (99, "An error occurred (InternalServerError) when calling it: boom")
+            #expect(throws: TestLinkError.self) { _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon) }
+            #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(48 * 3600)))
+        }
+    }
+
+    @Test("extend: refused while deleting, while the stack does not exist yet, and at the cap")
+    func extendRefusals() {
+        let deleting = FakeCloud()
+        deleting.items[fixedID] = item(status: "deleting")
+        #expect(throws: TestLinkError.self) { _ = try cloud(deleting).extend(id: fixedID, by: .h24, now: noon) }
+
+        let building = FakeCloud()
+        building.items[fixedID] = item(status: "building")
+        building.stackExists = false
+        #expect(throws: TestLinkError.self) { _ = try cloud(building).extend(id: fixedID, by: .h24, now: noon) }
+
+        let capped = FakeCloud()
+        capped.items[fixedID] = item(expires: noon.addingTimeInterval(7 * 24 * 3600))
+        #expect(throws: TestLinkError.self) { _ = try cloud(capped).extend(id: fixedID, by: .h24, now: noon) }
+        for fake in [deleting, building, capped] {
+            #expect(!fake.commands.contains { $0.count > 2 && $0[2] == "update-item" })
+        }
+    }
+
+    // MARK: redeploy and delete
+
+    @Test("redeploy: deletes the old id, then deploys the current pins under a new id with the old project and mode")
+    func redeploy() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item(id: fixedID)
+        let c = cloud(fake, ids: [otherID])
+        let link = try c.redeploy(id: fixedID, pins: [pins[0]], emails: addresses, now: noon.addingTimeInterval(3600))
+        #expect(link.id == otherID)
+        #expect(link.pins == [pins[0]])
+        #expect(link.mode == .emails)
+        #expect(link.expiresAt == noon.addingTimeInterval(48 * 3600))
+        let ops = fake.operations
+        let invoke = try #require(ops.firstIndex(of: "lambda invoke"))
+        #expect(fake.commands[invoke].joined(separator: " ").contains(fixedID))
+        #expect(invoke < (ops.firstIndex(of: "git init") ?? -1))
+        #expect((fake.items[fixedID]?["status"] as? [String: String])?["S"] == "deleting")
+        #expect((fake.items[otherID]?["project"] as? [String: String])?["S"] == "Storefront")
+        #expect((fake.items[otherID]?["deliverable"] as? [String: String])?["S"] == "Checkout")
+    }
+
+    @Test("redeploy in e-mails mode without the e-mails changes nothing")
+    func redeployNeedsEmails() {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        #expect(throws: TestLinkError.self) { _ = try cloud(fake).redeploy(id: fixedID, pins: pins, emails: [], now: noon) }
+        #expect(!fake.operations.contains("lambda invoke"))
+        #expect(!fake.operations.contains("dynamodb update-item"))
+    }
+
+    @Test("delete: marks deleting, then invokes the reaper with --invocation-type Event")
+    func deleteInvokesReaper() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        let state = try cloud(fake).delete(id: fixedID, now: noon)
+        #expect(state == .deleting)
+        #expect(fake.operations == ["dynamodb get-item", "dynamodb update-item", "lambda invoke"])
+        let invoke = fake.calls("lambda invoke")[0]
+        let type = try #require(invoke.firstIndex(of: "--invocation-type"))
+        #expect(invoke[type + 1] == "Event")
+        #expect(invoke.contains(environment.reaper))
+        #expect(invoke.joined(separator: " ").contains(#"{"id":"\#(fixedID)"}"#))
+        #expect((fake.items[fixedID]?["status"] as? [String: String])?["S"] == "deleting")
+        #expect((fake.items[fixedID]?["deletingAt"] as? [String: String])?["N"] == epoch(noon))
+    }
+
+    @Test("delete: an already deleted link is not deleted again")
+    func deleteDeleted() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item(status: "deleted")
+        #expect(try cloud(fake).delete(id: fixedID, now: noon) == .deleted)
+        #expect(!fake.operations.contains("lambda invoke"))
+    }
+
+    // MARK: status and cost
+
+    @Test("status: delete-failed becomes deleteFailed with the reason; ready keeps readyAt; failed keeps failure")
+    func statusMapping() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item(status: "delete-failed", extra: ["reason": ["S": "stack DELETE_FAILED: bucket not empty"]])
+        let gone = try cloud(fake).status(id: fixedID)
+        #expect(gone.state == .deleteFailed)
+        #expect(gone.failure == "stack DELETE_FAILED: bucket not empty")
+        #expect(gone.sandboxStatus.state == .deleteFailed)
+
+        fake.items[fixedID] = item(status: "ready", extra: ["readyAt": ["N": epoch(noon.addingTimeInterval(600))]])
+        let ready = try cloud(fake).status(id: fixedID)
+        #expect(ready.state == .ready)
+        #expect(ready.readyAt == noon.addingTimeInterval(600))
+        #expect(ready.failure == nil)
+        #expect(ready.expiresAt == noon.addingTimeInterval(48 * 3600))
+        #expect(ready.url == "https://\(fixedID).preview.example.test")
+
+        fake.items[fixedID] = item(status: "failed", extra: ["failure": ["S": "deploy of cherry-preview-x failed: Bucket: denied"]])
+        let failed = try cloud(fake).status(id: fixedID)
+        #expect(failed.state == .failed)
+        #expect(failed.failure == "deploy of cherry-preview-x failed: Bucket: denied")
+    }
+
+    @Test("status: an unknown id is a readable error")
+    func statusMissing() {
+        let fake = FakeCloud()
+        do {
+            _ = try cloud(fake).status(id: fixedID)
+            Issue.record("status should fail")
+        } catch let error as TestLinkError {
+            #expect(error.sentence.contains(fixedID))
+        } catch { Issue.record("unexpected \(error)") }
+    }
+
+    @Test("cost: an empty answer is pending; an estimated one is estimated; filtered by the cherry-preview-id tag")
+    func cost() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        #expect(try cloud(fake).cost(id: fixedID, now: noon.addingTimeInterval(3600)) == .pending)
+        let call = fake.calls("ce get-cost-and-usage")[0].joined(separator: " ")
+        #expect(call.contains("cherry-preview-id") && call.contains(fixedID))
+        #expect(call.contains("Start=2026-12-08") && call.contains("End=2026-12-09"))
+
+        fake.costAnswer = #"{"ResultsByTime":[{"TimePeriod":{"Start":"2026-12-08","End":"2026-12-09"},"Total":{"UnblendedCost":{"Amount":"0","Unit":"USD"}},"Estimated":true}]}"#
+        #expect(try cloud(fake).cost(id: fixedID, now: noon) == .pending)
+
+        fake.costAnswer = #"{"ResultsByTime":[{"Total":{"UnblendedCost":{"Amount":"1.25","Unit":"USD"}},"Estimated":true},{"Total":{"UnblendedCost":{"Amount":"0.5","Unit":"USD"}},"Estimated":false}]}"#
+        #expect(try cloud(fake).cost(id: fixedID, now: noon) == .estimated(1.75))
+
+        fake.costAnswer = #"{"ResultsByTime":[{"Total":{"UnblendedCost":{"Amount":"2.5","Unit":"USD"}},"Estimated":false}]}"#
+        #expect(try cloud(fake).cost(id: fixedID, now: noon) == .final(2.5))
+    }
+
+    // MARK: CLI
+
+    @Test("cherry-flow env status --id inexistente exits 1 with a readable sentence")
+    func cliStatusMissing() throws {
+        let support = scratchFolder()
+        try writeEnvironment(support)
+        let fake = FakeCloud()
+        let result = runEnvCommand(["env", "status", "--id", "inexistente"], runner: fake, support: support, bundledKit: nil)
+        #expect(result.code == 1)
+        #expect(result.output.contains("inexistente"))
+        #expect(result.output.hasSuffix("."))
+        #expect(!result.output.contains("{"))
+
+        let valid = runEnvCommand(["env", "status", "--id", fixedID], runner: fake, support: support, bundledKit: nil)
+        #expect(valid.code == 1)
+        #expect(valid.output.contains(fixedID))
+    }
+
+    @Test("CLI: status, extend and delete print one line of JSON")
+    func cliJSON() throws {
+        let support = scratchFolder()
+        try writeEnvironment(support)
+        let fake = FakeCloud()
+        fake.items[fixedID] = item(extra: ["readyAt": ["N": epoch(noon.addingTimeInterval(600))]])
+        for args in [["env", "status", "--id", fixedID], ["env", "extend", "--id", fixedID, "--by", "24h"], ["env", "delete", "--id", fixedID]] {
+            let result = runEnvCommand(args, runner: fake, support: support, bundledKit: nil)
+            #expect(result.code == 0, "\(args): \(result.output)")
+            #expect(!result.output.contains("\n"))
+            let object = try #require((try? JSONSerialization.jsonObject(with: Data(result.output.utf8))) as? [String: Any])
+            #expect(object["id"] as? String == fixedID)
+        }
+    }
+
+    @Test("CLI: an e-mail on the command line is wrong use, and a missing environment.json is a readable failure")
+    func cliRefusals() throws {
+        let support = scratchFolder()
+        let fake = FakeCloud()
+        let missing = runEnvCommand(["env", "status", "--id", fixedID], runner: fake, support: support, bundledKit: nil)
+        #expect(missing.code == 1)
+        #expect(missing.output.contains("env setup"))
+        try writeEnvironment(support)
+        let wrong = runEnvCommand(["env", "deploy", "--pins", pins[0], "--project", "P", "--deliverable", "D", "--mode", "emails",
+                                   "--emails", "ana.lima@example.test"], runner: fake, support: support, bundledKit: nil)
+        #expect(wrong.code == 2)
+        #expect(!wrong.output.contains("ana.lima"))
+        #expect(fake.commands.isEmpty)
+    }
+}
+
+private func writeEnvironment(_ support: URL) throws {
+    let file = support.appendingPathComponent("test-link/environment.json")
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let json: [String: Any] = [
+        "profile": environment.profile, "region": environment.region, "domain": environment.domain,
+        "stacks": [
+            "edge": ["name": "cherry-preview-edge", "outputs": ["AccessTableName": environment.accessTable, "AccessKvsArn": environment.accessKvsArn]],
+            "ops": ["name": "cherry-preview-ops", "outputs": [
+                "ArtifactsBucket": environment.artifactsBucket, "SandboxesTable": environment.sandboxesTable,
+                "ReaperArn": environment.reaper, "SchedulerRoleArn": environment.schedulerRoleArn, "BuilderProject": environment.builderProject,
+            ]],
+        ],
+    ]
+    try JSONSerialization.data(withJSONObject: json).write(to: file)
+}
