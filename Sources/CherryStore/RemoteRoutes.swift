@@ -30,7 +30,9 @@ extension Router {
         // CF-287: an approval sent back to the builder on the Mac (send-backs.json) leaves the iPad too, as on the Mac.
         let folder = support ?? devices?.file.deletingLastPathComponent()
         let ledger = folder.flatMap { try? Data(contentsOf: sendBackLedgerFile(folder: $0)) }.flatMap { try? JSONDecoder().decode(SendBackLedger.self, from: $0) } ?? SendBackLedger()
-        let shown = withoutSentBack(snapshot.decisions, ledger: ledger)
+        // CF-643: nothing of the Operator's can be used from the paired iPad, so its decisions stay on the Mac. They go before
+        // the checks below, which may rebuild a decision (a question being checked) without saying where it came from.
+        let shown = withoutSentBack(snapshot.decisions, ledger: ledger).filter { !$0.fromOperator }
         let decisions: [[String: Any]] = data == nil ? [] : withPendingApprovals(shown, offered: questionCheckedDecisions(conflictCheckedDecisions(
             shown,
             cards: data?.cards ?? [:],
@@ -39,7 +41,6 @@ extension Router {
             baseHeads: ledger.baseHeads,
             now: now()
         ), cards: data?.cards ?? [:], ledger: ledger, now: now())).compactMap { d in
-            // CF-643: nothing of the Operator's can be used from the paired iPad, so its decisions stay on the Mac.
             guard let card = d.card, !d.fromOperator else { return nil }
             // The options the Mac shows: a reply nobody would read, or that would be misread, is left out.
             var recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
