@@ -51,14 +51,18 @@ before.
 The decider and the groomer start with full access, like the verifier, so the
 commands their prompts ask for (`gh pr diff`, reading the repo) run. A
 read-only session gets only the Chat tools, which refuse them. The prompts still
-forbid editing files, pushing, merging and commenting.
+forbid editing files, pushing, merging and commenting. Full access runs only at
+the root of a Git work tree. A groomer, or a decider whose card has no task
+clone, starts in the project's workspace folder, so the adapter makes that
+folder an empty Git repository first.
 
 A decider run ends in one of two ways. The last non-empty line of its reply is
 `DECISION: <instruction>`, which goes to the waiting agent, or
 `ESCALATE: <why>`, which goes to Decisions as `Decider escalated: <why>`. Any
 other reply escalates the same way with the whole reply: no reply, a line with
-neither word, both words on the last line, a marker with no text, or text after
-the marker line.
+neither word, both words anywhere in the reply, a marker with no text, or text
+after the marker line. Only a reply too long for one Trello comment is cut, and
+it keeps its end.
 
 ## Check and apply
 
@@ -79,10 +83,10 @@ change to the adapter adds the hash of the version it replaces. Running
 `apply` again leaves matching files and backups untouched. A dispatcher with an
 earlier version of the kit gets only the missing edits. It keeps a backup only
 when the backup has none of the kit's edits and the edits already installed,
-applied to it, give the current file exactly. For `lib/engine.mjs`, a later
-task-clone revision in the current file than in the backup also counts: a
-task-clone upgrade rewrites its own lines in an engine that already has this
-kit. The backups still hold the files
+applied to it, give the current file exactly. For `lib/engine.mjs`, they may
+give it after the bundled task-clone kit's own upgrade (`patchEngine`) and no
+other change: a task-clone upgrade rewrites its own lines in an engine that
+already has this kit. The backups still hold the files
 from before any version of the kit. A missing backup or any other backup stops
 the installation.
 
