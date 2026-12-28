@@ -106,8 +106,10 @@ object per line. Only the dispatcher writes it, always by appending. Keys: `v`
 (1), `id`, `card`, `project`, `repo`, `at` and `endedAt` (ISO 8601), `question`,
 `outcome` (`answered`, `escalated`, `timedOut` or `failed`), `category`,
 `reason`, `evidence` (strings), `answer`, `recommendation`, `options`
-(strings), `split` and `thread`. Readers skip a line they can't read, such as a
-half-written last line.
+(strings), `split` and `thread`. Each line is one strict JSON object (no
+trailing commas), and times are `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`. Readers
+skip a line they can't read, such as a half-written last line or an impossible
+date.
 
 ```json operator-run
 {"v":1,"id":"op-1","card":"CF-9001","project":"Storefront","repo":"acme/web","at":"2026-12-27T14:00:00.000Z","endedAt":"2026-12-27T14:04:30.000Z","question":"Use the existing retry helper or add a new one?","outcome":"answered","category":null,"reason":"The repo already has a retry helper with tests.","evidence":["Sources/Net/Retry.swift:12 retry(times:delay:)"],"answer":"Use the existing retry helper.","recommendation":null,"options":[],"split":null,"thread":"cf-1234"}
@@ -152,7 +154,9 @@ Evidence:
 An escalation becomes this ask to the owner. The app shows one button per
 numbered option, and `Split:` adds a button that opens the project's Chat with
 the proposal filled in. An ask without `Recommendation:` or without `Options:`
-is not the Operator's:
+is not the Operator's, and neither is one without `Why it is yours:` or an
+`Evidence:` line. Each ask and each answer is read on its own: a second one in
+the same text never fills in a field the first one lacks:
 
 ```text operator-escalation
 Operator escalated: Charge the new export by page or by file?

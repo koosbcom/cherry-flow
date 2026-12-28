@@ -136,6 +136,81 @@ private func iso(_ text: String) -> Date { operatorDate(text)! }
         #expect(readme.contains("operator/runs.jsonl") && readme.contains("s.operator.until"))
     }
 
+    @Test("Operator F1 a malformed or impossible timestamp skips the line, in at and in endedAt") func strictTimestamps() {
+        func line(_ id: String, at: String = "2026-12-27T14:00:00Z", endedAt: String? = nil) -> String {
+            let ended = endedAt.map { #","endedAt":"\#($0)""# } ?? ""
+            return #"{"v":1,"id":"\#(id)","card":"CF-1","project":"p","at":"\#(at)"\#(ended),"question":"q","outcome":"failed"}"#
+        }
+        let bad = ["2026-12-27T14:00:00Zgarbage", "2026-02-30T14:00:00Z", "2025-02-29T00:00:00Z", "2026-13-01T00:00:00Z",
+                   "2026-12-27T24:00:00Z", "2026-12-27T14:60:00Z", "2026-12-27T14:00:60Z", "2026-12-27 14:00:00Z",
+                   "2026-12-27T14:00:00", "2026-12-27T14:00:00.Z", "2026-12-27T14:00:00+0100", "2026-12-27T14:00:00+24:00",
+                   " 2026-12-27T14:00:00Z", "2026-12-27", "２026-12-27T14:00:00Z"]
+        for text in bad {
+            #expect(operatorDate(text) == nil, "\(text)")
+            #expect(parseOperatorRuns(Data(line("x", at: text).utf8)).isEmpty, "at \(text)")
+            #expect(parseOperatorRuns(Data(line("x", endedAt: text).utf8)).isEmpty, "endedAt \(text)")
+        }
+        #expect(operatorDate("2028-02-29T00:00:00Z") != nil)
+        #expect(operatorDate("2026-12-27T14:00:00.250Z") == iso("2026-12-27T14:00:00Z").addingTimeInterval(0.25))
+        #expect(operatorDate("2026-12-27T15:30:00+01:30") == iso("2026-12-27T14:00:00Z"))
+        #expect(operatorDate("2026-12-27T14:00:00-03:00") == iso("2026-12-27T17:00:00Z"))
+        let file = [line("a"), line("b", endedAt: "2026-02-30T14:00:00Z"), line("c", endedAt: "2026-12-27T14:05:00Z")]
+        #expect(parseOperatorRuns(Data(file.joined(separator: "\n").utf8)).map(\.id) == ["a", "c"])
+    }
+
+    @Test("Operator F2 a line that is not strict JSON is skipped and its neighbours still parse") func strictJSON() {
+        let good = #"{"v":1,"id":"a","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q","outcome":"failed"}"#
+        func with(_ id: String) -> String { good.replacingOccurrences(of: #""id":"a""#, with: #""id":"\#(id)""#) }
+        let broken = [
+            #"{"v":1,"id":"x","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q","outcome":"failed",}"#,
+            #"{"v":1,"id":"x","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q","outcome":"failed","evidence":["e",]}"#,
+            #"{"v":1,,"id":"x","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q","outcome":"failed"}"#,
+            #"{"v":01,"id":"x","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q","outcome":"failed"}"#,
+            #"{"v":1,"id":"x","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q","outcome":"failed"} {}"#,
+            #"{"v":1,"id":"x","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q\x","outcome":"failed"}"#,
+            #"{"v":1 "id":"x","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q","outcome":"failed"}"#,
+            #"[{"v":1,"id":"x","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q","outcome":"failed"}]"#,
+        ]
+        for line in broken {
+            #expect(!operatorStrictJSON(Data(line.utf8)), "\(line)")
+            let file = [with("before"), line, with("after")].joined(separator: "\n")
+            #expect(parseOperatorRuns(Data(file.utf8)).map(\.id) == ["before", "after"], "\(line)")
+        }
+        // Valid JSON in all its forms still reads.
+        let fancy = #" { "v" : 1 , "id":"\u0061\"b\\","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","#
+            + #""question":"q","outcome":"failed","evidence":[],"options":[ "x" ],"repo":null,"extra":{"n":[-1.5E+2,true,false,null]}}"#
+        #expect(operatorStrictJSON(Data(fancy.utf8)))
+        #expect(parseOperatorRuns(Data(fancy.utf8)).map(\.id) == [#"a"b\"#])
+    }
+
+    @Test("Operator F3 one escalation block: fields of a second ask never fill the first") func escalationBlock() throws {
+        let ask = try readmeBlock("operator-escalation")
+        let lines = ask.components(separatedBy: "\n")
+        let noRecommendation = lines.filter { !$0.hasPrefix("Recommendation:") }.joined(separator: "\n")
+        let second = "Operator escalated: Another question?\nWhy it is yours: cost\nEvidence:\n- e\nRecommendation: Other.\nOptions:\n1. X"
+        #expect(parseOperatorEscalation(noRecommendation + "\n\n" + second) == nil)
+        let noOptions = lines.filter { !$0.hasPrefix("Options:") && !$0.hasPrefix("1. ") && !$0.hasPrefix("2. ") }
+        #expect(parseOperatorEscalation(noOptions.joined(separator: "\n") + "\n" + second) == nil)
+        // An answer after the ask doesn't lend its evidence either.
+        let noEvidence = lines.filter { !$0.hasPrefix("Evidence:") && !$0.hasPrefix("- ") }.joined(separator: "\n")
+        #expect(parseOperatorEscalation(noEvidence) == nil)
+        #expect(parseOperatorEscalation(noEvidence + "\nOperator answer: A\nEvidence:\n- e") == nil)
+        // Without Why it is yours: it is not the Operator's.
+        #expect(parseOperatorEscalation(lines.filter { !$0.hasPrefix("Why it is yours:") }.joined(separator: "\n")) == nil)
+        #expect(parseOperatorEscalation(ask.replacingOccurrences(of: "Why it is yours: product", with: "Why it is yours:")) == nil)
+        // A full first ask is read whole, whatever follows.
+        let first = try #require(parseOperatorEscalation(ask + "\n" + second))
+        #expect(first.question == "Charge the new export by page or by file?" && first.options == ["Charge by file", "Charge by page"])
+        #expect(first.recommendation == "Charge by file; pages vary too much between customers.")
+    }
+
+    @Test("Operator F4 the answer's evidence must sit under the same answer") func answerBlock() {
+        #expect(parseOperatorAnswer("Operator answer: A\nOperator answer: B\nEvidence:\n- e") == nil)
+        #expect(parseOperatorAnswer("Operator answer: A\n\nOperator escalated: Q\nEvidence:\n- e") == nil)
+        #expect(parseOperatorAnswer("Operator answer: A\nEvidence:\n- a\nOperator answer: B\nEvidence:\n- b")
+            == OperatorAnswer(answer: "A", evidence: ["a"]))
+    }
+
     @Test("Operator quiet window is an absolute time 60 minutes after the start") func quietWindow() {
         #expect(operatorQuietUntil(start: ago(60)) == noon)
         #expect(operatorRunsURL(home: URL(fileURLWithPath: "/Users/x")).path
