@@ -303,6 +303,17 @@ export const deciderEngine = [
   // Defined in the step itself: other kits anchor on the lines around makeEngine and the imports. The third element lists
   // what earlier versions of this card installed, so a dispatcher that has one gets this version in its place.
   ["      const out = parseDecision(await t3.read(d.thread));", `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      // neither word, both words anywhere in the reply, a marker with no text) escalates with the whole reply. A word
+      // counts only when no letter, digit or _ comes before it: MUST_ESCALATE: is not a verdict.
+      function deciderVerdict(text) {
+        const reply = String(text ?? "").trim();
+        const last = reply.split("\\n").map((line) => line.trim()).filter(Boolean).at(-1) || "";
+        const marker = /^\\**(DECISION|ESCALATE):\\**\\s*(.*)$/.exec(last);
+        const both = /(?<![A-Za-z0-9_])DECISION:/.test(reply) && /(?<![A-Za-z0-9_])ESCALATE:/.test(reply);
+        if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
+        return { kind: "escalate", text: reply || "the decider gave no reply" };
+      }
+      const out = deciderVerdict(await t3.read(d.thread));`, [`      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
       // neither word, both words anywhere in the reply, a marker with no text) escalates with the whole reply.
       function deciderVerdict(text) {
         const reply = String(text ?? "").trim();
@@ -312,7 +323,7 @@ export const deciderEngine = [
         if (marker && marker[2].trim() && !both) return { kind: marker[1] === "DECISION" ? "decision" : "escalate", text: marker[2].trim() };
         return { kind: "escalate", text: reply || "the decider gave no reply" };
       }
-      const out = deciderVerdict(await t3.read(d.thread));`, [`      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
+      const out = deciderVerdict(await t3.read(d.thread));`, `      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,
       // neither word, both on that line, a marker with no text) escalates with the whole reply, so Sergio reads what it said.
       function deciderVerdict(text) {
         const reply = String(text ?? "").trim();
@@ -333,10 +344,20 @@ export const deciderEngine = [
         return { kind: "escalate", text: reply || "the decider gave no reply" };
       }
       const out = deciderVerdict(await t3.read(d.thread));`]],
-  // The whole reply reaches Decisions, however long.
+  // The whole reply reaches Decisions through CherryAgent; a Trello comment keeps its start and end.
   [`      const why = out.kind === "escalate" ? out.text : "decider gave no DECISION or ESCALATE line";
       return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why.slice(0, 800)}\`, d.resume);`,
-  "      return needSergio(card, s, `${d.ask}\\nDecider escalated: ${out.text}`, d.resume);", [`      const room = Math.max(1000, 15000 - d.ask.length);
+  `      // CherryAgent takes the whole reply. A Trello comment holds 16,384 characters, so on Trello the middle of a longer
+      // reply is cut: the ask and the reply's start and end stay, and the note names the thread that has it whole.
+      let why = out.text;
+      if (cfg.store?.kind !== "cherry") {
+        const room = 16384 - 300 - d.ask.length, cut = (n) => \`\\n[… \${n} characters cut here. The whole reply is in thread \${d.thread}. …]\\n\`;
+        if (why.length > room) {
+          const keep = Math.max(0, room - cut(why.length).length), start = Math.ceil(keep / 2);
+          why = why.slice(0, start) + cut(why.length - keep) + why.slice(why.length - (keep - start));
+        }
+      }
+      return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`, ["      return needSergio(card, s, `${d.ask}\\nDecider escalated: ${out.text}`, d.resume);", `      const room = Math.max(1000, 15000 - d.ask.length);
       const why = out.text.length > room ? "…" + out.text.slice(-room) : out.text;
       return needSergio(card, s, \`\${d.ask}\\nDecider escalated: \${why}\`, d.resume);`]],
 ];

@@ -738,8 +738,9 @@ test("S4 check stops on a missing decider anchor", async (t) => {
   }
 });
 
-async function decided(t, reply) {
+async function decided(t, reply, repoConfig = {}) {
   const f = await lostSessionEngine(t);
+  Object.assign(f.cfg, repoConfig);
   f.s.builder = "cf-builder";
   await f.engine.decide(f.card, f.s, "Builder asks: thyme or basil?", { to: "building" });
   f.idle = new Set(["cf-session-1"]);
@@ -776,6 +777,7 @@ test("S4 output without DECISION or ESCALATE escalates", async (t) => {
     "ESCALATE then DECISION": ["ESCALATE: Ask Sergio.\nDECISION: Proceed.", "ESCALATE: Ask Sergio.\nDECISION: Proceed."],
     "DECISION then ESCALATE": ["DECISION: Proceed.\n**ESCALATE:** Ask Sergio.", "DECISION: Proceed.\n**ESCALATE:** Ask Sergio."],
     "both words on an earlier line": ["DECISION: thyme ESCALATE: basil\nDECISION: Proceed.", "DECISION: thyme ESCALATE: basil\nDECISION: Proceed."],
+    "a verdict word after a space or a bracket": ["Not (ESCALATE: yet).\nDECISION: Proceed.", "Not (ESCALATE: yet).\nDECISION: Proceed."],
   };
   for (const [name, [reply, why]] of Object.entries(replies)) {
     const f = await decided(t, reply);
@@ -824,7 +826,8 @@ test("S4 a dispatcher with an earlier version of this card's kit is upgraded, an
   const [verdict, escalation] = deciderEngine.slice(2);
   const versions = {
     df405d7: deciderEngine.filter((edit) => edit !== escalation).map((edit) => edit === verdict ? [edit[0], edit[2][0]] : edit),
-    "72cfa37": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][1]] : edit === escalation ? [edit[0], edit[2][0]] : edit),
+    "72cfa37": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][1]] : edit === escalation ? [edit[0], edit[2][1]] : edit),
+    "6c52597": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][2]] : edit === escalation ? [edit[0], edit[2][0]] : edit),
   };
   for (const [name, earlier] of Object.entries(versions)) {
     const dir = setup(t);
@@ -872,4 +875,56 @@ test("S4 a full-access session without a clone starts at the root of a Git work 
   assert.equal(lines.length, 4);
   assert.ok(lines[3].includes(`--cwd ${clone} `));
   assert.ok(lines[3].includes("--access=full"));
+});
+
+test("S4 a word that only ends in a verdict word is not one", async (t) => {
+  const f = await decided(t, "The card says MUST_ESCALATE: only for spend, and NOESCALATE: is a label.\nDECISION: Plant thyme.");
+  assert.equal(f.s.phase, "building");
+  assert.deepEqual(f.sent.map(({ text }) => text), ["Answer from the decider (acting under the authority Sergio gave root): Plant thyme."]);
+});
+
+test("S4 a 20,000-character reply reaches CherryAgent whole and a Trello comment within 16,384 characters", async (t) => {
+  const reply = `The opening detail: thyme is cheaper. ${"x".repeat(20_000)} The final detail: basil needs a new vendor.`;
+  const ask = "Builder asks: thyme or basil?";
+  // CherryAgent: the whole reply.
+  const cherry = await decided(t, reply, { store: { kind: "cherry", socket: "/tmp/cherry.sock" } });
+  assert.equal(cherry.s.ask, `${ask}\nDecider escalated: ${reply}`);
+  assert.ok(cherry.comments.includes(`Sergio ask: ${ask}\nDecider escalated: ${reply}`));
+  // Trello: the middle is cut; the ask, the start and the end stay, and the note names the thread.
+  const trello = await decided(t, reply);
+  const comment = trello.comments.find((text) => text.startsWith("Sergio ask:"));
+  assert.ok(comment.length <= 16_384, `${comment.length} characters`);
+  assert.ok(comment.startsWith(`Sergio ask: ${ask}\nDecider escalated: The opening detail: thyme is cheaper. x`));
+  assert.ok(comment.endsWith("x The final detail: basil needs a new vendor."));
+  assert.match(comment, /\n\[… \d+ characters cut here\. The whole reply is in thread cf-session-1\. …\]\n/);
+  assert.equal(trello.s.ask, comment.slice("Sergio ask: ".length));
+});
+
+test("S4 a groomer and a decider without a clone start where the driver's full-access check passes", async (t) => {
+  const dir = setup(t);
+  runPatch("apply", dir);
+  const { makeEngine } = await import(pathToFileURL(join(dir, "lib/engine.mjs")));
+  const { agentCli } = await import(pathToFileURL(join(dir, "lib/agents.mjs")));
+  const home = join(dir, "home");
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome; });
+  const bin = join(dir, "cherry-flow"), log = join(dir, "args.log");
+  writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(log)}\nprintf '{"thread":"cf-1"}\\n'\n`, { mode: 0o700 });
+  const state = { cards: { card: { shortLink: "CF-9", repo: "example/garden", business: "Garden Office", head: "abc1234", decisions: 0 } } };
+  const engine = makeEngine({ cfg: { repo: { builder: claudePick, verifier: codexPick, decider: claudePick }, configJson: {}, maxDecisions: 2 },
+    state, t3: { ...agentCli({ bin }), limits: async () => [] }, trello: { comment: async () => {} } });
+  await engine.groomStart({ id: "todo", shortLink: "CF-10", name: "Garden Office: plant" }, { decider: claudePick });
+  await engine.decide({ id: "card", shortLink: "CF-9" }, state.cards.card, "Builder asks: thyme or basil?", { to: "building" });
+  const starts = readFileSync(log, "utf8").trim().split("\n");
+  assert.equal(starts.length, 2);
+  for (const [line, title] of starts.map((line, i) => [line, ["DSP CF-10 groom", "DSP CF-9 decide"][i]])) {
+    assert.ok(line.includes(`--title=${title}`) && line.includes("--access=full") && line.includes("--role=decider"), line);
+    const cwd = /--cwd (.+?) --prompt-file/.exec(line)[1];
+    assert.equal(cwd, join(home, "Library/Application Support/Cherry Flow/workspaces/Garden Office"));
+    // ClaudeDriver.checkDirectory runs this in the session folder and needs "true" and an empty prefix.
+    const check = execFileSync("git", ["rev-parse", "--is-inside-work-tree", "--show-prefix"], { cwd, encoding: "utf8" });
+    t.diagnostic(`${title}: git rev-parse --is-inside-work-tree --show-prefix in ${cwd} -> ${JSON.stringify(check)}`);
+    assert.equal(check, "true\n\n");
+  }
 });

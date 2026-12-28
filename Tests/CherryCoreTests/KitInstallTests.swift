@@ -54,8 +54,8 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
                 async function liveSession(card, s, role, thread)
                 \(decider) model: who.model,
                 \(groomer) model: who.model,
-                const both = reply.includes("DECISION:") && reply.includes("ESCALATE:");
-                return needSergio(card, s, `${d.ask}\\nDecider escalated: ${out.text}`, d.resume);
+                const both = /(?<![A-Za-z0-9_])DECISION:/.test(reply) && /(?<![A-Za-z0-9_])ESCALATE:/.test(reply);
+                characters cut here. The whole reply is in thread
 
                 """,
             ]
@@ -69,9 +69,9 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
             let earlier = [
                 engine.replacingOccurrences(of: decider, with: #"card: s.shortLink, role: "decider", provider: who.provider,"#),
                 engine.replacingOccurrences(of: groomer, with: #"card: c.shortLink, role: "decider", provider: who.provider,"#),
-                engine.replacingOccurrences(of: #"const both = reply.includes("DECISION:") && reply.includes("ESCALATE:");"#,
-                                            with: #"const both = last.includes("DECISION:") && last.includes("ESCALATE:");"#),
-                engine.replacingOccurrences(of: "Decider escalated: ${out.text}`", with: "Decider escalated: ${why}`"),
+                engine.replacingOccurrences(of: #"const both = /(?<![A-Za-z0-9_])DECISION:/.test(reply)"#,
+                                            with: #"const both = reply.includes("DECISION:")"#),
+                engine.replacingOccurrences(of: "characters cut here. The whole reply is in thread", with: "Decider escalated: ${out.text}`"),
             ]
             for text in earlier {
                 #expect(text != engine)
