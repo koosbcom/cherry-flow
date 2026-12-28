@@ -17,6 +17,13 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
     var stackStatus = "CREATE_COMPLETE"
     var kvsValue: String? = #"{"exp":1796904000,"mode":"emails"}"#
     var accessExists = true
+    /// exp on the access-table entry; nil while the builder has not written it.
+    var accessExp: Int?
+    /// The stack's cherry-preview-expires tag and the schedule's expression, as the last write left them.
+    var stackExpiresTag = "2026-12-10T12:00:00Z"
+    var scheduleExpression: String? = "at(2026-12-10T12:00:00)"
+    /// Runs after each aws call, by "service operation": another process acting in between.
+    var after: [String: (FakeCloud) -> Void] = [:]
     var costAnswer = #"{"ResultsByTime":[]}"#
     /// "service operation" -> how many more calls fail, and with what.
     var failing: [String: (times: Int, err: String)] = [:]
@@ -27,6 +34,20 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
                    "0123abc456789abcdef0123456789abcdef01234"]
 
     func run(_ args: [String], in dir: URL) -> CommandResult {
+        let result = answer(args)
+        if args.first == "aws", args.count > 2, let hook = after["\(args[1]) \(args[2])"] { hook(self) }
+        return result
+    }
+
+    /// Puts the tag, the schedule and both access records at `date`, as a finished deploy or extend leaves them.
+    func align(_ date: Date) {
+        stackExpiresTag = isoTime(date)
+        scheduleExpression = "at(\(scheduleTime(date)))"
+        kvsValue = #"{"exp":\#(Int(date.timeIntervalSince1970)),"mode":"emails"}"#
+        accessExp = Int(date.timeIntervalSince1970)
+    }
+
+    func answer(_ args: [String]) -> CommandResult {
         commands.append(args)
         for arg in args where arg.hasPrefix("file://") {
             files[arg] = (try? String(contentsOfFile: String(arg.dropFirst(7)), encoding: .utf8)) ?? ""
@@ -61,9 +82,14 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
                 return ok(#"{"Attributes":{"rulePriority":{"N":"\#(counter)"}}}"#)
             }
             guard value("--table-name") == "cherry-preview-sandboxes" else {
-                if (value("--condition-expression") ?? "").contains("attribute_exists"), !accessExists {
-                    return CommandResult(status: 254, out: "", err: "An error occurred (ConditionalCheckFailedException) when calling the UpdateItem operation: The conditional request failed")
+                let failed = CommandResult(status: 254, out: "", err: "An error occurred (ConditionalCheckFailedException) when calling the UpdateItem operation: The conditional request failed")
+                let values = object("--expression-attribute-values")
+                let exp = ((values[":exp"] as? [String: Any])?["N"] as? String).flatMap { Int($0) }
+                if (value("--condition-expression") ?? "").contains("attribute_exists") {
+                    guard accessExists else { return failed }
+                    if let have = accessExp, let exp, have > exp { return failed }
                 }
+                if let exp { accessExp = exp }
                 return ok("{}")
             }
             let values = object("--expression-attribute-values")
@@ -77,16 +103,30 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
                 guard let v = values[name] as? [String: Any] else { return nil }
                 return (v["N"] ?? v["S"]) as? String
             }
-            if expression.contains("extendTo = :to") {
-                // The lease: only on a ready item still at the expiry it was read with, with no other lease on it.
-                guard items[id] != nil, field("status") == "ready", field("expiresAt") == given(":old"), field("extendTo") == nil else { return failed }
+            let live = items[id] != nil && field("status") == "ready" && items[id]?["deleteRun"] == nil
+            if expression.hasPrefix("SET extendTo") {
+                // A new lease: only on a ready, unclaimed item still at the expiry it was read with, with no lease on it.
+                guard live, field("expiresAt") == given(":old"), field("extendTo") == nil else { return failed }
                 items[id]?["extendTo"] = values[":to"]; items[id]?["extendFrom"] = values[":old"]; items[id]?["extendRequest"] = values[":req"]
+                items[id]?["extendLeaseUntil"] = values[":until"]
+                return ok("{}")
+            }
+            if expression.hasPrefix("SET extendRequest") {
+                // Holding the lease: its own, or one that lapsed, and always for the date already on it.
+                let lapsed = (Int(field("extendLeaseUntil") ?? "0") ?? 0) < (Int(given(":now") ?? "0") ?? 0)
+                guard live, field("extendTo") == given(":to"), field("extendRequest") == given(":req") || lapsed else { return failed }
+                items[id]?["extendRequest"] = values[":req"]; items[id]?["extendLeaseUntil"] = values[":until"]
+                return ok("{}")
+            }
+            if expression.hasPrefix("SET extendLeaseUntil") {
+                guard field("extendRequest") == given(":req") else { return failed }
+                items[id]?["extendLeaseUntil"] = values[":zero"]
                 return ok("{}")
             }
             if expression.contains("SET expiresAt") {
-                guard field("extendRequest") == given(":req"), field("expiresAt") == given(":old") else { return failed }
+                guard live, field("extendRequest") == given(":req"), field("expiresAt") == given(":old") else { return failed }
                 items[id]?["expiresAt"] = values[":to"]; items[id]?["extendDone"] = values[":req"]
-                for name in ["extendTo", "extendFrom", "extendRequest"] { items[id]?.removeValue(forKey: name) }
+                for name in ["extendTo", "extendFrom", "extendRequest", "extendLeaseUntil"] { items[id]?.removeValue(forKey: name) }
                 if loseFinalAnswer > 0 {
                     loseFinalAnswer -= 1
                     return CommandResult(status: 255, out: "", err: "Could not connect to the endpoint URL: \"https://dynamodb.us-east-1.amazonaws.com/\"")
@@ -101,10 +141,21 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
             return ok("{}")
         case "dynamodb get-item":
             let id = ((object("--key")["id"] as? [String: Any])?["S"] as? String) ?? ""
+            if value("--table-name") != "cherry-preview-sandboxes" {
+                guard accessExists else { return ok("{}") }
+                let exp = accessExp.map { #","exp":{"N":"\#($0)"}"# } ?? ""
+                return ok(#"{"Item":{"id":{"S":"\#(id)"}\#(exp)}}"#)
+            }
             guard let item = items[id] else { return ok("{}") }
             let data = try? JSONSerialization.data(withJSONObject: ["Item": item])
             return ok(String(data: data ?? Data(), encoding: .utf8) ?? "{}")
+        case "scheduler get-schedule":
+            guard let scheduleExpression else {
+                return CommandResult(status: 254, out: "", err: "An error occurred (ResourceNotFoundException) when calling the GetSchedule operation: Schedule not found")
+            }
+            return ok(#"{"Name":"\#(value("--name") ?? "")","ScheduleExpression":"\#(scheduleExpression)"}"#)
         case "scheduler create-schedule", "scheduler update-schedule":
+            scheduleExpression = value("--schedule-expression")
             return ok(#"{"ScheduleArn":"arn:aws:scheduler:us-east-1:111122223333:schedule/cherry-preview/x"}"#)
         case "codebuild start-build": return ok(#"{"build":{"id":"cherry-preview-builder:0001"}}"#)
         case "lambda invoke": return ok(#"{"StatusCode":202}"#)
@@ -115,9 +166,12 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
             return ok(#"""
             {"Stacks":[{"StackName":"\#(value("--stack-name") ?? "")","StackStatus":"\#(stackStatus)","Capabilities":["CAPABILITY_IAM"],
               "Parameters":[{"ParameterKey":"EnvId","ParameterValue":"x"},{"ParameterKey":"RulePriority","ParameterValue":"42"}],
-              "Tags":[{"Key":"cherry-preview-id","Value":"x"},{"Key":"cherry-preview-expires","Value":"2026-12-10T12:00:00Z"}]}]}
+              "Tags":[{"Key":"cherry-preview-id","Value":"x"},{"Key":"cherry-preview-expires","Value":"\#(stackExpiresTag)"}]}]}
             """#)
-        case "cloudformation update-stack": return ok(#"{"StackId":"arn:aws:cloudformation:us-east-1:111122223333:stack/x/1"}"#)
+        case "cloudformation update-stack":
+            if let tags = try? JSONSerialization.jsonObject(with: Data(text("--tags").utf8)) as? [[String: String]],
+               let tag = tags.first(where: { $0["Key"] == "cherry-preview-expires" })?["Value"] { stackExpiresTag = tag }
+            return ok(#"{"StackId":"arn:aws:cloudformation:us-east-1:111122223333:stack/x/1"}"#)
         case "cloudformation wait": return ok("")
         case "cloudfront-keyvaluestore describe-key-value-store": return ok(#"{"ETag":"KV1"}"#)
         case "cloudfront-keyvaluestore get-key":
@@ -376,6 +430,7 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         let fake = FakeCloud()
         let created = noon.addingTimeInterval(-6 * 24 * 3600)
         fake.items[fixedID] = item(created: created, expires: noon.addingTimeInterval(12 * 3600))
+        fake.align(noon.addingTimeInterval(12 * 3600))
         let to = try cloud(fake).extend(id: fixedID, by: .d7, now: noon)
         let cap = created.addingTimeInterval(7 * 24 * 3600)
         #expect(to == cap)
@@ -630,12 +685,12 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         #expect(!fake.commands.contains { $0.count > 2 && ($0[2] == "update-item" || $0[2] == "update-stack" || $0[2] == "update-schedule") })
     }
 
-    @Test("F2 extend: a lease taken by another extend is finished with its date, not a second one")
+    @Test("F2 extend: a lapsed lease of another extend is taken over and finished with its date, not a second one")
     func extendAdoptsPendingLease() throws {
         let fake = FakeCloud()
         let pending = noon.addingTimeInterval(72 * 3600)
         fake.items[fixedID] = item(extra: ["extendTo": ["N": epoch(pending)], "extendFrom": ["N": epoch(noon.addingTimeInterval(48 * 3600))],
-                                           "extendRequest": ["S": "other-request"]])
+                                           "extendRequest": ["S": "other-request"], "extendLeaseUntil": ["N": epoch(noon.addingTimeInterval(-1))]])
         let to = try cloud(fake).extend(id: fixedID, by: .d7, now: noon)
         #expect(to == pending)
         #expect(fake.calls("cloudformation update-stack")[0].joined(separator: " ").contains(isoTime(pending)))
@@ -795,6 +850,108 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         }
         #expect(!old.operations.contains("lambda invoke"))
         #expect(!old.operations.contains("dynamodb update-item"))
+    }
+
+    // MARK: verifier round 2
+
+    @Test("F2 extend: a live lease of another extend is refused before any write")
+    func extendRefusesLiveLease() {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item(extra: ["extendTo": ["N": epoch(noon.addingTimeInterval(72 * 3600))], "extendRequest": ["S": "other-request"],
+                                           "extendLeaseUntil": ["N": epoch(noon.addingTimeInterval(300))]])
+        do {
+            _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon)
+            Issue.record("extend should be refused")
+        } catch let error as TestLinkError {
+            #expect(error.sentence.contains("in progress"))
+        } catch { Issue.record("unexpected \(error)") }
+        #expect(!fake.operations.contains("cloudformation update-stack"))
+        #expect(!fake.operations.contains("scheduler update-schedule"))
+        #expect((fake.items[fixedID]?["extendRequest"] as? [String: String])?["S"] == "other-request")
+    }
+
+    @Test("F2 extend: a run that lost its lease writes nothing more, and does not take the lease back")
+    func extendStopsAfterLosingLease() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        // While this run updates the tag, its lease lapses and another run takes it over.
+        fake.after["cloudformation update-stack"] = { f in
+            f.items[fixedID]?["extendRequest"] = ["S": "run-b"]
+            f.items[fixedID]?["extendLeaseUntil"] = ["N": epoch(noon.addingTimeInterval(900))]
+        }
+        #expect(throws: TestLinkError.self) { _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon) }
+        let ops = fake.operations
+        let tag = try #require(ops.firstIndex(of: "cloudformation update-stack"))
+        #expect(!ops[tag...].contains("scheduler update-schedule"))
+        #expect(!ops[tag...].contains("cloudfront-keyvaluestore put-key"))
+        #expect(!fake.commands[tag...].contains { $0.contains(environment.accessTable) })
+        #expect((fake.items[fixedID]?["extendRequest"] as? [String: String])?["S"] == "run-b")
+        #expect((fake.items[fixedID]?["extendLeaseUntil"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(900)))
+    }
+
+    @Test("F2 extend: the lease is held again right before each outside write")
+    func extendHoldsLeaseBeforeEachWrite() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon)
+        let ops = fake.operations
+        for write in ["cloudformation update-stack", "scheduler update-schedule", "cloudfront-keyvaluestore put-key"] {
+            let at = try #require(ops.firstIndex(of: write))
+            let hold = try #require(ops[..<at].lastIndex(of: "dynamodb update-item"))
+            #expect(fake.commands[hold].joined(separator: " ").contains("SET extendRequest"), "\(write)")
+        }
+    }
+
+    @Test("F2 extend: a later date already in an outside place is never moved back")
+    func extendNeverMovesBack() {
+        for place in ["tag", "schedule", "access", "kvs"] {
+            let fake = FakeCloud()
+            fake.items[fixedID] = item()
+            let later = noon.addingTimeInterval(96 * 3600)
+            switch place {
+            case "tag": fake.stackExpiresTag = isoTime(later)
+            case "schedule": fake.scheduleExpression = "at(\(scheduleTime(later)))"
+            case "access": fake.accessExp = Int(later.timeIntervalSince1970)
+            default: fake.kvsValue = #"{"exp":\#(Int(later.timeIntervalSince1970)),"mode":"emails"}"#
+            }
+            #expect(throws: TestLinkError.self, "\(place)") { _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon) }
+            #expect(fake.stackExpiresTag == (place == "tag" ? isoTime(later) : fake.stackExpiresTag))
+            if place == "schedule" { #expect(fake.scheduleExpression == "at(\(scheduleTime(later)))") }
+            if place == "access" { #expect(fake.accessExp == Int(later.timeIntervalSince1970)) }
+            if place == "kvs" { #expect(fake.kvsValue?.contains(String(Int(later.timeIntervalSince1970))) == true) }
+            #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(48 * 3600)))
+        }
+    }
+
+    @Test("F2 extend: a failed run gives its lease back at once, so a plain rerun finishes the same date")
+    func extendReleasesLeaseOnFailure() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        fake.failing["scheduler update-schedule"] = (1, "An error occurred (ThrottlingException) when calling the UpdateSchedule operation: slow down")
+        #expect(throws: TestLinkError.self) { _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon) }
+        #expect((fake.items[fixedID]?["extendLeaseUntil"] as? [String: String])?["N"] == "0")
+        #expect((fake.items[fixedID]?["extendTo"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(72 * 3600)))
+        let to = try cloud(fake).extend(id: fixedID, by: .h24, now: noon.addingTimeInterval(30))
+        #expect(to == noon.addingTimeInterval(72 * 3600))
+    }
+
+    @Test("F3 extend: a link the reaper has claimed is not extended, and nothing is written")
+    func extendRefusesClaimedLink() {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item(extra: ["deleteRun": ["S": "run-1"]])
+        #expect(throws: TestLinkError.self) { _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon) }
+        #expect(!fake.commands.contains { $0.count > 2 && ["update-item", "update-stack", "update-schedule", "put-key"].contains($0[2]) })
+    }
+
+    @Test("F3 extend: a reaper claim landing mid-extend stops it before the next write")
+    func extendStopsWhenReaperClaims() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        fake.after["cloudformation update-stack"] = { f in f.items[fixedID]?["deleteRun"] = ["S": "run-1"] }
+        #expect(throws: TestLinkError.self) { _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon) }
+        let tag = try #require(fake.operations.firstIndex(of: "cloudformation update-stack"))
+        #expect(!fake.operations[tag...].contains("scheduler update-schedule"))
+        #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(48 * 3600)))
     }
 }
 

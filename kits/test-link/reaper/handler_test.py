@@ -209,11 +209,13 @@ def check_condition(expr, item, names, values):
     def compare(a, op, b):
         if a is _MISSING or b is _MISSING:
             return False
+        if op == "<":
+            return a < b
         return a == b if op == "=" else a != b
 
     text = re.sub(r"attribute_not_exists\((#\w+)\)", lambda m: f"(A({m.group(1)!r}) is M)", expr)
     text = re.sub(r"attribute_exists\((#\w+)\)", lambda m: f"(A({m.group(1)!r}) is not M)", text)
-    text = re.sub(r"(#\w+)\s*(=|<>)\s*(:\w+)", lambda m: f"C(A({m.group(1)!r}), {m.group(2)!r}, V({m.group(3)!r}))",
+    text = re.sub(r"(#\w+)\s*(=|<>|<)\s*(:\w+)", lambda m: f"C(A({m.group(1)!r}), {m.group(2)!r}, V({m.group(3)!r}))",
                   text)
     text = text.replace(" AND ", " and ").replace(" OR ", " or ")
     return eval(text, {"__builtins__": {}},
@@ -673,6 +675,38 @@ class ScheduledEventTests(unittest.TestCase):
     def test_a_manual_delete_without_expiresAt_still_deletes_a_live_link(self):
         w = World()
         w.add_env(ID_A, expires=NOW + 5 * HOUR)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A})["deleted"], [ID_A])
+
+    def test_a_schedule_loses_to_a_live_extend_lease_and_deletes_nothing(self):
+        # CF-631 F3: extend takes its lease first; the old schedule's claim is refused while it is live.
+        w = World()
+        w.add_env(ID_A, expires=NOW - 5, extendTo=NOW + HOUR, extendRequest="req-1", extendLeaseUntil=NOW + 600)
+        reaper, _ = make(w)
+        result = reaper.run({"id": ID_A, "expiresAt": int(NOW - 5)})
+        self.assertEqual(result["deleted"], [])
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+        self.assertNotIn("deleteRun", w.item(ID_A))
+        self.assertIn(ID_A, w.kvs)
+        self.assertEqual(w.ops("cfn", "delete_stack"), [])
+
+    def test_a_lapsed_extend_lease_does_not_keep_an_expired_link(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW - 5, extendTo=NOW + HOUR, extendRequest="req-1", extendLeaseUntil=NOW - 1)
+        reaper, _ = make(w)
+        self.assertEqual(reaper.run({"id": ID_A, "expiresAt": int(NOW - 5)})["deleted"], [ID_A])
+
+    def test_the_sweep_also_waits_for_a_live_extend_lease(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW - 5, extendTo=NOW + HOUR, extendRequest="req-1", extendLeaseUntil=NOW + 600)
+        reaper, _ = make(w)
+        self.assertNotIn(ID_A, reaper.run({"sweep": True})["deleted"])
+        self.assertEqual(w.item(ID_A)["status"], "ready")
+        self.assertIn(ID_A, w.kvs)
+
+    def test_a_delete_asked_for_by_hand_does_not_wait_for_the_lease(self):
+        w = World()
+        w.add_env(ID_A, expires=NOW + HOUR, extendTo=NOW + 2 * HOUR, extendRequest="req-1", extendLeaseUntil=NOW + 600)
         reaper, _ = make(w)
         self.assertEqual(reaper.run({"id": ID_A})["deleted"], [ID_A])
 
