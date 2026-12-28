@@ -131,6 +131,7 @@ private final class TestModeMac: ToolDownloader, ConnectivityProbe, Sendable {
         var signedIn: Set<String> = []
         var online = true
         var gitUsesGH = false
+        var appleTools = true
     }
     private let state = Mutex(State())
     private let real = ProcessRunner(environment: ["PATH": "/usr/bin:/bin"])
@@ -140,6 +141,7 @@ private final class TestModeMac: ToolDownloader, ConnectivityProbe, Sendable {
     var logins: [Command] { state.withLock { $0.logins } }
     var unexpected: [[String]] { state.withLock { $0.unexpected } }
     func setOnline(_ online: Bool) { state.withLock { $0.online = online } }
+    func setAppleTools(_ installed: Bool) { state.withLock { $0.appleTools = installed } }
     /// A sign-in the CLI would find somewhere the test home does not hold, such as a real Keychain item.
     func signedInElsewhere(_ tool: String) { state.withLock { _ = $0.signedIn.insert(tool) } }
 
@@ -149,7 +151,7 @@ private final class TestModeMac: ToolDownloader, ConnectivityProbe, Sendable {
             runner: { [self] environment in Recorder(mac: self, environment: environment) },
             downloader: self,
             connectivity: self,
-            loginProcess: { [self] in Login(mac: self) },
+            loginProcess: { [self] _ in Login(mac: self) },
             clock: clock.clock,
             pause: { _ in try? await Task.sleep(for: .milliseconds(5)) },
             arch: "arm64"
@@ -174,13 +176,26 @@ private final class TestModeMac: ToolDownloader, ConnectivityProbe, Sendable {
             let tool = URL(fileURLWithPath: args.first ?? "").lastPathComponent
             mac.state.withLock { current in
                 current.logins.append(Command(args: args, dir: "", environment: environment))
-                current.signedIn.insert(tool)
             }
-            if tool == "gh" {
+            switch tool {
+            case "gh":
                 continuation.yield("! First copy your one-time code: 1A2B-3C4D")
                 continuation.yield("Open this URL to continue in your web browser: https://github.com/login/device")
+            case "codex":
+                // Codex's device flow, colours and all, as it prints without a terminal.
+                continuation.yield("Follow these steps to sign in with ChatGPT using device code authorization:")
+                continuation.yield("1. Open this link in your browser and sign in to your account")
+                continuation.yield("   \u{1B}[94mhttps://auth.openai.com/codex/device\u{1B}[0m")
+                continuation.yield("2. Enter this one-time code \u{1B}[90m(expires in 15 minutes)\u{1B}[0m")
+                continuation.yield("   \u{1B}[94mABC1-2DEF3\u{1B}[0m")
+            default: break
             }
-            finish(exit: 0)
+            // The person signs in on the page a moment later.
+            Task { [self] in
+                try? await Task.sleep(for: .milliseconds(40))
+                mac.state.withLock { _ = $0.signedIn.insert(tool) }
+                finish(exit: 0)
+            }
             return lines
         }
 
@@ -270,7 +285,8 @@ private final class TestModeMac: ToolDownloader, ConnectivityProbe, Sendable {
         case "/usr/bin/codesign": return Self.ok
         case "/usr/bin/xattr": return rest.first == "-p" ? CommandResult(status: 1, out: "", err: "") : Self.ok
         case "/usr/bin/xcode-select":
-            return rest == ["-p"] ? CommandResult(status: 0, out: "/Library/Developer/CommandLineTools\n", err: "") : unexpected(args)
+            guard rest == ["-p"] else { return unexpected(args) }
+            return state.withLock({ $0.appleTools }) ? CommandResult(status: 0, out: "/Library/Developer/CommandLineTools\n", err: "") : CommandResult(status: 2, out: "", err: "")
         case "/usr/bin/git":
             if rest == ["--version"] { return CommandResult(status: 0, out: "git version 2.50.1 (Apple Git-155)\n", err: "") }
             if rest == ["config", "-z", "--get-regexp", #"^credential\..*helper$"#] { return gitHelpers() }
@@ -293,6 +309,16 @@ private final class TestModeMac: ToolDownloader, ConnectivityProbe, Sendable {
         return CommandResult(status: 0, out: "credential.https://github.com.helper\n!'\(gh)' auth git-credential\0", err: "")
     }
 
+    private func lastEnvironment() -> [String: String] { commands.last?.environment ?? [:] }
+
+    /// Codex reads a key from its auth.json in the CODEX_HOME it runs with.
+    private func usesKey() -> Bool {
+        guard let home = lastEnvironment()["CODEX_HOME"],
+              let data = FileManager.default.contents(atPath: home + "/auth.json"),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        return object["OPENAI_API_KEY"] is String
+    }
+
     private func cli(_ program: String, _ rest: [String]) -> CommandResult {
         guard FileManager.default.isExecutableFile(atPath: program) else { return unexpected([program] + rest) }
         let tool = URL(fileURLWithPath: program).lastPathComponent
@@ -306,7 +332,12 @@ private final class TestModeMac: ToolDownloader, ConnectivityProbe, Sendable {
                 ? CommandResult(status: 0, out: #"{"loggedIn":true,"authMethod":"claude.ai"}"#, err: "")
                 : CommandResult(status: 1, out: #"{"loggedIn":false}"#, err: "")
         case ("codex", ["login", "status"]):
+            if usesKey() { return CommandResult(status: 0, out: "", err: "Logged in using an API key\n") }
             return signedIn ? CommandResult(status: 0, out: "", err: "Logged in using ChatGPT\n") : CommandResult(status: 1, out: "", err: "Not logged in\n")
+        case ("codex", ["logout"]):
+            if let home = lastEnvironment()["CODEX_HOME"] { try? FileManager.default.removeItem(atPath: home + "/auth.json") }
+            state.withLock { _ = $0.signedIn.remove("codex") }
+            return Self.ok
         case ("gh", ["auth", "status", "--hostname", "github.com"]):
             return signedIn ? CommandResult(status: 0, out: "github.com\n  ✓ Logged in\n", err: "") : CommandResult(status: 1, out: "", err: "")
         default:
@@ -318,10 +349,12 @@ private final class TestModeMac: ToolDownloader, ConnectivityProbe, Sendable {
 /// The sign-in windows: each follows its sign-in to the end.
 private final class Windows: Sendable {
     private let tasks = Mutex<[Task<Void, Never>]>([])
+    private let seen = Mutex<[LoginEvent]>([])
+    var events: [LoginEvent] { seen.withLock { $0 } }
 
     func follow(_ state: OnboardingState) {
         guard case .waitingForLogin(let session) = state else { return }
-        let task = Task { for await _ in session.events {} }
+        let task = Task { [self] in for await event in session.events { seen.withLock { $0.append(event) } } }
         tasks.withLock { $0.append(task) }
     }
 
@@ -330,19 +363,19 @@ private final class Windows: Sendable {
     }
 }
 
-/// S1 to S5 on the test home with fakes: Claude Code installed and signed in, Codex from its release, the invented key
-/// fixed with a copy, an offline attempt, GitHub with gh from its release, then Finish.
-private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [OnboardingState] {
+/// S1 to S5 on the test home with fakes: Claude Code not offered, Codex from its release with the device sign-in, the
+/// invented key fixed with a copy, an offline attempt, GitHub with gh from its release, then Finish.
+private func fullFakeRun(_ box: Sandbox, mac: TestModeMac, windows: Windows = Windows()) async throws -> [OnboardingState] {
     try box.mode.create()
     let onboarding = box.mode.onboarding(pieces: mac.pieces, base: box.environment)
-    let windows = Windows()
     let onChange: @Sendable (OnboardingState) async -> Void = { windows.follow($0) }
     var finals: [OnboardingState] = []
     finals.append(await onboarding.connect(.agent(.claudeAgent), onChange: onChange))
     finals.append(await onboarding.connect(.agent(.codex), onChange: onChange))
+    await windows.closed()
     try box.mode.addInventedAPIKey()
-    finals.append(await onboarding.connect(.agent(.claudeAgent), onChange: onChange))
-    finals.append(await onboarding.applyFix(.agent(.claudeAgent), onChange: onChange))
+    finals.append(await onboarding.connect(.agent(.codex), onChange: onChange))
+    finals.append(await onboarding.applyFix(.agent(.codex), onChange: onChange))
     mac.setOnline(false)
     finals.append(await onboarding.connect(.github, onChange: onChange))
     mac.setOnline(true)
@@ -361,17 +394,18 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [Onbo
         let finals = try await fullFakeRun(box, mac: mac)
         #expect(mac.unexpected.isEmpty, "\(mac.unexpected)")
         #expect(finals.count == 6)
-        #expect(finals[0] == .connected)
+        #expect(finals[0] == .notAvailableInTestMode)
         #expect(finals[1] == .connected)
-        guard case .needsFix = finals[2] else { Issue.record("expected the fix question, got \(finals[2])"); return }
+        guard case .needsFix(let issues) = finals[2] else { Issue.record("expected the fix question, got \(finals[2])"); return }
+        #expect(issues.contains(.loginUsesKey(.codex)))
         #expect(finals[3] == .connected)
         #expect(finals[4] == .problem(.offline))
         #expect(finals[5] == .connected)
         // Installed inside the test home, and found there.
-        #expect(box.mode.locate(.claudeAgent) == box.mode.home.appendingPathComponent(".local/bin/claude").path)
         #expect(box.mode.locate(.codex) == appToolsDirectory(home: box.mode.home.path).appendingPathComponent("codex").path)
-        // The copy of the fixed settings is inside the test home too.
-        #expect(FileManager.default.fileExists(atPath: providerConfigBackupRoot(.claudeAgent, home: box.mode.home).path))
+        // The copy of the fixed settings is inside the test home too, and the invented key is gone.
+        #expect(FileManager.default.fileExists(atPath: providerConfigBackupRoot(.codex, home: box.mode.home).path))
+        #expect(configIssues(.codex, home: box.mode.home).isEmpty)
         #expect(FileManager.default.fileExists(atPath: box.mode.settingsFile.path))
         #expect(box.inside(box.mode.settingsFile.path))
     }
@@ -395,14 +429,12 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [Onbo
                 #expect(box.inside(arg), "\(command.args)")
             }
         }
-        // The downloaded install script and the sign-in page's helper are made inside the test home, not the system's
-        // temporary folder.
-        let curl = try #require(mac.commands.first { $0.args.first == "/usr/bin/curl" })
-        let script = try #require(curl.args.firstIndex(of: "-o").map { curl.args[$0 + 1] })
-        #expect(box.inside(script), "\(script)")
-        let claudeLogin = try #require(mac.logins.first { $0.args.first?.hasSuffix("/claude") == true })
-        let browser = try #require(claudeLogin.environment["BROWSER"])
-        #expect(box.inside(browser), "\(browser)")
+        // Every sign-in ran with the test home, and none was handed a program outside it.
+        #expect(mac.logins.count == 3)
+        for login in mac.logins {
+            #expect(box.inside(login.args[0]), "\(login.args)")
+            if let browser = login.environment["BROWSER"] { #expect(box.inside(browser), "\(browser)") }
+        }
     }
 
     @Test("CF-650 AC2 the person's Claude, Codex, gh and git settings stay the same")
@@ -419,7 +451,7 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [Onbo
         _ = try await fullFakeRun(box, mac: mac)
         #expect(read() == before)
         // The test home holds its own copies instead.
-        #expect(FileManager.default.fileExists(atPath: box.mode.home.appendingPathComponent(".claude/settings.json").path))
+        #expect(FileManager.default.fileExists(atPath: box.mode.home.appendingPathComponent(".codex/auth.json").path))
         #expect(FileManager.default.fileExists(atPath: box.mode.home.appendingPathComponent(".codex/config.toml").path))
     }
 
@@ -452,7 +484,6 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [Onbo
         // The onboarding sees nothing installed.
         let mac = TestModeMac()
         let onboarding = box.mode.onboarding(pieces: mac.pieces, base: box.environment)
-        #expect(onboarding.inspect(.agent(.claudeAgent)) == .notFound)
         #expect(onboarding.inspect(.agent(.codex)) == .notFound)
         #expect(mac.unexpected.isEmpty)
     }
@@ -549,16 +580,20 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [Onbo
         #expect(onboarding.inspect(.agent(.claudeAgent)) == .notFound)
     }
 
-    @Test("CF-650 Antigravity has no file option for its sign-in, so it is not available and never starts")
-    func antigravityNotAvailable() async throws {
+    @Test("CF-650 F4 Claude Code and Antigravity have no file option for their sign-in, so nothing of theirs runs")
+    func keychainProvidersNotAvailable() async throws {
         let box = try Sandbox()
         defer { box.remove() }
         try box.mode.create()
         let mac = TestModeMac()
         let onboarding = box.mode.onboarding(pieces: mac.pieces, base: box.environment)
-        #expect(onboarding.inspect(.agent(.antigravity), allowsAntigravity: true) == .notAvailableInTestMode)
-        let final = await onboarding.connect(.agent(.antigravity), allowsAntigravity: true) { _ in }
-        #expect(final == .notAvailableInTestMode)
+        for provider in [AgentProvider.claudeAgent, .antigravity] {
+            #expect(onboarding.inspect(.agent(provider), allowsAntigravity: true) == .notAvailableInTestMode)
+            #expect(await onboarding.connect(.agent(provider), allowsAntigravity: true) { _ in } == .notAvailableInTestMode)
+            #expect(await onboarding.applyFix(.agent(provider), allowsAntigravity: true) { _ in } == .notAvailableInTestMode)
+            #expect(await onboarding.retry(.agent(provider), allowsAntigravity: true) { _ in } == .notAvailableInTestMode)
+        }
+        // Not even the install or a status check: no command at all, so no credential is ever looked for.
         #expect(mac.commands.isEmpty)
         #expect(mac.logins.isEmpty)
     }
@@ -569,12 +604,12 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [Onbo
         defer { box.remove() }
         try box.mode.create()
         let mac = TestModeMac()
-        mac.signedInElsewhere("claude")
+        mac.signedInElsewhere("codex")
         let onboarding = box.mode.onboarding(pieces: mac.pieces, base: box.environment)
-        let final = await onboarding.connect(.agent(.claudeAgent)) { _ in }
+        let final = await onboarding.connect(.agent(.codex)) { _ in }
         #expect(final == .notAvailableInTestMode)
         #expect(mac.logins.isEmpty)
-        #expect(onboarding.inspect(.agent(.claudeAgent)) == .notAvailableInTestMode)
+        #expect(onboarding.inspect(.agent(.codex)) == .notAvailableInTestMode)
         // gh too.
         mac.signedInElsewhere("gh")
         let github = await onboarding.connect(.github) { _ in }
@@ -596,26 +631,28 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [Onbo
         let gh = try #require(mac.logins.first { $0.args.first?.hasSuffix("/gh") == true })
         #expect(gh.args.contains("--insecure-storage"))
         #expect(Array(gh.args.dropFirst().prefix(GitHubOnboarding.loginArguments.count)) == GitHubOnboarding.loginArguments)
-        // Claude Code: its settings folder, and with it the name of its sign-in, belong to the test home.
-        let claude = try #require(mac.logins.first { $0.args.first?.hasSuffix("/claude") == true })
-        #expect(claude.environment["CLAUDE_CONFIG_DIR"] == box.mode.home.appendingPathComponent(".claude").path)
+        // Codex signs in with its device flow: no browser of the Mac's own, the page and code go to the app's window.
+        let codex = try #require(mac.logins.first { $0.args.first?.hasSuffix("/codex") == true })
+        #expect(Array(codex.args.dropFirst()) == ["login", "--device-auth"])
+        // Claude Code never runs.
+        #expect(!mac.commands.contains { $0.args.first?.hasSuffix("/claude") == true })
     }
 
-    @Test("CF-650 the invented key for S3 is found and asked about")
+    @Test("CF-650 the invented key for S3 goes to Codex in the test home and is asked about")
     func inventedKey() throws {
         let box = try Sandbox()
         defer { box.remove() }
         try box.mode.create()
         let file = try box.mode.addInventedAPIKey()
-        #expect(box.inside(file.path))
-        let issues = configIssues(.claudeAgent, home: box.mode.home)
-        #expect(issues == [.jsonKey(.claudeAgent, file: file, path: ["env", "ANTHROPIC_API_KEY"])])
-        // A second click keeps one key and the settings already there.
-        try Data(#"{"theme":"light","env":{"ANTHROPIC_API_KEY":"x"}}"#.utf8).write(to: file)
+        #expect(file == box.mode.home.appendingPathComponent(".codex/auth.json"))
+        let issues = configIssues(.codex, home: box.mode.home)
+        #expect(issues == [.jsonKey(.codex, file: file, path: ["OPENAI_API_KEY"])])
+        // A second click keeps one key and what the file already held.
+        try Data(#"{"tokens":{"invented":"x"},"OPENAI_API_KEY":null}"#.utf8).write(to: file)
         try box.mode.addInventedAPIKey()
         let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-        #expect(object["theme"] as? String == "light")
-        #expect(configIssues(.claudeAgent, home: box.mode.home).count == 1)
+        #expect(object["tokens"] != nil)
+        #expect(configIssues(.codex, home: box.mode.home).count == 1)
     }
 
     @Test("CF-650 Copy result has the commit, the five results and the last message, never a token, code or e-mail")
@@ -638,6 +675,10 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [Onbo
         #expect(!report.contains("secretcode"))
         #expect(report.contains("Last message:"))
         #expect(onboardingTestReport(commit: nil, results: [:], lastMessage: nil).contains("Commit: unknown"))
+        // F7: the build's full commit stays whole; anything else in its place is not shown.
+        let sha = "74cdcfb3fac50d06da79fc66da6a9ee00ae1d9d4"
+        #expect(onboardingTestReport(commit: sha, results: [:], lastMessage: nil).contains("Commit: \(sha)"))
+        #expect(onboardingTestReport(commit: "person@example.com", results: [:], lastMessage: nil).contains("Commit: unknown"))
     }
 
     @Test("CF-650 a run folder is new each time and only this user can open it")
@@ -695,5 +736,165 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac) async throws -> [Onbo
         let onboarding = try Self.strings("Onboarding")
         #expect(plainValue(onboarding["Not available in test mode"], "pt-BR") == "Indisponível no modo de teste")
         #expect(plainValue(onboarding["Not available in test mode"], "en") == "Not available in test mode")
+    }
+}
+
+// CF-650 round 1: the verifier's findings, each reproduced before its fix.
+@Suite struct OnboardingTestModeFindingsTests {
+    /// A second folder named onboarding-test elsewhere, holding a folder with the run's name.
+    private func decoy(_ box: Sandbox) throws -> (root: URL, run: URL) {
+        let root = box.base.appendingPathComponent("elsewhere/onboarding-test", isDirectory: true)
+        let run = root.appendingPathComponent(box.mode.home.lastPathComponent, isDirectory: true)
+        try FileManager.default.createDirectory(at: run, withIntermediateDirectories: true)
+        try Data("keep".utf8).write(to: run.appendingPathComponent("keep.txt"))
+        return (root, run)
+    }
+
+    @Test("CF-650 F1 a test root that is a link elsewhere is refused before anything is made")
+    func linkedRootRefusedAtCreate() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let other = try decoy(box)
+        try FileManager.default.removeItem(at: other.run)
+        try FileManager.default.createDirectory(at: box.mode.root.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: box.mode.root, withDestinationURL: other.root)
+        #expect(throws: (any Error).self) { try box.mode.create() }
+        #expect(!FileManager.default.fileExists(atPath: other.run.path))
+        // A link higher up, on the folder that holds onboarding-test, is refused too.
+        let box2 = try Sandbox()
+        defer { box2.remove() }
+        let caches = box2.mode.root.deletingLastPathComponent()
+        let target = box2.base.appendingPathComponent("elsewhere-caches", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: caches.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: caches, withDestinationURL: target)
+        #expect(throws: (any Error).self) { try box2.mode.create() }
+        #expect(!FileManager.default.fileExists(atPath: target.appendingPathComponent("onboarding-test").path))
+    }
+
+    @Test("CF-650 F1 Delete test data refuses when the root was swapped for a link after the run was made")
+    func swappedRootRefusedAtDelete() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try box.mode.create()
+        let other = try decoy(box)
+        // The real run moves aside; onboarding-test now leads to the other folder, which has a run of the same name.
+        let aside = box.base.appendingPathComponent("aside", isDirectory: true)
+        try FileManager.default.moveItem(at: box.mode.root, to: aside)
+        try FileManager.default.createSymbolicLink(at: box.mode.root, withDestinationURL: other.root)
+        #expect(throws: (any Error).self) { try box.mode.deleteTestData() }
+        #expect(FileManager.default.fileExists(atPath: other.run.appendingPathComponent("keep.txt").path))
+        // The generic delete refuses a linked root as well.
+        #expect(throws: (any Error).self) { try deleteOnboardingTestRun(box.mode.home, root: box.mode.root) }
+        #expect(FileManager.default.fileExists(atPath: other.run.appendingPathComponent("keep.txt").path))
+    }
+
+    @Test("CF-650 F1 Delete test data refuses a run folder that is not the one this run made")
+    func replacedRunRefused() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try box.mode.create()
+        try FileManager.default.removeItem(at: box.mode.home)
+        try FileManager.default.createDirectory(at: box.mode.home, withIntermediateDirectories: false)
+        try Data("other".utf8).write(to: box.mode.home.appendingPathComponent("other.txt"))
+        #expect(throws: (any Error).self) { try box.mode.deleteTestData() }
+        #expect(FileManager.default.fileExists(atPath: box.mode.home.appendingPathComponent("other.txt").path))
+    }
+
+    #if os(macOS) || os(Linux)
+    @Test("CF-650 F2 a live sign-in process runs in the folder it is given, not the app's")
+    func liveLoginWorkingFolder() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try box.mode.create()
+        let process = OnboardingTestPieces.live.loginProcess(box.mode.home)
+        var lines: [String] = []
+        for await line in process.start(["/bin/pwd", "-P"], environment: ["PATH": "/usr/bin:/bin"]) { lines.append(line) }
+        let expected = try #require(canonicalPath(box.mode.home.path))
+        #expect(lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.contains(expected), "\(lines)")
+        // Without a folder, the normal sign-in keeps the app's own.
+        #expect(LiveLoginProcess().directory == nil)
+    }
+    #endif
+
+    @Test("CF-650 F3 without the Mac's git, GitHub is not offered and Apple's installer is never asked for")
+    func githubWithoutGit() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try box.mode.create()
+        let mac = TestModeMac()
+        mac.setAppleTools(false)
+        let onboarding = box.mode.onboarding(pieces: mac.pieces, base: box.environment)
+        #expect(onboarding.inspect(.github) == .notAvailableInTestMode)
+        #expect(await onboarding.connect(.github) { _ in } == .notAvailableInTestMode)
+        #expect(!mac.commands.contains { $0.args.contains("--install") })
+        #expect(mac.logins.isEmpty)
+        // The setup itself refuses to open Apple's installer in test mode.
+        let setup = GitHubSetup(home: box.mode.home.path, roots: box.mode.toolRoots, runner: TestModeMac.Recorder(mac: mac, environment: [:]),
+                                installsAppleTools: false)
+        #expect(await setup.ensureGit() == .failure(.appleToolsNotInstalled))
+        #expect(!mac.commands.contains { $0.args.contains("--install") })
+    }
+
+    @Test("CF-650 F5 Codex shows its device page and code in the app's window, never the Mac's browser")
+    func codexDeviceSignIn() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        let mac = TestModeMac()
+        let windows = Windows()
+        _ = try await fullFakeRun(box, mac: mac, windows: windows)
+        #expect(windows.events.contains(.deviceCode("ABC1-2DEF3", URL(string: "https://auth.openai.com/codex/device")!)))
+        #expect(!windows.events.contains { if case .open = $0 { return true } else { return false } })
+        let source = try #require(OnboardingTestMode.codexLoginSource())
+        #expect(source.arguments == ["login", "--device-auth"])
+        #expect(!source.opensSystemBrowser)
+        #expect(source.urlCapture == .deviceCode)
+        #expect(loginWindowAllows(URL(string: "https://auth.openai.com/codex/device")!, for: .agent(.codex), page: URL(string: "https://auth.openai.com/codex/device")!))
+        // GitHub's codes still read the same.
+        #expect(deviceCode(in: "! First copy your one-time code: 1A2B-3C4D") == "1A2B-3C4D")
+        // The code panel names the sign-in page, not GitHub's, for Codex.
+        #expect(deviceCodeLines(code: "ABC1-2DEF3", for: .agent(.codex)).instruction == "Type this code on the sign-in page")
+        #expect(deviceCodeLines(code: "1A2B-3C4D", for: .github) == deviceCodeLines(code: "1A2B-3C4D"))
+    }
+
+    @Test("CF-650 F6 Delete test data waits for work still running, which then cannot bring the run back")
+    func deleteWaitsForWork() async throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        try box.mode.create()
+        let home = box.mode.home
+        // A cancelled install that still writes into the run a moment later.
+        let late = Task.detached {
+            try? await Task.sleep(for: .milliseconds(150))
+            try? FileManager.default.createDirectory(at: home.appendingPathComponent(".local/bin"), withIntermediateDirectories: true)
+        }
+        try await box.mode.deleteTestData { await late.value }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!FileManager.default.fileExists(atPath: home.path))
+    }
+
+    @Test("CF-650 F7 the last message is the latest one shown, so a retry that worked replaces an earlier problem")
+    func latestMessage() {
+        var log = OnboardingTestMessages()
+        log.record(.problem(.offline), for: .github)
+        #expect(log.last == "GitHub: " + OnboardingProblem.offline.message)
+        log.record(.installing, for: .github)
+        log.record(.connected, for: .github)
+        #expect(log.last == "GitHub: Connected")
+        log.record(.notAvailableInTestMode, for: .agent(.claudeAgent))
+        #expect(log.last == "Claude Code: Not available in test mode")
+    }
+
+    @Test("CF-650 F8 S5 asks only for what this mode shows: no repo list")
+    func s5Label() throws {
+        let url = packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/OnboardingTest.xcstrings")
+        let strings = (try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])?["strings"] as? [String: Any] ?? [:]
+        for (key, entry) in strings {
+            for language in ["en", "pt-BR"] {
+                let value = (plainValue(entry, language) ?? "").lowercased()
+                #expect(!value.contains("repo"), "\(language) \(key)")
+            }
+        }
+        #expect(plainValue(strings["GitHub from nothing"], "pt-BR") == "GitHub do zero")
     }
 }
