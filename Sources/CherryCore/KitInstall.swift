@@ -25,7 +25,9 @@ private let nativeAgentsMarkers = [
     ("lib/engine.mjs", #"card: s.shortLink, role: "decider", provider: who.provider, access: "full","#),
     ("lib/engine.mjs", #"card: c.shortLink, role: "decider", provider: who.provider, access: "full","#),
     ("lib/engine.mjs", #"const both = /(?<![\p{L}\p{M}\p{N}_])DECISION:/u.test(reply)"#),
-    ("lib/engine.mjs", "characters, cut here. The whole text is in thread")
+    ("lib/engine.mjs", "characters, cut here. The whole text is in thread"),
+    // The Trello cut keeps each surrogate pair (an emoji) whole.
+    ("lib/engine.mjs", "const pairHalf = (i, high) =>")
 ]
 
 private func nativeAgentsInstalled(dispatcher: URL, kit: URL, files: FileManager) -> Bool {

@@ -56,6 +56,7 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
                 \(groomer) model: who.model,
                 const both = /(?<![\\p{L}\\p{M}\\p{N}_])DECISION:/u.test(reply) && /(?<![\\p{L}\\p{M}\\p{N}_])ESCALATE:/u.test(reply);
                 characters, cut here. The whole text is in thread
+                const pairHalf = (i, high) => (text.charCodeAt(i) & 0xfc00) === (high ? 0xd800 : 0xdc00);
 
                 """,
             ]
@@ -65,7 +66,7 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
             try write(installed)
             #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .alreadyApplied)
             let engine = try #require(installed["lib/engine.mjs"])
-            // Each part on its own: only the decider's access, only the groomer's, the verdict, the whole escalation.
+            // Each part on its own: only the decider's access, only the groomer's, the verdict, the whole escalation, the emoji-safe cut.
             let earlier = [
                 engine.replacingOccurrences(of: decider, with: #"card: s.shortLink, role: "decider", provider: who.provider,"#),
                 engine.replacingOccurrences(of: groomer, with: #"card: c.shortLink, role: "decider", provider: who.provider,"#),
@@ -73,6 +74,7 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
                                             with: #"const both = /(?<![A-Za-z0-9_])DECISION:/.test(reply)"#),
                 engine.replacingOccurrences(of: "characters, cut here. The whole text is in thread",
                                             with: "characters cut here. The whole reply is in thread"),
+                engine.replacingOccurrences(of: "const pairHalf = (i, high) =>", with: ""),
             ]
             for text in earlier {
                 #expect(text != engine)
