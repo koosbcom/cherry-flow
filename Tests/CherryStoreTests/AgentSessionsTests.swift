@@ -244,8 +244,55 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
             try await supervisor.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
             try await sessions(path: path).send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
             #expect(await claude.sent == ["Use the sunny bed."])
-            let users = try await supervisor.events(id, since: 0).filter { $0.type == "user" }
-            #expect(users.filter { $0.json.contains(#""delivery":"op-CF-9-1""#) }.count == 1, "only the accepted send holds the ID")
+            let users = try await supervisor.events(id, since: 0).filter { $0.type == "user" && $0.json.contains(#""delivery":"op-CF-9-1""#) }
+            #expect(users.filter { !$0.json.contains("deliveryPending") }.count == 1, "only the accepted send counts as delivered")
+        }
+    }
+
+    @Test("CF-645 F7 a refused send stays retryable when the database fails during the refusal, and after a restart")
+    func refusedDeliveryWithFailingDatabase() async throws {
+        try await withDatabase { path in
+            let supervisor = try sessions(path: path)
+            let id = try await start(supervisor)
+            await claude.emit(.sessionID("garden-provider-id"))
+            await claude.emit(.turnEnded(isError: false, text: "The garden is ready."))
+            try await eventually { try await supervisor.status(id).state == "idle" }
+            await claude.failSends()
+            // No write to the saved events may run while the refusal is handled, the way a full disk refuses them.
+            let disk = try failWrites(path, on: "UPDATE ON agent_events")
+            await #expect(throws: SessionDriverFakeError.self) {
+                try await supervisor.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            }
+            try healWrites(disk)
+            await claude.allowSends()
+            try await supervisor.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            #expect(await claude.sent == ["Use the sunny bed."], "the retry after the database recovered is delivered")
+            try await supervisor.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            #expect(await claude.sent == ["Use the sunny bed."], "and only once")
+
+            await claude.failSends()
+            await #expect(throws: SessionDriverFakeError.self) {
+                try await supervisor.send(id, text: "Water the herbs.", delivery: "op-CF-9-2")
+            }
+            await claude.allowSends()
+            let restarted = try sessions(path: path)
+            try await restarted.send(id, text: "Water the herbs.", delivery: "op-CF-9-2")
+            try await restarted.send(id, text: "Water the herbs.", delivery: "op-CF-9-2")
+            #expect(await claude.sent == ["Use the sunny bed.", "Water the herbs."], "a refusal before a restart is retried once after it")
+        }
+    }
+
+    @Test("CF-645 F7 a send the provider accepted is not sent again when the database cannot record the acceptance")
+    func acceptedDeliveryWithFailingDatabase() async throws {
+        try await withDatabase { path in
+            let supervisor = try sessions(path: path)
+            let id = try await start(supervisor)
+            let disk = try failWrites(path, on: "UPDATE ON agent_events")
+            try await supervisor.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            try await supervisor.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            try healWrites(disk)
+            try await supervisor.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            #expect(await claude.sent == ["Use the sunny bed."])
         }
     }
 

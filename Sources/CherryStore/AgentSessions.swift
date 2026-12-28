@@ -126,6 +126,8 @@ public actor AgentSessions {
     private let sleepUntil: SleepUntil
     private let log: @Sendable (String) -> Void
     private var live: [String: Live] = [:]
+    /// Deliveries the provider accepted whose acceptance the database could not record (CF-645).
+    private var accepted: [String: Set<String>] = [:]
     private var retries: [String: Retry] = [:]
     private var busy: Set<String> = []
     private var backlogs: [String: Backlog] = [:]
@@ -172,17 +174,19 @@ public actor AgentSessions {
         return id
     }
 
-    /// A `delivery` ID makes the message idempotent: it is kept in the user event saved before delivery, and a session
-    /// that already has a user event with that ID returns without sending anything (CF-645). A send that fails gives
-    /// the ID up again, so the same ID retried after a refusal is delivered.
+    /// A `delivery` ID makes the message idempotent (CF-645). The user event saved before delivery holds the ID marked
+    /// pending, and only a provider that accepted the message clears the mark. A session that has an accepted user event
+    /// with the ID returns without sending anything. A refused send needs no write to stay retryable: its event keeps the
+    /// pending mark, so the same ID is sent again even when the database failed during the refusal, or after a restart.
     public func send(_ id: String, text: String, cwd: URL? = nil, delivery: String? = nil) async throws {
         guard let delivery else { return try await send(id, text: text, cwd: cwd, saving: nil) }
+        if accepted[id]?.contains(delivery) == true { return }
         if try storage.hasDelivery(id, delivery) { return }
-        do { try await send(id, text: text, cwd: cwd, saving: delivery) } catch {
-            do { try storage.releaseDelivery(id, delivery) } catch let release {
-                log("agent session \(id): delivery \(delivery) could not be released after a failed send: \(release)")
-            }
-            throw error
+        try await send(id, text: text, cwd: cwd, saving: delivery)
+        do { try storage.acceptDelivery(id, delivery) } catch {
+            // The provider has the message: this process remembers that even if the database could not record it.
+            accepted[id, default: []].insert(delivery)
+            log("agent session \(id): delivery \(delivery) was accepted but could not be recorded: \(error)")
         }
     }
 
@@ -194,7 +198,7 @@ public actor AgentSessions {
         // No screen shows a helper's own question, so the app's next message is the only answer it can get.
         let open = try storage.read(id)
         if open.config.access == .readOnly, live[id] != nil, cwd == nil, let asked = open.pending.first {
-            return try await reply(id, requestId: asked.requestId, text: text, event: .user(text, delivery: delivery))
+            return try await reply(id, requestId: asked.requestId, text: text, event: .user(text, pendingDelivery: delivery))
         }
         try beginCommand(id)
         defer { busy.remove(id) }
@@ -209,7 +213,7 @@ public actor AgentSessions {
             row.config.cwd = cwd
         }
         row.run()
-        try save(row, event: .user(text, delivery: delivery))
+        try save(row, event: .user(text, pendingDelivery: delivery))
         if moved { await disconnect(id) }
         if live[id] == nil, row.providerID == nil {
             _ = try await connect(row, prompt: text)
@@ -732,8 +736,12 @@ private struct SessionEventPayload: Encodable {
     var resetsAt: String?
     var completedAt: String?
     var delivery: String?
+    /// True until the provider accepts the message; a user event still pending does not count as delivered.
+    var deliveryPending: Bool?
 
-    static func user(_ text: String, delivery: String? = nil) -> Self { Self(type: "user", text: text, delivery: delivery) }
+    static func user(_ text: String, pendingDelivery delivery: String? = nil) -> Self {
+        Self(type: "user", text: text, delivery: delivery, deliveryPending: delivery == nil ? nil : true)
+    }
 
     static func answer(requestId: String, text: String) -> Self {
         Self(type: "answer", text: text, requestId: requestId)
@@ -883,15 +891,17 @@ private final class SessionStorage {
 
     func hasDelivery(_ id: String, _ delivery: String) throws -> Bool {
         try !db.query("""
-            SELECT 1 FROM agent_events WHERE session = ? AND type = 'user' AND json_extract(json, '$.delivery') = ? LIMIT 1
+            SELECT 1 FROM agent_events WHERE session = ? AND type = 'user' AND json_extract(json, '$.delivery') = ?
+            AND json_extract(json, '$.deliveryPending') IS NULL LIMIT 1
             """, [.text(id), .text(delivery)]).isEmpty
     }
 
-    /// A send that failed no longer counts as delivered: its user event stays, without the ID.
-    func releaseDelivery(_ id: String, _ delivery: String) throws {
+    /// The provider accepted the send: its pending user event now counts as delivered.
+    func acceptDelivery(_ id: String, _ delivery: String) throws {
         try db.run("""
-            UPDATE agent_events SET json = json_remove(json, '$.delivery')
-            WHERE session = ? AND type = 'user' AND json_extract(json, '$.delivery') = ?
+            UPDATE agent_events SET json = json_remove(json, '$.deliveryPending')
+            WHERE session = ?1 AND seq = (SELECT max(seq) FROM agent_events WHERE session = ?1 AND type = 'user'
+                AND json_extract(json, '$.delivery') = ?2 AND json_extract(json, '$.deliveryPending') IS NOT NULL)
             """, [.text(id), .text(delivery)])
     }
 
