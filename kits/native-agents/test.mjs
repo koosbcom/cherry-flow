@@ -1255,6 +1255,10 @@ async function operatorCard(t, { on = true, dir = undefined } = {}) {
     catch (error) { if (error.code === "ENOENT") return []; throw error; }
   };
   f.asks = () => f.comments.filter((text) => text.startsWith("Sergio ask"));
+  // One tick's step for the card, through the engine's own dispatch (quota retries, phases, the Operator's checks).
+  f.step = (engine = f.engine, s = f.s) => engine.step(f.card, s, {});
+  // The engine a restart makes from the state saved last.
+  f.restart = () => { const state = JSON.parse(JSON.stringify(f.saved.at(-1))); return { engine: f.make(state), s: state.cards.card }; };
   f.ask = (text = "Builder asks: the existing retry helper or a new one?") => f.engine.decide(f.card, f.s, text, { to: "building" }, "question", "- F1 open");
   f.finish = async (thread, reply) => {
     f.idle = new Set([thread]);
@@ -1378,22 +1382,22 @@ test("quiet window 59 and 61 minutes, survives restart", async (t) => {
   const saved = f.saved.at(-1);
   assert.equal(saved.cards.card.operator.until, "2026-12-28T11:00:00.000Z");
 
+  // F1: the checkpoint decide() saves holds the deciding phase with the window.
+  assert.equal(saved.cards.card.phase, "deciding");
   f.time = T0 + 59 * MINUTE;
-  await f.engine.steps.deciding(f.card, f.s);
+  await f.step();
   assert.equal(f.s.phase, "deciding");
   assert.deepEqual(f.asks(), []);
   assert.deepEqual(f.runs(), []);
 
-  // A dispatcher restarted from the state the tick saved keeps the same deadline: quiet at 59 minutes, asking at 61.
-  const restarted = JSON.parse(JSON.stringify(f.state));
-  assert.equal(restarted.cards.card.operator.until, saved.cards.card.operator.until);
-  const engine = f.make(restarted);
-  const s = restarted.cards.card;
-  await engine.steps.deciding(f.card, s);
+  // A dispatcher restarted from that checkpoint keeps the same deadline through its normal dispatch: quiet at 59
+  // minutes, asking at 61.
+  const { engine, s } = f.restart();
+  await f.step(engine, s);
   assert.equal(s.phase, "deciding");
   assert.deepEqual(f.asks(), []);
   f.time = T0 + 61 * MINUTE;
-  await engine.steps.deciding(f.card, s);
+  await f.step(engine, s);
   assert.equal(s.phase, "asking");
   assert.equal(s.ask, "Builder asks: the existing retry helper or a new one?", "the question reaches Decisions as today");
   assert.deepEqual(s.resume, { to: "building" });
@@ -1404,7 +1408,7 @@ test("quiet window 59 and 61 minutes, survives restart", async (t) => {
     [{ outcome: "timedOut", endedAt: "2026-12-28T11:01:00.000Z", thread: "cf-session-1", board: BOARD }]);
 
   // The first engine, still running on its own state, times out at 61 minutes too.
-  await f.engine.steps.deciding(f.card, f.s);
+  await f.step();
   assert.equal(f.s.phase, "asking");
   assert.deepEqual(f.sent, []);
 });
@@ -1505,4 +1509,135 @@ test("a dispatcher with the CF-638 kit gets only the Operator pairs and module, 
   for (const path of Object.keys(earlier)) if (path !== engine) assert.equal(upgraded[path], earlier[path], path);
   runPatch("apply", dir);
   assert.deepEqual(snapshot(dir), upgraded);
+});
+
+// ---- CF-645 review round 1 ----
+
+test("F2 a lost session waiting for quota still times out at 61 minutes and never starts a replacement", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.time = T0 + 20 * MINUTE;
+  f.state.depleted = { claudeAgent: T0 + 10 * 60 * MINUTE }; // the decider's only provider is out for ten hours
+  f.gone.add("cf-session-1");
+  await f.step();
+  assert.ok(f.s.quotaDecision, "the replacement waits for quota");
+  assert.equal(f.starts.length, 1);
+  f.time = T0 + 59 * MINUTE;
+  await f.step();
+  assert.deepEqual(f.asks(), [], "quiet within the window");
+  f.time = T0 + 61 * MINUTE;
+  await f.step();
+  assert.equal(f.s.phase, "asking");
+  assert.equal(f.s.ask, "Builder asks: the existing retry helper or a new one?");
+  assert.equal(f.s.quotaDecision, undefined, "the quota wait ends with the question");
+  assert.deepEqual(f.runs().map(({ outcome }) => outcome), ["timedOut"]);
+  f.time = T0 + 90 * MINUTE;
+  delete f.state.depleted;
+  await f.step();
+  assert.equal(f.starts.length, 1, "no replacement after the window");
+  assert.equal(f.asks().length, 1);
+});
+
+test("F2 a reply read that ends past the window is a timeout, not an answer", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.time = T0 + 59 * MINUTE;
+  f.idle = new Set(["cf-session-1"]);
+  f.t3.read = async () => { f.time = T0 + 61 * MINUTE; return example("operator-agent-decision"); };
+  await f.step();
+  assert.equal(f.s.phase, "asking");
+  assert.deepEqual(f.sent, [], "the builder gets no answer");
+  assert.ok(!f.comments.some((text) => text.startsWith("Operator answer:")));
+  assert.deepEqual(f.runs().map(({ outcome }) => outcome), ["timedOut"]);
+});
+
+test("F3 a restart from any checkpoint of an answered run sends one answer and writes one line", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.time = T0 + 10 * MINUTE;
+  f.gone.add("cf-session-1");
+  await f.step(); // the replacement
+  assert.equal(f.s.decision.thread, "cf-session-2");
+  const from = f.saved.length;
+  f.idle = new Set(["cf-session-2"]);
+  f.replies = { "cf-session-2": example("operator-agent-decision") };
+  f.time = T0 + 12 * MINUTE;
+  await f.step();
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.runs().length, 1);
+  const checkpoints = f.saved.slice(from - 1);
+  assert.equal(f.saved.at(-1).cards.card.operator, undefined, "the last checkpoint has the run ended");
+  for (const [i, checkpoint] of checkpoints.entries()) {
+    const sent = f.sent.length;
+    const state = JSON.parse(JSON.stringify(checkpoint));
+    const delivered = state.cards.card.operator?.done?.includes("deliver") || !state.cards.card.operator;
+    await f.step(f.make(state), state.cards.card);
+    assert.equal(f.runs().length, 1, `checkpoint ${i}: one line`);
+    assert.equal(f.runs()[0].outcome, "answered");
+    if (delivered) assert.equal(f.sent.length, sent, `checkpoint ${i}: the builder already has the answer`);
+    assert.equal(state.cards.card.operator, undefined, `checkpoint ${i}: the run ends`);
+    assert.equal(state.cards.card.phase, "building");
+  }
+  // Once the outcome is saved, a replay never reads the reply again: it finishes what the first attempt started.
+  const answered = checkpoints.find((cp) => cp.cards.card.operator?.end && !cp.cards.card.operator.done?.length);
+  assert.ok(answered);
+  const state = JSON.parse(JSON.stringify(answered));
+  f.replies = { "cf-session-2": "ESCALATE: something else entirely" };
+  await f.step(f.make(state), state.cards.card);
+  assert.equal(state.cards.card.phase, "building");
+  assert.equal(f.sent.at(-1).text, "Answer from the Operator: Use the existing retry helper.");
+});
+
+test("F4 an interrupted replacement that asks Sergio ends the run at once", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.time = T0 + 10 * MINUTE;
+  f.gone.add("cf-session-1");
+  f.failStart = new Error("the dispatcher stopped");
+  await assert.rejects(f.step(), /the dispatcher stopped/);
+  assert.equal(f.s.sessionSwaps.decider.starting, true);
+  f.failStart = null;
+  const { engine, s } = f.restart();
+  await f.step(engine, s);
+  assert.equal(s.phase, "asking");
+  assert.match(s.ask, /dispatcher stopped while it started a new one/);
+  assert.equal(s.operator, undefined);
+  assert.deepEqual(f.runs().map(({ outcome, reason, board }) => ({ outcome, reason, board })),
+    [{ outcome: "failed", reason: "The question left the Operator before it finished.", board: BOARD }]);
+  assert.equal(f.saved.at(-1).cards.card.operator, undefined, "saved without the window");
+});
+
+test("F5 an escalation longer than a Trello comment is cut, keeps its sections, and a failed post is retried", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  const evidence = Array.from({ length: 300 }, (_, i) => `- Sources/Export/Part${i}.swift:${i} ${"the exporter writes every row twice ".repeat(3)}`);
+  const output = ["ESCALATE: Should export include billing?", "CATEGORY: product", "EVIDENCE:", ...evidence,
+    "RECOMMENDATION: Ship export without billing first.", "OPTIONS:", "- Without billing", "- With billing",
+    "SPLIT: Export first, then billing."].join("\n");
+  f.idle = new Set(["cf-session-1"]);
+  f.replies = { "cf-session-1": output };
+  f.failComment = { test: () => true }; // Trello is down for the first attempt
+  await assert.rejects(f.step(), /Trello is down/);
+  assert.equal(f.s.phase, "deciding", "a failed post leaves the question to retry");
+  assert.equal(f.s.ask, undefined);
+  assert.deepEqual(f.runs(), []);
+  f.failComment = { test: (text) => `Dispatcher | ${text}`.length > 16_384 }; // Trello's own limit
+  await f.step();
+  assert.equal(f.s.phase, "asking");
+  const [ask] = f.asks();
+  assert.ok(`Dispatcher | ${ask}`.length <= 16_384, `${ask.length}`);
+  const order = ["Operator escalated: Should export include billing?", "\nWhy it is yours: product", "\nEvidence:\n- Sources/Export/Part0",
+    "\nRecommendation: Ship export without billing first.", "\nOptions:\n1. Without billing\n2. With billing", "\nSplit: Export first, then billing."];
+  let at = -1;
+  for (const part of order) { const next = f.s.ask.indexOf(part); assert.ok(next > at, part); at = next; }
+  const [line] = f.runs();
+  assert.equal(f.runs().length, 1);
+  assert.equal(line.evidence.length, 300, "the run keeps every item");
+  // With CherryAgent as the card store, the block goes whole.
+  const g = await operatorCard(t);
+  g.cfg.store = { kind: "cherry" };
+  await g.ask();
+  await g.finish("cf-session-1", output);
+  const { parseOperator, formatEscalation } = await operator();
+  assert.equal(g.s.ask, formatEscalation(parseOperator(output, "Builder asks: the existing retry helper or a new one?")));
 });

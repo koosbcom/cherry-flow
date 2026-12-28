@@ -267,27 +267,37 @@ contents. The engine changes only where a question goes to the decider:
 - `decide()` reads the rule on every new question (`operatorOn` with the
   card's repo and project). With the rule on, the decider's session starts with
   `operatorPrompt` in place of the decider's prompt, and the card's state gets
-  `s.operator = { until, startedAt }`, saved with the start. Everything else is
-  the decider's: `providers.pick("decider", …)`, the quota wait, the
-  `maxDecisions` and `maxRulings` caps (a question past the cap reaches the
-  owner without the Operator) and the session swap. The same question started
-  again, after a session swap or a quota retry, keeps its window and does not
-  count as a second decision.
-- In the `deciding` step, a question past `until` (or with an unreadable
-  `until`) stops its session and reaches Decisions as the plain question, as it
-  does today. When the session is idle, `parseOperator` reads its output. An
-  answer is posted as the `Operator answer:` comment (`formatAnswer`) and goes
-  to the waiting agent as a decider's `DECISION:` does (`Answer from the
-  Operator: <answer>`), so nothing is asked and the app notifies nothing. An
-  escalation goes to Decisions through the usual ask, whose text is exactly the
-  `formatEscalation` block; the agent is not resumed.
-- Every run that ends writes one line to `operator/runs.jsonl` with `appendRun`:
-  `answered`, `escalated`, `timedOut`, or `failed` when the session fails or the
-  question left the `deciding` step another way (recorded when the card's next
-  question starts). A session swap is not an end, so a swapped run writes one
-  line. The line carries `board`, the card's `idBoard`, when the card has one.
-  The line is written after the card moved on; a write that fails is logged and
-  never stops the card.
+  `s.operator = { until, startedAt }`, saved together with the `deciding` phase,
+  so a restart from that checkpoint lands in `deciding` with its deadline.
+  Everything else is the decider's: `providers.pick("decider", …)`, the quota
+  wait, the `maxDecisions` and `maxRulings` caps (a question past the cap
+  reaches the owner without the Operator) and the session swap. The same
+  question started again, after a session swap or a quota retry, keeps its
+  window and does not count as a second decision.
+- The deadline holds on every path: the `deciding` step checks it first, a
+  quota retry of the same question checks it before starting a replacement,
+  and a reply is checked again after it is read. Past `until` (or with an
+  unreadable `until`), the session stops, any quota wait for the question ends,
+  and the question reaches Decisions as the plain question, as it does today.
+- When the session is idle, `parseOperator` reads its output. An answer is
+  posted as the `Operator answer:` comment (`formatAnswer`) and goes to the
+  waiting agent as a decider's `DECISION:` does (`Answer from the Operator:
+  <answer>`), so nothing is asked and the app notifies nothing. An escalation
+  goes to Decisions through the usual ask, whose text is the `formatEscalation`
+  block. On Trello, a block longer than a comment has its longest fields cut
+  (and, past that, its last evidence items and options dropped), keeping every
+  section in order; with CherryAgent it goes whole. The agent is not resumed.
+- The end of a run is safe to replay. Its outcome is saved before anything is
+  posted, and each step (settle, comment, answer to the agent, ask) is saved as
+  it is done, so a restart finishes what is left and never reads the reply
+  again. A post that fails leaves the card in `deciding` to try again.
+- Every run that ends writes one line to `operator/runs.jsonl` with `appendRun`,
+  never two with the same `id`: `answered`, `escalated`, `timedOut`, or `failed`
+  when the session fails or the question leaves the Operator another way (a
+  replacement interrupted by a restart, an override), which is recorded in the
+  same step. A session swap is not an end, so a swapped run writes one line.
+  The line carries `board`, the card's `idBoard`, when the card has one. A
+  write that fails is logged and never stops the card.
 - Each tick runs `pruneRuns`, which works at most once per local day.
 
 With the rule off, none of this runs: the same question gives the same

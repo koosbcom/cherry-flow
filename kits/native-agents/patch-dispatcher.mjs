@@ -417,12 +417,16 @@ export const deciderEngine = [
 // decider's slot, with the same counters, quota wait and session swap, its own prompt and a quiet window of 60 minutes
 // saved in s.operator. With the rule off, decide() and the deciding step run as before. Every pair is anchored on text
 // this kit already installs (CF-638 included) and inserts next to it, so the pairs before them still read as installed.
+// The end of a run is replay-safe: its outcome and each step are saved as they happen (F1, F3).
 export const operatorEngine = [
-  ['  async function decide(card, s, ask, resume, kind = "question", findings = "") {\n    const rc = rcOf(s);',
+  [`  async function decide(card, s, ask, resume, kind = "question", findings = "") {
+    const rc = rcOf(s);`,
     `  // ---- Operator (CF-645) ----
   const operatorKit = () => import("./operator.mjs");
   const operatorAgents = t3;
   const OPERATOR_QUIET_MS = 60 * 60 * 1000;
+  // A Trello comment holds 16,384 characters; needSergio and say add fewer than 200 around an ask.
+  const OPERATOR_TRELLO_ROOM = 16384 - 200;
   async function operatorSupport() {
     if (cfg.supportDir) return cfg.supportDir;
     const { homedir } = await import("node:os");
@@ -431,6 +435,11 @@ export const operatorEngine = [
   // The dispatcher's "- line" lists (decisions, findings) as items, without the "none" placeholder.
   const operatorLines = (text) => String(text ?? "").split("\\n").map((line) => line.replace(/^\\s*-\\s+/, "").trim())
     .filter((line) => line && line !== "none");
+  // Past the window; an unreadable time counts as past, so a broken window never keeps a question quiet for good.
+  const operatorPast = (window) => {
+    const until = Date.parse(window?.until);
+    return !(Number.isFinite(until) && now() <= until);
+  };
 
   // The quiet window of this question: the saved one when the same question starts again (a session swap or a quota
   // retry), a new one when the rule is on, otherwise none. A window a question left without an end is recorded as failed.
@@ -453,63 +462,139 @@ export const operatorEngine = [
     } } });
   }
 
-  // One line in operator/runs.jsonl per run that ended, written after the card moved on, then the window is gone. A
-  // session swap is not an end, so a swapped run still writes one line.
+  // True when runs.jsonl already has this run, so a replay never writes a second line for it.
+  async function operatorRecorded(support, id) {
+    let text;
+    try { text = (await import("node:fs")).readFileSync(\`\${support}/operator/runs.jsonl\`, "utf8"); } catch { return false; }
+    return text.split("\\n").some((line) => { try { return JSON.parse(line)?.id === id; } catch { return false; } });
+  }
+
+  // One line in operator/runs.jsonl per run that ended, then the window is gone and the state saved. A session swap is
+  // not an end, so a swapped run still writes one line. A write that fails is logged and never stops the card.
   async function operatorEnd(card, s, d, outcome, fields = {}) {
     const window = s.operator;
-    delete s.operator;
     if (!window) return;
     const record = { v: 1, id: \`op-\${s.shortLink}-\${Date.parse(window.startedAt)}\`, card: s.shortLink, project: s.business ?? null,
       repo: s.repo ?? null, at: window.startedAt, endedAt: new Date(now()).toISOString(), question: d.ask ?? null, outcome,
       category: null, reason: null, evidence: [], answer: null, recommendation: null, options: [], split: null,
       thread: d.thread ?? null, ...fields };
     if (typeof card.idBoard === "string" && card.idBoard) record.board = card.idBoard;
-    try { (await operatorKit()).appendRun(await operatorSupport(), record); }
-    catch (error) { log({ card: s.shortLink, warn: \`operator runs: \${error.message}\` }); }
+    try {
+      const support = await operatorSupport();
+      if (!(await operatorRecorded(support, record.id))) (await operatorKit()).appendRun(support, record);
+    } catch (error) { log({ card: s.shortLink, warn: \`operator runs: \${error.message}\` }); }
+    delete s.operator;
+    save();
   }
 
-  // Past the window (an unreadable time counts as past), the session stops and the question reaches Decisions as before.
-  async function operatorTimedOut(card, s, d) {
-    const until = Date.parse(s.operator.until);
-    if (Number.isFinite(until) && now() <= until) return false;
-    for (const verb of ["stop", "settle"]) {
-      try { await act(\`\${verb} operator \${d.thread}\`, () => t3[verb]?.(d.thread)); }
-      catch (error) { log({ card: s.shortLink, warn: \`operator \${verb}: \${error.message}\` }); }
+  // The ask to Sergio. A post that fails leaves the card in deciding with the outcome saved, so the next tick posts it.
+  async function operatorAsk(card, s, text, resume) {
+    const before = { phase: s.phase, phaseAt: s.phaseAt, ask: s.ask, resume: s.resume };
+    try { await needSergio(card, s, text, resume); }
+    catch (error) {
+      for (const [key, value] of Object.entries(before)) { if (value === undefined) delete s[key]; else s[key] = value; }
+      throw error;
     }
-    await needSergio(card, s, d.ask, d.resume);
-    await operatorEnd(card, s, d, "timedOut", { reason: "The Operator did not finish within 60 minutes." });
-    return true;
   }
 
-  // The Operator's run ended: an answer is posted and resumes the waiting agent as a DECISION does; an escalation goes
-  // to Decisions in the contract format.
+  // On Trello, an escalation longer than a comment has its longest fields cut, keeping every section and its order.
+  function operatorEscalationText(formatEscalation, e) {
+    let text = formatEscalation(e);
+    if (cfg.store?.kind === "cherry" || text.length <= OPERATOR_TRELLO_ROOM) return text;
+    const cut = (room) => (value) => {
+      const t = String(value ?? "");
+      if (t.length <= room) return value;
+      const end = (t.charCodeAt(room - 2) & 0xfc00) === 0xd800 ? room - 2 : room - 1; // an emoji stays whole
+      return t.slice(0, end) + "…";
+    };
+    for (let room = 4000, items = Infinity; ; room = Math.max(40, Math.floor(room / 2))) {
+      const c = cut(room);
+      const keep = (list) => (list || []).slice(0, items).map(c);
+      text = formatEscalation({ ...e, question: c(e.question), recommendation: e.recommendation && c(e.recommendation),
+        split: e.split && c(e.split), evidence: keep(e.evidence), options: keep(e.options) });
+      if (text.length <= OPERATOR_TRELLO_ROOM) return text;
+      if (room === 40) items = items === Infinity ? 64 : Math.max(1, Math.floor(items / 2));
+    }
+  }
+
+  // Ends the run once, even when a restart replays it from an earlier checkpoint: the outcome is saved before anything
+  // is posted, each step is saved as soon as it is done, and the runs file keeps one line per run.
+  async function operatorFinish(card, s, d, end) {
+    const op = s.operator;
+    if (!op.end) { op.end = end; save(); }
+    const done = (op.done ??= []);
+    const once = async (key, work) => {
+      if (done.includes(key)) return;
+      await work();
+      done.push(key);
+      save();
+    };
+    const { outcome, fields } = op.end;
+    if (outcome === "timedOut") {
+      await once("stop", async () => {
+        for (const verb of ["stop", "settle"]) {
+          try { await act(\`\${verb} operator \${d.thread}\`, () => t3[verb]?.(d.thread)); }
+          catch (error) { log({ card: s.shortLink, warn: \`operator \${verb}: \${error.message}\` }); }
+        }
+      });
+    } else await once("settle", () => act(\`settle operator \${d.thread}\`, () => t3.settle(d.thread)));
+    if (outcome === "answered") {
+      await once("comment", () => say(card, op.end.comment));
+      await once("deliver", () => deliver(card, s, fields.answer, d.resume, "the Operator"));
+    } else await once("ask", () => operatorAsk(card, s, op.end.ask, d.resume));
+    return operatorEnd(card, s, d, outcome, fields);
+  }
+
+  // Past the window, or with an outcome already saved, the run ends: a quota wait for the same question ends with it.
+  async function operatorWrapUp(card, s, d) {
+    if (!s.operator.end) {
+      delete s.quotaDecision;
+      clearQuotaWait(card, "decider");
+    }
+    return operatorFinish(card, s, d, { outcome: "timedOut", ask: d.ask, fields: { reason: "The Operator did not finish within 60 minutes." } });
+  }
+  const operatorDue = (s) => !!s.operator && (!!s.operator.end || operatorPast(s.operator));
+
+  // The Operator's session is idle: an answer is posted and resumes the waiting agent as a DECISION does; an escalation
+  // goes to Decisions in the contract format. A read that ran past the window ends as a timeout.
   async function operatorDone(card, s, d, text) {
+    if (operatorDue(s)) return operatorWrapUp(card, s, d);
     const { parseOperator, formatAnswer, formatEscalation } = await operatorKit();
     const r = parseOperator(text, d.ask);
-    await act(\`settle operator \${d.thread}\`, () => t3.settle(d.thread));
     if (r.kind === "answer") {
-      await say(card, formatAnswer(r));
-      await deliver(card, s, r.answer, d.resume, "the Operator");
-      return operatorEnd(card, s, d, "answered", { answer: r.answer, evidence: r.evidence });
+      return operatorFinish(card, s, d, { outcome: "answered", comment: formatAnswer(r), fields: { answer: r.answer, evidence: r.evidence } });
     }
-    await needSergio(card, s, formatEscalation(r), d.resume);
-    return operatorEnd(card, s, d, "escalated", { category: r.category, reason: r.reason ?? null, evidence: r.evidence,
-      recommendation: r.recommendation, options: r.options, split: r.split });
+    return operatorFinish(card, s, d, { outcome: "escalated", ask: operatorEscalationText(formatEscalation, r), fields: {
+      category: r.category, reason: r.reason ?? null, evidence: r.evidence, recommendation: r.recommendation, options: r.options, split: r.split } });
   }
 
   async function decide(card, s, ask, resume, kind = "question", findings = "") {
     const rc = rcOf(s);
     const operatorWindow = await operatorFor(card, s, ask);
+    // The same question again (a swap or a quota retry) past its window ends as a timeout instead of starting again.
+    if (operatorWindow && operatorWindow === s.operator && operatorDue(s)) return operatorWrapUp(card, s, s.decision);
     const t3 = operatorWindow ? operatorAgent(card, s, ask, kind, findings) : operatorAgents;`],
   ["    s.decision = { thread: tid, ask, resume, kind, findings };",
-    "    s.decision = { thread: tid, ask, resume, kind, findings };\n    if (operatorWindow) { s.operator = operatorWindow; save(); }"],
+    `    s.decision = { thread: tid, ask, resume, kind, findings };
+    if (operatorWindow) s.operator = operatorWindow;`],
+  [`    enter(s, "deciding");
+    await say(card, \`Decider started on: `,
+    `    enter(s, "deciding");
+    if (operatorWindow) save(); // the window and the deciding phase reach the saved state together
+    await say(card, \`Decider started on: `],
   ["    async deciding(card, s) {",
-    "    async deciding(card, s) {\n      if (s.operator && (await operatorTimedOut(card, s, s.decision))) return;"],
+    `    async deciding(card, s) {
+      if (operatorDue(s)) return operatorWrapUp(card, s, s.decision);`],
   ["      // The decider's closed format: the last non-empty line is \"DECISION: …\" or \"ESCALATE: …\". Anything else (no reply,",
-    "      if (s.operator) return operatorDone(card, s, d, await t3.read(d.thread));\n      // The decider's closed format: the last non-empty line is \"DECISION: …\" or \"ESCALATE: …\". Anything else (no reply,"],
-  ["return needSergio(card, s, `${d.ask} (decider could not run: ${st.lastError || st.state})`, d.resume);",
-    "{\n        await needSergio(card, s, `${d.ask} (decider could not run: ${st.lastError || st.state})`, d.resume);\n        return operatorEnd(card, s, d, \"failed\", { reason: `The Operator could not run: ${st.lastError || st.state}` });\n      }"],
-  ["      catch (error) { log({ warn: `agent limits: ${error.message}` }); }\n    }",
+    `      if (s.operator) return operatorDone(card, s, d, await t3.read(d.thread));
+      // The decider's closed format: the last non-empty line is "DECISION: …" or "ESCALATE: …". Anything else (no reply,`],
+  [`return needSergio(card, s, \`\${d.ask} (decider could not run: \${st.lastError || st.state})\`, d.resume);`,
+    `{
+        await needSergio(card, s, \`\${d.ask} (decider could not run: \${st.lastError || st.state})\`, d.resume);
+        return operatorEnd(card, s, d, "failed", { reason: \`The Operator could not run: \${st.lastError || st.state}\` });
+      }`],
+  [`      catch (error) { log({ warn: \`agent limits: \${error.message}\` }); }
+    }`,
     `      catch (error) { log({ warn: \`agent limits: \${error.message}\` }); }
     }
     // Runs older than 90 days leave operator/runs.jsonl, at most once a day (CF-645).
@@ -517,6 +602,15 @@ export const operatorEngine = [
       try { (await operatorKit()).pruneRuns(await operatorSupport(), new Date(now())); }
       catch (error) { log({ warn: \`operator runs: \${error.message}\` }); }
     }`],
+  [`          } else await steps[s.phase](card, s);
+        }`,
+    `          } else await steps[s.phase](card, s);
+        }
+        // A question that left the Operator another way (a replacement interrupted by a restart, an override) ends its run.
+        if (s.operator && !s.quotaDecision && s.phase !== "deciding") {
+          await (s.operator.end ? operatorFinish(card, s, s.decision)
+            : operatorEnd(card, s, s.decision || {}, "failed", { reason: "The question left the Operator before it finished." }));
+        }`],
 ];
 
 export function patch(source, file, edits) {

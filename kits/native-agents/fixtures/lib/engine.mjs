@@ -115,6 +115,10 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
   }
 
   const steps = {
+    // The phases that wait for an agent or for Sergio; the real engine does more here.
+    async building() {},
+    async asking() {},
+
     async ci(card, s) {
       return review(card, s, rcOf(s), `Review ${s.head}.`);
     },
@@ -158,6 +162,9 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
       await say(card, `Scoped verifier started for ${head}: ${provider}, thread ${thread}.`);
       return thread;
   }
+
+  // Sergio's override comments; none in these fixtures.
+  async function override() { return false; }
 
   async function pi34Gate(card, s) {
     if (!pi34Scoped(s)) return false;
