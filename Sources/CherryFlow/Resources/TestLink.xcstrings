@@ -1,0 +1,703 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "1 h": {
+      "comment": "Expiry of one hour.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 h"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 h"
+          }
+        }
+      }
+    },
+    "24 h": {
+      "comment": "Expiry of 24 hours.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 h"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24 h"
+          }
+        }
+      }
+    },
+    "48 h": {
+      "comment": "Expiry of 48 hours.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "48 h"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "48 h"
+          }
+        }
+      }
+    },
+    "7 d": {
+      "comment": "Expiry of seven days.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 d"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7 d"
+          }
+        }
+      }
+    },
+    "A test link deploys the pinned commits. None are pinned on the dev card yet.": {
+      "comment": "Hint when the dev card names no pinned commits.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A test link deploys the pinned commits. None are pinned on the dev card yet."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O link de teste publica os commits fixados. O cartão de dev ainda não fixou nenhum."
+          }
+        }
+      }
+    },
+    "Access": {
+      "comment": "Picker: who may open the link.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acesso"
+          }
+        }
+      }
+    },
+    "Add at least one e-mail address.": {
+      "comment": "E-mail list access with no address.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add at least one e-mail address."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicione pelo menos um endereço de e-mail."
+          }
+        }
+      }
+    },
+    "Building…": {
+      "comment": "The test link is being built.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Building…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Construindo…"
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "comment": "Closes the sheet without deploying.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelar"
+          }
+        }
+      }
+    },
+    "Copy": {
+      "comment": "Copies the test link.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar"
+          }
+        }
+      }
+    },
+    "Cost US$ %@ (target US$ %@).": {
+      "comment": "Information note, not an error: the link cost more than the target.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cost US$ %@ (target US$ %@)."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custou US$ %@ (meta: US$ %@)."
+          }
+        }
+      }
+    },
+    "Cost: US$ %@": {
+      "comment": "Final cost in US dollars.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cost: US$ %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custo: US$ %@"
+          }
+        }
+      }
+    },
+    "Cost: US$ %@ (estimated)": {
+      "comment": "Estimated cost in US dollars.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cost: US$ %@ (estimated)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custo: US$ %@ (estimado)"
+          }
+        }
+      }
+    },
+    "Cost: pending": {
+      "comment": "The cost is not known yet.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cost: pending"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custo: pendente"
+          }
+        }
+      }
+    },
+    "Delete": {
+      "comment": "Deletes the test link.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar"
+          }
+        }
+      }
+    },
+    "Delete the test link?": {
+      "comment": "Confirmation title.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete the test link?"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagar o link de teste?"
+          }
+        }
+      }
+    },
+    "Deleted": {
+      "comment": "The test link was deleted.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleted"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagado"
+          }
+        }
+      }
+    },
+    "Deleting…": {
+      "comment": "The test link is being deleted.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleting…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apagando…"
+          }
+        }
+      }
+    },
+    "Deploy": {
+      "comment": "Deploys the test link.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deploy"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Publicar"
+          }
+        }
+      }
+    },
+    "Deploy test link": {
+      "comment": "Button and sheet title: deploys the pinned commits behind a test link.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deploy test link"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Publicar link de teste"
+          }
+        }
+      }
+    },
+    "E-mail list": {
+      "comment": "Access: only the listed e-mails.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-mail list"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lista de e-mails"
+          }
+        }
+      }
+    },
+    "E-mails, one per line. Only they can sign in; the list stays on this Mac.": {
+      "comment": "Help above the e-mail list field.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-mails, one per line. Only they can sign in; the list stays on this Mac."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "E-mails, um por linha. Só eles podem entrar; a lista fica neste Mac."
+          }
+        }
+      }
+    },
+    "Expires %@": {
+      "comment": "When the test link expires; the argument is a date and time.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expira em %@"
+          }
+        }
+      }
+    },
+    "Expires after": {
+      "comment": "Picker: how long the link lives.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires after"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expira após"
+          }
+        }
+      }
+    },
+    "Extend": {
+      "comment": "Menu: pushes the test link's expiry further.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extend"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estender"
+          }
+        }
+      }
+    },
+    "Link": {
+      "comment": "Access: anyone holding the link.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link"
+          }
+        }
+      }
+    },
+    "Open": {
+      "comment": "Opens the test link in the browser.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir"
+          }
+        }
+      }
+    },
+    "Ready in %lld min": {
+      "comment": "How long the test link took to be ready.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready in %lld min"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pronto em %lld min"
+          }
+        }
+      }
+    },
+    "Redeploy": {
+      "comment": "Deploys the newly pinned commits under a new link.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redeploy"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redeploy"
+          }
+        }
+      }
+    },
+    "Run cherry-flow env setup to deploy test links.": {
+      "comment": "Hint when environment.json is missing; cherry-flow env setup is a command, not translated.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run cherry-flow env setup to deploy test links."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rode cherry-flow env setup para publicar links de teste."
+          }
+        }
+      }
+    },
+    "Test link": {
+      "comment": "Title of the test link panel on the dev stage.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test link"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link de teste"
+          }
+        }
+      }
+    },
+    "The e-mail list for this project is gone. Delete the link and deploy a new one.": {
+      "comment": "Redeploy of an e-mail-list link when the saved list is missing.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The e-mail list for this project is gone. Delete the link and deploy a new one."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A lista de e-mails deste projeto sumiu. Apague o link e publique um novo."
+          }
+        }
+      }
+    },
+    "The pinned commits changed since this deploy. Redeploy to test them.": {
+      "comment": "Warning: the test link is stale.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The pinned commits changed since this deploy. Redeploy to test them."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os commits fixados mudaram desde este deploy. Faça o redeploy para testá-los."
+          }
+        }
+      }
+    },
+    "The sandbox and its link are removed.": {
+      "comment": "Confirmation message.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The sandbox and its link are removed."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O sandbox e o link são removidos."
+          }
+        }
+      }
+    },
+    "The test link could not be deleted.": {
+      "comment": "The delete failed with no reason given.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The test link could not be deleted."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível apagar o link de teste."
+          }
+        }
+      }
+    },
+    "The test link could not be deleted: %@": {
+      "comment": "The delete failed; the argument is the reason, in English from AWS.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The test link could not be deleted: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não foi possível apagar o link de teste: %@"
+          }
+        }
+      }
+    },
+    "The test link failed.": {
+      "comment": "The deploy failed with no reason given.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The test link failed."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O link de teste falhou."
+          }
+        }
+      }
+    },
+    "The test link failed: %@": {
+      "comment": "The deploy failed; the argument is the reason, in English from AWS.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The test link failed: %@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O link de teste falhou: %@"
+          }
+        }
+      }
+    },
+    "Took %lld min to be ready (target %lld min).": {
+      "comment": "Information note, not an error: the link was slower than the target.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Took %lld min to be ready (target %lld min)."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Levou %lld min para ficar pronto (meta: %lld min)."
+          }
+        }
+      }
+    },
+    "Try again": {
+      "comment": "Retries the failed deploy or delete.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tentar de novo"
+          }
+        }
+      }
+    },
+    "probe": {
+      "comment": "Read by --l10n-probe to show which language the app resolved. Every table carries it.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "English"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Português (Brasil)"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

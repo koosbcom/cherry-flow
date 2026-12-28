@@ -88,6 +88,7 @@ final class AppModel {
     var pickedDecision: String?
     var pickedDeliverable: String?
     var testPanel = TestPanelState() // step 12: link checks, wording in progress, problems; see AppModel+TestPanel.swift
+    var testLink = TestLinkState() // CF-632: the dev stage's test link calls in flight; see AppModel+TestLink.swift
     private(set) var book = DeliverableBook()
     /// Step 8: per project, default stages and environments (projects.json).
     private(set) var projectBook = ProjectBook()
@@ -3511,9 +3512,12 @@ extension AppModel {
         let note = stage.kind == .prod && d.isSinglePR ? withMergedLines(note: rawNote, comments: cardTexts(card)) : rawNote
         // Step 13: the record always says which code went to production.
         if let problem = prodApprovalProblem(stage.kind, pins: pins) { say(problem); return }
+        // CF-632: approving dev deletes its test link; CherryCore decides which one.
+        let testLinkToDelete = testLinkToDeleteOnApproval(stage)
         Task {
             guard await postComment(card, stageApprovalAnswer(pins: pins)) else { return }
             edit { $0.approveStage(id, pins: pins, link: link, now: Date(), note: note.isEmpty ? nil : note) }
+            if let testLinkToDelete { deleteTestLinkOnApproval(id, linkID: testLinkToDelete) }
             notifier?.remove(["deliverable-\(id)"])
             guard let after = book.deliverables.first(where: { $0.id == id }) else { return }
             let text = results.map { [$0, shortPins(pins)] } ?? [pins.joined(separator: ", ")]

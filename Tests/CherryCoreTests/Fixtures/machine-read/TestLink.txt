@@ -1,0 +1,4 @@
+# CF-632: text the test link writes to the vault. It stays English whatever the app's language. Each line: <string> # <reason>.
+Access: \(). Time to ready: \(). Cost: \(). # facts of the test link in the vault event written when approving dev deletes it
+US$ \() (estimated) # the test link's cost in the vault event written when approving dev deletes it
+Delete failed: \() # AWS's sentence in the vault event when approving dev could not delete the test link

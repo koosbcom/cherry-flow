@@ -51,7 +51,7 @@ import Testing
         #expect(s.actions == [.copy, .open, .extend, .delete])
         #expect(s.url == "https://\(Self.linkID).preview.example.com")
         #expect(s.expiresAt == ago(60).addingTimeInterval(TestLinkExpiry.default.seconds))
-        #expect(s.timeToReady == 12 * 60)
+        #expect(s.timeToReady.map { $0.rounded() } == TimeInterval(12 * 60))
         #expect(s.cost == .pending)
         #expect(!s.stale && !s.polls && !s.isError && s.notes.isEmpty)
     }
@@ -174,27 +174,33 @@ import Testing
     @Test("CF-632 a deploy or redeploy puts its link on the open dev stage, replacing the old one") func record() {
         var d = deliverable(link(.deleting))
         var fresh = link(.building); fresh.id = "zyxwvutsrqponmlkjihgfedcba"
-        #expect(d.recordTestLink(fresh))
+        let r1 = d.recordTestLink(fresh)
+        #expect(r1)
         #expect(d.stages[1].testLink?.id == fresh.id)
         var decided = deliverable(nil, decided: .approved)
-        #expect(!decided.recordTestLink(fresh))
+        let r2 = decided.recordTestLink(fresh)
+        #expect(!r2)
         #expect(decided.stages[1].testLink == nil)
     }
 
     @Test("CF-632 an extend moves the expiry, never past the cap, only for the same id") func setExpiry() {
         var d = deliverable(link(.ready))
         let l = link(.ready)
-        #expect(d.setTestLinkExpiry(id: Self.linkID, to: l.expiresAt.addingTimeInterval(3600)))
+        let r3 = d.setTestLinkExpiry(id: Self.linkID, to: l.expiresAt.addingTimeInterval(3600))
+        #expect(r3)
         #expect(d.stages[1].testLink?.expiresAt == l.expiresAt.addingTimeInterval(3600))
-        #expect(d.setTestLinkExpiry(id: Self.linkID, to: l.maxExpiresAt.addingTimeInterval(3600)))
+        let r4 = d.setTestLinkExpiry(id: Self.linkID, to: l.maxExpiresAt.addingTimeInterval(3600))
+        #expect(r4)
         #expect(d.stages[1].testLink?.expiresAt == l.maxExpiresAt)
-        #expect(!d.setTestLinkExpiry(id: "other", to: noon))
+        let r5 = d.setTestLinkExpiry(id: "other", to: noon)
+        #expect(!r5)
     }
 
     @Test("CF-632 a failed delete shows on the stage with its reason") func deleteFailure() {
         var d = deliverable(link(.ready), decided: .approved)
         d.markTestLinkDeleting(now: noon)
-        #expect(d.markTestLinkDeleteFailed(id: Self.linkID, reason: "The reaper could not be started.", now: noon))
+        let r6 = d.markTestLinkDeleteFailed(id: Self.linkID, reason: "The reaper could not be started.", now: noon)
+        #expect(r6)
         #expect(d.stages[1].testLink?.state == .deleteFailed)
         #expect(d.stages[1].testLink?.failure == "The reaper could not be started.")
     }

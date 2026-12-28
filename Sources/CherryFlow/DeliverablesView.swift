@@ -542,6 +542,8 @@ private struct StageRows: View {
                 }
                 .scrollIndicators(.automatic)
             }
+            // CF-632: the optional test link of the dev stage.
+            TestLinkPanel(deliverable: deliverable)
             if showNote, let note = model.stageEvidence(deliverable), !note.isEmpty {
                 Text(note).font(.system(size: 12)).foregroundStyle(Color.soft).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }

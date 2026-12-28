@@ -1569,5 +1569,130 @@
   "web": {
    "-": "web"
   }
+ },
+ "TestLink": {
+  "1 h": {
+   "-": "1 h"
+  },
+  "24 h": {
+   "-": "24 h"
+  },
+  "48 h": {
+   "-": "48 h"
+  },
+  "7 d": {
+   "-": "7 d"
+  },
+  "A test link deploys the pinned commits. None are pinned on the dev card yet.": {
+   "-": "A test link deploys the pinned commits. None are pinned on the dev card yet."
+  },
+  "Access": {
+   "-": "Access"
+  },
+  "Add at least one e-mail address.": {
+   "-": "Add at least one e-mail address."
+  },
+  "Building…": {
+   "-": "Building…"
+  },
+  "Cancel": {
+   "-": "Cancel"
+  },
+  "Copy": {
+   "-": "Copy"
+  },
+  "Cost US$ %@ (target US$ %@).": {
+   "-": "Cost US$ %@ (target US$ %@)."
+  },
+  "Cost: US$ %@": {
+   "-": "Cost: US$ %@"
+  },
+  "Cost: US$ %@ (estimated)": {
+   "-": "Cost: US$ %@ (estimated)"
+  },
+  "Cost: pending": {
+   "-": "Cost: pending"
+  },
+  "Delete": {
+   "-": "Delete"
+  },
+  "Delete the test link?": {
+   "-": "Delete the test link?"
+  },
+  "Deleted": {
+   "-": "Deleted"
+  },
+  "Deleting…": {
+   "-": "Deleting…"
+  },
+  "Deploy": {
+   "-": "Deploy"
+  },
+  "Deploy test link": {
+   "-": "Deploy test link"
+  },
+  "E-mail list": {
+   "-": "E-mail list"
+  },
+  "E-mails, one per line. Only they can sign in; the list stays on this Mac.": {
+   "-": "E-mails, one per line. Only they can sign in; the list stays on this Mac."
+  },
+  "Expires %@": {
+   "-": "Expires %@"
+  },
+  "Expires after": {
+   "-": "Expires after"
+  },
+  "Extend": {
+   "-": "Extend"
+  },
+  "Link": {
+   "-": "Link"
+  },
+  "Open": {
+   "-": "Open"
+  },
+  "Ready in %lld min": {
+   "-": "Ready in %lld min"
+  },
+  "Redeploy": {
+   "-": "Redeploy"
+  },
+  "Run cherry-flow env setup to deploy test links.": {
+   "-": "Run cherry-flow env setup to deploy test links."
+  },
+  "Test link": {
+   "-": "Test link"
+  },
+  "The e-mail list for this project is gone. Delete the link and deploy a new one.": {
+   "-": "The e-mail list for this project is gone. Delete the link and deploy a new one."
+  },
+  "The pinned commits changed since this deploy. Redeploy to test them.": {
+   "-": "The pinned commits changed since this deploy. Redeploy to test them."
+  },
+  "The sandbox and its link are removed.": {
+   "-": "The sandbox and its link are removed."
+  },
+  "The test link could not be deleted.": {
+   "-": "The test link could not be deleted."
+  },
+  "The test link could not be deleted: %@": {
+   "-": "The test link could not be deleted: %@"
+  },
+  "The test link failed.": {
+   "-": "The test link failed."
+  },
+  "The test link failed: %@": {
+   "-": "The test link failed: %@"
+  },
+  "Took %lld min to be ready (target %lld min).": {
+   "-": "Took %lld min to be ready (target %lld min)."
+  },
+  "Try again": {
+   "-": "Try again"
+  },
+  "probe": {
+   "-": "English"
+  }
  }
 }

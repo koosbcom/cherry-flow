@@ -47,7 +47,7 @@ import Testing
         let keys = Set((root?["strings"] as? [String: Any] ?? [:]).keys)
         let text = try String(contentsOf: packageRoot.appendingPathComponent(file), encoding: .utf8)
         // Plain keys only: one with an interpolation is checked by its English format in the catalog review.
-        let used = text.matches(of: #/(?:Text|Button|String)\((?:localized: )?"([^"\\]+)"(?:, tableName| table): "TestLink"/#).map { String($0.1) }
+        let used = text.matches(of: #/(?:Text|Button|String)\((?:localized: )?"([^"\\]+)", (?:tableName|table): "TestLink"/#).map { String($0.1) }
         #expect(!used.isEmpty)
         #expect(used.filter { !keys.contains($0) } == [])
     }
