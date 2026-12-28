@@ -5,16 +5,11 @@ import Foundation
 // route serves it, so a paired iPad cannot reach it. 'Change this' posts `override: <text>` through `sendOverride`.
 
 extension AppModel {
-    /// The open board: its canonical id from the last board read, and its cards by id and short link. Nil until the
-    /// board that is open has been read, and nil without a canonical id (CF-644 F1).
+    /// The open board: the canonical id and the lists installed together by the last board read (`receiveBoard`), only
+    /// while those lists come from the store and dispatcher folder a comment would go to (CF-644 F1).
     var operatorBoard: OperatorBoard? {
-        guard snapshotIsCurrent, let id = trelloBoardCanonical else { return nil }
-        var cards: Set<String> = []
-        for t in snapshot.tasks {
-            cards.insert(t.id)
-            if !t.shortLink.isEmpty { cards.insert(t.shortLink) }
-        }
-        return OperatorBoard(id: id, cards: cards)
+        operatorOpenBoard(canonicalID: trelloBoardCanonical, lists: trello.value,
+                          readFromActiveStore: trelloStore == store && readFolder == folder && snapshotIsCurrent)
     }
 
     /// What the Operator screen shows now. 'Change this' is off while the dispatcher's files can't be read, and for a run

@@ -248,4 +248,29 @@ private func run(_ id: String, _ card: String, _ at: Date, _ outcome: OperatorOu
         var moved = shown; moved.target = "other"
         #expect(!operatorChangeStillOn(moved, in: model()))
     }
+
+    @Test("F1 round 4: the open board is the lists read with its canonical id, from the store and folder the POST uses")
+    func f1OpenBoardFromItsOwnRead() throws {
+        func card(_ id: String, _ link: String) -> TrelloCard {
+            TrelloCard(id: id, shortLink: link, name: "[Storefront] x", desc: "", labels: [], lastActivity: noon)
+        }
+        let lists = [TrelloList(name: "Building", cards: [card("CF-9001", "CF-9001"), card("6f00aa", "Ab12Cd34")])]
+        let open = try #require(operatorOpenBoard(canonicalID: boardA, lists: lists, readFromActiveStore: true))
+        #expect(open == OperatorBoard(id: boardA, cards: ["CF-9001", "6f00aa", "Ab12Cd34"]))
+        // No canonical id yet, no lists yet, or lists read from another store or dispatcher folder: no open board.
+        #expect(operatorOpenBoard(canonicalID: nil, lists: lists, readFromActiveStore: true) == nil)
+        #expect(operatorOpenBoard(canonicalID: boardA, lists: nil, readFromActiveStore: true) == nil)
+        #expect(operatorOpenBoard(canonicalID: boardA, lists: lists, readFromActiveStore: false) == nil)
+
+        // A run recorded on board A, card CF-9001 building: on only with board A's own lists open.
+        let data = DispatcherData(cards: ["CF-9001": CardState(shortLink: "CF-9001", phase: .building)])
+        let run = OperatorRun(id: "r", card: "CF-9001", project: "Storefront", board: boardA, at: ago(5), question: "q", outcome: .answered)
+        func change(_ board: OperatorBoard?) throws -> OperatorChangeThis {
+            try #require(operatorScreen(runs: [run], dispatcher: data, board: board, now: noon).rows.first).changeThis
+        }
+        #expect(try change(open) == .available)
+        // Board B's lists, also with a CF-9001: off.
+        let boardB = operatorOpenBoard(canonicalID: "5f00000000000000000000b2", lists: lists, readFromActiveStore: true)
+        #expect(try change(boardB) != .available)
+    }
 }

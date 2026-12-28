@@ -74,6 +74,19 @@ public struct OperatorBoard: Equatable, Sendable {
     public init(id: String, cards: Set<String>) { self.id = id; self.cards = cards }
 }
 
+/// The open board from one board read: its canonical id and the cards of the lists read with it, by id and short
+/// link. Nil without an id or lists, or when those lists came from another store or dispatcher folder than the one a
+/// comment would be posted to, so the id and the cards can never come from two different boards.
+public func operatorOpenBoard(canonicalID: String?, lists: [TrelloList]?, readFromActiveStore: Bool) -> OperatorBoard? {
+    guard readFromActiveStore, let canonicalID, !canonicalID.isEmpty, let lists else { return nil }
+    var cards: Set<String> = []
+    for card in lists.lazy.flatMap(\.cards) {
+        cards.insert(card.id)
+        if !card.shortLink.isEmpty { cards.insert(card.shortLink) }
+    }
+    return OperatorBoard(id: canonicalID, cards: cards)
+}
+
 /// Whether the run's card is this open board's card: the run recorded this board, and the card is on it. A run
 /// without `board` never is.
 func operatorSameCard(_ run: OperatorRun, target: String, board: OperatorBoard?) -> Bool {
