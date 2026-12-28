@@ -296,10 +296,13 @@ extension AppModel {
     // MARK: Operator Split (CF-643)
 
     /// Opens the Chat on this decision's project with the proposal in the composer. Nothing is sent and the card is not touched.
-    func openChat(draft: String, for decision: Decision) {
+    func openChat(project: String, draft: String, for decision: Decision) {
         // The Chat reads the project of the decision on screen, so it is this one.
         if let card = decision.card?.id { screen = .decisions; pickedDecision = card }
-        prefillChat(self, draft: draft)
+        let project = project.isEmpty ? decision.card?.project ?? "" : project
+        if prefillChat(self, project: project, draft: draft) {
+            say(String(localized: "New chat for \(project). A chat reads one project at a time.", table: "AppMessages", bundle: .cherry))
+        }
     }
 
     // MARK: New chat and launch
@@ -399,4 +402,6 @@ private func assembleChatMaterial(_ i: ChatInputs, reader: TrelloReader?) async 
     return material(history: history)
 }
 
-extension AppModel: ChatPrefilling {}
+extension AppModel: ChatPrefilling {
+    var chatProject: String? { chatProjectAsked }
+}

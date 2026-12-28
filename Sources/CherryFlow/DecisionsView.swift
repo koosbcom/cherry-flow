@@ -196,7 +196,7 @@ private struct DecisionCard: View {
         // CF-308: a card waiting for a credential name opens its project's credentials sheet; the decision goes once the name is saved.
         if case .openCredentials(let project) = option.action { model.openCredentials(project: project); return }
         // CF-643: Split only fills the Chat; it answers nothing, so the decision stays open and unlocked.
-        if case .openChat(_, let draft) = option.action { model.openChat(draft: draft, for: decision); return }
+        if case .openChat(let project, let draft) = option.action { model.openChat(project: project, draft: draft, for: decision); return }
         picked = option.label; model.choose(option, for: decision)
     }
 

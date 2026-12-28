@@ -47,6 +47,8 @@ public struct Decision: Equatable, Sendable {
     public var answer = Answerable.no("")
     /// Stands in for an approval whose PR conflicts (`conflictHelpDecision`).
     public var conflictHelp = false
+    /// CF-643: made from an `Operator escalated:` ask. Nothing of the Operator's goes to the paired iPad.
+    public var fromOperator = false
     /// CF-607: an `approve single PR` ask with its note and deliverable found; it is approved on the deliverable.
     public var singlePR: SinglePRApprovalAsk?
 
@@ -142,7 +144,9 @@ private func operatorDecision(_ e: OperatorEscalation, project: String, others: 
     let recommended = DecisionOption(label: plain(e.recommendation), detail: coreText("Recommended by the Operator.", table: "Decisions"), action: .copyAndOpen(e.recommendation))
     let options = e.options.map { DecisionOption(label: plain($0), detail: "", action: .copyAndOpen($0)) }
     let split = e.split.map { DecisionOption(label: coreText("Split into cards in Chat", table: "Decisions"), detail: $0, action: .openChat(project: project, draft: $0)) }
-    return Decision(kind: .question, question: e.question, reason: reason, recommended: recommended, alternatives: options + [split].compactMap { $0 } + others)
+    var d = Decision(kind: .question, question: e.question, reason: reason, recommended: recommended, alternatives: options + [split].compactMap { $0 } + others)
+    d.fromOperator = true
+    return d
 }
 
 private func firstLine(_ s: Substring) -> String { s.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? "" }

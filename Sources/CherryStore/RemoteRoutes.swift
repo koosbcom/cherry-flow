@@ -39,7 +39,8 @@ extension Router {
             baseHeads: ledger.baseHeads,
             now: now()
         ), cards: data?.cards ?? [:], ledger: ledger, now: now())).compactMap { d in
-            guard let card = d.card else { return nil }
+            // CF-643: nothing of the Operator's can be used from the paired iPad, so its decisions stay on the Mac.
+            guard let card = d.card, !d.fromOperator else { return nil }
             // The options the Mac shows: a reply nobody would read, or that would be misread, is left out.
             var recommended = d.recommended.flatMap { d.offers($0) ? $0 : nil }
             // On a question that resumes to the checks, only the Mac passes an answer's text on to the builder.
