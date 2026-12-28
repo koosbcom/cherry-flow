@@ -633,3 +633,167 @@ test("CF-597 AC6 apply upgrades a dispatcher with today's kit, and applying agai
     }
   }
 });
+
+// ---- Operator module ----
+
+const readme = readFileSync(fileURLToPath(new URL("README.md", import.meta.url)), "utf8");
+const example = (tag) => {
+  const match = new RegExp("```[a-z]+ " + tag + "\\n([\\s\\S]*?)\\n```").exec(readme);
+  assert.ok(match, `README has the ${tag} example`);
+  return match[1];
+};
+const operator = () => import("./operator.mjs");
+const supportDir = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "operator-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+test("operator answer parses with evidence", async () => {
+  const { parseOperator, formatAnswer } = await operator();
+  const parsed = parseOperator("I read the repo.\n\n" + example("operator-agent-decision"), "Retry helper?");
+  assert.deepEqual(parsed, {
+    kind: "answer",
+    answer: "Use the existing retry helper.",
+    evidence: [
+      "Sources/Net/Retry.swift:12 retry(times:delay:) is used by three callers.",
+      "Tests/NetTests/RetryTests.swift covers it.",
+    ],
+  });
+  const comment = formatAnswer(parsed);
+  assert.ok(comment.startsWith("Operator answer:"));
+  assert.ok(comment.includes("\nEvidence:\n"));
+  assert.equal(comment, example("operator-answer"));
+});
+
+test("S3 operator escalation matches the contract", async () => {
+  const { parseOperator, formatEscalation } = await operator();
+  const block = example("operator-escalation");
+  const evidence = block.split("\n").filter((line) => line.startsWith("- "));
+  const output = example("operator-agent-escalate").replace("CATEGORY: product\n", `CATEGORY: product\nEVIDENCE:\n${evidence.join("\n")}\n`);
+  assert.match(output, /\nSPLIT: /);
+  const parsed = parseOperator(output);
+  assert.equal(parsed.kind, "escalate");
+  assert.equal(parsed.category, "product");
+  assert.equal(parsed.split, "Ship export without billing first, then a card for billing.");
+  assert.equal(formatEscalation(parsed), block);
+  // The agent form without EVIDENCE is valid too.
+  const bare = parseOperator(example("operator-agent-escalate"));
+  assert.deepEqual([bare.category, bare.options, bare.evidence], ["product", ["Charge by file", "Charge by page"], []]);
+});
+
+test("drop findings is only recommended", async () => {
+  const { parseOperator, formatEscalation } = await operator();
+  for (const answer of ["drop F2: the finding is about code this card doesn't touch.", "Fix F1 and DROP  F12."]) {
+    const parsed = parseOperator(`DECISION: ${answer}\nEVIDENCE:\n- Sources/A.swift:3 untouched`, "Can we skip F2?");
+    assert.equal(parsed.kind, "escalate");
+    assert.equal(parsed.category, "review-findings");
+    assert.equal(parsed.recommendation, answer);
+    assert.equal(parsed.question, "Can we skip F2?");
+    assert.deepEqual(parsed.evidence, ["Sources/A.swift:3 untouched"]);
+    assert.ok(formatEscalation(parsed).includes(`Recommendation: ${answer.replace(/\s+/g, " ")}`));
+  }
+  // "dropF2" or "drop the F2 idea" is not a dropped finding.
+  assert.equal((await operator()).parseOperator("DECISION: Use a dropdown F2 key.\nEVIDENCE:\n- a.swift:1").kind, "answer");
+});
+
+test("unparsable output escalates as unsure", async () => {
+  const { parseOperator, formatEscalation } = await operator();
+  const outputs = [
+    "",
+    "I think we should use the helper.",
+    "DECISION: Use the helper.",
+    "DECISION: Use the helper.\nEVIDENCE:",
+    "DECISION: Use the helper.\nEVIDENCE:\n- a.swift:1\nand some trailing prose",
+    "DECISION:\nEVIDENCE:\n- a.swift:1",
+    "ESCALATE: Which?\nCATEGORY: vibes\nRECOMMENDATION: A\nOPTIONS:\n- A",
+    "ESCALATE: Which?\nCATEGORY: cost\nRECOMMENDATION: A\nOPTIONS:",
+    "ESCALATE: Which?\nCATEGORY: cost\nOPTIONS:\n- A",
+    "ESCALATE: Which?\nCATEGORY: cost\nRECOMMENDATION: A\nOPTIONS:\n- A\nSPLIT:",
+  ];
+  for (const output of outputs) {
+    const parsed = parseOperator(output, "Which helper?");
+    assert.equal(parsed.kind, "escalate", output);
+    assert.equal(parsed.category, "unsure", output);
+    assert.equal(parsed.recommendation, null, output);
+    assert.deepEqual(parsed.options, [], output);
+    assert.equal(parsed.question, "Which helper?");
+  }
+  // Without a recommendation it is a plain question to the owner, not an ask with buttons.
+  assert.equal(formatEscalation(parseOperator("nope", "Which helper?")),
+    "Operator escalated: Which helper?\nWhy it is yours: unsure");
+});
+
+test("operatorOn reads project-rules.json", async (t) => {
+  const { operatorOn } = await operator();
+  const support = supportDir(t);
+  const rules = join(support, "project-rules.json");
+  writeFileSync(join(support, "projects.json"), JSON.stringify({
+    projects: { Storefront: { step9: { added: { repos: { "acme/web": {} } } } } },
+  }));
+  const on = () => operatorOn({ support, repo: "acme/web", business: "Storefront" });
+  assert.equal(on(), false, "file missing");
+  writeFileSync(rules, JSON.stringify({ Storefront: { lint: true } }));
+  assert.equal(on(), false, "key missing");
+  writeFileSync(rules, JSON.stringify({ Storefront: { operator: "true" } }));
+  assert.equal(on(), false, "not the boolean true");
+  writeFileSync(rules, "{\"Storefront\": {\"operator\": true},");
+  assert.equal(on(), false, "broken JSON");
+  writeFileSync(rules, JSON.stringify({ Storefront: { operator: true } }));
+  assert.equal(on(), true);
+  assert.equal(operatorOn({ support, repo: "acme/other", business: "Elsewhere" }), false, "another project");
+  // Read on every call, and found by business name when the repo was not added in the app.
+  writeFileSync(rules, JSON.stringify({ Storefront: { operator: false }, Garden: { operator: true } }));
+  assert.equal(on(), false);
+  assert.equal(operatorOn({ support, repo: "acme/garden", business: "garden" }), true);
+});
+
+test("operator prompt asks for evidence, lists the owner's categories and fixes the output", async () => {
+  const { operatorPrompt } = await operator();
+  const prompt = operatorPrompt({ ask: "Retry helper?", kind: "question", findings: ["F1 missing test"], decisions: [] });
+  for (const category of readme.match(/^- `([a-z-]+)`:/gm).map((line) => line.slice(3, -2))) {
+    assert.ok(prompt.includes(`- ${category}:`), category);
+  }
+  for (const text of ["Retry helper?", "F1 missing test", "file:line", "In doubt, escalate", "DECISION:", "EVIDENCE:",
+    "ESCALATE:", "CATEGORY:", "RECOMMENDATION:", "OPTIONS:", "SPLIT:"]) assert.ok(prompt.includes(text), text);
+});
+
+test("runs older than 90 days are pruned", async (t) => {
+  const { appendRun, pruneRuns } = await operator();
+  const support = supportDir(t);
+  const file = join(support, "operator", "runs.jsonl");
+  const ids = () => readFileSync(file, "utf8").split("\n").filter(Boolean)
+    .map((line) => { try { return JSON.parse(line).id; } catch { return "(unreadable)"; } });
+  const now = new Date(2026, 11, 28, 12, 0, 0);
+  const at = (ms) => new Date(now.getTime() - ms).toISOString();
+  const day = 24 * 60 * 60 * 1000;
+
+  assert.equal(pruneRuns(support, now), false, "no runs file yet");
+  rmSync(join(support, "operator"), { recursive: true, force: true });
+
+  // appendRun keeps earlier lines, and a half-written last line stays on its own line.
+  appendRun(support, { id: "old", at: at(90 * day + 1000) });
+  appendRun(support, { id: "edge", at: at(90 * day) });
+  assert.deepEqual(ids(), ["old", "edge"]);
+  writeFileSync(file, readFileSync(file, "utf8") + "{\"id\":\"half");
+  appendRun(support, { id: "new", at: at(0) });
+  assert.deepEqual(ids(), ["old", "edge", "(unreadable)", "new"]);
+
+  // Exactly 90 days stays, 90 days and 1 s goes; an unreadable line is kept for readers to skip.
+  assert.equal(pruneRuns(support, now), true);
+  assert.deepEqual(ids(), ["edge", "(unreadable)", "new"]);
+  assert.ok(readFileSync(file, "utf8").endsWith("\n"));
+  assert.deepEqual(readdirSync(join(support, "operator")).sort(), ["runs.jsonl", "runs.pruned"]);
+
+  // Same local day: the file is not rewritten, even with an old line in it.
+  appendRun(support, { id: "stale", at: at(200 * day) });
+  const before = statSync(file);
+  const later = new Date(2026, 11, 28, 23, 59, 59);
+  assert.equal(pruneRuns(support, later), false);
+  assert.deepEqual(ids(), ["edge", "(unreadable)", "new", "stale"]);
+  assert.equal(statSync(file).ino, before.ino);
+
+  // The next local day prunes again.
+  assert.equal(pruneRuns(support, new Date(2026, 11, 29, 0, 0, 1)), true);
+  assert.deepEqual(ids(), ["(unreadable)", "new"]);
+});

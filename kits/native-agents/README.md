@@ -186,6 +186,31 @@ Locked tests, production, releases, merges to main, stage approvals and
 discarding cards are the owner's too; the Operator escalates them under the
 closest category.
 
+### Module
+
+`operator.mjs` holds the parts that don't need the dispatcher; the
+dispatcher installs it next to `lib/agents.mjs` as a whole file.
+
+- `operatorOn({support, repo, business})` finds the repo's project as the
+  feature auto-merge kit does and reads `project-rules.json` on every call.
+  Only `operator: true` turns it on; a missing file, a missing key or broken
+  JSON leaves it off.
+- `operatorPrompt({ask, kind, findings, decisions})` asks for quoted evidence,
+  lists the owner's categories, says to escalate in doubt and fixes the two
+  output forms. An escalation may add an `EVIDENCE:` list after `CATEGORY:`.
+- `parseOperator(text, ask)` reads the last `DECISION:` or `ESCALATE:` form to
+  the end of the text, strictly. Anything else, a decision without evidence or
+  an unknown category included, escalates as `unsure` without a
+  recommendation. A decision that matches `drop F<n>` escalates as
+  `review-findings` with the decision as the recommendation.
+- `formatAnswer` and `formatEscalation` write the comment and the ask above.
+  An escalation leaves out the sections it has no content for, so an `unsure`
+  one reaches the owner as a plain question.
+- `appendRun(support, record)` appends one line to `operator/runs.jsonl`.
+  `pruneRuns(support, now)` drops lines whose `at` is more than 90 days old,
+  at most once per local day (the day is kept in `operator/runs.pruned`),
+  through a temporary file and a rename. Lines without a readable `at` stay.
+
 ### Quiet window
 
 While the Operator works on a question, the dispatcher keeps it quiet: the
