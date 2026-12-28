@@ -25,6 +25,9 @@ struct ProjectRulesSheet: View {
     private var lint: Binding<Bool> {
         Binding(get: { model.projectRulesScreen?.lint ?? false }, set: { model.projectRulesScreen?.lint = $0 })
     }
+    private var operatorRule: Binding<Bool> {
+        Binding(get: { model.projectRulesScreen?.operator ?? false }, set: { model.projectRulesScreen?.operator = $0 })
+    }
     private var text: Binding<String> {
         Binding(get: { model.projectRulesScreen?.text ?? "" }, set: { model.projectRulesScreen?.text = $0 })
     }
@@ -67,6 +70,12 @@ struct ProjectRulesSheet: View {
                     Toggle(isOn: lint) { Text("Lint required", tableName: "ProjectRules", bundle: .cherry) }
                         .toggleStyle(.switch)
                     Text("A card is ready only with the repo's lint green. A repo without lint gets a card to set one up.", tableName: "ProjectRules", bundle: .cherry)
+                        .font(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(isOn: operatorRule) { Text("Operator answers technical decisions", tableName: "ProjectRules", bundle: .cherry) }
+                        .toggleStyle(.switch)
+                    Text("Answers technical questions on cards with evidence. Decisions that are yours come to Decisions with a recommendation.", tableName: "ProjectRules", bundle: .cherry)
                         .font(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                 }
             }
