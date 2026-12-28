@@ -90,6 +90,109 @@ done
 The restored dispatcher does not import `lib/agents.mjs`. Keep the backups for
 another installation.
 
+## Operator
+
+The Operator answers a card's technical questions with evidence, so they never
+reach the owner. It runs only for a project whose `project-rules.json` entry has
+`operator: true`; the rule is off by default, and off, every question reaches
+the owner as before. CherryCore holds the same contract in
+`Sources/CherryCore/OperatorRuns.swift`, and its tests read the examples below
+from this file.
+
+### Runs file
+
+`~/Library/Application Support/Cherry Flow/operator/runs.jsonl` holds one JSON
+object per line. Only the dispatcher writes it, always by appending. Keys: `v`
+(1), `id`, `card`, `project`, `repo`, `at` and `endedAt` (ISO 8601), `question`,
+`outcome` (`answered`, `escalated`, `timedOut` or `failed`), `category`,
+`reason`, `evidence` (strings), `answer`, `recommendation`, `options`
+(strings), `split` and `thread`. Each line is one strict JSON object (no
+trailing commas), and times are `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`. Readers
+skip a line they can't read, such as a half-written last line or an impossible
+date.
+
+```json operator-run
+{"v":1,"id":"op-1","card":"CF-9001","project":"Storefront","repo":"acme/web","at":"2026-12-27T14:00:00.000Z","endedAt":"2026-12-27T14:04:30.000Z","question":"Use the existing retry helper or add a new one?","outcome":"answered","category":null,"reason":"The repo already has a retry helper with tests.","evidence":["Sources/Net/Retry.swift:12 retry(times:delay:)"],"answer":"Use the existing retry helper.","recommendation":null,"options":[],"split":null,"thread":"cf-1234"}
+```
+
+### Agent output
+
+The Operator ends with exactly one of two forms. A decision needs at least one
+evidence line:
+
+```text operator-agent-decision
+DECISION: Use the existing retry helper.
+EVIDENCE:
+- Sources/Net/Retry.swift:12 retry(times:delay:) is used by three callers.
+- Tests/NetTests/RetryTests.swift covers it.
+```
+
+An escalation needs a category, a recommendation and at least one option;
+`SPLIT:` is optional:
+
+```text operator-agent-escalate
+ESCALATE: Charge the new export by page or by file?
+CATEGORY: product
+RECOMMENDATION: Charge by file; pages vary too much between customers.
+OPTIONS:
+- Charge by file
+- Charge by page
+SPLIT: Ship export without billing first, then a card for billing.
+```
+
+### Card comment and ask
+
+An answer becomes this card comment, and the card goes on:
+
+```text operator-answer
+Operator answer: Use the existing retry helper.
+Evidence:
+- Sources/Net/Retry.swift:12 retry(times:delay:) is used by three callers.
+- Tests/NetTests/RetryTests.swift covers it.
+```
+
+An escalation becomes this ask to the owner. The app shows one button per
+numbered option, and `Split:` adds a button that opens the project's Chat with
+the proposal filled in. An ask without `Recommendation:` or without `Options:`
+is not the Operator's, and neither is one without `Why it is yours:` or an
+`Evidence:` line. Each ask and each answer is read on its own: a second one in
+the same text never fills in a field the first one lacks:
+
+```text operator-escalation
+Operator escalated: Charge the new export by page or by file?
+Why it is yours: product
+Evidence:
+- Sources/Export/Exporter.swift:40 writes one file per order.
+Recommendation: Charge by file; pages vary too much between customers.
+Options:
+1. Charge by file
+2. Charge by page
+Split: Ship export without billing first, then a card for billing.
+```
+
+### What stays with the owner
+
+These categories are always the owner's, and anything unsure escalates:
+
+- `product`: what the product does, its text and its scope.
+- `cost`: money, paid services and quotas.
+- `security`: access, secrets and security limits.
+- `data`: production data, migrations that drop data, and privacy.
+- `review-findings`: an answer that drops a review finding (`drop F<n>`) is
+  only a recommendation, never an answer.
+- `unsure`: the Operator is not sure the question is technical.
+
+Locked tests, production, releases, merges to main, stage approvals and
+discarding cards are the owner's too; the Operator escalates them under the
+closest category.
+
+### Quiet window
+
+While the Operator works on a question, the dispatcher keeps it quiet: the
+card's state holds `s.operator.until`, an absolute ISO 8601 time 60 minutes
+after the run started. A restart never extends it. After that time the question
+reaches the owner as before.
+
 ## Tests
 
 ```sh
