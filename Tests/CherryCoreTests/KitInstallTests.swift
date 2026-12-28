@@ -54,8 +54,8 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
                 async function liveSession(card, s, role, thread)
                 \(decider) model: who.model,
                 \(groomer) model: who.model,
-                const both = /(?<![A-Za-z0-9_])DECISION:/.test(reply) && /(?<![A-Za-z0-9_])ESCALATE:/.test(reply);
-                characters cut here. The whole reply is in thread
+                const both = /(?<![\\p{L}\\p{M}\\p{N}_])DECISION:/u.test(reply) && /(?<![\\p{L}\\p{M}\\p{N}_])ESCALATE:/u.test(reply);
+                characters, cut here. The whole text is in thread
 
                 """,
             ]
@@ -69,9 +69,10 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
             let earlier = [
                 engine.replacingOccurrences(of: decider, with: #"card: s.shortLink, role: "decider", provider: who.provider,"#),
                 engine.replacingOccurrences(of: groomer, with: #"card: c.shortLink, role: "decider", provider: who.provider,"#),
-                engine.replacingOccurrences(of: #"const both = /(?<![A-Za-z0-9_])DECISION:/.test(reply)"#,
-                                            with: #"const both = reply.includes("DECISION:")"#),
-                engine.replacingOccurrences(of: "characters cut here. The whole reply is in thread", with: "Decider escalated: ${out.text}`"),
+                engine.replacingOccurrences(of: #"const both = /(?<![\p{L}\p{M}\p{N}_])DECISION:/u.test(reply)"#,
+                                            with: #"const both = /(?<![A-Za-z0-9_])DECISION:/.test(reply)"#),
+                engine.replacingOccurrences(of: "characters, cut here. The whole text is in thread",
+                                            with: "characters cut here. The whole reply is in thread"),
             ]
             for text in earlier {
                 #expect(text != engine)
