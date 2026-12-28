@@ -1420,6 +1420,7 @@ final class AppModel {
         case .openPR(let url): open(url)
         case .openCard: open(card.url)
         case .openCredentials(let project): openCredentials(project: project) // CF-308
+        case .openChat(_, let draft): openChat(draft: draft, for: decision) // CF-643
         }
     }
 

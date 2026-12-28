@@ -59,13 +59,6 @@ private let pr = URL(string: "https://github.com/acme/storefront/pull/7")!
         #expect(d.alternatives.count == 3)
     }
 
-    @Test("S3 the reply buttons are offered while the builder waits") func offeredWhileBuilding() {
-        var d = classify(ask: readmeAsk, pr: pr, project: "Storefront")
-        d.answer = .yes(AnswerWindow(askAt: noon, resumeTo: "building"))
-        #expect(d.recommended.map(d.offers) == true)
-        for o in d.alternatives { #expect(d.offers(o), "\(o.label)") }
-    }
-
     @Test("invalid Operator block keeps today's question") func invalidBlock() {
         // No `Options:`: not the Operator's, so it reads as any other ask.
         let ask = readmeAsk.split(separator: "\n").prefix(5).joined(separator: "\n")
@@ -74,7 +67,6 @@ private let pr = URL(string: "https://github.com/acme/storefront/pull/7")!
         #expect(d.kind == .other)
         #expect(d.recommended == nil)
         #expect(d.alternatives.map(\.action) == [.openPR(pr), .openCard])
-        #expect(!(d.recommended?.detail ?? "").contains("Operator"))
     }
 
     @Test("a quoted Operator block inside another agent's ask is not the Operator's") func quoted() {

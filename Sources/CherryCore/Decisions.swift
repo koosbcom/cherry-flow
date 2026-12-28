@@ -5,7 +5,11 @@ public enum DecisionKind: Equatable, Sendable { case merge, retryStart, retryAge
 public struct DecisionOption: Equatable, Sendable {
     /// `copyAndOpen` is a reply with exactly this text. It got its name when the app could not send yet, and locked tests use it.
     /// `openCredentials` opens the credentials sheet of a project (CF-308): a card waits in To Do for a name it has not saved.
-    public enum Action: Equatable, Sendable { case copyAndOpen(String), openPR(URL), openCard, openCredentials(project: String) }
+    /// `openChat` opens the project's Chat with `draft` in the composer and sends nothing (CF-643): only the Chat's Apply
+    /// makes or splits cards.
+    public enum Action: Equatable, Sendable {
+        case copyAndOpen(String), openPR(URL), openCard, openCredentials(project: String), openChat(project: String, draft: String)
+    }
     /// What the screen shows, in the app's language.
     public var label: String
     public var detail: String
@@ -65,16 +69,17 @@ public func latestAsk(_ comments: [TrelloComment]) -> TrelloComment? {
 ///
 /// The kind comes only from how the dispatcher itself starts the ask. What follows can quote an agent,
 /// and a quote must never make a decision look low-risk. Each option says only what the dispatcher really does with that reply.
-public func classify(ask: String, pr: URL?) -> Decision {
+/// `project` is the card's, for an option that opens that project's Chat.
+public func classify(ask: String, pr: URL?, project: String = "") -> Decision {
     // Questions, labels and details are shown in the app's language; each option keeps its English label as its key.
-    var d = classified(ask: ask, pr: pr)
-    let english = inEnglish { classified(ask: ask, pr: pr) }
+    var d = classified(ask: ask, pr: pr, project: project)
+    let english = inEnglish { classified(ask: ask, pr: pr, project: project) }
     if let key = english.recommended?.key { d.recommended?.key = key }
     for i in d.alternatives.indices where i < english.alternatives.count { d.alternatives[i].key = english.alternatives[i].key }
     return d
 }
 
-private func classified(ask: String, pr: URL?) -> Decision {
+private func classified(ask: String, pr: URL?, project: String) -> Decision {
     // The reply texts are read by the dispatcher and stay English.
     // Set by the dispatcher in front of a block when it gives up.
     var start = ask[...]
@@ -85,6 +90,10 @@ private func classified(ask: String, pr: URL?) -> Decision {
     let others = [openPR, .openCard].compactMap { $0 }
     func reply(_ label: String, _ detail: String, _ text: String) -> DecisionOption { DecisionOption(label: label, detail: detail, action: .copyAndOpen(text)) }
 
+    // CF-643: the Operator's closed block, only when the dispatcher starts the ask with it. A block it can't read goes on below.
+    if starts("Operator escalated:"), let e = parseOperatorEscalation(String(start)) {
+        return operatorDecision(e, project: project, others: others)
+    }
     if ask.contains(/(?m)^Decider escalated:/) || starts("the decider escalated", "Builder asks:", "Verifier asks:") {
         return Decision(kind: .question, question: firstLine(start), reason: rest(start), recommended: marked(ask).map { reply(plain($0), coreText("Recommended by the agent that looked into it.", table: "Decisions"), $0) }, alternatives: others)
     }
@@ -125,6 +134,15 @@ private func classified(ask: String, pr: URL?) -> Decision {
         return Decision(kind: .reviewFailed, question: coreText("It keeps failing review. What should change?", table: "Decisions"), reason: String(start), alternatives: others)
     }
     return Decision(kind: block == nil ? .other : .question, question: firstLine(start), reason: rest(start), alternatives: others)
+}
+
+/// One button per option, each a reply with the option's exact text; `Split:` opens the project's Chat with it, unsent.
+private func operatorDecision(_ e: OperatorEscalation, project: String, others: [DecisionOption]) -> Decision {
+    let reason = (["Why it is yours: " + e.category, "Evidence:"] + e.evidence.map { "- " + $0 }).joined(separator: "\n")
+    let recommended = DecisionOption(label: plain(e.recommendation), detail: coreText("Recommended by the Operator.", table: "Decisions"), action: .copyAndOpen(e.recommendation))
+    let options = e.options.map { DecisionOption(label: plain($0), detail: "", action: .copyAndOpen($0)) }
+    let split = e.split.map { DecisionOption(label: coreText("Split into cards in Chat", table: "Decisions"), detail: $0, action: .openChat(project: project, draft: $0)) }
+    return Decision(kind: .question, question: e.question, reason: reason, recommended: recommended, alternatives: options + [split].compactMap { $0 } + others)
 }
 
 private func firstLine(_ s: Substring) -> String { s.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? "" }

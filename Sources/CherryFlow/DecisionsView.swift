@@ -195,6 +195,8 @@ private struct DecisionCard: View {
     private func pick(_ option: DecisionOption) {
         // CF-308: a card waiting for a credential name opens its project's credentials sheet; the decision goes once the name is saved.
         if case .openCredentials(let project) = option.action { model.openCredentials(project: project); return }
+        // CF-643: Split only fills the Chat; it answers nothing, so the decision stays open and unlocked.
+        if case .openChat(_, let draft) = option.action { model.openChat(draft: draft, for: decision); return }
         picked = option.label; model.choose(option, for: decision)
     }
 
@@ -745,7 +747,7 @@ private struct OptionLabel: View {
         VStack(alignment: .leading, spacing: 3) {
             if let heading { Text(heading).font(.system(size: 13, weight: .medium)) }
             Text(option.label).font(.system(size: big ? 20 : 15, weight: .semibold)).multilineTextAlignment(.leading)
-            Text(option.detail).font(.system(size: big ? 14 : 13)).multilineTextAlignment(.leading)
+            if !option.detail.isEmpty { Text(option.detail).font(.system(size: big ? 14 : 13)).multilineTextAlignment(.leading) } // an Operator option has none (CF-643)
             if let leadsTo { Text("Then: \(leadsTo)", tableName: "Decisions", bundle: .cherry).font(.system(size: big ? 14 : 13)).opacity(0.85).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true) }
         }
         .foregroundStyle(.white)
