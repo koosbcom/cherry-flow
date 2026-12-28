@@ -474,7 +474,7 @@ export const operatorEngine = [
   async function operatorEnd(card, s, d, outcome, fields = {}) {
     const window = s.operator;
     if (!window) return;
-    const record = { v: 1, id: \`op-\${s.shortLink}-\${Date.parse(window.startedAt)}\`, card: s.shortLink, project: s.business ?? null,
+    const record = { v: 1, id: operatorRunId(s, window), card: s.shortLink, project: s.business ?? null,
       repo: s.repo ?? null, at: window.startedAt, endedAt: new Date(now()).toISOString(), question: d.ask ?? null, outcome,
       category: null, reason: null, evidence: [], answer: null, recommendation: null, options: [], split: null,
       thread: d.thread ?? null, ...fields };
@@ -497,9 +497,10 @@ export const operatorEngine = [
     }
   }
 
-  // On Trello, an escalation longer than a comment has its longest fields cut, keeping every section and its order.
-  function operatorEscalationText(formatEscalation, e) {
-    let text = formatEscalation(e);
+  // On Trello, a comment or an ask longer than a comment holds has its longest fields cut, then its last list items
+  // dropped, keeping every section and its order; with CherryAgent it goes whole. The run record keeps every field whole.
+  function operatorFit(render, r, texts, lists) {
+    let text = render(r);
     if (cfg.store?.kind === "cherry" || text.length <= OPERATOR_TRELLO_ROOM) return text;
     const cut = (room) => (value) => {
       const t = String(value ?? "");
@@ -508,13 +509,37 @@ export const operatorEngine = [
       return t.slice(0, end) + "…";
     };
     for (let room = 4000, items = Infinity; ; room = Math.max(40, Math.floor(room / 2))) {
-      const c = cut(room);
-      const keep = (list) => (list || []).slice(0, items).map(c);
-      text = formatEscalation({ ...e, question: c(e.question), recommendation: e.recommendation && c(e.recommendation),
-        split: e.split && c(e.split), evidence: keep(e.evidence), options: keep(e.options) });
+      const c = cut(room), short = { ...r };
+      for (const key of texts) if (r[key]) short[key] = c(r[key]);
+      for (const key of lists) short[key] = (r[key] || []).slice(0, items).map(c);
+      text = render(short);
       if (text.length <= OPERATOR_TRELLO_ROOM) return text;
       if (room === 40) items = items === Infinity ? 64 : Math.max(1, Math.floor(items / 2));
     }
+  }
+
+  const operatorRunId = (s, window) => \`op-\${s.shortLink}-\${Date.parse(window.startedAt)}\`;
+
+  // The answer reaches the waiting agent at most once per run. The run id is saved as being delivered before the send,
+  // so a restart from any later checkpoint never sends it again: it moves the card on as the delivery would have. A send
+  // that fails in this process before the card moved on is tried again on the next tick.
+  async function operatorDeliver(card, s, d, op, answer) {
+    if (op.done.includes("deliver")) return;
+    const runId = operatorRunId(s, op);
+    if (op.delivering === runId) {
+      log({ card: s.shortLink, warn: \`operator \${runId}: the answer was being sent when the dispatcher stopped; not sent again\` });
+      if (s.phase === "deciding") enter(s, d.resume.to);
+    } else {
+      op.delivering = runId;
+      save();
+      try { await deliver(card, s, answer, d.resume, "the Operator"); }
+      catch (error) {
+        if (s.phase === "deciding") delete op.delivering; // the agent never got it: the next tick sends it
+        throw error;
+      }
+    }
+    op.done.push("deliver");
+    save();
   }
 
   // Ends the run once, even when a restart replays it from an earlier checkpoint: the outcome is saved before anything
@@ -540,7 +565,7 @@ export const operatorEngine = [
     } else await once("settle", () => act(\`settle operator \${d.thread}\`, () => t3.settle(d.thread)));
     if (outcome === "answered") {
       await once("comment", () => say(card, op.end.comment));
-      await once("deliver", () => deliver(card, s, fields.answer, d.resume, "the Operator"));
+      await operatorDeliver(card, s, d, op, fields.answer);
     } else await once("ask", () => operatorAsk(card, s, op.end.ask, d.resume));
     return operatorEnd(card, s, d, outcome, fields);
   }
@@ -562,9 +587,10 @@ export const operatorEngine = [
     const { parseOperator, formatAnswer, formatEscalation } = await operatorKit();
     const r = parseOperator(text, d.ask);
     if (r.kind === "answer") {
-      return operatorFinish(card, s, d, { outcome: "answered", comment: formatAnswer(r), fields: { answer: r.answer, evidence: r.evidence } });
+      return operatorFinish(card, s, d, { outcome: "answered", comment: operatorFit(formatAnswer, r, ["answer"], ["evidence"]),
+        fields: { answer: r.answer, evidence: r.evidence } });
     }
-    return operatorFinish(card, s, d, { outcome: "escalated", ask: operatorEscalationText(formatEscalation, r), fields: {
+    return operatorFinish(card, s, d, { outcome: "escalated", ask: operatorFit(formatEscalation, r, ["question", "recommendation", "split"], ["evidence", "options"]), fields: {
       category: r.category, reason: r.reason ?? null, evidence: r.evidence, recommendation: r.recommendation, options: r.options, split: r.split } });
   }
 

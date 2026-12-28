@@ -1570,7 +1570,8 @@ test("F3 a restart from any checkpoint of an answered run sends one answer and w
   for (const [i, checkpoint] of checkpoints.entries()) {
     const sent = f.sent.length;
     const state = JSON.parse(JSON.stringify(checkpoint));
-    const delivered = state.cards.card.operator?.done?.includes("deliver") || !state.cards.card.operator;
+    const op = state.cards.card.operator;
+    const delivered = !op || op.done?.includes("deliver") || !!op.delivering;
     await f.step(f.make(state), state.cards.card);
     assert.equal(f.runs().length, 1, `checkpoint ${i}: one line`);
     assert.equal(f.runs()[0].outcome, "answered");
@@ -1640,4 +1641,87 @@ test("F5 an escalation longer than a Trello comment is cut, keeps its sections, 
   await g.finish("cf-session-1", output);
   const { parseOperator, formatEscalation } = await operator();
   assert.equal(g.s.ask, formatEscalation(parseOperator(output, "Builder asks: the existing retry helper or a new one?")));
+});
+
+// ---- CF-645 review round 2 ----
+
+test("F3 a stop right after the agent took the answer never sends it twice after a restart", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.time = T0 + 5 * MINUTE;
+  f.idle = new Set(["cf-session-1"]);
+  f.replies = { "cf-session-1": example("operator-agent-decision") };
+  // The agent takes the answer, then the dispatcher stops before it saves anything more.
+  const send = f.t3.send;
+  f.t3.send = async (id, text) => { await send(id, text); throw new Error("the dispatcher stopped"); };
+  await assert.rejects(f.step(), /the dispatcher stopped/);
+  f.t3.send = send;
+  assert.equal(f.sent.length, 1);
+  const { engine, s } = f.restart();
+  assert.equal(s.operator.delivering, `op-CF-9-${T0}`, "the run id was saved before the send");
+  await f.step(engine, s);
+  assert.equal(f.sent.length, 1, "one answer");
+  assert.equal(s.phase, "building");
+  assert.equal(s.operator, undefined);
+  assert.deepEqual(f.runs().map(({ id, outcome }) => ({ id, outcome })), [{ id: `op-CF-9-${T0}`, outcome: "answered" }]);
+  assert.equal(f.comments.filter((text) => text.startsWith("Operator answer:")).length, 1);
+});
+
+test("F3 a send that fails before the agent took it is sent on the next tick", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.idle = new Set(["cf-session-1"]);
+  f.replies = { "cf-session-1": example("operator-agent-decision") };
+  const send = f.t3.send;
+  f.t3.send = async () => { throw new Error("the agent is busy"); };
+  await assert.rejects(f.step(), /the agent is busy/);
+  assert.equal(f.s.phase, "deciding");
+  f.t3.send = send;
+  await f.step();
+  assert.deepEqual(f.sent.map(({ id }) => id), ["cf-builder"]);
+  assert.equal(f.s.phase, "building");
+  assert.equal(f.runs().length, 1);
+});
+
+test("F6 an answer with more evidence than a Trello comment holds is cut to fit; the run keeps it whole", async (t) => {
+  const f = await operatorCard(t);
+  f.failComment = { test: (text) => `Dispatcher | ${text}`.length > 16_384 };
+  await f.ask();
+  const evidence = Array.from({ length: 300 }, (_, i) => `- Sources/Net/Retry${i}.swift:${i} ${"retry(times:delay:) is used here ".repeat(3)}`);
+  const output = ["DECISION: Use the existing retry helper.", "EVIDENCE:", ...evidence].join("\n");
+  f.idle = new Set(["cf-session-1"]);
+  f.replies = { "cf-session-1": output };
+  f.time = T0 + 30 * MINUTE;
+  await f.step();
+  const [comment] = f.comments.filter((text) => text.startsWith("Operator answer:"));
+  assert.ok(comment, "the answer is posted");
+  assert.ok(`Dispatcher | ${comment}`.length <= 16_384);
+  assert.ok(comment.startsWith("Operator answer: Use the existing retry helper.\nEvidence:\n- Sources/Net/Retry0.swift:0"));
+  assert.deepEqual(f.sent, [{ id: "cf-builder", text: "Answer from the Operator: Use the existing retry helper." }]);
+  assert.deepEqual(f.asks(), []);
+  const [line] = f.runs();
+  assert.equal(f.runs().length, 1);
+  assert.equal(line.outcome, "answered");
+  assert.equal(line.evidence.length, 300, "the run keeps every item whole");
+  assert.equal(line.evidence[299], evidence[299].slice(2).trim());
+  // With CherryAgent as the card store, the comment is whole.
+  const g = await operatorCard(t);
+  g.cfg.store = { kind: "cherry" };
+  await g.ask();
+  await g.finish("cf-session-1", output);
+  const { parseOperator, formatAnswer } = await operator();
+  assert.ok(g.comments.includes(formatAnswer(parseOperator(output))));
+});
+
+test("F1 the checkpoint decide() saves holds the deciding phase with the window, and a restart from it times out", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  const checkpoints = f.saved.filter((state) => state.cards.card.operator);
+  assert.ok(checkpoints.length >= 1);
+  for (const state of checkpoints) assert.equal(state.cards.card.phase, "deciding", "never a window without the phase");
+  f.time = T0 + 61 * MINUTE;
+  const { engine, s } = f.restart();
+  await f.step(engine, s);
+  assert.equal(s.phase, "asking");
+  assert.deepEqual(f.runs().map(({ outcome }) => outcome), ["timedOut"]);
 });

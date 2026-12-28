@@ -284,13 +284,18 @@ contents. The engine changes only where a question goes to the decider:
   waiting agent as a decider's `DECISION:` does (`Answer from the Operator:
   <answer>`), so nothing is asked and the app notifies nothing. An escalation
   goes to Decisions through the usual ask, whose text is the `formatEscalation`
-  block. On Trello, a block longer than a comment has its longest fields cut
-  (and, past that, its last evidence items and options dropped), keeping every
-  section in order; with CherryAgent it goes whole. The agent is not resumed.
+  block; the agent is not resumed. On Trello, an answer comment or an ask longer
+  than a comment has its longest fields cut (and, past that, its last evidence
+  items and options dropped), keeping every section in order; with CherryAgent
+  it goes whole. The run line keeps every field whole.
 - The end of a run is safe to replay. Its outcome is saved before anything is
   posted, and each step (settle, comment, answer to the agent, ask) is saved as
   it is done, so a restart finishes what is left and never reads the reply
-  again. A post that fails leaves the card in `deciding` to try again.
+  again. A post that fails leaves the card in `deciding` to try again. The
+  answer reaches the agent at most once per run: the run id is saved as being
+  delivered before the send, so a restart after the agent took it never sends
+  it again (the card moves on as the delivery would have), and only a send that
+  failed in the same process is tried again.
 - Every run that ends writes one line to `operator/runs.jsonl` with `appendRun`,
   never two with the same `id`: `answered`, `escalated`, `timedOut`, or `failed`
   when the session fails or the question leaves the Operator another way (a
