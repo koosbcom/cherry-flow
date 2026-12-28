@@ -239,6 +239,14 @@ public struct TestLinkCloud: Sendable {
              "--flexible-time-window", "Mode=OFF", "--target", jsonText(target)]
         }
         if !create {
+            let read = aws.json(["scheduler", "get-schedule", "--name", "cherry-preview-\(id)", "--group-name", environment.scheduleGroup])
+            if let expression = read.object?["ScheduleExpression"] as? String,
+               let match = expression.wholeMatch(of: #/at\((.+)\)/#), let scheduled = scheduleDate(String(match.1)), scheduled > date {
+                throw laterExpiry(id, "The expiry schedule", scheduled)
+            }
+            if read.result.status != 0, !read.result.err.contains("ResourceNotFound") {
+                throw TestLinkError("Could not read the expiry schedule of \(id): \(awsMessage(read.result))")
+            }
             let result = aws.call(words("update-schedule"))
             if result.status == 0 { return }
             // Gone (it already fired, or was never made): make it again.
@@ -251,18 +259,28 @@ public struct TestLinkCloud: Sendable {
 
     // MARK: extend
 
+    /// How long one extend holds the link before another may take it over.
+    static let extendLeaseSeconds: TimeInterval = 600
+
     /// Moves the expiry by `by` past the later of the current expiry and now, never past maxExpiresAt, in five places:
     /// the stack's cherry-preview-expires tag, the schedule, exp in the access table and the KeyValueStore, and last
-    /// expiresAt on the item. Only a ready link is extended, and only after all five accept the write does it return.
+    /// expiresAt on the item. Only a ready link the reaper has not claimed is extended, and only after all five accept
+    /// the write does it return.
     ///
-    /// First a lease on the item (extendTo, extendFrom, extendRequest) fixes the date: a second extend that finds a lease
-    /// finishes that one with its date instead of writing another, so the five never disagree. A failure leaves the
-    /// lease, and any rerun finishes the same date. When the last write's answer is lost, the caller passes the
-    /// `request` named in the error: if that request already finished, its date comes back with nothing written again.
+    /// The writes are serialized per link by a lease on the item (extendTo, extendFrom, extendRequest, extendLeaseUntil),
+    /// taken before any outside write and held again, under a condition, right before each one: a run that lost the
+    /// lease (to another extend after it lapsed, or to the reaper's claim) stops there and writes nothing more. The
+    /// date is fixed when the lease is first taken: whoever takes a lapsed lease over finishes that same date. A failed
+    /// run gives the lease back, so a plain rerun finishes at once. No outside place is ever moved back to an earlier
+    /// date. A scheduled or sweep delete is refused while a lease is live (reaper), and the lease is refused once the
+    /// reaper has claimed the item, so the two never both go ahead. When the last write's answer is lost, the caller
+    /// passes the `request` named in the error: if it already finished, its date comes back with nothing written again.
     /// Someone who signed in by e-mail may have to sign in again: the cookie is signed with exp.
     public func extend(id: String, by: TestLinkExpiry, now: Date, request: String? = nil) throws -> Date {
         try checkID(id)
         let now = wholeSecond(now)
+        let started = Date()
+        let clock = { wholeSecond(now.addingTimeInterval(max(0, Date().timeIntervalSince(started)))) }
         return try withWork { aws, work in
             guard let raw = try readItem(aws, id: id) else { throw notFound(id) }
             let item = SandboxItem(raw: raw)
@@ -272,43 +290,51 @@ public struct TestLinkCloud: Sendable {
                 throw TestLinkError(state.isGoing ? "The test link \(id) is \(stateWords(state)), so it cannot be extended."
                     : "The test link \(id) is \(stateWords(state)), not ready. Extend it once it is ready.")
             }
+            guard raw["deleteRun"] == nil else { throw TestLinkError("The test link \(id) is being deleted, so it cannot be extended.") }
             guard let expires = item.date("expiresAt"), let old = raw["expiresAt"] else {
                 throw TestLinkError("The test link \(id) has no readable expiry in the sandbox list.")
             }
+            let me = request ?? UUID().uuidString.lowercased()
             let to: Date
-            let lease: String
-            if let pending = item.date("extendTo"), let owner = item.text("extendRequest") {
+            if let pending = item.date("extendTo") {
+                if let owner = item.text("extendRequest"), owner != me, let until = item.date("extendLeaseUntil"), until >= now {
+                    throw TestLinkError("Another extend of \(id) is in progress (it holds the link until \(isoTime(until))). Nothing was written; try again after that.")
+                }
                 to = pending
-                lease = owner
+                try holdExtendLease(aws, id: id, to: to, request: me, now: clock())
             } else {
                 let cap = item.date("maxExpiresAt") ?? item.date("createdAt").map { $0.addingTimeInterval(TestLink.maxLifetime) } ?? expires
                 to = wholeSecond(min(max(expires, now).addingTimeInterval(by.seconds), cap))
                 guard to > expires else { throw TestLinkError("The test link \(id) already expires at its 7-day limit, \(isoTime(cap)).") }
-                lease = request ?? UUID().uuidString.lowercased()
-                try takeExtendLease(aws, id: id, old: old, to: to, request: lease)
+                try takeExtendLease(aws, id: id, old: old, to: to, request: me, now: clock())
             }
             do {
-                try writeExpiryTag(aws, id: id, to: to)
+                try writeExpiryTag(aws, id: id, to: to) { try holdExtendLease(aws, id: id, to: to, request: me, now: clock()) }
+                try holdExtendLease(aws, id: id, to: to, request: me, now: clock())
                 try writeSchedule(aws, id: id, at: to, create: false)
+                try holdExtendLease(aws, id: id, to: to, request: me, now: clock())
                 try writeAccessExp(aws, id: id, to: to)
-                try writeKVSExp(aws, id: id, to: to, work: work)
-                try finishExtend(aws, id: id, old: old, to: to, request: lease)
+                try writeKVSExp(aws, id: id, to: to, work: work) { try holdExtendLease(aws, id: id, to: to, request: me, now: clock()) }
+                try finishExtend(aws, id: id, old: old, to: to, request: me)
             } catch let error as TestLinkError {
-                throw TestLinkError(error.sentence + " The new expiry is not in place yet; run `cherry-flow env extend --id \(id) --request \(lease)` to finish it.")
+                releaseExtendLease(aws, id: id, request: me)
+                throw TestLinkError(error.sentence + " The new expiry is not in place yet; run `cherry-flow env extend --id \(id) --request \(me)` to finish it.")
             }
             return to
         }
     }
 
-    /// Fixes the new date on the item before any outside write, only while it is ready, at the expiry just read and free
-    /// of another lease.
-    func takeExtendLease(_ aws: TestLinkAWS, id: String, old: Any, to: Date, request: String) throws {
+    /// Fixes the new date on the item before any outside write: only on a ready item the reaper has not claimed, at the
+    /// expiry just read, with no lease on it.
+    func takeExtendLease(_ aws: TestLinkAWS, id: String, old: Any, to: Date, request: String, now: Date) throws {
         let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
-                               "--update-expression", "SET extendTo = :to, extendFrom = :old, extendRequest = :req",
-                               "--condition-expression", "expiresAt = :old AND #status = :ready AND attribute_not_exists(extendTo)",
+                               "--update-expression", "SET extendTo = :to, extendFrom = :old, extendRequest = :req, extendLeaseUntil = :until",
+                               "--condition-expression",
+                               "expiresAt = :old AND #status = :ready AND attribute_not_exists(deleteRun) AND attribute_not_exists(extendTo)",
                                "--expression-attribute-names", jsonText(["#status": "status"]),
                                "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":old": old, ":req": ["S": request],
-                                                                          ":ready": ["S": "ready"]])])
+                                                                          ":ready": ["S": "ready"],
+                                                                          ":until": ["N": epochText(now.addingTimeInterval(Self.extendLeaseSeconds))]])])
         guard result.status == 0 else {
             if result.err.contains("ConditionalCheckFailed") {
                 throw TestLinkError("The test link \(id) changed while it was being extended (another extend or a delete began). Nothing was written; run extend again.")
@@ -317,12 +343,40 @@ public struct TestLinkCloud: Sendable {
         }
     }
 
+    /// Holds the lease for the next write: this run's own, or one that lapsed (then taken over), always for the date
+    /// already on it, on a ready item the reaper has not claimed. Losing it stops the run before that write.
+    func holdExtendLease(_ aws: TestLinkAWS, id: String, to: Date, request: String, now: Date) throws {
+        let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
+                               "--update-expression", "SET extendRequest = :req, extendLeaseUntil = :until",
+                               "--condition-expression",
+                               "extendTo = :to AND #status = :ready AND attribute_not_exists(deleteRun) AND (extendRequest = :req OR extendLeaseUntil < :now)",
+                               "--expression-attribute-names", jsonText(["#status": "status"]),
+                               "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":req": ["S": request], ":ready": ["S": "ready"],
+                                                                          ":now": ["N": epochText(now)],
+                                                                          ":until": ["N": epochText(now.addingTimeInterval(Self.extendLeaseSeconds))]])])
+        guard result.status == 0 else {
+            if result.err.contains("ConditionalCheckFailed") {
+                throw TestLinkError("This extend of \(id) no longer holds the link (another extend took it over, or a delete began), so it wrote nothing more.")
+            }
+            throw TestLinkError("Could not hold the link \(id) for the next write: \(awsMessage(result))")
+        }
+    }
+
+    /// Gives a failed run's lease back (the date stays on the item), only while it is still this run's.
+    func releaseExtendLease(_ aws: TestLinkAWS, id: String, request: String) {
+        _ = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
+                      "--update-expression", "SET extendLeaseUntil = :zero", "--condition-expression", "extendRequest = :req",
+                      "--expression-attribute-values", jsonText([":zero": ["N": "0"], ":req": ["S": request]])])
+    }
+
     /// expiresAt last, only while this lease is on the item; the lease goes and the request is kept as done.
     func finishExtend(_ aws: TestLinkAWS, id: String, old: Any, to: Date, request: String) throws {
         let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
-                               "--update-expression", "SET expiresAt = :to, extendDone = :req REMOVE extendTo, extendFrom, extendRequest",
-                               "--condition-expression", "extendRequest = :req AND expiresAt = :old",
-                               "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":old": old, ":req": ["S": request]])])
+                               "--update-expression", "SET expiresAt = :to, extendDone = :req REMOVE extendTo, extendFrom, extendRequest, extendLeaseUntil",
+                               "--condition-expression", "extendRequest = :req AND expiresAt = :old AND #status = :ready AND attribute_not_exists(deleteRun)",
+                               "--expression-attribute-names", jsonText(["#status": "status"]),
+                               "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":old": old, ":req": ["S": request],
+                                                                          ":ready": ["S": "ready"]])])
         if result.status == 0 { return }
         // Another run finishing the same lease got there first: the date stands.
         if result.err.contains("ConditionalCheckFailed"), let raw = try readItem(aws, id: id) {
@@ -334,7 +388,7 @@ public struct TestLinkCloud: Sendable {
 
     /// The cherry-preview-expires tag on the stack, by a tag-only update that keeps the template and every parameter.
     /// The sweep deletes a stack whose tag is past, so it is written before expiresAt.
-    func writeExpiryTag(_ aws: TestLinkAWS, id: String, to: Date) throws {
+    func writeExpiryTag(_ aws: TestLinkAWS, id: String, to: Date, hold: () throws -> Void) throws {
         let stack = "cherry-preview-\(id)"
         let read = aws.json(["cloudformation", "describe-stacks", "--stack-name", stack])
         guard let described = (read.object?["Stacks"] as? [[String: Any]])?.first else {
@@ -346,6 +400,11 @@ public struct TestLinkCloud: Sendable {
         let status = described["StackStatus"] as? String ?? ""
         guard !status.hasSuffix("_IN_PROGRESS") else {
             throw TestLinkError("The stack \(stack) is busy (\(status)). Try extending again in a few minutes.")
+        }
+        let current = (described["Tags"] as? [[String: Any]] ?? []).first { $0["Key"] as? String == "cherry-preview-expires" }?["Value"] as? String
+        if let current, let date = SandboxItem(raw: ["t": ["S": current]]).date("t") {
+            if date > to { throw laterExpiry(id, "The stack's expiry tag", date) }
+            if date == to { return }
         }
         var tags = (described["Tags"] as? [[String: Any]] ?? []).compactMap { tag -> [String: String]? in
             guard let key = tag["Key"] as? String, let value = tag["Value"] as? String, key != "cherry-preview-expires" else { return nil }
@@ -359,6 +418,7 @@ public struct TestLinkCloud: Sendable {
                      "--parameters", jsonText(parameters), "--tags", jsonText(tags)]
         let capabilities = described["Capabilities"] as? [String] ?? []
         if !capabilities.isEmpty { words += ["--capabilities"] + capabilities }
+        try hold()
         let update = aws.call(words)
         if update.status != 0 {
             // The tag is already this date: an earlier run got this far.
@@ -373,11 +433,17 @@ public struct TestLinkCloud: Sendable {
     /// writes it there is none, and the builder takes exp from the item.
     func writeAccessExp(_ aws: TestLinkAWS, id: String, to: Date) throws {
         let result = aws.call(["dynamodb", "update-item", "--table-name", environment.accessTable, "--key", jsonText(["id": ["S": id]]),
-                               "--update-expression", "SET #exp = :exp", "--condition-expression", "attribute_exists(id)",
+                               "--update-expression", "SET #exp = :exp",
+                               "--condition-expression", "attribute_exists(id) AND (attribute_not_exists(#exp) OR #exp <= :exp)",
                                "--expression-attribute-names", jsonText(["#exp": "exp"]),
                                "--expression-attribute-values", jsonText([":exp": ["N": epochText(to)]])])
         guard result.status == 0 else {
             if result.err.contains("ConditionalCheckFailed") {
+                // Missing, or already later: read which, so the sentence says.
+                let entry = try must(aws, ["dynamodb", "get-item", "--table-name", environment.accessTable, "--key", jsonText(["id": ["S": id]]),
+                                           "--consistent-read", "--projection-expression", "#exp", "--expression-attribute-names", jsonText(["#exp": "exp"])],
+                                     "read the access entry of \(id)")["Item"] as? [String: Any]
+                if let entry, let later = SandboxItem(raw: entry).date("exp"), later > to { throw laterExpiry(id, "The access table", later) }
                 throw TestLinkError("The access table has no entry for \(id), so its expiry could not be moved.")
             }
             throw TestLinkError("Could not write the new expiry of \(id) to the access table: \(awsMessage(result))")
@@ -388,7 +454,7 @@ public struct TestLinkCloud: Sendable {
     /// that lost to another write reads again. A missing entry, or one that is not a JSON object, is an error: it is
     /// never replaced by a guess. The value goes through a file readable only by this user, so nothing in it (a
     /// build's probe token, say) shows in a process list or a log.
-    func writeKVSExp(_ aws: TestLinkAWS, id: String, to: Date, work: URL) throws {
+    func writeKVSExp(_ aws: TestLinkAWS, id: String, to: Date, work: URL, hold: () throws -> Void) throws {
         let arn = environment.accessKvsArn
         let file = work.appendingPathComponent("kvs-value-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -407,10 +473,15 @@ public struct TestLinkCloud: Sendable {
             guard var entry = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
                 throw TestLinkError("The access KeyValueStore entry of \(id) is not a JSON object, so it was left as it is.")
             }
+            let current = (entry["exp"] as? Int) ?? (entry["exp"] as? Double).map { Int($0) }
+            if let current, current > Int(to.timeIntervalSince1970) {
+                throw laterExpiry(id, "The access KeyValueStore", Date(timeIntervalSince1970: TimeInterval(current)))
+            }
             entry["exp"] = Int(to.timeIntervalSince1970)
             guard FileManager.default.createFile(atPath: file.path, contents: Data(jsonText(entry).utf8), attributes: [.posixPermissions: 0o600]) else {
                 throw TestLinkError("Could not write the access entry of \(id) to a temporary file.")
             }
+            try hold()
             let put = aws.call(["cloudfront-keyvaluestore", "put-key", "--kvs-arn", arn, "--key", id, "--value", "file://" + file.path, "--if-match", etag])
             try? FileManager.default.removeItem(at: file)
             if put.status == 0 { return }
@@ -546,6 +617,11 @@ public struct TestLinkCloud: Sendable {
     func checkID(_ id: String) throws { guard validTestLinkID(id) else { throw notFound(id) } }
 }
 
+/// A run that lost the race to a later extend: nothing is moved back.
+func laterExpiry(_ id: String, _ place: String, _ date: Date) -> TestLinkError {
+    TestLinkError("\(place) of \(id) already holds a later expiry, \(isoTime(date)): another extend finished after this one started. Nothing was moved back.")
+}
+
 func notFound(_ id: String) -> TestLinkError { TestLinkError("There is no test link with the id \(id).") }
 
 /// 26 lowercase base32 characters, as newTestLinkID makes them.
@@ -650,6 +726,7 @@ private func utcFormatter(_ format: String) -> DateFormatter {
 func isoTime(_ date: Date) -> String { utcFormatter("yyyy-MM-dd'T'HH:mm:ss'Z'").string(from: date) }
 /// EventBridge Scheduler's at() time, read in the schedule's time zone (UTC).
 func scheduleTime(_ date: Date) -> String { utcFormatter("yyyy-MM-dd'T'HH:mm:ss").string(from: date) }
+func scheduleDate(_ text: String) -> Date? { utcFormatter("yyyy-MM-dd'T'HH:mm:ss").date(from: text) }
 func dayText(_ date: Date) -> String { utcFormatter("yyyy-MM-dd").string(from: date) }
 
 /// Compact JSON with sorted keys and plain slashes, for an aws argument or one output line.
