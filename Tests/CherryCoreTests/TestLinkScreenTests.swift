@@ -172,15 +172,13 @@ import Testing
     }
 
     @Test("CF-632 a deploy or redeploy puts its link on the open dev stage, replacing the old one") func record() {
-        var d = deliverable(link(.deleting))
+        var d = deliverable(link(.deleted))
         var fresh = link(.building); fresh.id = "zyxwvutsrqponmlkjihgfedcba"
-        let r1 = d.recordTestLink(fresh)
+        let r1 = d.recordTestLink(fresh, now: noon)
         #expect(r1)
         #expect(d.stages[1].testLink?.id == fresh.id)
-        var decided = deliverable(nil, decided: .approved)
-        let r2 = decided.recordTestLink(fresh)
-        #expect(!r2)
-        #expect(decided.stages[1].testLink == nil)
+        // A deleted link is gone: nothing is left to follow.
+        #expect((d.stages[1].outgoingTestLinks ?? []).isEmpty)
     }
 
     @Test("CF-632 an extend moves the expiry, never past the cap, only for the same id") func setExpiry() {
@@ -235,7 +233,7 @@ import Testing
         try saveTestLinkEmails(["Ana@Example.com ", "ana@example.com", "bia@example.com"], support: support, project: "Shop")
         let file = testLinkEmailsFile(support: support, project: "Shop")
         #expect(file.deletingLastPathComponent().lastPathComponent == "test-link-emails")
-        #expect(file.lastPathComponent == "Shop.json")
+        #expect(file.lastPathComponent == "%53hop.json")
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
         #expect(object?["emails"] as? [String] == ["ana@example.com", "bia@example.com"])
         #expect(loadTestLinkEmails(support: support, project: "Shop") == ["ana@example.com", "bia@example.com"])
@@ -255,5 +253,150 @@ import Testing
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("{}".utf8).write(to: file)
         #expect(testLinkEnvironmentExists(support: support))
+    }
+
+    // MARK: verifier round 1
+
+    /// A book whose dev stage waits for him, with `link` on it.
+    func bookAwaitingDev(_ link: TestLink) -> (DeliverableBook, String) {
+        let settings = ProjectSettings(stages: [.local, .dev, .prod], devName: "staging", devURL: "https://staging.example.com", prodName: "production", prodURL: "https://example.com")
+        let draft = DeliverableDraft(feature: "Checkout", name: "Checkout", promise: "People pay.", stages: defaultStageChoices(settings))
+        let d = Deliverable(draft: draft, project: "Shop", rollout: nil, estimate: nil, at: noon,
+                            stageCards: [.local: "CF-10", .dev: "CF-12", .prod: "CF-13"], settings: settings)
+        var book = DeliverableBook(); _ = book.save(d, board: [], dispatcher: DispatcherData())
+        let id = book.deliverables[0].id
+        let cards: [String: CardStage] = ["CF-10": .done, "CF-12": .needsYou, "CF-13": .resting]
+        _ = book.look(cards.sorted { $0.key < $1.key }.map { card, stage in
+            FeatureCard(id: card, project: "Shop", feature: "Checkout", seen: SeenCard(title: card, shortLink: card, stage: stage, started: stage != .resting))
+        }, dispatcher: DispatcherData())
+        book.change(id) { $0.stages[1].testLink = link }
+        return (book, id)
+    }
+
+    static let otherID = "zyxwvutsrqponmlkjihgfedcba"
+
+    @Test("CF-632 F1 a deploy that finishes after dev was approved is kept on the stage as deleting, so its teardown shows") func lateDeploy() throws {
+        var d = deliverable(nil, decided: .approved)
+        var late = link(.building); late.id = Self.otherID
+        let kept = d.recordTestLink(late, now: noon)
+        #expect(!kept)
+        #expect(d.stages[1].testLink == nil)
+        #expect(d.stages[1].outgoingTestLinks?.map { $0.id } == [Self.otherID])
+        #expect(d.stages[1].outgoingTestLinks?.first?.state == .deleting)
+        let failed = d.markTestLinkDeleteFailed(id: Self.otherID, reason: "The reaper could not be started.", now: noon)
+        #expect(failed)
+        let s = try #require(testLinkScreen(d.stages[1], currentPins: Self.pins, hasEnvironment: true, now: noon))
+        #expect(s.previous == [TestLinkScreen.Previous(id: Self.otherID, deleting: false, failure: "The reaper could not be started.")])
+        #expect(s.isError)
+    }
+
+    @Test("CF-632 F1 approval picks the live link in the same change that records it") func approvalPicksLink() throws {
+        var (book, id) = bookAwaitingDev(link(.ready))
+        #expect(book.deliverables[0].awaiting?.kind == .dev)
+        let picked = book.approveStageDeletingTestLink(id, pins: Self.pins, link: nil, now: noon)
+        #expect(picked == Self.linkID)
+        #expect(book.deliverables[0].stages[1].decided == .approved)
+        #expect(book.deliverables[0].stages[1].testLink?.state == .deleting)
+    }
+
+    @Test("CF-632 F2 approving dev keeps a link whose delete failed as it is, reason and Try again") func approveKeepsDeleteFailed() throws {
+        var (book, id) = bookAwaitingDev(link(.deleteFailed, failure: "Bucket not empty"))
+        #expect(book.deliverables[0].awaiting?.kind == .dev)
+        let picked = book.approveStageDeletingTestLink(id, pins: Self.pins, link: nil, now: noon)
+        #expect(picked == nil)
+        #expect(book.deliverables[0].stages[1].testLink?.state == .deleteFailed)
+        #expect(book.deliverables[0].stages[1].testLink?.failure == "Bucket not empty")
+        let s = try #require(testLinkScreen(book.deliverables[0].stages[1], currentPins: Self.pins, hasEnvironment: true, now: noon))
+        #expect(s.actions == [.retry])
+    }
+
+    @Test("CF-632 F3 a status read begun before Try again is discarded; one after it counts") func retryIgnoresOlderRead() {
+        var d = deliverable(link(.deleteFailed, failure: "Bucket not empty"), decided: .approved)
+        let started = d.startTestLinkDelete(id: Self.linkID, now: noon)
+        #expect(started)
+        #expect(d.stages[1].testLink?.state == .deleting)
+        let old = d.applyTestLinkStatus(SandboxStatus(id: Self.linkID, state: .deleteFailed, failure: "Bucket not empty"), readAt: ago(1), now: noon)
+        #expect(!old)
+        #expect(d.stages[1].testLink?.state == .deleting)
+        let accepted = d.applyTestLinkStatus(SandboxStatus(id: Self.linkID, state: .deleting), readAt: noon, now: noon)
+        _ = accepted
+        #expect(d.stages[1].testLink?.state == .deleting)
+        let screen = testLinkScreen(d.stages[1], currentPins: Self.pins, hasEnvironment: true, now: noon)
+        #expect(screen?.polls == true)
+        let done = d.applyTestLinkStatus(SandboxStatus(id: Self.linkID, state: .deleted), readAt: noon.addingTimeInterval(15), now: noon.addingTimeInterval(15))
+        #expect(done)
+        #expect(d.stages[1].testLink?.state == .deleted)
+    }
+
+    @Test("CF-632 F3 a status for a link on its second deploy is applied to that deploy") func statusUsesLinkDeploy() {
+        var l = link(.deleting); l.deploy = 2; l.deletingAt = ago(5)
+        var d = deliverable(l, decided: .approved)
+        let failed = d.markTestLinkDeleteFailed(id: Self.linkID, reason: "Role missing", now: noon)
+        #expect(failed)
+        #expect(d.stages[1].testLink?.state == .deleteFailed)
+        var again = deliverable(l, decided: .approved)
+        let deleted = again.markTestLinkDeleted(id: Self.linkID, now: noon)
+        #expect(deleted)
+        #expect(again.stages[1].testLink?.state == .deleted)
+    }
+
+    @Test("CF-632 F4 the vault hears of a link only once it is deleted or its delete failed, not while deleting") func endedLinks() {
+        let before = deliverable(link(.ready), decided: .approved)
+        var after = before
+        after.markTestLinkDeleting(now: noon)
+        #expect(testLinksEnded(before: before, after: after).isEmpty)
+        var deleted = after
+        _ = deleted.markTestLinkDeleted(id: Self.linkID, now: noon)
+        #expect(testLinksEnded(before: after, after: deleted).map { $0.id } == [Self.linkID])
+        var failed = after
+        _ = failed.markTestLinkDeleteFailed(id: Self.linkID, reason: "Bucket not empty", now: noon)
+        #expect(testLinksEnded(before: after, after: failed).map { $0.state } == [.deleteFailed])
+        #expect(testLinksEnded(before: failed, after: failed).isEmpty)
+    }
+
+    @Test("CF-632 F5 a redeploy keeps following the old link until it is gone, and shows its failed delete") func redeployKeepsOld() throws {
+        var d = deliverable(link(.ready))
+        var fresh = link(.building, pins: ["acme/shop@3333333"]); fresh.id = Self.otherID
+        let r = d.recordTestLink(fresh, now: noon)
+        #expect(r)
+        #expect(d.stages[1].testLink?.id == Self.otherID)
+        #expect(d.stages[1].outgoingTestLinks?.map { $0.id } == [Self.linkID])
+        #expect(d.stages[1].outgoingTestLinks?.first?.state == .deleting)
+        #expect(testLinkScreen(d.stages[1], currentPins: ["acme/shop@3333333"], hasEnvironment: true, now: noon)?.polls == true)
+        let moved = d.applyTestLinkStatus(SandboxStatus(id: Self.linkID, state: .deleteFailed, failure: "Bucket not empty"), readAt: noon, now: noon)
+        #expect(moved)
+        let s = try #require(testLinkScreen(d.stages[1], currentPins: ["acme/shop@3333333"], hasEnvironment: true, now: noon))
+        #expect(s.previous == [TestLinkScreen.Previous(id: Self.linkID, deleting: false, failure: "Bucket not empty")])
+        // Try again on it deletes that link, not the current one.
+        let again = d.startTestLinkDelete(id: Self.linkID, now: noon.addingTimeInterval(1))
+        #expect(again)
+        #expect(d.stages[1].outgoingTestLinks?.first?.state == .deleting)
+        #expect(d.stages[1].testLink?.state == .building)
+    }
+
+    @Test("CF-632 F6 Redeploy of an e-mail list link asks for the list again") func redeployAsksEmails() throws {
+        var l = link(.ready, readyAfter: 5); l.mode = .emails; l.emailCount = 2
+        let s = try #require(screen(dev(l), pins: ["acme/shop@3333333"]))
+        #expect(s.actions.contains(.redeploy))
+        #expect(s.redeployAsksEmails)
+        let plain = try #require(screen(dev(link(.ready, readyAfter: 5)), pins: ["acme/shop@3333333"]))
+        #expect(!plain.redeployAsksEmails)
+    }
+
+    @Test("CF-632 F7 project names that differ only in case or accents never share a file") func emailFileNames() {
+        let support = URL(fileURLWithPath: "/tmp/x")
+        let names = ["Shop", "shop", "SHOP", "Café", "café", "a%41", "aA", "../x", "a b", "a_b"]
+        let files = names.map { testLinkEmailsFile(support: support, project: $0).lastPathComponent.lowercased() }
+        #expect(Set(files).count == names.count)
+        #expect(files.allSatisfy { !$0.contains("/") && !$0.hasPrefix(".") })
+    }
+
+    @Test("CF-632 F8 cost is asked at most hourly, not while building and not once final") func costDue() {
+        #expect(testLinkCostDue(link(.ready), lastAsked: nil, now: noon))
+        #expect(!testLinkCostDue(link(.ready), lastAsked: ago(30), now: noon))
+        #expect(testLinkCostDue(link(.ready), lastAsked: ago(61), now: noon))
+        #expect(!testLinkCostDue(link(.building), lastAsked: nil, now: noon))
+        #expect(!testLinkCostDue(link(.ready, cost: .final(2)), lastAsked: nil, now: noon))
+        #expect(testLinkCostDue(link(.deleted), lastAsked: nil, now: noon))
     }
 }
