@@ -338,12 +338,12 @@ public struct TestLinkCloud: Sendable {
     /// expiry just read, with no lease on it.
     func takeExtendLease(_ aws: TestLinkAWS, id: String, old: Any, to: Date, request: String, now: Date) throws {
         let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
-                               "--update-expression", "SET extendTo = :to, extendFrom = :old, extendRequest = :req, extendHolder = :req, extendLeaseUntil = :until, extendTokens = :tokens",
+                               "--update-expression", "SET extendTo = :to, extendFrom = :old, extendRequest = :req, extendHolder = :req, extendLeaseUntil = :until, extendTokens = :tokens, extendSeq = :one",
                                "--condition-expression",
                                "expiresAt = :old AND #status = :ready AND attribute_not_exists(deleteRun) AND attribute_not_exists(extendTo)",
                                "--expression-attribute-names", jsonText(["#status": "status"]),
                                "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":old": old, ":req": ["S": request],
-                                                                          ":ready": ["S": "ready"], ":tokens": ["SS": [request]],
+                                                                          ":ready": ["S": "ready"], ":tokens": ["SS": [request]], ":one": ["N": "1"],
                                                                           ":until": ["N": epochText(now.addingTimeInterval(Self.extendLeaseSeconds))]])])
         guard result.status == 0 else {
             if result.err.contains("ConditionalCheckFailed") {
@@ -357,12 +357,12 @@ public struct TestLinkCloud: Sendable {
     /// extendRequest stays), always for the date already on it, on a ready item the reaper has not claimed. Losing it stops the run before that write.
     func holdExtendLease(_ aws: TestLinkAWS, id: String, to: Date, request: String, now: Date) throws {
         let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
-                               "--update-expression", "SET extendHolder = :me, extendLeaseUntil = :until ADD extendTokens :tokens",
+                               "--update-expression", "SET extendHolder = :me, extendLeaseUntil = :until ADD extendTokens :tokens, extendSeq :one",
                                "--condition-expression",
                                "extendTo = :to AND #status = :ready AND attribute_not_exists(deleteRun) AND (extendHolder = :me OR extendLeaseUntil < :now)",
                                "--expression-attribute-names", jsonText(["#status": "status"]),
                                "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":me": ["S": request], ":ready": ["S": "ready"],
-                                                                          ":now": ["N": epochText(now)], ":tokens": ["SS": [request]],
+                                                                          ":now": ["N": epochText(now)], ":tokens": ["SS": [request]], ":one": ["N": "1"],
                                                                           ":until": ["N": epochText(now.addingTimeInterval(Self.extendLeaseSeconds))]])])
         guard result.status == 0 else {
             if result.err.contains("ConditionalCheckFailed") {
@@ -383,24 +383,33 @@ public struct TestLinkCloud: Sendable {
     /// and this run's token join the extendDone set.
     func finishExtend(_ aws: TestLinkAWS, id: String, old: Any, to: Date, request: String, origin: String) throws {
         // Every token that ever held this lease (extendTokens) joins extendDone, so any of them asked again gets the date
-        // back with nothing written. Read while this run holds the lease: a token is added only by a hold, which also
-        // makes it the holder, so the condition below fails if one was added since.
-        let tokens = try readItem(aws, id: id).map { SandboxItem(raw: $0).texts("extendTokens") } ?? []
-        let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
-                               "--update-expression",
-                               "SET expiresAt = :to REMOVE extendTo, extendFrom, extendRequest, extendHolder, extendLeaseUntil, extendTokens ADD extendDone :done",
-                               "--condition-expression", "extendHolder = :me AND expiresAt = :old AND #status = :ready AND attribute_not_exists(deleteRun)",
-                               "--expression-attribute-names", jsonText(["#status": "status"]),
-                               "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":old": old, ":me": ["S": request],
-                                                                          ":done": ["SS": Set(tokens + [origin, request]).sorted()],
-                                                                          ":ready": ["S": "ready"]])])
-        if result.status == 0 { return }
-        // Another run finishing the same lease got there first: the date stands.
-        if result.err.contains("ConditionalCheckFailed"), let raw = try readItem(aws, id: id) {
+        // back with nothing written. Every take or hold bumps extendSeq, and the write requires the extendSeq read with
+        // the tokens: a takeover in between (even one that ends with this token holding again) makes it fail, and the
+        // tokens are read again.
+        var lastFailure = ""
+        for _ in 0..<5 {
+            guard let raw = try readItem(aws, id: id) else { throw notFound(id) }
             let item = SandboxItem(raw: raw)
             if item.texts("extendDone").contains(request), item.date("expiresAt") == to { return }
+            guard item.text("extendHolder") == request, item.date("extendTo") == to, let seq = raw["extendSeq"] else {
+                throw TestLinkError("This extend of \(id) no longer holds the link (another extend took it over, or a delete began), so it wrote nothing more.")
+            }
+            let tokens = item.texts("extendTokens")
+            let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
+                                   "--update-expression",
+                                   "SET expiresAt = :to REMOVE extendTo, extendFrom, extendRequest, extendHolder, extendLeaseUntil, extendTokens, extendSeq ADD extendDone :done",
+                                   "--condition-expression",
+                                   "extendHolder = :me AND extendSeq = :seq AND expiresAt = :old AND #status = :ready AND attribute_not_exists(deleteRun)",
+                                   "--expression-attribute-names", jsonText(["#status": "status"]),
+                                   "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":old": old, ":me": ["S": request], ":seq": seq,
+                                                                              ":done": ["SS": Set(tokens + [origin, request]).sorted()],
+                                                                              ":ready": ["S": "ready"]])])
+            if result.status == 0 { return }
+            lastFailure = awsMessage(result)
+            // A lost answer, or the condition: the next read tells which (done, changed tokens, or lost lease).
+            guard result.err.contains("ConditionalCheckFailed") || result.status == 255 else { break }
         }
-        throw TestLinkError("Could not write the new expiry of \(id) to the sandbox list: \(awsMessage(result))")
+        throw TestLinkError("Could not write the new expiry of \(id) to the sandbox list: \(lastFailure)")
     }
 
     /// The cherry-preview-expires tag on the stack, by a tag-only update that keeps the template and every parameter.

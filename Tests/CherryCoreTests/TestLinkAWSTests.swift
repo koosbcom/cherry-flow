@@ -737,9 +737,24 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
 
     @Test("F2 extend: a lost answer to the last write is finished by the same request, without extending twice")
     func extendAmbiguousFinalWrite() throws {
+        // One lost answer: the reread finds the write done, so the same run reports the date once.
+        let once = FakeCloud()
+        once.items[fixedID] = item()
+        once.loseFinalAnswer = 1
+        #expect(try cloud(once).extend(id: fixedID, by: .h24, now: noon) == noon.addingTimeInterval(72 * 3600))
+        #expect(once.calls("cloudformation update-stack").count == 1)
+
+        // A lost answer and then no reread: the error names the request, and running it again writes nothing.
         let fake = FakeCloud()
         fake.items[fixedID] = item()
         fake.loseFinalAnswer = 1
+        var armed = false
+        fake.after["dynamodb update-item"] = { f in
+            if !armed, f.items[fixedID]?["extendDone"] != nil {
+                armed = true
+                f.failing["dynamodb get-item"] = (1, "Could not connect to the endpoint URL")
+            }
+        }
         let c = cloud(fake)
         var token = ""
         do {
