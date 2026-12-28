@@ -244,8 +244,10 @@ public func parseOperatorRuns(_ data: Data) -> [OperatorRun] {
 }
 
 /// True when `data` is exactly one JSON object per RFC 8259 (surrounding whitespace allowed): no trailing commas, no
-/// leading zeros, no bad escapes, nothing after it. UTF-8 validity is left to the decoder.
+/// leading zeros, no bad escapes, nothing after it, and valid UTF-8 throughout (Foundation's decoder lets a bad byte
+/// through in a field it doesn't read).
 public func operatorStrictJSON(_ data: Data) -> Bool {
+    guard String(validating: data, as: UTF8.self) != nil else { return false }
     var reader = StrictJSONReader(bytes: Array(data))
     reader.skipSpace()
     guard reader.peek == UInt8(ascii: "{"), reader.value(depth: 0) else { return false }
@@ -256,7 +258,9 @@ public func operatorStrictJSON(_ data: Data) -> Bool {
 private struct StrictJSONReader {
     let bytes: [UInt8]
     var index = 0
-    static let maxDepth = 64
+    /// The most objects and arrays nested in one another: Foundation's JSON decoder reads 512 and refuses 513, so a
+    /// line is never kept or dropped here for a depth the decoder judges otherwise.
+    static let maxDepth = 512
 
     init(bytes: [UInt8]) { self.bytes = bytes }
 
@@ -273,10 +277,11 @@ private struct StrictJSONReader {
     }
 
     mutating func value(depth: Int) -> Bool {
-        guard depth < Self.maxDepth, let b = peek else { return false }
+        guard let b = peek else { return false }
         switch b {
-        case UInt8(ascii: "{"): return object(depth: depth)
-        case UInt8(ascii: "["): return array(depth: depth)
+        // `depth` containers are open around this value; it may open one more up to the limit.
+        case UInt8(ascii: "{"): return depth < Self.maxDepth && object(depth: depth)
+        case UInt8(ascii: "["): return depth < Self.maxDepth && array(depth: depth)
         case UInt8(ascii: "\""): return string()
         case UInt8(ascii: "t"): return literal("true")
         case UInt8(ascii: "f"): return literal("false")

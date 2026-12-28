@@ -183,6 +183,41 @@ private func iso(_ text: String) -> Date { operatorDate(text)! }
         #expect(parseOperatorRuns(Data(fancy.utf8)).map(\.id) == [#"a"b\"#])
     }
 
+    @Test("Operator F2 a line with invalid UTF-8 anywhere is skipped, even in a field the reader ignores") func strictUTF8() {
+        let good = #"{"v":1,"id":"a","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q","outcome":"failed"}"#
+        func with(_ id: String) -> String { good.replacingOccurrences(of: #""id":"a""#, with: #""id":"\#(id)""#) }
+        for raw: [UInt8] in [[0xFF], [0xC3], [0xED, 0xA0, 0x80], [0xC0, 0xAF]] {
+            var line = Data(#"{"v":1,"id":"x","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q","outcome":"failed","extra":""#.utf8)
+            line.append(contentsOf: raw)
+            line.append(Data(#""}"#.utf8))
+            #expect(!operatorStrictJSON(line), "\(raw)")
+            var file = Data((with("before") + "\n").utf8)
+            file.append(line)
+            file.append(Data(("\n" + with("after")).utf8))
+            #expect(parseOperatorRuns(file).map(\.id) == ["before", "after"], "\(raw)")
+        }
+        // Real UTF-8 in any field still reads.
+        let accented = good.replacingOccurrences(of: #""question":"q""#, with: #""question":"Usar a função é ok? 🍒""#)
+        #expect(parseOperatorRuns(Data(accented.utf8)).first?.question == "Usar a função é ok? 🍒")
+    }
+
+    @Test("Operator F6 nesting in an ignored field is read as deep as the decoder reads it") func nestingLimit() throws {
+        func line(arrays: Int) -> Data {
+            let deep = String(repeating: "[", count: arrays) + "0" + String(repeating: "]", count: arrays)
+            return Data(#"{"v":1,"id":"a","card":"CF-1","project":"p","at":"2026-12-27T14:00:00Z","question":"q","outcome":"failed","extra":\#(deep)}"#.utf8)
+        }
+        for arrays in [63, 64, 200, 511] {
+            #expect(operatorStrictJSON(line(arrays: arrays)), "\(arrays)")
+            #expect(parseOperatorRuns(line(arrays: arrays)).map(\.id) == ["a"], "\(arrays)")
+        }
+        // Past the decoder's own limit both refuse, so the validator never keeps a line the decoder can't read.
+        #expect((try? JSONSerialization.jsonObject(with: line(arrays: 512))) == nil)
+        #expect(!operatorStrictJSON(line(arrays: 512)))
+        #expect(parseOperatorRuns(line(arrays: 512)).isEmpty)
+        // Very deep input is refused without blowing the stack.
+        #expect(!operatorStrictJSON(line(arrays: 100_000)))
+    }
+
     @Test("Operator F3 one escalation block: fields of a second ask never fill the first") func escalationBlock() throws {
         let ask = try readmeBlock("operator-escalation")
         let lines = ask.components(separatedBy: "\n")
