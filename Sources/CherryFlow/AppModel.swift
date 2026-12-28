@@ -5,6 +5,7 @@ import ServiceManagement
 
 enum Screen: String, CaseIterable, Identifiable {
     case overview = "Overview", decisions = "Decisions", board = "Board", deliverables = "Deliverables", backlog = "Backlog", discarded = "Discarded"
+    case `operator` = "Operator" // CF-644: Mac only, see AppModel+Operator.swift
     var id: String { rawValue }
 }
 
@@ -70,6 +71,13 @@ final class AppModel {
     private var settling: Set<String> = [] // just answered, and still on screen while the choice lights up
 
     var screen = Screen.overview
+    /// CF-644: the Operator screen's runs, read from runs.jsonl on each tick (AppModel+Operator.swift).
+    var operatorRuns: [OperatorRun] = []
+    var operatorRunsProblem: String?
+    @ObservationIgnored var operatorRunsStamp: String?
+    /// 'Change this' text by run id, and the runs whose correction is on its way.
+    var operatorDrafts: [String: String] = [:]
+    var operatorSending: Set<String> = []
     var project: String? {
         get { boardSelection.project }
         set { selectBoard(project: newValue, topic: topic) }
@@ -392,6 +400,7 @@ final class AppModel {
         now = Date()
         if now.timeIntervalSince(lastTick) > 90 { awakeSince = now } // slept without telling us
         readFiles()
+        readOperatorRuns()
         followAnswers()
         guard await readBoardAndActivity(initial: initial, includeT3: !BoardPerf.active) else { return }
         let version = boardReadVersion
@@ -825,6 +834,9 @@ final class AppModel {
         guard let id else { return nil }
         return snapshot.tasks.first { $0.id == id }
     }
+
+    /// CF-644: the snapshot was read from the board that is open now, not one left behind by a switch.
+    var snapshotIsCurrent: Bool { detailSource == detailSnapshotSource }
 
     var panelTask: TaskItem? {
         guard let openTask, detailSource == detailSnapshotSource else { return nil }
@@ -1598,19 +1610,28 @@ final class AppModel {
     }
 
     /// Carries a typed answer's text to the builder after the dispatcher resumed the card to the checks, which pass it to nobody.
-    private func sendOverride(_ card: String, _ text: String, title: String) async {
-        guard let data = files.value else { overrideFailed(card, text, title, String(localized: "The dispatcher's files could not be read.", table: "AppMessages", bundle: .cherry)); return }
-        if let why = overrideProblem(card: card, dispatcher: data) { overrideFailed(card, text, title, why); return }
+    /// Internal for CF-644's 'Change this'. True once the comment is on the card.
+    /// `beforePost` is asked right before the POST; false posts nothing (CF-644: the Operator screen's board check).
+    @discardableResult func sendOverride(_ card: String, _ text: String, title: String, beforePost: () -> Bool = { true }) async -> Bool {
+        guard let data = files.value else { overrideFailed(card, text, title, String(localized: "The dispatcher's files could not be read.", table: "AppMessages", bundle: .cherry)); return false }
+        if let why = overrideProblem(card: card, dispatcher: data) { overrideFailed(card, text, title, why); return false }
         let source = detailSource, store = store
         do {
             let t = try await trelloAccess()
-            guard source == detailSource else { return }
+            guard source == detailSource else { return false } // nothing posted: the board changed before the POST
+            guard beforePost() else { return false } // nothing posted: the caller's check no longer holds
             let r = await Web.load(t.writer.comment(card: card, text: text), store: store)
-            guard source == detailSource else { return }
-            guard r.status == 200 else { overrideFailed(card, text, title, r.status.map { String(localized: "The comment was refused (error \($0)).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "The comment could not be sent.", table: "AppMessages", bundle: .cherry)); return }
-            noteSentComment(card, (try? decodeComment(r.data)) ?? TrelloComment(at: Date(), text: text))
+            // CF-644 F3: a comment the store took is delivered, even if the board changed while it was on its way;
+            // only the open board's views are left alone then.
+            let outcome = overrideDelivery(status: r.status, sameBoard: source == detailSource)
+            guard outcome.delivered else {
+                if outcome.updateBoard { overrideFailed(card, text, title, r.status.map { String(localized: "The comment was refused (error \($0)).", table: "AppMessages", bundle: .cherry) } ?? String(localized: "The comment could not be sent.", table: "AppMessages", bundle: .cherry)) }
+                return false
+            }
+            if outcome.updateBoard { noteSentComment(card, (try? decodeComment(r.data)) ?? TrelloComment(at: Date(), text: text)) }
             say(String(localized: "Your text went to the builder as an override.", table: "AppMessages", bundle: .cherry))
-        } catch { overrideFailed(card, text, title, "\(error).") }
+            return true
+        } catch { overrideFailed(card, text, title, "\(error)."); return false }
     }
 
     private func overrideFailed(_ card: String, _ text: String, _ title: String, _ why: String) {

@@ -135,13 +135,17 @@ object per line. Only the dispatcher writes it, always by appending. Keys: `v`
 (1), `id`, `card`, `project`, `repo`, `at` and `endedAt` (ISO 8601), `question`,
 `outcome` (`answered`, `escalated`, `timedOut` or `failed`), `category`,
 `reason`, `evidence` (strings), `answer`, `recommendation`, `options`
-(strings), `split` and `thread`. Each line is one strict JSON object (no
+(strings), `split`, `thread` and `board`. `board` is optional: the canonical
+id of the card's board (the card's `idBoard`), so the app can tell the card
+`CF-9001` on one board from `CF-9001` on another; `v` stays 1 with it. The
+app offers 'Change this' only for a run whose `board` is the open board, so a
+line without it shows but can't be corrected from the Operator screen. Each line is one strict JSON object (no
 trailing commas), and times are `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`. Readers
 skip a line they can't read, such as a half-written last line or an impossible
 date.
 
 ```json operator-run
-{"v":1,"id":"op-1","card":"CF-9001","project":"Storefront","repo":"acme/web","at":"2026-12-27T14:00:00.000Z","endedAt":"2026-12-27T14:04:30.000Z","question":"Use the existing retry helper or add a new one?","outcome":"answered","category":null,"reason":"The repo already has a retry helper with tests.","evidence":["Sources/Net/Retry.swift:12 retry(times:delay:)"],"answer":"Use the existing retry helper.","recommendation":null,"options":[],"split":null,"thread":"cf-1234"}
+{"v":1,"id":"op-1","card":"CF-9001","project":"Storefront","repo":"acme/web","at":"2026-12-27T14:00:00.000Z","endedAt":"2026-12-27T14:04:30.000Z","question":"Use the existing retry helper or add a new one?","outcome":"answered","category":null,"reason":"The repo already has a retry helper with tests.","evidence":["Sources/Net/Retry.swift:12 retry(times:delay:)"],"answer":"Use the existing retry helper.","recommendation":null,"options":[],"split":null,"thread":"cf-1234","board":"5f00000000000000000000a1"}
 ```
 
 ### Agent output
