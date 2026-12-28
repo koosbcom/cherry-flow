@@ -1,6 +1,8 @@
 """cherry-preview-reaper: deletes a test link's environment, by request or on its expiry, and sweeps what is left.
 
-Input {"id": "<env id>"} (the app, or the per-link schedule cherry-preview-<id>) runs the delete sequence:
+Input {"id": "<env id>"} (the app) runs the delete sequence at once. The per-link schedule cherry-preview-<id> sends
+{"id": "<env id>", "expiresAt": <epoch seconds it was set for>}: when the item's expiresAt is later (the link was
+extended, and EventBridge ran the schedule's old configuration), nothing is claimed or written (CF-631). Otherwise:
   0. claim the item for this run: a write of the run's token that only succeeds while the item is exactly as this
      run last read it (no item, or the same status, expiresAt and token), so nothing is revoked on a stale read;
   1. remove the access entry from the KeyValueStore and the access table, so the link answers 404 at once;
@@ -171,8 +173,12 @@ class Reaper:
             build_run = event.get("buildRun")
             if "buildRun" in event and not (isinstance(build_run, str) and BUILD_RUN_PATTERN.match(build_run)):
                 raise ValueError("buildRun is not a build token")
+            scheduled_for = event.get("expiresAt")
+            if "expiresAt" in event and (isinstance(scheduled_for, bool) or not isinstance(scheduled_for, int)
+                                         or scheduled_for < 0):
+                raise ValueError("expiresAt is not epoch seconds")
             result = {"deleted": [], "failed": [], "skipped": []}
-            self._record(result, event["id"], self.delete(event["id"], build_run=build_run))
+            self._record(result, event["id"], self.delete(event["id"], build_run=build_run, scheduled_for=scheduled_for))
             return result
         if event.get("sweep") is True:
             return self.sweep()
@@ -185,7 +191,7 @@ class Reaper:
 
     # The delete sequence
 
-    def delete(self, env_id, observed=None, retries=2, build_run=None):
+    def delete(self, env_id, observed=None, retries=2, build_run=None, scheduled_for=None):
         """Runs the whole sequence. observed is the raw item this decision was made on ({} for no item); without it
         the item is read here and a claim lost to a concurrent change is retried with a fresh read, as the app or
         the schedule asked for this delete, unless that read shows deleted: then nothing is claimed or written. Returns "deleted", "failed" or "superseded" (another run, or a change
@@ -200,6 +206,12 @@ class Reaper:
                     # A newer build owns the link (or there is none): its link stays, nothing is written.
                     self.log("delete-skipped", id=env_id,
                              reason="no item" if not seen else "the item names another build")
+                    return "skipped"
+                # A schedule set for an expiry the link has moved past: checked on every read, and the claim is
+                # conditioned on that read's expiresAt, so an extend that lands later makes the claim fail and retry.
+                current = parse_time(_plain(seen.get("expiresAt", {"NULL": True})))
+                if scheduled_for is not None and current is not None and current > scheduled_for:
+                    self.log("schedule-stale", id=env_id)
                     return "skipped"
                 if attempt > 0 and _plain(seen.get("status", {"NULL": True})) == "deleted":
                     # Lost the claim to a run that has finished: its deleted stands, so claim and write nothing.

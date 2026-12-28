@@ -113,15 +113,16 @@ public struct TestLinkCloud: Sendable {
     }
 
     func deploy(pins: [String], project: String, deliverable: String, expiresAt: Date, mode: TestLinkMode,
-                emails: [String], now: Date) throws -> TestLink {
+                emails: [String], now: Date, resolved: [Pin]? = nil) throws -> TestLink {
         let request = try DeployRequest(pins: pins, project: project, deliverable: deliverable, mode: mode, emails: emails)
+        let full = try resolved ?? resolvePins(request.pins)
         let id = makeID()
         guard validTestLinkID(id) else { throw TestLinkError("The new test link id is not valid.") }
         var link = TestLink(id: id, url: testLinkURL(id: id, domain: environment.domain), mode: mode,
                             emailCount: request.hashes.count, pins: pins, createdAt: now)
         link.expiresAt = min(wholeSecond(expiresAt), link.maxExpiresAt)
         return try withWork { aws, work in
-            let zips = try archive(request.pins, work: work)
+            let zips = try archive(full, work: work)
             do {
                 for zip in zips {
                     _ = try must(aws, ["s3api", "put-object", "--bucket", environment.artifactsBucket, "--key", "\(id)/\(zip.name).zip",
@@ -133,7 +134,7 @@ public struct TestLinkCloud: Sendable {
                 try writeSchedule(aws, id: id, at: link.expiresAt, create: true)
                 let variables: [[String: String]] = [
                     ["name": "ENV_ID", "value": id, "type": "PLAINTEXT"],
-                    ["name": "PINS", "value": pins.joined(separator: " "), "type": "PLAINTEXT"],
+                    ["name": "PINS", "value": full.map { "\($0.repo)@\($0.sha)" }.joined(separator: " "), "type": "PLAINTEXT"],
                 ]
                 _ = try must(aws, ["codebuild", "start-build", "--project-name", environment.builderProject,
                                    "--environment-variables-override", jsonText(variables)], "start the build")
@@ -144,6 +145,22 @@ public struct TestLinkCloud: Sendable {
                     : " The reaper could not be asked to clean up \(id) either; the account's sweep removes it at its expiry."))
             }
             return link
+        }
+    }
+
+    /// The stage keeps pins as written (7 to 40 hex digits, any case); git can fetch only a full sha, so each short
+    /// or upper-case one is resolved on GitHub first, before any link is touched.
+    func resolvePins(_ pins: [Pin]) throws -> [Pin] {
+        try pins.map { pin in
+            if pin.sha.wholeMatch(of: #/[0-9a-f]{40}/#) != nil { return pin }
+            let result = runner.run(["gh", "api", "repos/\(pin.repo)/commits/\(pin.sha.lowercased())", "--jq", ".sha"], in: scratch)
+            let sha = result.out.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard result.status == 0, sha.wholeMatch(of: #/[0-9a-f]{40}/#) != nil, sha.hasPrefix(pin.sha.lowercased()) else {
+                throw TestLinkError("Could not find the commit \(pin.sha) in \(pin.repo) on GitHub: \(gitMessage(result))")
+            }
+            var full = pin
+            full.sha = sha
+            return full
         }
     }
 
@@ -210,9 +227,12 @@ public struct TestLinkCloud: Sendable {
                      "write the e-mail list's hashes to the access table")
     }
 
-    /// The one-time schedule cherry-preview-<id> that invokes the reaper at the expiry, in UTC.
+    /// The one-time schedule cherry-preview-<id> that invokes the reaper at the expiry, in UTC. Its event names the
+    /// expiry it was set for, so the reaper skips a run of an old configuration after an extend (a delete asked for
+    /// by hand sends only the id and goes at once).
     func writeSchedule(_ aws: TestLinkAWS, id: String, at date: Date, create: Bool) throws {
-        let target: [String: Any] = ["Arn": environment.reaper, "RoleArn": environment.schedulerRoleArn, "Input": jsonText(["id": id])]
+        let input: [String: Any] = ["id": id, "expiresAt": Int(date.timeIntervalSince1970)]
+        let target: [String: Any] = ["Arn": environment.reaper, "RoleArn": environment.schedulerRoleArn, "Input": jsonText(input)]
         func words(_ verb: String) -> [String] {
             ["scheduler", verb, "--name", "cherry-preview-\(id)", "--group-name", environment.scheduleGroup,
              "--schedule-expression", "at(\(scheduleTime(date)))", "--schedule-expression-timezone", "UTC",
@@ -233,44 +253,83 @@ public struct TestLinkCloud: Sendable {
 
     /// Moves the expiry by `by` past the later of the current expiry and now, never past maxExpiresAt, in five places:
     /// the stack's cherry-preview-expires tag, the schedule, exp in the access table and the KeyValueStore, and last
-    /// expiresAt on the item. Only after all five does it return the new date. A failure stops it with a sentence and
-    /// leaves expiresAt as it was, so running it again computes the same date and writes the five again.
+    /// expiresAt on the item. Only a ready link is extended, and only after all five accept the write does it return.
+    ///
+    /// First a lease on the item (extendTo, extendFrom, extendRequest) fixes the date: a second extend that finds a lease
+    /// finishes that one with its date instead of writing another, so the five never disagree. A failure leaves the
+    /// lease, and any rerun finishes the same date. When the last write's answer is lost, the caller passes the
+    /// `request` named in the error: if that request already finished, its date comes back with nothing written again.
     /// Someone who signed in by e-mail may have to sign in again: the cookie is signed with exp.
-    public func extend(id: String, by: TestLinkExpiry, now: Date) throws -> Date {
+    public func extend(id: String, by: TestLinkExpiry, now: Date, request: String? = nil) throws -> Date {
         try checkID(id)
         let now = wholeSecond(now)
-        return try withWork { aws, _ in
+        return try withWork { aws, work in
             guard let raw = try readItem(aws, id: id) else { throw notFound(id) }
             let item = SandboxItem(raw: raw)
+            if let request, item.text("extendDone") == request, item.date("extendTo") == nil, let done = item.date("expiresAt") { return done }
             let state = try item.state(id: id)
-            guard !state.isGoing else { throw TestLinkError("The test link \(id) is \(stateWords(state)), so it cannot be extended.") }
-            guard let expires = item.date("expiresAt") else { throw TestLinkError("The test link \(id) has no readable expiry in the sandbox list.") }
-            let cap = item.date("maxExpiresAt") ?? item.date("createdAt").map { $0.addingTimeInterval(TestLink.maxLifetime) } ?? expires
-            let to = wholeSecond(min(max(expires, now).addingTimeInterval(by.seconds), cap))
-            guard to > expires else {
-                throw TestLinkError("The test link \(id) already expires at its 7-day limit, \(isoTime(cap)).")
+            guard state == .ready else {
+                throw TestLinkError(state.isGoing ? "The test link \(id) is \(stateWords(state)), so it cannot be extended."
+                    : "The test link \(id) is \(stateWords(state)), not ready. Extend it once it is ready.")
             }
-            try writeExpiryTag(aws, id: id, to: to)
-            try writeSchedule(aws, id: id, at: to, create: false)
-            try writeAccessExp(aws, id: id, to: to)
-            try writeKVSExp(aws, id: id, to: to)
-            let going = ["building", "ready", "failed"]
-            var values: [String: Any] = [":exp": ["N": epochText(to)]]
-            if let old = raw["expiresAt"] { values[":old"] = old }
-            for (n, status) in going.enumerated() { values[":s\(n)"] = ["S": status] }
-            let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
-                                   "--update-expression", "SET expiresAt = :exp",
-                                   "--condition-expression", "expiresAt = :old AND (attribute_not_exists(#status) OR #status IN (:s0, :s1, :s2))",
-                                   "--expression-attribute-names", jsonText(["#status": "status"]),
-                                   "--expression-attribute-values", jsonText(values)])
-            guard result.status == 0 else {
-                if result.err.contains("ConditionalCheckFailed") {
-                    throw TestLinkError("The test link \(id) changed while it was being extended (it may have started deleting). Run extend again.")
-                }
-                throw TestLinkError("Could not write the new expiry of \(id) to the sandbox list: \(awsMessage(result))")
+            guard let expires = item.date("expiresAt"), let old = raw["expiresAt"] else {
+                throw TestLinkError("The test link \(id) has no readable expiry in the sandbox list.")
+            }
+            let to: Date
+            let lease: String
+            if let pending = item.date("extendTo"), let owner = item.text("extendRequest") {
+                to = pending
+                lease = owner
+            } else {
+                let cap = item.date("maxExpiresAt") ?? item.date("createdAt").map { $0.addingTimeInterval(TestLink.maxLifetime) } ?? expires
+                to = wholeSecond(min(max(expires, now).addingTimeInterval(by.seconds), cap))
+                guard to > expires else { throw TestLinkError("The test link \(id) already expires at its 7-day limit, \(isoTime(cap)).") }
+                lease = request ?? UUID().uuidString.lowercased()
+                try takeExtendLease(aws, id: id, old: old, to: to, request: lease)
+            }
+            do {
+                try writeExpiryTag(aws, id: id, to: to)
+                try writeSchedule(aws, id: id, at: to, create: false)
+                try writeAccessExp(aws, id: id, to: to)
+                try writeKVSExp(aws, id: id, to: to, work: work)
+                try finishExtend(aws, id: id, old: old, to: to, request: lease)
+            } catch let error as TestLinkError {
+                throw TestLinkError(error.sentence + " The new expiry is not in place yet; run `cherry-flow env extend --id \(id) --request \(lease)` to finish it.")
             }
             return to
         }
+    }
+
+    /// Fixes the new date on the item before any outside write, only while it is ready, at the expiry just read and free
+    /// of another lease.
+    func takeExtendLease(_ aws: TestLinkAWS, id: String, old: Any, to: Date, request: String) throws {
+        let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
+                               "--update-expression", "SET extendTo = :to, extendFrom = :old, extendRequest = :req",
+                               "--condition-expression", "expiresAt = :old AND #status = :ready AND attribute_not_exists(extendTo)",
+                               "--expression-attribute-names", jsonText(["#status": "status"]),
+                               "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":old": old, ":req": ["S": request],
+                                                                          ":ready": ["S": "ready"]])])
+        guard result.status == 0 else {
+            if result.err.contains("ConditionalCheckFailed") {
+                throw TestLinkError("The test link \(id) changed while it was being extended (another extend or a delete began). Nothing was written; run extend again.")
+            }
+            throw TestLinkError("Could not start extending \(id) in the sandbox list: \(awsMessage(result)) Nothing was written.")
+        }
+    }
+
+    /// expiresAt last, only while this lease is on the item; the lease goes and the request is kept as done.
+    func finishExtend(_ aws: TestLinkAWS, id: String, old: Any, to: Date, request: String) throws {
+        let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
+                               "--update-expression", "SET expiresAt = :to, extendDone = :req REMOVE extendTo, extendFrom, extendRequest",
+                               "--condition-expression", "extendRequest = :req AND expiresAt = :old",
+                               "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":old": old, ":req": ["S": request]])])
+        if result.status == 0 { return }
+        // Another run finishing the same lease got there first: the date stands.
+        if result.err.contains("ConditionalCheckFailed"), let raw = try readItem(aws, id: id) {
+            let item = SandboxItem(raw: raw)
+            if item.text("extendDone") == request, item.date("expiresAt") == to { return }
+        }
+        throw TestLinkError("Could not write the new expiry of \(id) to the sandbox list: \(awsMessage(result))")
     }
 
     /// The cherry-preview-expires tag on the stack, by a tag-only update that keeps the template and every parameter.
@@ -317,15 +376,22 @@ public struct TestLinkCloud: Sendable {
                                "--update-expression", "SET #exp = :exp", "--condition-expression", "attribute_exists(id)",
                                "--expression-attribute-names", jsonText(["#exp": "exp"]),
                                "--expression-attribute-values", jsonText([":exp": ["N": epochText(to)]])])
-        guard result.status == 0 || result.err.contains("ConditionalCheckFailed") else {
+        guard result.status == 0 else {
+            if result.err.contains("ConditionalCheckFailed") {
+                throw TestLinkError("The access table has no entry for \(id), so its expiry could not be moved.")
+            }
             throw TestLinkError("Could not write the new expiry of \(id) to the access table: \(awsMessage(result))")
         }
     }
 
     /// exp in the KeyValueStore entry, keeping its other fields. The store's ETag is shared by every link, so a put
-    /// that lost to another write reads again. No entry yet: the builder writes it from the item.
-    func writeKVSExp(_ aws: TestLinkAWS, id: String, to: Date) throws {
+    /// that lost to another write reads again. A missing entry, or one that is not a JSON object, is an error: it is
+    /// never replaced by a guess. The value goes through a file readable only by this user, so nothing in it (a
+    /// build's probe token, say) shows in a process list or a log.
+    func writeKVSExp(_ aws: TestLinkAWS, id: String, to: Date, work: URL) throws {
         let arn = environment.accessKvsArn
+        let file = work.appendingPathComponent("kvs-value-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
         for _ in 0..<5 {
             let store = aws.json(["cloudfront-keyvaluestore", "describe-key-value-store", "--kvs-arn", arn])
             guard let etag = store.object?["ETag"] as? String else {
@@ -333,36 +399,50 @@ public struct TestLinkCloud: Sendable {
             }
             let key = aws.json(["cloudfront-keyvaluestore", "get-key", "--kvs-arn", arn, "--key", id])
             guard let text = key.object?["Value"] as? String else {
-                if key.result.err.contains("ResourceNotFound") { return }
+                if key.result.err.contains("ResourceNotFound") {
+                    throw TestLinkError("The access KeyValueStore has no entry for \(id), so its expiry could not be moved.")
+                }
                 throw TestLinkError("Could not read the access entry of \(id): \(awsMessage(key.result))")
             }
-            var entry = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+            guard var entry = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
+                throw TestLinkError("The access KeyValueStore entry of \(id) is not a JSON object, so it was left as it is.")
+            }
             entry["exp"] = Int(to.timeIntervalSince1970)
-            let put = aws.call(["cloudfront-keyvaluestore", "put-key", "--kvs-arn", arn, "--key", id, "--value", jsonText(entry), "--if-match", etag])
+            guard FileManager.default.createFile(atPath: file.path, contents: Data(jsonText(entry).utf8), attributes: [.posixPermissions: 0o600]) else {
+                throw TestLinkError("Could not write the access entry of \(id) to a temporary file.")
+            }
+            let put = aws.call(["cloudfront-keyvaluestore", "put-key", "--kvs-arn", arn, "--key", id, "--value", "file://" + file.path, "--if-match", etag])
+            try? FileManager.default.removeItem(at: file)
             if put.status == 0 { return }
             guard put.err.contains("Conflict") || put.err.contains("PreconditionFailed") else {
                 throw TestLinkError("Could not write the new expiry of \(id) to the access KeyValueStore: \(awsMessage(put))")
             }
         }
-        throw TestLinkError("The access KeyValueStore kept changing while the expiry of \(id) was written. Run extend again.")
+        throw TestLinkError("The access KeyValueStore kept changing while the expiry of \(id) was written.")
     }
 
     // MARK: redeploy and delete
 
     /// Deletes the link and deploys the current pins under a new id, with the old link's project, deliverable, mode and
-    /// the time it had left (at least an hour). The e-mails are passed again, never read back. Every input is checked
-    /// before the old link is touched.
+    /// expiry (the same moment, so the time it had left). An expired link is refused: the account removes it, and a new
+    /// deploy starts a new window. The e-mails are passed again, never read back. Every input is checked and every pin
+    /// resolved before the old link is touched, and the reaper must have been invoked for it (also when it was left in
+    /// deleting by a run whose invoke failed) before the new id is published.
     public func redeploy(id: String, pins: [String], emails: [String], now: Date) throws -> TestLink {
         let now = wholeSecond(now)
         let old = try status(id: id)
         guard let mode = old.mode, let project = old.project, let deliverable = old.deliverable else {
             throw TestLinkError("The test link \(id) lacks its mode, project or deliverable in the sandbox list, so it cannot be redeployed. Deploy a new one.")
         }
-        _ = try DeployRequest(pins: pins, project: project, deliverable: deliverable, mode: mode, emails: emails)
-        let left = max((old.expiresAt ?? now).timeIntervalSince(now), TestLinkExpiry.h1.seconds)
-        if old.state != .deleted && old.state != .deleting { _ = try delete(id: id, now: now) }
-        return try deploy(pins: pins, project: project, deliverable: deliverable, expiresAt: now.addingTimeInterval(min(left, TestLink.maxLifetime)),
-                          mode: mode, emails: emails, now: now)
+        guard let expiresAt = old.expiresAt, expiresAt > now else {
+            let when = old.expiresAt.map { " at \(isoTime($0))" } ?? ""
+            throw TestLinkError("The test link \(id) expired\(when), so there is no time left to keep; the account removes it. Deploy a new link with `cherry-flow env deploy`.")
+        }
+        let request = try DeployRequest(pins: pins, project: project, deliverable: deliverable, mode: mode, emails: emails)
+        let resolved = try resolvePins(request.pins)
+        if old.state != .deleted { _ = try delete(id: id, now: now) }
+        return try deploy(pins: pins, project: project, deliverable: deliverable, expiresAt: expiresAt, mode: mode, emails: emails,
+                          now: now, resolved: resolved)
     }
 
     /// Marks the link deleting (the builder stops, and the sweep retries a delete left there) and invokes the reaper
@@ -490,7 +570,7 @@ struct DeployRequest {
     init(pins: [String], project: String, deliverable: String, mode: TestLinkMode, emails: [String]) throws {
         guard !pins.isEmpty else { throw TestLinkError("No commit is pinned, so there is nothing to deploy.") }
         self.pins = try pins.map { text in
-            guard let m = text.wholeMatch(of: #/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)@([0-9a-f]{7,64})/#),
+            guard let m = text.wholeMatch(of: #/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)@([0-9a-fA-F]{7,40})/#),
                   ![".", ".."].contains(String(m.1)), ![".", ".."].contains(String(m.2)) else {
                 throw TestLinkError("\(text) is not a pinned commit (owner/repo@sha).")
             }
@@ -583,7 +663,7 @@ func jsonText(_ object: Any) -> String {
 let testLinkUsage = """
 Usage: cherry-flow env deploy --pins <owner/repo@sha,...> --project <name> --deliverable <name>
                               [--expiry 1h|24h|48h|7d] [--mode link|emails] [--emails-file <file>]
-       cherry-flow env extend --id <id> [--by 1h|24h|48h|7d]
+       cherry-flow env extend --id <id> [--by 1h|24h|48h|7d] [--request <token from a failed run>]
        cherry-flow env redeploy --id <id> --pins <owner/repo@sha,...> [--emails-file <file>]
        cherry-flow env delete --id <id>
        cherry-flow env status --id <id> [--cost]
@@ -595,7 +675,7 @@ The profile and the stacks' outputs come from environment.json, written by `cher
 public func runTestLinkCommand(_ args: [String], runner: CommandRunner, support: URL, now: Date = Date()) -> (code: Int32, output: String) {
     let commands: [String: Set<String>] = [
         "deploy": ["--pins", "--project", "--deliverable", "--expiry", "--mode", "--emails-file"],
-        "extend": ["--id", "--by"], "redeploy": ["--id", "--pins", "--emails-file"], "delete": ["--id"], "status": ["--id"],
+        "extend": ["--id", "--by", "--request"], "redeploy": ["--id", "--pins", "--emails-file"], "delete": ["--id"], "status": ["--id"],
     ]
     guard args.count >= 2, args[0] == "env", let allowed = commands[args[1]] else { return (2, envUsage + "\n" + testLinkUsage) }
     var options: [String: String] = [:]
@@ -629,7 +709,7 @@ public func runTestLinkCommand(_ args: [String], runner: CommandRunner, support:
         case "redeploy":
             line = testLinkLine(try cloud.redeploy(id: id, pins: pins, emails: emails, now: now))
         case "extend":
-            let to = try cloud.extend(id: id, by: options["--by"].flatMap { expiries[$0] } ?? .h24, now: now)
+            let to = try cloud.extend(id: id, by: options["--by"].flatMap { expiries[$0] } ?? .h24, now: now, request: options["--request"])
             line = ["id": id, "expiresAt": isoTime(to)]
         case "delete":
             line = ["id": id, "state": try cloud.delete(id: id, now: now).rawValue]
