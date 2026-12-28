@@ -61,8 +61,7 @@ A decider run ends in one of two ways. The last non-empty line of its reply is
 `ESCALATE: <why>`, which goes to Decisions as `Decider escalated: <why>`. Any
 other reply escalates the same way with the whole reply: no reply, a line with
 neither word, both words anywhere in the reply, a marker with no text, or text
-after the marker line. Only a reply too long for one Trello comment is cut, and
-it keeps its end.
+after the marker line. The reply is passed on whole, however long.
 
 ## Check and apply
 
@@ -81,7 +80,9 @@ The kit saves the original dispatcher, engine, providers, and overrides files wi
 when `patch-dispatcher.mjs` lists its SHA-256 in `previousAdapterHashes`; a
 change to the adapter adds the hash of the version it replaces. Running
 `apply` again leaves matching files and backups untouched. A dispatcher with an
-earlier version of the kit gets only the missing edits. It keeps a backup only
+earlier version of the kit gets only the missing edits. An edit can list the
+text an earlier version of it installed; that text is replaced by the current
+one. It keeps a backup only
 when the backup has none of the kit's edits and the edits already installed,
 applied to it, give the current file exactly. For `lib/engine.mjs`, they may
 give it after the bundled task-clone kit's own upgrade (`patchEngine`) and no

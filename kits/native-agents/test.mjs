@@ -775,6 +775,7 @@ test("S4 output without DECISION or ESCALATE escalates", async (t) => {
     "lowercase marker": ["decision: plant thyme", "decision: plant thyme"],
     "ESCALATE then DECISION": ["ESCALATE: Ask Sergio.\nDECISION: Proceed.", "ESCALATE: Ask Sergio.\nDECISION: Proceed."],
     "DECISION then ESCALATE": ["DECISION: Proceed.\n**ESCALATE:** Ask Sergio.", "DECISION: Proceed.\n**ESCALATE:** Ask Sergio."],
+    "both words on an earlier line": ["DECISION: thyme ESCALATE: basil\nDECISION: Proceed.", "DECISION: thyme ESCALATE: basil\nDECISION: Proceed."],
   };
   for (const [name, [reply, why]] of Object.entries(replies)) {
     const f = await decided(t, reply);
@@ -802,16 +803,43 @@ test("CF-597 with S4 a replaced decider keeps one decision, starts with full acc
 });
 
 test("S4 a malformed reply longer than 800 characters reaches Decisions whole", async (t) => {
-  const reply = `${"I compared both beds. ".repeat(60)}The final detail: basil needs a new vendor.`;
-  assert.ok(reply.length > 800);
-  const f = await decided(t, reply);
-  assert.equal(f.s.ask, `Builder asks: thyme or basil?\nDecider escalated: ${reply}`);
-  // Only a reply too long for one Trello comment is cut, and it keeps its end.
-  const huge = `${"x".repeat(20_000)} The final detail.`;
-  const g = await decided(t, huge);
-  assert.ok(g.s.ask.length < 16_384);
-  assert.ok(g.s.ask.endsWith("x The final detail."));
-  assert.ok(g.s.ask.includes("Decider escalated: …"));
+  for (const reply of [
+    `${"I compared both beds. ".repeat(60)}The final detail: basil needs a new vendor.`,
+    `The opening detail: thyme is cheaper. ${"x".repeat(15_500)} The final detail.`,
+  ]) {
+    assert.ok(reply.length > 800);
+    const f = await decided(t, reply);
+    assert.equal(f.s.ask, `Builder asks: thyme or basil?\nDecider escalated: ${reply}`);
+    assert.ok(f.comments.includes(`Sergio ask: Builder asks: thyme or basil?\nDecider escalated: ${reply}`));
+  }
+});
+
+test("S4 a dispatcher with an earlier version of this card's kit is upgraded, and applying again changes nothing", async (t) => {
+  const { run, patches, deciderEngine } = await import("./patch-dispatcher.mjs");
+  const engine = (dir) => join(dir, "lib/engine.mjs");
+  const fresh = setup(t);
+  runPatch("apply", fresh);
+  const current = readFileSync(engine(fresh), "utf8");
+  // The kit as this card first shipped it, without the whole-reply pair, and as the first correction shipped it.
+  const [verdict, escalation] = deciderEngine.slice(2);
+  const versions = {
+    df405d7: deciderEngine.filter((edit) => edit !== escalation).map((edit) => edit === verdict ? [edit[0], edit[2][0]] : edit),
+    "72cfa37": deciderEngine.map((edit) => edit === verdict ? [edit[0], edit[2][1]] : edit === escalation ? [edit[0], edit[2][0]] : edit),
+  };
+  for (const [name, earlier] of Object.entries(versions)) {
+    const dir = setup(t);
+    const original = snapshot(dir);
+    run(["apply", dir], patches.map(([file, edits]) => [file, file === "lib/engine.mjs" ? [...edits.filter((edit) => !deciderEngine.includes(edit)), ...earlier] : edits]));
+    const installed = readFileSync(engine(dir), "utf8");
+    assert.notEqual(installed, current, name);
+    runPatch("check", dir);
+    runPatch("apply", dir);
+    const upgraded = snapshot(dir);
+    assert.equal(upgraded[engine(dir)], current, `${name}: the same engine as a new install`);
+    assert.equal(upgraded[engine(dir) + ".before-native-agents"], original[engine(dir)], `${name}: the backup keeps the file from before any kit`);
+    runPatch("apply", dir);
+    assert.deepEqual(snapshot(dir), upgraded, `${name}: a second apply changes nothing`);
+  }
 });
 
 test("S4 a full-access session without a clone starts at the root of a Git work tree", async (t) => {
