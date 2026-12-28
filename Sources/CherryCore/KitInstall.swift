@@ -20,7 +20,10 @@ private let nativeAgentsMarkers = [
     ("lib/overrides.mjs", "out.soleProvider = o.connectedProviders[0]"),
     ("lib/overrides.mjs", "an added business's WIP must be 1 to 20; ignored"),
     ("lib/engine.mjs", "async function waitForQuota(card, role, until)"),
-    ("lib/engine.mjs", "async function liveSession(card, s, role, thread)")
+    ("lib/engine.mjs", "async function liveSession(card, s, role, thread)"),
+    // The decider and the groomer start with full access, and a reply outside the closed format escalates (CF-638).
+    ("lib/engine.mjs", #"role: "decider", provider: who.provider, access: "full","#),
+    ("lib/engine.mjs", "function deciderVerdict(text)")
 ]
 
 private func nativeAgentsInstalled(dispatcher: URL, kit: URL, files: FileManager) -> Bool {
