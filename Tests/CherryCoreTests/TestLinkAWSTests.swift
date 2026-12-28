@@ -108,25 +108,28 @@ private final class FakeCloud: CommandRunner, @unchecked Sendable {
                 // A new lease: only on a ready, unclaimed item still at the expiry it was read with, with no lease on it.
                 guard live, field("expiresAt") == given(":old"), field("extendTo") == nil else { return failed }
                 items[id]?["extendTo"] = values[":to"]; items[id]?["extendFrom"] = values[":old"]; items[id]?["extendRequest"] = values[":req"]
-                items[id]?["extendLeaseUntil"] = values[":until"]
+                items[id]?["extendHolder"] = values[":req"]; items[id]?["extendLeaseUntil"] = values[":until"]
                 return ok("{}")
             }
-            if expression.hasPrefix("SET extendRequest") {
-                // Holding the lease: its own, or one that lapsed, and always for the date already on it.
+            if expression.hasPrefix("SET extendHolder") {
+                // Holding the lease: its own, or one that lapsed, and always for the date already on it. extendRequest stays.
                 let lapsed = (Int(field("extendLeaseUntil") ?? "0") ?? 0) < (Int(given(":now") ?? "0") ?? 0)
-                guard live, field("extendTo") == given(":to"), field("extendRequest") == given(":req") || lapsed else { return failed }
-                items[id]?["extendRequest"] = values[":req"]; items[id]?["extendLeaseUntil"] = values[":until"]
+                guard live, field("extendTo") == given(":to"), field("extendHolder") == given(":me") || lapsed else { return failed }
+                items[id]?["extendHolder"] = values[":me"]; items[id]?["extendLeaseUntil"] = values[":until"]
                 return ok("{}")
             }
             if expression.hasPrefix("SET extendLeaseUntil") {
-                guard field("extendRequest") == given(":req") else { return failed }
+                guard field("extendHolder") == given(":me") else { return failed }
                 items[id]?["extendLeaseUntil"] = values[":zero"]
                 return ok("{}")
             }
             if expression.contains("SET expiresAt") {
-                guard live, field("extendRequest") == given(":req"), field("expiresAt") == given(":old") else { return failed }
-                items[id]?["expiresAt"] = values[":to"]; items[id]?["extendDone"] = values[":req"]
-                for name in ["extendTo", "extendFrom", "extendRequest", "extendLeaseUntil"] { items[id]?.removeValue(forKey: name) }
+                guard live, field("extendHolder") == given(":me"), field("expiresAt") == given(":old") else { return failed }
+                items[id]?["expiresAt"] = values[":to"]
+                let done = Set(((items[id]?["extendDone"] as? [String: Any])?["SS"] as? [String]) ?? [])
+                    .union(((values[":done"] as? [String: Any])?["SS"] as? [String]) ?? [])
+                items[id]?["extendDone"] = ["SS": done.sorted()]
+                for name in ["extendTo", "extendFrom", "extendRequest", "extendHolder", "extendLeaseUntil"] { items[id]?.removeValue(forKey: name) }
                 if loseFinalAnswer > 0 {
                     loseFinalAnswer -= 1
                     return CommandResult(status: 255, out: "", err: "Could not connect to the endpoint URL: \"https://dynamodb.us-east-1.amazonaws.com/\"")
@@ -691,8 +694,20 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         let pending = noon.addingTimeInterval(72 * 3600)
         fake.items[fixedID] = item(extra: ["extendTo": ["N": epoch(pending)], "extendFrom": ["N": epoch(noon.addingTimeInterval(48 * 3600))],
                                            "extendRequest": ["S": "other-request"], "extendLeaseUntil": ["N": epoch(noon.addingTimeInterval(-1))]])
-        let to = try cloud(fake).extend(id: fixedID, by: .d7, now: noon)
+        var during: [String: Any] = [:]
+        fake.after["cloudformation update-stack"] = { f in during = f.items[fixedID] ?? [:] }
+        let to = try cloud(fake).extend(id: fixedID, by: .d7, now: noon, request: "run-b")
         #expect(to == pending)
+        // A takeover keeps extendRequest and puts its own token in extendHolder.
+        #expect((during["extendRequest"] as? [String: String])?["S"] == "other-request")
+        #expect((during["extendHolder"] as? [String: String])?["S"] == "run-b")
+        // Both ids are done: either one, asked again, gets the date back with nothing written.
+        #expect(Set(((fake.items[fixedID]?["extendDone"] as? [String: Any])?["SS"] as? [String]) ?? []) == ["other-request", "run-b"])
+        for token in ["other-request", "run-b"] {
+            let before = fake.commands.count
+            #expect(try cloud(fake).extend(id: fixedID, by: .d7, now: noon.addingTimeInterval(60), request: token) == pending)
+            #expect(fake.operations[before...] == ["dynamodb get-item"])
+        }
         #expect(fake.calls("cloudformation update-stack")[0].joined(separator: " ").contains(isoTime(pending)))
         #expect(fake.calls("scheduler update-schedule")[0].contains("at(\(scheduleTime(pending)))"))
         #expect(fake.kvsValue?.contains(epoch(pending)) == true)
@@ -858,7 +873,7 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
     func extendRefusesLiveLease() {
         let fake = FakeCloud()
         fake.items[fixedID] = item(extra: ["extendTo": ["N": epoch(noon.addingTimeInterval(72 * 3600))], "extendRequest": ["S": "other-request"],
-                                           "extendLeaseUntil": ["N": epoch(noon.addingTimeInterval(300))]])
+                                           "extendHolder": ["S": "other-request"], "extendLeaseUntil": ["N": epoch(noon.addingTimeInterval(300))]])
         do {
             _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon)
             Issue.record("extend should be refused")
@@ -867,7 +882,7 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         } catch { Issue.record("unexpected \(error)") }
         #expect(!fake.operations.contains("cloudformation update-stack"))
         #expect(!fake.operations.contains("scheduler update-schedule"))
-        #expect((fake.items[fixedID]?["extendRequest"] as? [String: String])?["S"] == "other-request")
+        #expect((fake.items[fixedID]?["extendHolder"] as? [String: String])?["S"] == "other-request")
     }
 
     @Test("F2 extend: a run that lost its lease writes nothing more, and does not take the lease back")
@@ -876,7 +891,7 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         fake.items[fixedID] = item()
         // While this run updates the tag, its lease lapses and another run takes it over.
         fake.after["cloudformation update-stack"] = { f in
-            f.items[fixedID]?["extendRequest"] = ["S": "run-b"]
+            f.items[fixedID]?["extendHolder"] = ["S": "run-b"]
             f.items[fixedID]?["extendLeaseUntil"] = ["N": epoch(noon.addingTimeInterval(900))]
         }
         #expect(throws: TestLinkError.self) { _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon) }
@@ -885,7 +900,7 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         #expect(!ops[tag...].contains("scheduler update-schedule"))
         #expect(!ops[tag...].contains("cloudfront-keyvaluestore put-key"))
         #expect(!fake.commands[tag...].contains { $0.contains(environment.accessTable) })
-        #expect((fake.items[fixedID]?["extendRequest"] as? [String: String])?["S"] == "run-b")
+        #expect((fake.items[fixedID]?["extendHolder"] as? [String: String])?["S"] == "run-b")
         #expect((fake.items[fixedID]?["extendLeaseUntil"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(900)))
     }
 
@@ -895,11 +910,14 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         fake.items[fixedID] = item()
         _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon)
         let ops = fake.operations
+        // Right before: no read or other call between the hold and the write (the schedule's read comes first).
         for write in ["cloudformation update-stack", "scheduler update-schedule", "cloudfront-keyvaluestore put-key"] {
             let at = try #require(ops.firstIndex(of: write))
-            let hold = try #require(ops[..<at].lastIndex(of: "dynamodb update-item"))
-            #expect(fake.commands[hold].joined(separator: " ").contains("SET extendRequest"), "\(write)")
+            #expect(ops[at - 1] == "dynamodb update-item", "\(write)")
+            #expect(fake.commands[at - 1].joined(separator: " ").contains("SET extendHolder"), "\(write)")
         }
+        let read = try #require(ops.firstIndex(of: "scheduler get-schedule"))
+        #expect(read < (ops.firstIndex(of: "scheduler update-schedule") ?? -1) - 1)
     }
 
     @Test("F2 extend: a later date already in an outside place is never moved back")
@@ -952,6 +970,31 @@ private func item(_ id: String = fixedID, status: String = "ready", created: Dat
         let tag = try #require(fake.operations.firstIndex(of: "cloudformation update-stack"))
         #expect(!fake.operations[tag...].contains("scheduler update-schedule"))
         #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(48 * 3600)))
+    }
+
+    // MARK: Sergio's decisions (round 3)
+
+    @Test("F9 extend: the KeyValueStore exp is taken only as an exact integer; anything else is refused and left as it is")
+    func extendRefusesInexactKVSExp() {
+        for value in [#"{"exp":1796904000.5,"mode":"emails"}"#, #"{"exp":"1796904000","mode":"emails"}"#,
+                      #"{"exp":true,"mode":"emails"}"#, #"{"mode":"emails"}"#, #"{"exp":1e30,"mode":"emails"}"#] {
+            let fake = FakeCloud()
+            fake.items[fixedID] = item()
+            fake.kvsValue = value
+            #expect(throws: TestLinkError.self, "\(value)") { _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon) }
+            #expect(fake.kvsValue == value)
+            #expect(!fake.operations.contains("cloudfront-keyvaluestore put-key"))
+            #expect((fake.items[fixedID]?["expiresAt"] as? [String: String])?["N"] == epoch(noon.addingTimeInterval(48 * 3600)))
+        }
+    }
+
+    @Test("F9 extend: an exp written as a whole number in decimal form is accepted")
+    func extendAcceptsWholeDecimalExp() throws {
+        let fake = FakeCloud()
+        fake.items[fixedID] = item()
+        fake.kvsValue = #"{"exp":1796904000.0,"mode":"emails"}"#
+        _ = try cloud(fake).extend(id: fixedID, by: .h24, now: noon)
+        #expect(fake.kvsValue?.contains(epoch(noon.addingTimeInterval(72 * 3600))) == true)
     }
 }
 
