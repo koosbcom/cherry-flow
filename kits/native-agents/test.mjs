@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -965,4 +965,264 @@ test("S4 a groomer and a decider without a clone start where the driver's full-a
     t.diagnostic(`${title}: git rev-parse --is-inside-work-tree --show-prefix in ${cwd} -> ${JSON.stringify(check)}`);
     assert.equal(check, "true\n\n");
   }
+});
+
+// ---- Operator module ----
+
+const readme = readFileSync(fileURLToPath(new URL("README.md", import.meta.url)), "utf8");
+const example = (tag) => {
+  const match = new RegExp("```[a-z]+ " + tag + "\\n([\\s\\S]*?)\\n```").exec(readme);
+  assert.ok(match, `README has the ${tag} example`);
+  return match[1];
+};
+const operator = () => import("./operator.mjs");
+const supportDir = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "operator-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+test("operator answer parses with evidence", async () => {
+  const { parseOperator, formatAnswer } = await operator();
+  const parsed = parseOperator("I read the repo.\n\n" + example("operator-agent-decision"), "Retry helper?");
+  assert.deepEqual(parsed, {
+    kind: "answer",
+    answer: "Use the existing retry helper.",
+    evidence: [
+      "Sources/Net/Retry.swift:12 retry(times:delay:) is used by three callers.",
+      "Tests/NetTests/RetryTests.swift covers it.",
+    ],
+  });
+  const comment = formatAnswer(parsed);
+  assert.ok(comment.startsWith("Operator answer:"));
+  assert.ok(comment.includes("\nEvidence:\n"));
+  assert.equal(comment, example("operator-answer"));
+});
+
+test("S3 operator escalation matches the contract", async () => {
+  const { parseOperator, formatEscalation } = await operator();
+  const block = example("operator-escalation");
+  const output = example("operator-agent-escalate");
+  assert.match(output, /\nSPLIT: /);
+  const parsed = parseOperator("I checked the exporter.\n\n" + output);
+  assert.equal(parsed.kind, "escalate");
+  assert.equal(parsed.category, "product");
+  assert.equal(parsed.split, "Ship export without billing first, then a card for billing.");
+  assert.equal(formatEscalation(parsed), block);
+  // F2: an escalation without evidence would lose its buttons in the app, so it is not the Operator's form.
+  const bare = parseOperator(output.replace(/EVIDENCE:\n(- .*\n)+/, ""));
+  assert.deepEqual([bare.category, bare.recommendation], ["unsure", null]);
+});
+
+test("drop findings is only recommended", async () => {
+  const { parseOperator, formatEscalation } = await operator();
+  for (const answer of ["drop F2: the finding is about code this card doesn't touch.", "Fix F1 and DROP  F12."]) {
+    const parsed = parseOperator(`DECISION: ${answer}\nEVIDENCE:\n- Sources/A.swift:3 untouched`, "Can we skip F2?");
+    assert.equal(parsed.kind, "escalate");
+    assert.equal(parsed.category, "review-findings");
+    assert.equal(parsed.recommendation, answer);
+    assert.equal(parsed.question, "Can we skip F2?");
+    assert.deepEqual(parsed.evidence, ["Sources/A.swift:3 untouched"]);
+    assert.ok(formatEscalation(parsed).includes(`Recommendation: ${answer}`));
+  }
+  // "dropF2" or "drop the F2 idea" is not a dropped finding.
+  assert.equal((await operator()).parseOperator("DECISION: Use a dropdown F2 key.\nEVIDENCE:\n- a.swift:1").kind, "answer");
+});
+
+test("unparsable output escalates as unsure", async () => {
+  const { parseOperator, formatEscalation } = await operator();
+  const outputs = [
+    "",
+    "I think we should use the helper.",
+    "DECISION: Use the helper.",
+    "DECISION: Use the helper.\nEVIDENCE:",
+    "DECISION: Use the helper.\nEVIDENCE:\n- a.swift:1\nand some trailing prose",
+    "DECISION:\nEVIDENCE:\n- a.swift:1",
+    "ESCALATE: Which?\nCATEGORY: vibes\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- A",
+    "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:",
+    "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nOPTIONS:\n- A",
+    "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- A\nSPLIT:",
+    "ESCALATE: Which?\nCATEGORY: cost\nRECOMMENDATION: A\nOPTIONS:\n- A",
+    // F1: an escalation followed by a decision, or the reverse, is never read as either.
+    "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- A\n\nDECISION: Use A.\nEVIDENCE:\n- a.swift:1",
+    "DECISION: Use A.\nEVIDENCE:\n- a.swift:1\nDECISION: Use B.\nEVIDENCE:\n- b.swift:1",
+    // F1 round 2: a decorated or loosely written first form still counts as a second form.
+    ...["**ESCALATE:** Which?", "escalate: Which?", "> ESCALATE: Which?", "- ESCALATE: Which?", "ESCALATE : Which?",
+      "`DECISION:` Use B.", "## Decision: Use B."].map((first) => `${first}\nCATEGORY: cost\n\nDECISION: Use A.\nEVIDENCE:\n- a.swift:1`),
+    // A single decorated form is outside the format too.
+    "**DECISION:** Use A.\nEVIDENCE:\n- a.swift:1",
+  ];
+  for (const output of outputs) {
+    const parsed = parseOperator(output, "Which helper?");
+    assert.equal(parsed.kind, "escalate", output);
+    assert.equal(parsed.category, "unsure", output);
+    assert.equal(parsed.recommendation, null, output);
+    assert.deepEqual(parsed.options, [], output);
+    assert.equal(parsed.question, "Which helper?");
+  }
+  // Without a recommendation it is a plain question to the owner, not an ask with buttons.
+  assert.equal(formatEscalation(parseOperator("nope", "Which helper?")),
+    "Operator escalated: Which helper?\nWhy it is yours: unsure");
+});
+
+test("operatorOn reads project-rules.json", async (t) => {
+  const { operatorOn } = await operator();
+  const support = supportDir(t);
+  const rules = join(support, "project-rules.json");
+  writeFileSync(join(support, "projects.json"), JSON.stringify({
+    projects: { Storefront: { step9: { added: { repos: { "acme/web": {} } } } } },
+  }));
+  const on = () => operatorOn({ support, repo: "acme/web", business: "Storefront" });
+  assert.equal(on(), false, "file missing");
+  writeFileSync(rules, JSON.stringify({ Storefront: { lint: true } }));
+  assert.equal(on(), false, "key missing");
+  writeFileSync(rules, JSON.stringify({ Storefront: { operator: "true" } }));
+  assert.equal(on(), false, "not the boolean true");
+  writeFileSync(rules, "{\"Storefront\": {\"operator\": true},");
+  assert.equal(on(), false, "broken JSON");
+  writeFileSync(rules, JSON.stringify({ Storefront: { operator: true } }));
+  assert.equal(on(), true);
+  assert.equal(operatorOn({ support, repo: "acme/other", business: "Elsewhere" }), false, "another project");
+  // Read on every call, and found by business name when the repo was not added in the app.
+  writeFileSync(rules, JSON.stringify({ Storefront: { operator: false }, Garden: { operator: true } }));
+  assert.equal(on(), false);
+  assert.equal(operatorOn({ support, repo: "acme/garden", business: "garden" }), true);
+});
+
+test("operator prompt asks for evidence, lists the owner's categories and fixes the output", async () => {
+  const { operatorPrompt } = await operator();
+  const prompt = operatorPrompt({ ask: "Retry helper?", kind: "question", findings: ["F1 missing test"], decisions: [] });
+  for (const category of readme.match(/^- `([a-z-]+)`:/gm).map((line) => line.slice(3, -2))) {
+    assert.ok(prompt.includes(`- ${category}:`), category);
+  }
+  for (const text of ["Retry helper?", "F1 missing test", "file:line", "In doubt, escalate", "DECISION:", "EVIDENCE:",
+    "ESCALATE:", "CATEGORY:", "RECOMMENDATION:", "OPTIONS:", "SPLIT:"]) assert.ok(prompt.includes(text), text);
+});
+
+test("runs older than 90 days are pruned", async (t) => {
+  const { appendRun, pruneRuns } = await operator();
+  const support = supportDir(t);
+  const file = join(support, "operator", "runs.jsonl");
+  const ids = () => readFileSync(file, "utf8").split("\n").filter(Boolean)
+    .map((line) => { try { return JSON.parse(line).id; } catch { return "(unreadable)"; } });
+  const now = new Date(2026, 11, 28, 12, 0, 0);
+  const at = (ms) => new Date(now.getTime() - ms).toISOString();
+  const day = 24 * 60 * 60 * 1000;
+
+  assert.equal(pruneRuns(support, now), false, "no runs file yet");
+  rmSync(join(support, "operator"), { recursive: true, force: true });
+
+  // appendRun keeps earlier lines, and a half-written last line stays on its own line.
+  appendRun(support, { id: "old", at: at(90 * day + 1000) });
+  appendRun(support, { id: "edge", at: at(90 * day) });
+  assert.deepEqual(ids(), ["old", "edge"]);
+  writeFileSync(file, readFileSync(file, "utf8") + "{\"id\":\"half");
+  appendRun(support, { id: "new", at: at(0) });
+  assert.deepEqual(ids(), ["old", "edge", "(unreadable)", "new"]);
+
+  // Exactly 90 days stays, 90 days and 1 s goes; an unreadable line is kept for readers to skip.
+  assert.equal(pruneRuns(support, now), true);
+  assert.deepEqual(ids(), ["edge", "(unreadable)", "new"]);
+  assert.ok(readFileSync(file, "utf8").endsWith("\n"));
+  assert.deepEqual(readdirSync(join(support, "operator")).sort(), ["runs.jsonl", "runs.pruned"]);
+
+  // Same local day: the file is not rewritten, even with an old line in it.
+  appendRun(support, { id: "stale", at: at(200 * day) });
+  const before = statSync(file);
+  const later = new Date(2026, 11, 28, 23, 59, 59);
+  assert.equal(pruneRuns(support, later), false);
+  assert.deepEqual(ids(), ["edge", "(unreadable)", "new", "stale"]);
+  assert.equal(statSync(file).ino, before.ino);
+
+  // The next local day prunes again.
+  assert.equal(pruneRuns(support, new Date(2026, 11, 29, 0, 0, 1)), true);
+  assert.deepEqual(ids(), ["(unreadable)", "new"]);
+});
+
+test("F3 card texts keep the spacing inside a field", async () => {
+  const { parseOperator, formatAnswer, formatEscalation } = await operator();
+  const answer = parseOperator('DECISION: Search with rg -F "alpha  beta".\nEVIDENCE:\n- rg -F "alpha  beta" Sources → 2 hits\n- a\tb.swift:1');
+  assert.equal(formatAnswer(answer),
+    'Operator answer: Search with rg -F "alpha  beta".\nEvidence:\n- rg -F "alpha  beta" Sources → 2 hits\n- a\tb.swift:1');
+  // A line break inside a field still never starts a new line in the comment.
+  assert.equal(formatAnswer({ answer: "one\ntwo  three", evidence: ["x\r\ny"] }),
+    "Operator answer: one two  three\nEvidence:\n- x y");
+  const ask = formatEscalation({ question: "Keep  `a  b`?", category: "cost", evidence: ["cmd  x"],
+    recommendation: "Run  it", options: ["A  1"], split: "S  2" });
+  for (const text of ["Keep  `a  b`?", "- cmd  x", "Recommendation: Run  it", "1. A  1", "Split: S  2"]) {
+    assert.ok(ask.includes(text), text);
+  }
+});
+
+test("F4 operatorOn reads the key projectFor chose, never a case twin", async (t) => {
+  const { operatorOn } = await operator();
+  const support = supportDir(t);
+  writeFileSync(join(support, "projects.json"), JSON.stringify({
+    projects: { Storefront: { step9: { added: { repos: { "acme/web": {} } } } } },
+  }));
+  const on = () => operatorOn({ support, repo: "acme/web", business: "Storefront" });
+  for (const rules of [{ Storefront: { operator: false }, storefront: { operator: true } },
+    { storefront: { operator: true }, Storefront: { operator: false } },
+    { storefront: { operator: true }, Storefront: { operator: true } }]) {
+    writeFileSync(join(support, "project-rules.json"), JSON.stringify(rules));
+    assert.equal(on(), false, JSON.stringify(rules));
+  }
+  // One key that differs only in case is the project's own entry.
+  writeFileSync(join(support, "project-rules.json"), JSON.stringify({ STOREFRONT: { operator: true } }));
+  assert.equal(on(), true);
+});
+
+test("F5 pruning keeps other rows byte for byte and drops only old rows with a contract time", async (t) => {
+  const { pruneRuns, runTime } = await operator();
+  const support = supportDir(t);
+  const dir = join(support, "operator");
+  const file = join(dir, "runs.jsonl");
+  mkdirSync(dir, { recursive: true });
+  const now = new Date(2026, 11, 28, 12, 0, 0);
+  const old = new Date(now.getTime() - 200 * 24 * 60 * 60 * 1000).toISOString();
+  const row = (fields) => Buffer.from(JSON.stringify({ v: 1, id: "x", ...fields }) + "\n");
+  const badUtf8 = Buffer.concat([Buffer.from(`{"v":1,"id":"bad","at":"${old}","question":"`), Buffer.from([0xff, 0xfe]),
+    Buffer.from('"}\n')]);
+  const kept = [
+    badUtf8,
+    row({ id: "zero", at: 0 }),
+    row({ id: "number", at: Date.parse(old) }),
+    row({ id: "loose", at: old.slice(0, 10) }),
+    row({ id: "impossible", at: "2026-02-30T00:00:00Z" }),
+    Buffer.from("not json at all \u00e9\n"),
+    // F6: a row that starts with a BOM is unreadable for the Swift reader, so it stays as it is, old `at` or not.
+    Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), row({ id: "bom", at: old })]),
+    row({ id: "recent", at: now.toISOString() }),
+  ];
+  const dropped = [row({ id: "old", at: old }), row({ id: "old-offset", at: "2026-01-01T00:00:00.000+01:00" })];
+  writeFileSync(file, Buffer.concat([dropped[0], ...kept.slice(0, 3), dropped[1], ...kept.slice(3)]));
+  assert.equal(pruneRuns(support, now), true);
+  assert.ok(readFileSync(file).equals(Buffer.concat(kept)));
+  assert.equal(runTime("2026-12-27T14:00:00.5+01:00"), Date.parse("2026-12-27T14:00:00.5+01:00"));
+  for (const bad of ["2026-12-27", "2026-12-27T14:00:00", "2026-02-29T00:00:00Z", "2026-12-27T24:00:00Z", 0, null]) {
+    assert.equal(runTime(bad), null, String(bad));
+  }
+});
+
+test("one form header per output: items that look like headers stay items", async () => {
+  const { parseOperator } = await operator();
+  const escalate = "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- A";
+  const decide = "DECISION: Use A.\nEVIDENCE:\n- a.swift:1";
+  for (const output of [`${escalate}\n\n${decide}`, `${decide}\n**ESCALATE:** Which?`, `${decide}\n> decision : Use B.`]) {
+    const parsed = parseOperator(output, "Q?");
+    assert.deepEqual([parsed.category, parsed.recommendation], ["unsure", null], output);
+  }
+  const options = parseOperator("I looked.\n\nESCALATE: Which?\nCATEGORY: product\nEVIDENCE:\n- ESCALATE: quoted text\n" +
+    "- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- Decision: show the chosen action\n- Keep it");
+  assert.equal(options.kind, "escalate");
+  assert.equal(options.category, "product");
+  assert.deepEqual(options.evidence, ["ESCALATE: quoted text", "a.swift:1"]);
+  assert.deepEqual(options.options, ["Decision: show the chosen action", "Keep it"]);
+  // F8: a bare `- ` item keeps the list open, so the next item stays an item even when it looks like a header.
+  assert.deepEqual(parseOperator("EVIDENCE:\n- \n- ESCALATE: quoted text\nDECISION: Use A.\nEVIDENCE:\n- a.swift:1"),
+    { kind: "answer", answer: "Use A.", evidence: ["a.swift:1"] });
+  // The form's own grammar stays strict: a bare `- ` inside the form's list is outside the format.
+  assert.equal(parseOperator("DECISION: Use A.\nEVIDENCE:\n- \n- a.swift:1").category, "unsure");
+  const answer = parseOperator("Some prose first.\nDECISION: Use A.\nEVIDENCE:\n- ESCALATE: quoted text\n- DECISION: old note");
+  assert.deepEqual(answer, { kind: "answer", answer: "Use A.", evidence: ["ESCALATE: quoted text", "DECISION: old note"] });
 });

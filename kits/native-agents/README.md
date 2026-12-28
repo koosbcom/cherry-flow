@@ -160,12 +160,15 @@ EVIDENCE:
 - Tests/NetTests/RetryTests.swift covers it.
 ```
 
-An escalation needs a category, a recommendation and at least one option;
+An escalation needs a category, at least one evidence line, a recommendation
+and at least one option;
 `SPLIT:` is optional:
 
 ```text operator-agent-escalate
 ESCALATE: Charge the new export by page or by file?
 CATEGORY: product
+EVIDENCE:
+- Sources/Export/Exporter.swift:40 writes one file per order.
 RECOMMENDATION: Charge by file; pages vary too much between customers.
 OPTIONS:
 - Charge by file
@@ -218,6 +221,35 @@ These categories are always the owner's, and anything unsure escalates:
 Locked tests, production, releases, merges to main, stage approvals and
 discarding cards are the owner's too; the Operator escalates them under the
 closest category.
+
+### Module
+
+`operator.mjs` holds the parts that don't need the dispatcher; the
+dispatcher installs it next to `lib/agents.mjs` as a whole file.
+
+- `operatorOn({support, repo, business})` finds the repo's project as the
+  feature auto-merge kit does and reads `project-rules.json` on every call.
+  Only `operator: true` turns it on; a missing file, a missing key or broken
+  JSON leaves it off.
+- `operatorPrompt({ask, kind, findings, decisions})` asks for quoted evidence,
+  lists the owner's categories, says to escalate in doubt and fixes the two
+  output forms.
+- `parseOperator(text, ask)` reads the one `DECISION:` or `ESCALATE:` form to
+  the end of the text, strictly; prose may come before it. Anything else, two
+  forms in one output (a decorated line such as `**ESCALATE:**` or
+  `decision:` counts as a form), a form without evidence or an unknown
+  category included, escalates as `unsure` without a recommendation. A decision that matches `drop F<n>` escalates as
+  `review-findings` with the decision as the recommendation.
+- `formatAnswer` and `formatEscalation` write the comment and the ask above.
+  An escalation leaves out the sections it has no content for, so an `unsure`
+  one reaches the owner as a plain question. Line breaks inside a field become
+  spaces; other spacing is kept.
+- `appendRun(support, record)` appends one line to `operator/runs.jsonl`.
+  `pruneRuns(support, now)` drops lines whose `at` is a valid time in the form
+  above and more than 90 days old, at most once per local day (the day is kept
+  in `operator/runs.pruned`), through a temporary file and a rename. Every
+  other line stays byte for byte, unreadable ones included (a line that starts
+  with a BOM is unreadable).
 
 ### Quiet window
 
