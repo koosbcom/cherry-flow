@@ -57,6 +57,8 @@ public struct TestLink: Codable, Equatable, Sendable {
     public var listedAt: Date?
     /// When deleting last began. A read begun before it cannot show the deletion.
     public var deletingAt: Date?
+    /// CF-632: when the app saw it reach deleted. The 3 days its late cost is still followed count from here.
+    public var deletedAt: Date?
     /// Deleted only because it was missing from a complete list: an explicit deletion result still overrides it.
     public var deletionInferred: Bool
     public var expiresAt: Date

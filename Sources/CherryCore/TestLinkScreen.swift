@@ -152,16 +152,24 @@ extension Deliverable {
         return (stages[i].testLink.map { [$0] } ?? []) + (stages[i].outgoingTestLinks ?? [])
     }
 
-    /// Changes the link `id`, current or outgoing. False when there is none or `body` changed nothing.
-    private mutating func changeTestLink(_ id: String, _ body: (inout TestLink) -> Bool) -> Bool {
+    /// Changes the link `id`, current or outgoing. False when there is none or `body` changed nothing. With `now`, a link
+    /// that reached deleted keeps when (`deletedAt`), and one that left deleted loses it.
+    private mutating func changeTestLink(_ id: String, now: Date? = nil, _ body: (inout TestLink) -> Bool) -> Bool {
+        func run(_ l: inout TestLink) -> Bool {
+            let changed = body(&l)
+            if let now {
+                if l.state != .deleted { l.deletedAt = nil } else if l.deletedAt == nil { l.deletedAt = now }
+            }
+            return changed
+        }
         guard let i = devStageIndex else { return false }
         if var l = stages[i].testLink, l.id == id {
-            let changed = body(&l)
+            let changed = run(&l)
             stages[i].testLink = l
             return changed
         }
         guard var outgoing = stages[i].outgoingTestLinks, let j = outgoing.firstIndex(where: { $0.id == id }) else { return false }
-        let changed = body(&outgoing[j])
+        let changed = run(&outgoing[j])
         stages[i].outgoingTestLinks = outgoing
         return changed
     }
@@ -190,11 +198,11 @@ extension Deliverable {
     }
 
     /// A link stays on the stage while it is not deleted, and once deleted (hidden from the panel) until its cost is final
-    /// or 3 days after it ended (when deleting began, or its expiry), so the cost that arrives late still finds it.
+    /// or 3 days after it reached deleted, so the cost that arrives late still finds it.
     static func keepsTestLink(_ l: TestLink, now: Date) -> Bool {
         guard l.state == .deleted else { return true }
         if case .final = l.cost { return false }
-        return now < (l.deletingAt ?? l.expiresAt).addingTimeInterval(testLinkCostFollowSeconds)
+        return now < testLinkCostFollowUntil(l)
     }
 
     /// The expiry the cloud set after an extend, never past the link's cap. False for another id.
@@ -207,7 +215,7 @@ extension Deliverable {
     /// One status read of link `id`, begun at `readAt`. A read begun before the latest delete started is dropped, so an
     /// old deleteFailed never undoes Try again; the status counts for the link's own deploy.
     @discardableResult public mutating func applyTestLinkStatus(_ status: SandboxStatus, readAt: Date, now: Date) -> Bool {
-        changeTestLink(status.id) { l in
+        changeTestLink(status.id, now: now) { l in
             if let started = l.deletingAt, readAt < started { return false }
             var s = status
             s.deploy = l.deploy
@@ -217,7 +225,7 @@ extension Deliverable {
 
     /// Delete, or Try again after a failed delete, on link `id`: it shows deleting from now on.
     @discardableResult public mutating func startTestLinkDelete(id: String, now: Date) -> Bool {
-        changeTestLink(id) { l in
+        changeTestLink(id, now: now) { l in
             guard l.state.isLive || l.state == .deleteFailed else { return false }
             l.state = .deleting; l.deletingAt = now; l.deletionInferred = false
             return true
@@ -273,6 +281,12 @@ public func testLinkCostsSettled(before: Deliverable?, after: Deliverable) -> [T
 
 /// How long the cost of a link that ended is still followed.
 public let testLinkCostFollowSeconds: TimeInterval = 72 * 3600
+
+/// Until when the cost of a link that ended is followed: 3 days from when it reached deleted. Data saved before that time
+/// was kept falls back to when deleting began, then to its expiry.
+public func testLinkCostFollowUntil(_ l: TestLink) -> Date {
+    (l.deletedAt ?? l.deletingAt ?? l.expiresAt).addingTimeInterval(testLinkCostFollowSeconds)
+}
 
 /// Status reads per deliverable: one at a time. An opening read asked while another runs is owed, and runs when it ends,
 /// so the current link is always read when the panel opens.

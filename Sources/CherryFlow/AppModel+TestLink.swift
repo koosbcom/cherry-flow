@@ -218,10 +218,13 @@ extension AppModel {
     /// to 3 days, until final. Each step it moves (first estimate, final) is its own vault event.
     private func followTestLinkCost(_ id: String, linkID: String) {
         Task {
-            let until = Date().addingTimeInterval(testLinkCostFollowSeconds)
-            while Date() < until, !Task.isCancelled {
+            let started = Date()
+            while !Task.isCancelled {
                 guard let link = book.deliverables.first(where: { $0.id == id })?.devTestLinks.first(where: { $0.id == linkID }) else { return }
                 if case .final = link.cost { return }
+                // A deleted link: 3 days from when it reached deleted, the same window that keeps its record.
+                let until = link.state == .deleted ? testLinkCostFollowUntil(link) : started.addingTimeInterval(testLinkCostFollowSeconds)
+                guard Date() < until else { return }
                 if testLinkCostDue(link, lastAsked: testLink.costAt[linkID], now: Date()) { await askTestLinkCost(id, linkID: linkID) }
                 try? await Task.sleep(for: .seconds(6 * 3600))
             }
