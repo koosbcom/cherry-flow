@@ -12,24 +12,13 @@
         }
       }
     },
-    "%lld failed." : {
-      "comment" : "Added to the 18:00 Operator summary when some runs failed. Count of failed runs.",
+    "Operator summary" : {
+      "comment" : "Title of the daily 18:00 Operator summary notification. It may arrive the next morning, so it names no day.",
       "localizations" : {
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld falharam."
-          }
-        }
-      }
-    },
-    "Operator today" : {
-      "comment" : "Title of the daily 18:00 Operator summary notification.",
-      "localizations" : {
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Operator hoje"
+            "value" : "Resumo do Operator"
           }
         }
       }

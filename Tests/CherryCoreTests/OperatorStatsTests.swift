@@ -154,31 +154,41 @@ import Testing
         #expect(operatorDigest([Self.run("a", noon.addingTimeInterval(1))], since: ago(60), now: noon) == nil)
     }
 
-    @Test("digest counts answered, escalated and timed out since the last summary")
+    @Test("digest counts answered, escalated and timed out since the last summary, and only those three")
     func digestCounts() {
         let runs = [Self.run("a", ago(1)), Self.run("b", ago(2)), Self.run("c", ago(3), .escalated),
-                    Self.run("d", ago(4), .timedOut), Self.run("e", noon), Self.run("old", ago(61), .escalated)]
+                    Self.run("d", ago(4), .timedOut), Self.run("e", noon), Self.run("old", ago(61), .escalated),
+                    Self.run("f", ago(5), .failed)]
         let digest = operatorDigest(runs, since: ago(60), now: noon)
         #expect(digest == OperatorDigest(answered: 3, escalated: 1, timedOut: 1))
-        #expect(digest?.title == "Operator today")
+        #expect(digest?.title == "Operator summary")
         #expect(digest?.body == "3 answered, 1 brought to you, 1 timed out.")
-        let failed = OperatorDigest(answered: 0, escalated: 0, timedOut: 0, failed: 2)
-        #expect(failed.body == "0 answered, 0 brought to you, 0 timed out. 2 failed.")
+        // A failed run still counts as received in the 14-day share.
+        #expect(operatorShare(runs, now: noon) == OperatorShare(answered: 3, received: 7))
+    }
+
+    @Test("digest title never says today, so a summary caught up the next morning reads right")
+    func digestTitleNotToday() {
+        let digest = OperatorDigest(answered: 1, escalated: 0, timedOut: 0)
+        #expect(!digest.title.lowercased().contains("today"))
+        let pt = withCoreText({ key, table in table == "Operator" && key == "Operator summary" ? "Resumo do Operator" : key }) {
+            digest.title
+        }
+        #expect(pt == "Resumo do Operator")
     }
 
     @Test("digest text goes through the Operator table")
     func digestTranslated() {
-        let digest = OperatorDigest(answered: 2, escalated: 1, timedOut: 0, failed: 1)
+        let digest = OperatorDigest(answered: 2, escalated: 1, timedOut: 0)
         let pt: [String: String] = [
-            "Operator today": "Operator hoje",
+            "Operator summary": "Resumo do Operator",
             "%lld answered, %lld brought to you, %lld timed out.": "%lld respondidas, %lld trazidas para você, %lld vencidas.",
-            "%lld failed.": "%lld falharam.",
         ]
         let (title, body) = withCoreText({ key, table in table == "Operator" ? pt[key] ?? key : key }) {
             (digest.title, digest.body)
         }
-        #expect(title == "Operator hoje")
-        #expect(body == "2 respondidas, 1 trazidas para você, 0 vencidas. 1 falharam.")
+        #expect(title == "Resumo do Operator")
+        #expect(body == "2 respondidas, 1 trazidas para você, 0 vencidas.")
     }
 
     @Test("the Operator table carries probe and every coreText key of OperatorStats.swift")
@@ -189,7 +199,7 @@ import Testing
         #expect(keys.contains("probe"))
         let text = try sourceLines("Sources/CherryCore/OperatorStats.swift").joined(separator: "\n")
         let asked = text.matches(of: /coreText\(\s*"((?:[^"\\]|\\.)*)",\s*table: "Operator"/).map { String($0.1) }
-        #expect(asked.count == 3)
+        #expect(asked.count == 2)
         #expect(asked.filter { !keys.contains($0) } == [])
     }
 }

@@ -78,30 +78,26 @@ public func operatorDigestDue(lastSent: Date?, now: Date, calendar: Calendar) ->
     return mark
 }
 
-/// What the daily summary says.
+/// What the daily summary says: answered, escalated and timed out runs. Failed runs are not in the summary; they
+/// still count as received in the 14-day share.
 public struct OperatorDigest: Equatable, Sendable {
     public var answered: Int
     public var escalated: Int
     /// Runs with outcome `timedOut`.
     public var timedOut: Int
-    public var failed: Int
 
-    public init(answered: Int, escalated: Int, timedOut: Int, failed: Int = 0) {
+    public init(answered: Int, escalated: Int, timedOut: Int) {
         self.answered = answered
         self.escalated = escalated
         self.timedOut = timedOut
-        self.failed = failed
     }
 
-    /// The notification's title.
-    public var title: String { coreText("Operator today", table: "Operator") }
+    /// The notification's title. It names no day: a summary caught up the next morning covers yesterday's 18:00.
+    public var title: String { coreText("Operator summary", table: "Operator") }
 
     /// The notification's body.
     public var body: String {
-        let counts = coreText("%lld answered, %lld brought to you, %lld timed out.", table: "Operator",
-                              answered, escalated, timedOut)
-        guard failed > 0 else { return counts }
-        return counts + " " + coreText("%lld failed.", table: "Operator", failed)
+        coreText("%lld answered, %lld brought to you, %lld timed out.", table: "Operator", answered, escalated, timedOut)
     }
 }
 
@@ -111,6 +107,5 @@ public func operatorDigest(_ runs: [OperatorRun], since: Date, now: Date) -> Ope
     let window = operatorLatestRuns(runs).filter { $0.at > since && $0.at <= now }
     guard !window.isEmpty else { return nil }
     func count(_ outcome: OperatorOutcome) -> Int { window.filter { $0.outcome == outcome }.count }
-    return OperatorDigest(answered: count(.answered), escalated: count(.escalated), timedOut: count(.timedOut),
-                          failed: count(.failed))
+    return OperatorDigest(answered: count(.answered), escalated: count(.escalated), timedOut: count(.timedOut))
 }
