@@ -44,7 +44,7 @@ import Testing
     @Test("a Mac asleep at 18:00 gets the summary on the next tick, the next morning included")
     func catchesUp() throws {
         try Self.withStateURL { (url: URL) throws in
-            try OperatorDigestState(lastSent: Self.local(27, 18)).save(url: url)
+            try OperatorDigestState(lastSent: Self.local(27, 18), lastDate: "2026-12-27").save(url: url)
             let runs = [Self.run("a", Self.local(28, 15))]
             let sent = try operatorDigestTick(runs: runs, ruleOn: true, stateURL: url, now: Self.local(29, 8), calendar: Self.cal)
             #expect(sent?.mark == Self.local(28, 18))
@@ -56,7 +56,7 @@ import Testing
     @Test("F1 a summary after days closed covers every run since the last mark sent")
     func catchesUpSeveralDays() throws {
         try Self.withStateURL { (url: URL) throws in
-            try OperatorDigestState(lastSent: Self.local(25, 18)).save(url: url)
+            try OperatorDigestState(lastSent: Self.local(25, 18), lastDate: "2026-12-25").save(url: url)
             let runs = [Self.run("old", Self.local(25, 17)), Self.run("a", Self.local(26, 10)),
                         Self.run("b", Self.local(27, 10), .escalated), Self.run("c", Self.local(28, 10), .timedOut)]
             let sent = try operatorDigestTick(runs: runs, ruleOn: true, stateURL: url, now: Self.local(28, 19), calendar: Self.cal)
@@ -83,39 +83,11 @@ import Testing
         }
     }
 
-    @Test("F2 a state file from before lastDate still blocks its own mark")
-    func oldStateFile() throws {
-        try Self.withStateURL { (url: URL) throws in
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(#"{"lastSent":"2026-12-28T18:00:00Z"}"#.utf8).write(to: url)
-            #expect(OperatorDigestState.load(url: url).lastSent != nil)
-            #expect(try operatorDigestTick(runs: [Self.run("a", Self.local(28, 10))], ruleOn: true, stateURL: url,
-                                           now: Self.local(28, 19), calendar: Self.cal) == nil)
-        }
-    }
-
-    @Test("F2 a legacy file with only lastSent still blocks the same local date after a time zone change")
-    func legacyZoneChange() throws {
-        try Self.withStateURL { (url: URL) throws in
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            // 2026-12-28 18:00 in New York, written before lastDate existed.
-            try Data(#"{"lastSent":"2026-12-28T23:00:00Z"}"#.utf8).write(to: url)
-            let central = OperatorStatsTests.calendar("America/Chicago")
-            let runs = [Self.run("b", OperatorStatsTests.local("America/Chicago", 2026, 12, 28, 17, 30))]
-            #expect(try operatorDigestTick(runs: runs, ruleOn: true, stateURL: url,
-                                           now: OperatorStatsTests.local("America/Chicago", 2026, 12, 28, 18), calendar: central) == nil)
-            let next = try operatorDigestTick(runs: runs, ruleOn: true, stateURL: url,
-                                              now: OperatorStatsTests.local("America/Chicago", 2026, 12, 29, 18), calendar: central)
-            #expect(next?.id == "operator-digest-2026-12-29")
-            #expect(next?.digest.answered == 1)
-        }
-    }
-
-    @Test("F4 a stored date that is malformed, or has no lastSent, counts as never sent")
+    @Test("F4 a stored date that is malformed, or a file missing lastSent or lastDate, counts as never sent")
     func malformedDate() throws {
         try Self.withStateURL { (url: URL) throws in
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            for broken in [#"{"lastDate":"garbage"}"#, #"{"lastDate":"2026-12-28"}"#, #"{"lastDate":"9999-99-99"}"#,
+            for broken in [#"{"lastSent":"2026-12-27T18:00:00Z"}"#, #"{"lastDate":"garbage"}"#, #"{"lastDate":"2026-12-28"}"#, #"{"lastDate":"9999-99-99"}"#,
                            #"{"lastSent":"2026-12-27T18:00:00Z","lastDate":"garbage"}"#,
                            #"{"lastSent":"2026-12-27T18:00:00Z","lastDate":"2026-13-45"}"#] {
                 try Data(broken.utf8).write(to: url)
@@ -123,6 +95,29 @@ import Testing
                 let sent = try operatorDigestTick(runs: [Self.run("a", Self.local(28, 10))], ruleOn: true, stateURL: url,
                                                   now: Self.local(28, 19), calendar: Self.cal)
                 #expect(sent?.id == "operator-digest-2026-12-28", "\(broken)")
+            }
+        }
+    }
+
+    @Test("F6 lastSent and lastDate that cannot be one 18:00 mark count as never sent")
+    func pairMustBeOneMark() throws {
+        try Self.withStateURL { (url: URL) throws in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(#"{"lastSent":"2026-12-27T18:00:00Z","lastDate":"2027-12-27"}"#.utf8).write(to: url)
+            #expect(OperatorDigestState.load(url: url) == OperatorDigestState())
+            let sent = try operatorDigestTick(runs: [Self.run("a", Self.local(28, 10))], ruleOn: true, stateURL: url,
+                                              now: Self.local(28, 19), calendar: Self.cal)
+            #expect(sent?.id == "operator-digest-2026-12-28")
+        }
+        // Real pairs: 18:00 in Sydney (UTC+11 in December) and in Los Angeles (UTC-8), as the tick writes them.
+        for zone in ["Australia/Sydney", "America/Los_Angeles"] {
+            try Self.withStateURL { (url: URL) throws in
+                let mark = OperatorStatsTests.local(zone, 2026, 12, 28, 18)
+                let cal = OperatorStatsTests.calendar(zone)
+                try OperatorDigestState(lastSent: mark, lastDate: operatorDigestDay(mark: mark, calendar: cal)).save(url: url)
+                #expect(OperatorDigestState.load(url: url).lastDate == "2026-12-28", "\(zone)")
+                #expect(try operatorDigestTick(runs: [Self.run("a", mark.addingTimeInterval(-3600))], ruleOn: true, stateURL: url,
+                                               now: mark.addingTimeInterval(3600), calendar: cal) == nil, "\(zone)")
             }
         }
     }

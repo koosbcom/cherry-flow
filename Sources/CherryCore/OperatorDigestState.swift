@@ -13,7 +13,7 @@ public func operatorDigestStateURL(home: URL) -> URL {
 /// what stops a second summary on the same day after the Mac's time zone changes, when the next 18:00 is a later instant.
 public struct OperatorDigestState: Codable, Equatable, Sendable {
     public var lastSent: Date?
-    /// Nil in a file written before this field existed; `lastSent` alone decides then.
+    /// Always written with `lastSent`; a file with one and not the other counts as never sent.
     public var lastDate: String?
 
     public init(lastSent: Date? = nil, lastDate: String? = nil) {
@@ -21,12 +21,18 @@ public struct OperatorDigestState: Codable, Equatable, Sendable {
         self.lastDate = lastDate
     }
 
-    /// A missing, unreadable or broken file counts as never sent: a `lastDate` that is not a real `yyyy-MM-dd`, or one
-    /// without a `lastSent`, included.
+    /// A missing, unreadable or broken file counts as never sent. Broken includes a file missing `lastSent` or
+    /// `lastDate`, a `lastDate` that is not a real `yyyy-MM-dd`, and a pair that cannot be one 18:00 mark: `lastDate` at
+    /// 18:00 read as UTC, minus `lastSent`, must be within -12 and +14 hours (the span of the world's time zones).
     public static func load(url: URL) -> OperatorDigestState {
         guard let data = try? Data(contentsOf: url),
-              let state = try? decoder.decode(OperatorDigestState.self, from: data) else { return OperatorDigestState() }
-        if let day = state.lastDate, state.lastSent == nil || !operatorDigestDayIsValid(day) { return OperatorDigestState() }
+              let state = try? decoder.decode(OperatorDigestState.self, from: data),
+              let sent = state.lastSent, let day = state.lastDate,
+              let utcMark = operatorDigestDayStart(day)?.addingTimeInterval(Double(operatorDigestHour) * 3600) else {
+            return OperatorDigestState()
+        }
+        let offset = utcMark.timeIntervalSince(sent)
+        guard offset >= -12 * 3600, offset <= 14 * 3600 else { return OperatorDigestState() }
         return state
     }
 
@@ -59,16 +65,15 @@ public func operatorDigestDay(mark: Date, calendar: Calendar) -> String {
     return String(format: "%04d-%02d-%02d", d.year ?? 0, d.month ?? 0, d.day ?? 0)
 }
 
-/// A real Gregorian date written as `yyyy-MM-dd`.
-func operatorDigestDayIsValid(_ day: String) -> Bool {
-    guard day.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil else { return false }
+/// Midnight UTC of `day`, or nil when it is not a real Gregorian date written as `yyyy-MM-dd`.
+func operatorDigestDayStart(_ day: String) -> Date? {
+    guard day.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil else { return nil }
     let parts = day.split(separator: "-").compactMap { Int($0) }
     var utc = Calendar(identifier: .gregorian)
     utc.timeZone = TimeZone(identifier: "UTC")!
-    guard parts.count == 3, let date = utc.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else {
-        return false
-    }
-    return operatorDigestDay(mark: date, calendar: utc) == day
+    guard parts.count == 3, let date = utc.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])),
+          operatorDigestDay(mark: date, calendar: utc) == day else { return nil }
+    return date
 }
 
 /// The notification id of one mark: the mark's local date, so the same mark always gives the same id and macOS
@@ -96,10 +101,7 @@ public func operatorDigestTick(runs: [OperatorRun], ruleOn: Bool, stateURL: URL,
     let state = OperatorDigestState.load(url: stateURL)
     guard let mark = operatorDigestDue(lastSent: state.lastSent, now: now, calendar: calendar) else { return nil }
     let day = operatorDigestDay(mark: mark, calendar: calendar)
-    // A file from before lastDate existed: the day of its lastSent here, so a zone change can't repeat that day.
-    if let last = state.lastDate ?? state.lastSent.map({ operatorDigestDay(mark: $0, calendar: calendar) }), day <= last {
-        return nil
-    }
+    if let last = state.lastDate, day <= last { return nil }
     guard let since = state.lastSent ?? operatorDigestMark(now: mark.addingTimeInterval(-1), calendar: calendar),
           let digest = operatorDigest(runs, since: since, now: mark) else { return nil }
     try OperatorDigestState(lastSent: mark, lastDate: day).save(url: stateURL)
