@@ -267,7 +267,7 @@ func buildSnapshot(trello: [TrelloList], dispatcher: DispatcherData, t3: T3Activ
             return decision
         }
         let stale = unread.contains(task.id), ask = stale ? nil : latestAsk(comments[task.id] ?? [])
-        var d = ask.map { classify(ask: $0.text, pr: task.pr) } ?? Decision(kind: .other, question: stale ? coreText("The latest question could not be read. Open the card.", table: "Shell") : coreText("No question was recorded. Open the card.", table: "Shell"), alternatives: [.openCard])
+        var d = ask.map { classify(ask: $0.text, pr: task.pr, project: task.project) } ?? Decision(kind: .other, question: stale ? coreText("The latest question could not be read. Open the card.", table: "Shell") : coreText("No question was recorded. Open the card.", table: "Shell"), alternatives: [.openCard])
         d.card = task; d.askedAt = ask?.at ?? task.since; d.frees = frees
         d.ask = ask
         d.answer = ask == nil ? .no(coreText("Without the question there is nothing to answer here.", table: "Shell")) : answerable(card: task.id, dispatcher: dispatcher, comments: comments[task.id] ?? [])
