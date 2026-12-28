@@ -94,6 +94,54 @@ import Testing
         }
     }
 
+    @Test("F2 a legacy file with only lastSent still blocks the same local date after a time zone change")
+    func legacyZoneChange() throws {
+        try Self.withStateURL { (url: URL) throws in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            // 2026-12-28 18:00 in New York, written before lastDate existed.
+            try Data(#"{"lastSent":"2026-12-28T23:00:00Z"}"#.utf8).write(to: url)
+            let central = OperatorStatsTests.calendar("America/Chicago")
+            let runs = [Self.run("b", OperatorStatsTests.local("America/Chicago", 2026, 12, 28, 17, 30))]
+            #expect(try operatorDigestTick(runs: runs, ruleOn: true, stateURL: url,
+                                           now: OperatorStatsTests.local("America/Chicago", 2026, 12, 28, 18), calendar: central) == nil)
+            let next = try operatorDigestTick(runs: runs, ruleOn: true, stateURL: url,
+                                              now: OperatorStatsTests.local("America/Chicago", 2026, 12, 29, 18), calendar: central)
+            #expect(next?.id == "operator-digest-2026-12-29")
+            #expect(next?.digest.answered == 1)
+        }
+    }
+
+    @Test("F4 a stored date that is malformed, or has no lastSent, counts as never sent")
+    func malformedDate() throws {
+        try Self.withStateURL { (url: URL) throws in
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            for broken in [#"{"lastDate":"garbage"}"#, #"{"lastDate":"2026-12-28"}"#, #"{"lastDate":"9999-99-99"}"#,
+                           #"{"lastSent":"2026-12-27T18:00:00Z","lastDate":"garbage"}"#,
+                           #"{"lastSent":"2026-12-27T18:00:00Z","lastDate":"2026-13-45"}"#] {
+                try Data(broken.utf8).write(to: url)
+                #expect(OperatorDigestState.load(url: url) == OperatorDigestState(), "\(broken)")
+                let sent = try operatorDigestTick(runs: [Self.run("a", Self.local(28, 10))], ruleOn: true, stateURL: url,
+                                                  now: Self.local(28, 19), calendar: Self.cal)
+                #expect(sent?.id == "operator-digest-2026-12-28", "\(broken)")
+            }
+        }
+    }
+
+    @Test("F5 the stored day and the id use Gregorian dates whatever the Mac's calendar")
+    func gregorianDay() throws {
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = TimeZone(identifier: Self.zone)!
+        #expect(operatorDigestNotificationID(mark: Self.local(28, 18), calendar: buddhist) == "operator-digest-2026-12-28")
+        try Self.withStateURL { (url: URL) throws in
+            let runs = [Self.run("a", Self.local(28, 10)), Self.run("b", Self.local(29, 10))]
+            let first = try operatorDigestTick(runs: runs, ruleOn: true, stateURL: url, now: Self.local(28, 19), calendar: buddhist)
+            #expect(first?.id == "operator-digest-2026-12-28")
+            #expect(OperatorDigestState.load(url: url).lastDate == "2026-12-28")
+            let next = try operatorDigestTick(runs: runs, ruleOn: true, stateURL: url, now: Self.local(29, 19), calendar: Self.cal)
+            #expect(next?.id == "operator-digest-2026-12-29")
+        }
+    }
+
     @Test("no summary and no mark saved when the rule is off or there were no runs")
     func nothingToSay() throws {
         try Self.withStateURL { (url: URL) throws in

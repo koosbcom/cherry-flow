@@ -21,10 +21,12 @@ public struct OperatorDigestState: Codable, Equatable, Sendable {
         self.lastDate = lastDate
     }
 
-    /// A missing, unreadable or broken file counts as never sent.
+    /// A missing, unreadable or broken file counts as never sent: a `lastDate` that is not a real `yyyy-MM-dd`, or one
+    /// without a `lastSent`, included.
     public static func load(url: URL) -> OperatorDigestState {
         guard let data = try? Data(contentsOf: url),
               let state = try? decoder.decode(OperatorDigestState.self, from: data) else { return OperatorDigestState() }
+        if let day = state.lastDate, state.lastSent == nil || !operatorDigestDayIsValid(day) { return OperatorDigestState() }
         return state
     }
 
@@ -48,10 +50,25 @@ public struct OperatorDigestState: Codable, Equatable, Sendable {
     }()
 }
 
-/// The mark's local date, `2026-12-28`. Zero-padded, so two dates compare as strings.
+/// The mark's local date, `2026-12-28`: Gregorian in the calendar's time zone, whatever calendar the Mac shows, so a
+/// switch of calendar never changes the stored day. Zero-padded, so two dates compare as strings.
 public func operatorDigestDay(mark: Date, calendar: Calendar) -> String {
-    let d = calendar.dateComponents([.year, .month, .day], from: mark)
+    var gregorian = Calendar(identifier: .gregorian)
+    gregorian.timeZone = calendar.timeZone
+    let d = gregorian.dateComponents([.year, .month, .day], from: mark)
     return String(format: "%04d-%02d-%02d", d.year ?? 0, d.month ?? 0, d.day ?? 0)
+}
+
+/// A real Gregorian date written as `yyyy-MM-dd`.
+func operatorDigestDayIsValid(_ day: String) -> Bool {
+    guard day.wholeMatch(of: /\d{4}-\d{2}-\d{2}/) != nil else { return false }
+    let parts = day.split(separator: "-").compactMap { Int($0) }
+    var utc = Calendar(identifier: .gregorian)
+    utc.timeZone = TimeZone(identifier: "UTC")!
+    guard parts.count == 3, let date = utc.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else {
+        return false
+    }
+    return operatorDigestDay(mark: date, calendar: utc) == day
 }
 
 /// The notification id of one mark: the mark's local date, so the same mark always gives the same id and macOS
@@ -79,7 +96,10 @@ public func operatorDigestTick(runs: [OperatorRun], ruleOn: Bool, stateURL: URL,
     let state = OperatorDigestState.load(url: stateURL)
     guard let mark = operatorDigestDue(lastSent: state.lastSent, now: now, calendar: calendar) else { return nil }
     let day = operatorDigestDay(mark: mark, calendar: calendar)
-    if let last = state.lastDate, day <= last { return nil }
+    // A file from before lastDate existed: the day of its lastSent here, so a zone change can't repeat that day.
+    if let last = state.lastDate ?? state.lastSent.map({ operatorDigestDay(mark: $0, calendar: calendar) }), day <= last {
+        return nil
+    }
     guard let since = state.lastSent ?? operatorDigestMark(now: mark.addingTimeInterval(-1), calendar: calendar),
           let digest = operatorDigest(runs, since: since, now: mark) else { return nil }
     try OperatorDigestState(lastSent: mark, lastDate: day).save(url: stateURL)
