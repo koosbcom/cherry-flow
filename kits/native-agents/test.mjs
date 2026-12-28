@@ -53,8 +53,16 @@ test("apply upgrades the adapter an earlier kit installed and refuses any other"
   runPatch("apply", dir);
   const adapter = join(dir, "lib/agents.mjs");
   const current = readFileSync(adapter, "utf8");
+  // The adapter before CF-645 had no delivery ID.
+  const beforeDelivery = current
+    .replace(/    \/\/ A delivery ID makes a send idempotent[^\n]*\n/, "")
+    .replace("send: (id, prompt, { cwd, delivery } = {}) =>", "send: (id, prompt, { cwd } = {}) =>")
+    .replace(', ...flag("cwd", cwd), ...flag("delivery", delivery))),', ', ...flag("cwd", cwd))),')
+    .replace(/  \/\/ Native threads that get their sends[^\n]*\n  const deliveries = new Map\(\);\n/, "")
+    .replace(/    send: \(id, prompt, options = \{\}\) => id\.startsWith[\s\S]*?finally \{ deliveries\.delete\(thread\); \}\n    \},\n/, "");
+  assert.equal(createHash("sha256").update(beforeDelivery).digest("hex"), "ddc335a064142195a37e329b88e84f8ce7c02365657559665cd03d4ccbcc18db");
   // The adapter before CF-638 made a workspace a Git root for full access, and the one before it made no workspace.
-  const previous = current
+  const previous = beforeDelivery
     .replace("import { mkdir, mkdtemp, realpath, rm,", "import { mkdir, mkdtemp, rm,")
     .replace(/async function gitRoot\(dir\) \{\n(?:.*\n)*?\}\n\n/, "")
     .replace(/      if \(clone == null\) \{\n        (await mkdir\(cwd, \{ recursive: true \}\);)\n(?:        .*\n)*      \}\n/, "      if (clone == null) $1\n");
@@ -62,7 +70,7 @@ test("apply upgrades the adapter an earlier kit installed and refuses any other"
   const earliest = previous
     .replace("import { mkdir, mkdtemp,", "import { mkdtemp,")
     .replace(/      \/\/ A project without task clones[^\n]*\n      if \(clone == null\)[^\n]*\n/, "");
-  for (const earlier of [previous, earliest]) {
+  for (const earlier of [beforeDelivery, previous, earliest]) {
     writeFileSync(adapter, earlier);
     runPatch("check", dir);
     assert.equal(readFileSync(adapter, "utf8"), earlier);
@@ -231,6 +239,19 @@ console.log(cmd === "read" ? "legacy reply" : JSON.stringify({state: "running"})
   const sent = await routed.send("cf-new", "Plant thyme", { cwd: clone.path });
   assert.deepEqual(sent.args.slice(4), [`--cwd=${clone.path}`]);
   assert.equal(readFileSync(join(dir, "legacy.log"), "utf8"), "status\nread\nlimits\n");
+
+  // CF-645: a delivery ID reaches cherry-flow agent send, and withDelivery adds it to native sends to that thread only.
+  assert.deepEqual((await native.send("cf-new", "Plant thyme", { delivery: "op-CF-9-1" })).args.slice(4), ["--delivery=op-CF-9-1"]);
+  const legacySends = [];
+  const delivering = routedAgents({ native, legacy: { ...legacy, send: async (...args) => { legacySends.push(args); } } });
+  const inside = await delivering.withDelivery("cf-new", "op-CF-9-1", async () => [
+    (await delivering.send("cf-new", "Plant thyme", { cwd: clone.path })).args.slice(4),
+    (await delivering.send("cf-other", "Plant thyme")).args.slice(4),
+  ]);
+  assert.deepEqual(inside, [[`--cwd=${clone.path}`, "--delivery=op-CF-9-1"], []]);
+  assert.deepEqual((await delivering.send("cf-new", "Plant thyme")).args.slice(4), [], "only while withDelivery runs");
+  await delivering.withDelivery("legacy-thread", "op-CF-9-1", () => delivering.send("legacy-thread", "Plant thyme", { cwd: clone.path }));
+  assert.deepEqual(legacySends, [["legacy-thread", "Plant thyme", { cwd: clone.path }]], "a legacy thread is sent as today");
 });
 
 // CF-597: CherryAgent lost a session (a power cut before its record was written).
@@ -240,7 +261,8 @@ const claudePick = { provider: "claudeAgent", model: "garden-claude" };
 async function lostSessionEngine(t, { failure = lost, dir = undefined, state = undefined, repo = {} } = {}) {
   if (!dir) { dir = setup(t); runPatch("apply", dir); }
   const { makeEngine } = await import(pathToFileURL(join(dir, "lib/engine.mjs")));
-  const f = { dir, gone: new Set(), starts: [], comments: [], events: [], saved: [], sent: [], settled: [], failStart: null, failComment: null };
+  const f = { dir, gone: new Set(), starts: [], comments: [], events: [], saved: [], sent: [], settled: [], failStart: null, failComment: null,
+    delivered: new Set(), deliveries: new Map() };
   let next = 0;
   f.t3 = {
     start: async (args) => {
@@ -249,7 +271,20 @@ async function lostSessionEngine(t, { failure = lost, dir = undefined, state = u
     },
     status: async (id) => { if (f.gone.has(id)) throw failure(); return { state: f.idle?.has(id) ? "idle" : "running" }; },
     read: async (id) => f.replies?.[id] ?? "VERDICT: PASS",
-    send: async (id, text) => { f.sent.push({ id, text }); },
+    // Like CherryAgent: a native session that already has a message with this delivery ID sends nothing and says ok.
+    send: async (id, text, options = {}) => {
+      const delivery = options.delivery ?? (id.startsWith("cf-") ? f.deliveries.get(id) : undefined);
+      if (delivery && f.delivered.has(`${id} ${delivery}`)) return;
+      if (f.failSend) throw f.failSend;
+      if (delivery) f.delivered.add(`${id} ${delivery}`);
+      f.sent.push({ id, text, ...(delivery ? { delivery } : {}) });
+      if (f.loseReply) throw new Error("the reply was lost");
+    },
+    // Like routedAgents in lib/agents.mjs.
+    withDelivery: async (thread, delivery, work) => {
+      f.deliveries.set(thread, delivery);
+      try { return await work(); } finally { f.deliveries.delete(thread); }
+    },
     settle: async (id) => { f.settled.push(id); },
     stop: async (id) => { (f.stopped ??= []).push(id); },
     limits: async () => [],
@@ -1288,7 +1323,7 @@ test("S1 operator answers a technical question without asking", async (t) => {
   assert.deepEqual(f.asks(), [], "no decision request");
   assert.equal(f.s.ask, undefined);
   assert.equal(f.s.phase, "building");
-  assert.deepEqual(f.sent, [{ id: "cf-builder", text: "Answer from the Operator: Use the existing retry helper." }]);
+  assert.deepEqual(f.sent, [{ id: "cf-builder", text: "Answer from the Operator: Use the existing retry helper.", delivery: `op-CF-9-${T0}` }]);
   assert.deepEqual(f.settled, ["cf-session-1"]);
   assert.equal(f.s.operator, undefined);
   assert.deepEqual(f.runs(), [{
@@ -1570,12 +1605,10 @@ test("F3 a restart from any checkpoint of an answered run sends one answer and w
   for (const [i, checkpoint] of checkpoints.entries()) {
     const sent = f.sent.length;
     const state = JSON.parse(JSON.stringify(checkpoint));
-    const op = state.cards.card.operator;
-    const delivered = !op || op.done?.includes("deliver") || !!op.delivering;
     await f.step(f.make(state), state.cards.card);
     assert.equal(f.runs().length, 1, `checkpoint ${i}: one line`);
     assert.equal(f.runs()[0].outcome, "answered");
-    if (delivered) assert.equal(f.sent.length, sent, `checkpoint ${i}: the builder already has the answer`);
+    assert.equal(f.sent.length, sent, `checkpoint ${i}: the builder already has the answer`);
     assert.equal(state.cards.card.operator, undefined, `checkpoint ${i}: the run ends`);
     assert.equal(state.cards.card.phase, "building");
   }
@@ -1645,42 +1678,57 @@ test("F5 an escalation longer than a Trello comment is cut, keeps its sections, 
 
 // ---- CF-645 review round 2 ----
 
-test("F3 a stop right after the agent took the answer never sends it twice after a restart", async (t) => {
+// Sergio's ruling on F3: the send is idempotent through its delivery ID, the run id; it is sent again after a restart or
+// a lost reply, and the card moves on only after an ok.
+async function answerReady(t) {
   const f = await operatorCard(t);
   await f.ask();
   f.time = T0 + 5 * MINUTE;
   f.idle = new Set(["cf-session-1"]);
   f.replies = { "cf-session-1": example("operator-agent-decision") };
-  // The agent takes the answer, then the dispatcher stops before it saves anything more.
-  const send = f.t3.send;
-  f.t3.send = async (id, text) => { await send(id, text); throw new Error("the dispatcher stopped"); };
+  return f;
+}
+const answerSent = { id: "cf-builder", text: "Answer from the Operator: Use the existing retry helper.", delivery: `op-CF-9-${T0}` };
+
+test("F3 a restart before the send gives one send", async (t) => {
+  const f = await answerReady(t);
+  f.failSend = new Error("the dispatcher stopped");
   await assert.rejects(f.step(), /the dispatcher stopped/);
-  f.t3.send = send;
-  assert.equal(f.sent.length, 1);
+  f.failSend = null;
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.s.phase, "deciding", "no ok, so the card did not move on");
   const { engine, s } = f.restart();
-  assert.equal(s.operator.delivering, `op-CF-9-${T0}`, "the run id was saved before the send");
+  assert.equal(Object.hasOwn(s.operator, "delivering"), false);
   await f.step(engine, s);
-  assert.equal(f.sent.length, 1, "one answer");
+  assert.deepEqual(f.sent, [answerSent]);
   assert.equal(s.phase, "building");
   assert.equal(s.operator, undefined);
   assert.deepEqual(f.runs().map(({ id, outcome }) => ({ id, outcome })), [{ id: `op-CF-9-${T0}`, outcome: "answered" }]);
   assert.equal(f.comments.filter((text) => text.startsWith("Operator answer:")).length, 1);
 });
 
-test("F3 a send that fails before the agent took it is sent on the next tick", async (t) => {
-  const f = await operatorCard(t);
-  await f.ask();
-  f.idle = new Set(["cf-session-1"]);
-  f.replies = { "cf-session-1": example("operator-agent-decision") };
-  const send = f.t3.send;
-  f.t3.send = async () => { throw new Error("the agent is busy"); };
-  await assert.rejects(f.step(), /the agent is busy/);
-  assert.equal(f.s.phase, "deciding");
-  f.t3.send = send;
+test("F3 an answer the agent accepted but whose reply was lost gives one send", async (t) => {
+  for (const restart of [false, true]) {
+    const f = await answerReady(t);
+    f.loseReply = true;
+    await assert.rejects(f.step(), /the reply was lost/);
+    f.loseReply = false;
+    assert.deepEqual(f.sent, [answerSent], "the agent has it");
+    assert.equal(f.s.phase, "deciding", "no ok, so the card did not move on");
+    const { engine, s } = restart ? f.restart() : { engine: f.engine, s: f.s };
+    await f.step(engine, s); // sent again with the same delivery ID: ok, nothing more reaches the agent
+    assert.deepEqual(f.sent, [answerSent], `restart ${restart}`);
+    assert.equal(s.phase, "building");
+    assert.equal(s.operator, undefined);
+    assert.deepEqual(f.runs().map(({ outcome }) => outcome), ["answered"], `restart ${restart}`);
+  }
+});
+
+test("F3 a legacy builder thread gets the answer without a delivery ID, as today", async (t) => {
+  const f = await answerReady(t);
+  f.s.builder = "t3-builder";
   await f.step();
-  assert.deepEqual(f.sent.map(({ id }) => id), ["cf-builder"]);
-  assert.equal(f.s.phase, "building");
-  assert.equal(f.runs().length, 1);
+  assert.deepEqual(f.sent, [{ id: "t3-builder", text: "Answer from the Operator: Use the existing retry helper." }]);
 });
 
 test("F6 an answer with more evidence than a Trello comment holds is cut to fit; the run keeps it whole", async (t) => {
@@ -1697,7 +1745,7 @@ test("F6 an answer with more evidence than a Trello comment holds is cut to fit;
   assert.ok(comment, "the answer is posted");
   assert.ok(`Dispatcher | ${comment}`.length <= 16_384);
   assert.ok(comment.startsWith("Operator answer: Use the existing retry helper.\nEvidence:\n- Sources/Net/Retry0.swift:0"));
-  assert.deepEqual(f.sent, [{ id: "cf-builder", text: "Answer from the Operator: Use the existing retry helper." }]);
+  assert.deepEqual(f.sent, [{ id: "cf-builder", text: "Answer from the Operator: Use the existing retry helper.", delivery: `op-CF-9-${T0}` }]);
   assert.deepEqual(f.asks(), []);
   const [line] = f.runs();
   assert.equal(f.runs().length, 1);

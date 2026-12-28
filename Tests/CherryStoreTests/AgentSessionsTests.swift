@@ -195,6 +195,37 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
         #expect(try await supervisor.status(id).state == "idle")
     }
 
+    @Test("CF-645 a message sent again with its delivery ID is delivered once, also after a restart")
+    func deliveryOnce() async throws {
+        try await withDatabase { path in
+            let first = try sessions(path: path)
+            let id = try await start(first)
+            let other = try await start(first)
+            try await first.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            // The reply was lost: the dispatcher sends again with the same ID, and nothing more reaches the agent.
+            try await first.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            #expect(await claude.sent == ["Use the sunny bed."])
+            let users = try await first.events(id, since: 0).filter { $0.type == "user" }
+            #expect(users.filter { $0.json.contains(#""delivery":"op-CF-9-1""#) }.count == 1)
+
+            // A restarted CherryAgent reads the ID from the saved event.
+            let restarted = try sessions(path: path)
+            let userTexts = { (session: String) in
+                try await restarted.events(session, since: 0).filter { $0.type == "user" }.compactMap(\.text)
+            }
+            let before = try await userTexts(id)
+            try await restarted.send(id, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            #expect(try await userTexts(id) == before)
+            #expect(await claude.sent == ["Use the sunny bed."])
+            // Another ID, no ID, or another session with the same ID are sent as today.
+            try await restarted.send(id, text: "Water the beds.", delivery: "op-CF-9-2")
+            try await restarted.send(id, text: "Water the beds.")
+            try await restarted.send(other, text: "Use the sunny bed.", delivery: "op-CF-9-1")
+            #expect(try await userTexts(id) == before + ["Water the beds.", "Water the beds."])
+            #expect(try await userTexts(other).last == "Use the sunny bed.")
+        }
+    }
+
     @Test("after a restart a helper stuck on its own question takes the next message as a new turn")
     func restoredHelperQuestion() async throws {
         try await withDatabase { path in

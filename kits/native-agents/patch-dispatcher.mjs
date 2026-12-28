@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 const previousAdapterHashes = [
   "308c430c97d0347b55416e45a43cf03ecade6718bd81caebaae22ff1cf66c853",
   "3b1863ebe2bfc7a9b88b1bbf07e0fd8d8a2ac669455b4eeeb7d3aae51e470608",
+  "ddc335a064142195a37e329b88e84f8ce7c02365657559665cd03d4ccbcc18db",
 ];
 
 const dispatcher = [
@@ -520,24 +521,13 @@ export const operatorEngine = [
 
   const operatorRunId = (s, window) => \`op-\${s.shortLink}-\${Date.parse(window.startedAt)}\`;
 
-  // The answer reaches the waiting agent at most once per run. The run id is saved as being delivered before the send,
-  // so a restart from any later checkpoint never sends it again: it moves the card on as the delivery would have. A send
-  // that fails in this process before the card moved on is tried again on the next tick.
+  // The answer is sent until the agent's side says ok, again after a restart or a lost reply, always with the run id as
+  // its delivery ID: for a native (cf-) agent, CherryAgent keeps the ID with the message and sends nothing when the
+  // session already has it (t3.withDelivery, lib/agents.mjs). The card moves on only after that ok.
   async function operatorDeliver(card, s, d, op, answer) {
     if (op.done.includes("deliver")) return;
-    const runId = operatorRunId(s, op);
-    if (op.delivering === runId) {
-      log({ card: s.shortLink, warn: \`operator \${runId}: the answer was being sent when the dispatcher stopped; not sent again\` });
-      if (s.phase === "deciding") enter(s, d.resume.to);
-    } else {
-      op.delivering = runId;
-      save();
-      try { await deliver(card, s, answer, d.resume, "the Operator"); }
-      catch (error) {
-        if (s.phase === "deciding") delete op.delivering; // the agent never got it: the next tick sends it
-        throw error;
-      }
-    }
+    const send = () => deliver(card, s, answer, d.resume, "the Operator");
+    await (t3.withDelivery && s.builder ? t3.withDelivery(s.builder, operatorRunId(s, op), send) : send());
     op.done.push("deliver");
     save();
   }

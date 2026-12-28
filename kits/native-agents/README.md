@@ -292,10 +292,13 @@ contents. The engine changes only where a question goes to the decider:
   posted, and each step (settle, comment, answer to the agent, ask) is saved as
   it is done, so a restart finishes what is left and never reads the reply
   again. A post that fails leaves the card in `deciding` to try again. The
-  answer reaches the agent at most once per run: the run id is saved as being
-  delivered before the send, so a restart after the agent took it never sends
-  it again (the card moves on as the delivery would have), and only a send that
-  failed in the same process is tried again.
+  answer to a native (`cf-`) agent is sent with the run id as its delivery ID
+  (`cherry-flow agent send --delivery ID`, through `t3.withDelivery` in
+  `lib/agents.mjs`). CherryAgent keeps the ID in the user event it saves
+  before delivery, and when that session already has a user event with the ID
+  it answers ok and sends nothing. So the dispatcher sends again after a
+  restart or a lost reply, and the card moves on only after an ok. Threads
+  that are not `cf-` are sent as before, without the ID.
 - Every run that ends writes one line to `operator/runs.jsonl` with `appendRun`,
   never two with the same `id`: `answered`, `escalated`, `timedOut`, or `failed`
   when the session fails or the question leaves the Operator another way (a

@@ -159,6 +159,22 @@ import Testing
         #expect(try fixture.object(["status", "--thread", id])["lastReplyAt"] == nil)
     }
 
+    @Test("CF-645 send with --delivery passes the ID, and the same ID again sends nothing")
+    func delivery() async throws {
+        let fixture = try SessionCLIFixture()
+        defer { fixture.close() }
+        let id = try fixture.start()
+        let message = fixture.folder.appendingPathComponent("message.txt")
+        try Data("Use the sunny bed.".utf8).write(to: message)
+        _ = try fixture.success(["send", "--thread", id, "--prompt-file", message.path, "--delivery", "op-CF-9-1"])
+        #expect(await fixture.driver.sent == "Use the sunny bed.")
+        try Data("Something else.".utf8).write(to: message)
+        _ = try fixture.success(["send", "--thread", id, "--prompt-file", message.path, "--delivery", "op-CF-9-1"])
+        #expect(await fixture.driver.sent == "Use the sunny bed.", "the second send with the ID delivers nothing")
+        let users = try await fixture.sessions.events(id, since: 0).filter { $0.type == "user" }
+        #expect(users.filter { $0.json.contains(#""delivery":"op-CF-9-1""#) }.count == 1)
+    }
+
     @Test("S4 limits returns an array with the deadline of a paused session")
     func limits() async throws {
         let fixture = try SessionCLIFixture()

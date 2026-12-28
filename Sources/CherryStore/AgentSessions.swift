@@ -172,7 +172,10 @@ public actor AgentSessions {
         return id
     }
 
-    public func send(_ id: String, text: String, cwd: URL? = nil) async throws {
+    /// A `delivery` ID makes the message idempotent: it is kept in the user event saved before delivery, and a session
+    /// that already has a user event with that ID returns without sending anything (CF-645).
+    public func send(_ id: String, text: String, cwd: URL? = nil, delivery: String? = nil) async throws {
+        if let delivery, try storage.hasDelivery(id, delivery) { return }
         let moved = try cwd.map { $0.path != (try storage.read(id)).config.cwd.path } ?? false
         // On the same connection the message must not jump ahead of, or replace, what the agent already said.
         // This is the last save attempt before the message is routed, so a held question is seen below.
@@ -180,7 +183,7 @@ public actor AgentSessions {
         // No screen shows a helper's own question, so the app's next message is the only answer it can get.
         let open = try storage.read(id)
         if open.config.access == .readOnly, live[id] != nil, cwd == nil, let asked = open.pending.first {
-            return try await reply(id, requestId: asked.requestId, text: text, event: .user(text))
+            return try await reply(id, requestId: asked.requestId, text: text, event: .user(text, delivery: delivery))
         }
         try beginCommand(id)
         defer { busy.remove(id) }
@@ -195,7 +198,7 @@ public actor AgentSessions {
             row.config.cwd = cwd
         }
         row.run()
-        try save(row, event: .user(text))
+        try save(row, event: .user(text, delivery: delivery))
         if moved { await disconnect(id) }
         if live[id] == nil, row.providerID == nil {
             _ = try await connect(row, prompt: text)
@@ -717,8 +720,9 @@ private struct SessionEventPayload: Encodable {
     var isError: Bool?
     var resetsAt: String?
     var completedAt: String?
+    var delivery: String?
 
-    static func user(_ text: String) -> Self { Self(type: "user", text: text) }
+    static func user(_ text: String, delivery: String? = nil) -> Self { Self(type: "user", text: text, delivery: delivery) }
 
     static func answer(requestId: String, text: String) -> Self {
         Self(type: "answer", text: text, requestId: requestId)
@@ -864,6 +868,12 @@ private final class SessionStorage {
         return try db.query("""
             SELECT seq, type, text, json FROM agent_events WHERE session = ?1 \(assistant) \(current) ORDER BY seq DESC LIMIT 1
             """, [.text(id)]).first.map(decodeEvent)
+    }
+
+    func hasDelivery(_ id: String, _ delivery: String) throws -> Bool {
+        try !db.query("""
+            SELECT 1 FROM agent_events WHERE session = ? AND type = 'user' AND json_extract(json, '$.delivery') = ? LIMIT 1
+            """, [.text(id), .text(delivery)]).isEmpty
     }
 
     func lastReplyAt(_ id: String) throws -> String? {

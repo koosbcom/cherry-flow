@@ -384,7 +384,7 @@ private extension Router {
                 }
                 return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
             }
-            try await sessions.send(id, text: body.text, cwd: cwd)
+            try await sessions.send(id, text: body.text, cwd: cwd, delivery: body.delivery)
         case ("POST", "answer"):
             let body = try decode(SessionAnswerBody.self, r.body)
             try await sessions.answer(id, requestId: body.requestId, text: body.text)
@@ -425,6 +425,7 @@ private struct SessionStartBody: Decodable {
 private struct SessionTextBody: Decodable {
     let text: String
     let cwd: String?
+    let delivery: String?
 }
 
 private struct SessionAnswerBody: Decodable {
