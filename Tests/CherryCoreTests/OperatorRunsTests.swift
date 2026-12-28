@@ -73,6 +73,22 @@ private func iso(_ text: String) -> Date { operatorDate(text)! }
         #expect(try JSONDecoder().decode(OperatorRun.self, from: line) == run)
     }
 
+    @Test("Operator run board key: optional, read from the README example, kept on a round trip, v stays 1")
+    func boardKey() throws {
+        let example = try #require(parseOperatorRuns(Data(try readmeBlock("operator-run").utf8)).first)
+        #expect(example.board == "5f00000000000000000000a1" && example.v == 1)
+        // Lines written before the key read as no board.
+        #expect(parseOperatorRuns(try Data(contentsOf: operatorFixture)).allSatisfy { $0.board == nil })
+        let run = OperatorRun(id: "x", card: "CF-1", project: "p", board: "b1", at: noon, question: "q", outcome: .answered)
+        let line = try JSONEncoder().encode(run)
+        #expect(String(decoding: line, as: UTF8.self).contains(#""board":"b1""#))
+        #expect(parseOperatorRuns(line) == [run])
+        let without = try JSONEncoder().encode(OperatorRun(id: "y", card: "CF-1", project: "p", at: noon, question: "q", outcome: .answered))
+        #expect(!String(decoding: without, as: UTF8.self).contains("board"))
+        let readme = try String(contentsOf: operatorReadme, encoding: .utf8)
+        #expect(readme.contains("`board`") && readme.contains("idBoard"))
+    }
+
     @Test("Operator escalation strict parse of the README example") func escalationParse() throws {
         let ask = try readmeBlock("operator-escalation")
         let escalation = try #require(parseOperatorEscalation(ask))

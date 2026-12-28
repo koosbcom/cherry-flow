@@ -5,22 +5,20 @@ import Foundation
 // route serves it, so a paired iPad cannot reach it. 'Change this' posts `override: <text>` through `sendOverride`.
 
 extension AppModel {
-    /// The open board's cards by id and short link, with their project. Nil until the board that is open has been read,
-    /// and nil while the app follows a dispatcher folder other than the one that writes runs.jsonl: its board is not
-    /// the runs' board (CF-644 F1).
+    /// The open board: its canonical id from the last board read, and its cards by id and short link. Nil until the
+    /// board that is open has been read, and nil without a canonical id (CF-644 F1).
     var operatorBoard: OperatorBoard? {
-        guard sample || (snapshotIsCurrent && operatorRunsBelong(toDispatcher: folder, home: FileManager.default.homeDirectoryForCurrentUser))
-        else { return nil }
-        var projects: [String: String] = [:]
+        guard snapshotIsCurrent, let id = trelloBoardCanonical else { return nil }
+        var cards: Set<String> = []
         for t in snapshot.tasks {
-            projects[t.id] = t.project
-            if !t.shortLink.isEmpty { projects[t.shortLink] = t.project }
+            cards.insert(t.id)
+            if !t.shortLink.isEmpty { cards.insert(t.shortLink) }
         }
-        return OperatorBoard(projects: projects)
+        return OperatorBoard(id: id, cards: cards)
     }
 
     /// What the Operator screen shows now. 'Change this' is off while the dispatcher's files can't be read, and for a run
-    /// whose card is not the open board's card of that number (CF-644 F1).
+    /// whose recorded board is not the open board, or whose card is not on it (CF-644 F1).
     var operatorModel: OperatorScreenModel {
         operatorScreen(runs: operatorRuns, dispatcher: files.problem == nil ? files.value : nil, board: operatorBoard, now: now)
     }
@@ -56,7 +54,11 @@ extension AppModel {
               case .success(let comment) = operatorChange(row, text: operatorDrafts[row.id] ?? "") else { return }
         operatorSending.insert(row.id)
         Task {
-            let sent = await sendOverride(row.target, comment, title: row.card)
+            // Checked again right before the POST: a board switch while access was on its way posts nothing.
+            let sent = await sendOverride(row.target, comment, title: row.card) { [weak self] in
+                guard let self else { return false }
+                return operatorChangeStillOn(row, in: operatorModel)
+            }
             operatorSending.remove(row.id)
             if sent { operatorDrafts[row.id] = nil }
         }

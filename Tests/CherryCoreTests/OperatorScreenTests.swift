@@ -7,20 +7,21 @@ import Testing
 private let runsFixture = packageRoot.appendingPathComponent("Tests/CherryCoreTests/Fixtures/operator/runs.jsonl")
 private let dayAfter = operatorDate("2026-12-28T12:00:00Z")!
 
-/// Before every run in these tests: the card was already on the dispatcher's board.
-private let longAgo = Date(timeIntervalSince1970: 1_700_000_000)
-
 private func fixtureRuns() throws -> [OperatorRun] { parseOperatorRuns(try Data(contentsOf: runsFixture)) }
 
 private func dispatcher(_ phases: [String: Phase]) -> DispatcherData {
-    DispatcherData(cards: phases.mapValues { CardState(shortLink: "", phase: $0, startedAt: longAgo) })
+    DispatcherData(cards: phases.mapValues { CardState(shortLink: "", phase: $0) })
 }
 
-/// The open board: every card the tests name, in the runs' project.
-private let openBoard = OperatorBoard(projects: ["CF-9001": "Storefront", "CF-9002": "Storefront", "CF-7": "Storefront", "6f00aa": "Storefront"])
+/// The board every run in these tests came from, open with every card the tests name.
+private let boardA = "5f00000000000000000000a1"
+private let openBoard = OperatorBoard(id: boardA, cards: ["CF-9001", "CF-9002", "CF-7", "6f00aa"])
+
+/// The fixture's runs, recorded on board A (the fixture predates the `board` key).
+private func onBoardA(_ runs: [OperatorRun]) -> [OperatorRun] { runs.map { var r = $0; r.board = boardA; return r } }
 
 private func run(_ id: String, _ card: String, _ at: Date, _ outcome: OperatorOutcome = .answered) -> OperatorRun {
-    OperatorRun(id: id, card: card, project: "Storefront", at: at, question: "q \(id)", outcome: outcome)
+    OperatorRun(id: id, card: card, project: "Storefront", board: boardA, at: at, question: "q \(id)", outcome: outcome)
 }
 
 @Suite struct OperatorScreenTests {
@@ -87,7 +88,7 @@ private func run(_ id: String, _ card: String, _ at: Date, _ outcome: OperatorOu
 
     @Test("Change this finds the dispatcher's key by short link")
     func changeByShortLink() throws {
-        let data = DispatcherData(cards: ["6f00aa": CardState(shortLink: "CF-9001", phase: .building, startedAt: longAgo)])
+        let data = DispatcherData(cards: ["6f00aa": CardState(shortLink: "CF-9001", phase: .building)])
         let row = try #require(operatorScreen(runs: [run("r", "CF-9001", ago(5))], dispatcher: data, board: openBoard, now: noon).rows.first)
         #expect(row.target == "6f00aa" && row.changeThis == .available)
     }
@@ -109,7 +110,7 @@ private func run(_ id: String, _ card: String, _ at: Date, _ outcome: OperatorOu
 
     @Test("S2 Operator screen in pt-BR and en")
     func bothLanguages() throws {
-        let runs = try fixtureRuns(), data = dispatcher(["CF-9001": .building, "CF-9002": .done])
+        let runs = onBoardA(try fixtureRuns()), data = dispatcher(["CF-9001": .building, "CF-9002": .done])
         let pt = try withCoreText(try catalogHook("pt-BR")) { operatorScreen(runs: runs, dispatcher: data, board: openBoard, now: dayAfter) }
         #expect(pt.header == "Resolvidas em 14 dias: 1 de 4 (25%)")
         #expect(pt.rows.map(\.result) == ["Falhou", "Vencida", "Trazida para você", "Respondida"])
@@ -152,31 +153,6 @@ private func run(_ id: String, _ card: String, _ at: Date, _ outcome: OperatorOu
 
 // CF-644 review round 1: F1–F4.
 @Suite struct OperatorScreenReviewTests {
-    private static let building = DispatcherData(cards: ["CF-9001": CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building, startedAt: longAgo)])
-    private static func runOn(_ project: String, repo: String? = "acme/web") -> OperatorRun {
-        OperatorRun(id: "r", card: "CF-9001", project: project, repo: repo, at: ago(5), question: "q", outcome: .answered)
-    }
-
-    @Test("F1 Change this only for a run whose card is on the open board, in the run's project and repo")
-    func f1SameBoard() throws {
-        let open = OperatorBoard(projects: ["CF-9001": "Storefront"])
-        func change(_ run: OperatorRun, _ board: OperatorBoard?, _ data: DispatcherData = Self.building) throws -> OperatorChangeThis {
-            try #require(operatorScreen(runs: [run], dispatcher: data, board: board, now: noon).rows.first).changeThis
-        }
-        #expect(try change(Self.runOn("Storefront"), open) == .available)
-        let elsewhere = coreText("This run's card is not on the board that is open now.", table: "Operator")
-        // After a board switch the same CF number names another project's card, or no card at all.
-        #expect(try change(Self.runOn("Storefront"), OperatorBoard(projects: ["CF-9001": "Orchard"])) == .unavailable(elsewhere))
-        #expect(try change(Self.runOn("Storefront"), OperatorBoard(projects: [:])) == .unavailable(elsewhere))
-        #expect(try change(Self.runOn("Storefront"), nil) == .unavailable(elsewhere))
-        // Same project name, other repo in the dispatcher's state: not the run's card either.
-        let other = DispatcherData(cards: ["CF-9001": CardState(shortLink: "CF-9001", repo: "acme/api", phase: .building, startedAt: longAgo)])
-        #expect(try change(Self.runOn("Storefront"), open, other) == .unavailable(elsewhere))
-        #expect(try change(Self.runOn("Storefront", repo: nil), open, other) == .available)
-        // The card's short link as the board's key counts too.
-        let byLink = DispatcherData(cards: ["6f00aa": CardState(shortLink: "CF-9001", phase: .building, startedAt: longAgo)])
-        #expect(try change(Self.runOn("Storefront"), OperatorBoard(projects: ["6f00aa": "Storefront"]), byLink) == .available)
-    }
 
     @Test("F2 a runs file that is missing is no runs; one that can't be reached is an error, not an empty history")
     func f2Unreadable() throws {
@@ -219,37 +195,57 @@ private func run(_ id: String, _ card: String, _ at: Date, _ outcome: OperatorOu
         #expect(operatorChangeProblem(body + "a") != nil)
     }
 
-    @Test("F1 round 2: Change this only when the open dispatcher wrote the runs and had the card before the run")
-    func f1SameDispatcherAndBoard() throws {
-        let open = OperatorBoard(projects: ["CF-9001": "Storefront"])
-        let run = Self.runOn("Storefront") // at ago(5)
-        func change(_ card: CardState, events: [PhaseEvent] = [], board: OperatorBoard? = open) throws -> OperatorChangeThis {
-            let data = DispatcherData(cards: ["CF-9001": card], events: events)
-            return try #require(operatorScreen(runs: [run], dispatcher: data, board: board, now: noon).rows.first).changeThis
-        }
+    @Test("F1 Change this only when the run's recorded board is the open board and the card is on it")
+    func f1RecordedBoard() throws {
+        let data = DispatcherData(cards: ["CF-9001": CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building)])
         let elsewhere = coreText("This run's card is not on the board that is open now.", table: "Operator")
-        // The board was switched after the run: the open board's CF-9001, same project and repo, came later.
-        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building, startedAt: ago(2))) == .unavailable(elsewhere))
-        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building),
-                           events: [PhaseEvent(at: ago(2), card: "CF-9001", to: .building)]) == .unavailable(elsewhere))
-        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building)) == .unavailable(elsewhere))
-        // The dispatcher had the card before the run: by its start, or by an earlier phase event.
-        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building, startedAt: ago(30))) == .available)
-        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building),
-                           events: [PhaseEvent(at: ago(30), card: "CF-9001", to: .building)]) == .available)
-        #expect(try change(CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building),
-                           events: [PhaseEvent(at: ago(30), card: "CF-7", to: .building)]) == .unavailable(elsewhere))
-        // An event that names the card by its short link counts too.
-        let byLink = DispatcherData(cards: ["6f00aa": CardState(shortLink: "CF-9001", repo: "acme/web", phase: .building)],
-                                    events: [PhaseEvent(at: ago(30), card: "CF-9001", to: .building)])
-        #expect(try #require(operatorScreen(runs: [run], dispatcher: byLink, board: OperatorBoard(projects: ["6f00aa": "Storefront"]), now: noon).rows.first).changeThis == .available)
+        func change(board recorded: String?, open: OperatorBoard?) throws -> OperatorChangeThis {
+            let run = OperatorRun(id: "r", card: "CF-9001", project: "Storefront", repo: "acme/web", board: recorded, at: ago(5),
+                                  question: "q", outcome: .answered)
+            return try #require(operatorScreen(runs: [run], dispatcher: data, board: open, now: noon).rows.first).changeThis
+        }
+        let boardB = "5f00000000000000000000b2"
+        // Same board: on.
+        #expect(try change(board: boardA, open: OperatorBoard(id: boardA, cards: ["CF-9001"])) == .available)
+        // Same CF number, project and repo, but the run came from another board: off.
+        #expect(try change(board: boardA, open: OperatorBoard(id: boardB, cards: ["CF-9001"])) == .unavailable(elsewhere))
+        // A run without the board key: off, whatever is open.
+        #expect(try change(board: nil, open: OperatorBoard(id: boardA, cards: ["CF-9001"])) == .unavailable(elsewhere))
+        // Same board, but the card is not on it, or no board is open yet: off.
+        #expect(try change(board: boardA, open: OperatorBoard(id: boardA, cards: [])) == .unavailable(elsewhere))
+        #expect(try change(board: boardA, open: nil) == .unavailable(elsewhere))
+        // overrideProblem still comes first: a Done card on the same board is off with its reason.
+        let done = DispatcherData(cards: ["CF-9001": CardState(shortLink: "CF-9001", phase: .done)])
+        let row = try #require(operatorScreen(runs: [OperatorRun(id: "r", card: "CF-9001", project: "Storefront", board: boardA, at: ago(5), question: "q", outcome: .answered)],
+                                              dispatcher: done, board: OperatorBoard(id: boardA, cards: ["CF-9001"]), now: noon).rows.first)
+        #expect(row.changeThis == .unavailable(overrideProblem(card: "CF-9001", dispatcher: done)!))
+    }
 
-        // The runs file belongs to the standard dispatcher only; another dispatcher folder serves another board.
-        let home = URL(fileURLWithPath: "/Users/x")
-        #expect(operatorRunsBelong(toDispatcher: DispatcherFolder.standard(home: home), home: home))
-        #expect(!operatorRunsBelong(toDispatcher: "/Users/x/other-dispatcher", home: home))
-        #expect(!operatorRunsBelong(toDispatcher: DispatcherFolder.standard(home: URL(fileURLWithPath: "/Users/y")), home: home))
-        #expect(operatorRunsURL(home: home).deletingLastPathComponent().deletingLastPathComponent().path
-                == URL(fileURLWithPath: DispatcherFolder.standard(home: home)).deletingLastPathComponent().path)
+    @Test("F1 a board switch before sending posts nothing")
+    func f1SwitchBeforePost() async throws {
+        let data = DispatcherData(cards: ["CF-9001": CardState(shortLink: "CF-9001", phase: .building)])
+        let run = OperatorRun(id: "r", card: "CF-9001", project: "Storefront", board: boardA, at: ago(5), question: "q", outcome: .answered)
+        var open: OperatorBoard? = OperatorBoard(id: boardA, cards: ["CF-9001"])
+        func model() -> OperatorScreenModel { operatorScreen(runs: [run], dispatcher: data, board: open, now: noon) }
+        let shown = try #require(model().rows.first)
+        #expect(shown.changeThis == .available && operatorChangeStillOn(shown, in: model()))
+
+        // The same order as the app's sendOverride: access, then the check right before the POST, then the POST.
+        var posted: [String] = []
+        func send(access: () -> Void) {
+            access()
+            guard operatorChangeStillOn(shown, in: model()) else { return }
+            posted.append("override: x")
+        }
+        send { open = OperatorBoard(id: "5f00000000000000000000b2", cards: ["CF-9001"]) } // switched while getting access
+        #expect(posted.isEmpty)
+        send { open = nil } // the new board not read yet
+        #expect(posted.isEmpty)
+        open = OperatorBoard(id: boardA, cards: ["CF-9001"])
+        send {}
+        #expect(posted == ["override: x"])
+        // A row whose target changed meanwhile is not the one shown.
+        var moved = shown; moved.target = "other"
+        #expect(!operatorChangeStillOn(moved, in: model()))
     }
 }

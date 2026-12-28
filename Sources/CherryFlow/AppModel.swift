@@ -1610,13 +1610,15 @@ final class AppModel {
 
     /// Carries a typed answer's text to the builder after the dispatcher resumed the card to the checks, which pass it to nobody.
     /// Internal for CF-644's 'Change this'. True once the comment is on the card.
-    @discardableResult func sendOverride(_ card: String, _ text: String, title: String) async -> Bool {
+    /// `beforePost` is asked right before the POST; false posts nothing (CF-644: the Operator screen's board check).
+    @discardableResult func sendOverride(_ card: String, _ text: String, title: String, beforePost: () -> Bool = { true }) async -> Bool {
         guard let data = files.value else { overrideFailed(card, text, title, String(localized: "The dispatcher's files could not be read.", table: "AppMessages", bundle: .cherry)); return false }
         if let why = overrideProblem(card: card, dispatcher: data) { overrideFailed(card, text, title, why); return false }
         let source = detailSource, store = store
         do {
             let t = try await trelloAccess()
             guard source == detailSource else { return false } // nothing posted: the board changed before the POST
+            guard beforePost() else { return false } // nothing posted: the caller's check no longer holds
             let r = await Web.load(t.writer.comment(card: card, text: text), store: store)
             // CF-644 F3: a comment the store took is delivered, even if the board changed while it was on its way;
             // only the open board's views are left alone then.

@@ -65,32 +65,20 @@ func operatorTarget(_ card: String, dispatcher: DispatcherData) -> String? {
     return dispatcher.cards.filter { $0.value.shortLink == card }.keys.sorted().first
 }
 
-/// The cards of the board that is open now, by the dispatcher's key (or short link), with their project. A run's card
-/// number only means the same card on the board the run came from, so 'Change this' needs the card here, in the run's
-/// project.
+/// The board that is open now: its canonical id and its cards, by id and short link. A run's card number names a card
+/// only on the board the run recorded, so 'Change this' needs that board open with the card on it.
 public struct OperatorBoard: Equatable, Sendable {
-    public var projects: [String: String]
-    public init(projects: [String: String]) { self.projects = projects }
+    /// The canonical board id, as cards carry it in `idBoard`.
+    public var id: String
+    public var cards: Set<String>
+    public init(id: String, cards: Set<String>) { self.id = id; self.cards = cards }
 }
 
-/// Whether the runs file speaks for this dispatcher folder. Only the standard dispatcher writes
-/// `operator/runs.jsonl`, beside its own folder, so a run's card number means a card of that dispatcher's board and of
-/// no other.
-public func operatorRunsBelong(toDispatcher folder: String, home: URL) -> Bool {
-    folder == DispatcherFolder.standard(home: home)
-}
-
-/// Whether the run's card is the open board's card of that number: same project on the board, the same repo in the
-/// dispatcher's state when both name one, and on the dispatcher's board by the time of the run.
-func operatorSameCard(_ run: OperatorRun, target: String, dispatcher: DispatcherData, board: OperatorBoard?) -> Bool {
-    guard let board, board.projects[target] == run.project || board.projects[run.card] == run.project else { return false }
-    if let repo = run.repo, let known = dispatcher.cards[target]?.repo, repo.lowercased() != known.lowercased() { return false }
-    // The dispatcher must have had this card when the run took place: a card that came with a later board switch
-    // carries the same number but is not the run's card.
-    if let started = dispatcher.cards[target]?.startedAt, started <= run.at { return true }
-    // events.jsonl names a card by its id or its short link.
-    let names: Set<String> = [target, run.card, dispatcher.cards[target]?.shortLink].compactMap { $0 }.reduce(into: []) { $0.insert($1) }
-    return dispatcher.events.contains { names.contains($0.card) && $0.at <= run.at }
+/// Whether the run's card is this open board's card: the run recorded this board, and the card is on it. A run
+/// without `board` never is.
+func operatorSameCard(_ run: OperatorRun, target: String, board: OperatorBoard?) -> Bool {
+    guard let board, let recorded = run.board, recorded == board.id else { return false }
+    return board.cards.contains(target) || board.cards.contains(run.card)
 }
 
 /// The screen for these runs at `now`. `dispatcher` is nil when its files could not be read, and `board` when no board
@@ -103,7 +91,7 @@ public func operatorScreen(runs: [OperatorRun], dispatcher: DispatcherData?, boa
         if let dispatcher {
             if let why = overrideProblem(card: target, dispatcher: dispatcher) {
                 change = .unavailable(why)
-            } else if !operatorSameCard(run, target: target, dispatcher: dispatcher, board: board) {
+            } else if !operatorSameCard(run, target: target, board: board) {
                 change = .unavailable(coreText("This run's card is not on the board that is open now.", table: "Operator"))
             } else {
                 change = .available
@@ -147,6 +135,13 @@ private func overrideBody(_ text: String) -> String {
     let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard said.lowercased().hasPrefix("override:") else { return said }
     return String(said.dropFirst("override:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// Whether the row shown is still one 'Change this' may send now: the same run, built again from what is open, with the
+/// same target and still available. The app asks this right before the POST, so a board switch meanwhile posts nothing.
+public func operatorChangeStillOn(_ shown: OperatorScreenRow, in now: OperatorScreenModel) -> Bool {
+    guard let row = now.rows.first(where: { $0.id == shown.id }) else { return false }
+    return row.target == shown.target && row.card == shown.card && row.changeThis == .available
 }
 
 /// What 'Change this' sends for a row, or why it can't: the row's own reason first, then the text's.
