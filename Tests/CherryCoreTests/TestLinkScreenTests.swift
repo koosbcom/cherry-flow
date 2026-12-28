@@ -518,4 +518,34 @@ import Testing
         let costed = d.setTestLinkCost(id: Self.otherID, cost: .final(2))
         #expect(costed)
     }
+
+    // MARK: round 4
+
+    @Test("CF-632 F11 the 3 days count from when the link reached deleted, kept on the record, for retention and cost follow-up") func deletedAtCounts() throws {
+        var l = link(.deleting, cost: .pending)
+        l.deletingAt = ago(80 * 60)
+        var d = deliverable(l, decided: .approved)
+        let moved = d.applyTestLinkStatus(SandboxStatus(id: Self.linkID, state: .deleted), readAt: noon, now: noon)
+        #expect(moved)
+        let deleted = try #require(d.stages[1].testLink)
+        #expect(deleted.state == .deleted && deleted.deletedAt == noon)
+        #expect(testLinkCostFollowUntil(deleted) == noon.addingTimeInterval(72 * 3600))
+        // Saved and read back, the time is still there.
+        let decoded = try JSONDecoder().decode(TestLink.self, from: JSONEncoder().encode(deleted))
+        #expect(decoded.deletedAt == noon)
+        // Replaced a minute later, its pending cost record stays (hidden) for the 3 days from deleted.
+        var open = deliverable(deleted)
+        var fresh = link(.building); fresh.id = Self.otherID
+        _ = open.recordTestLink(fresh, now: noon.addingTimeInterval(60))
+        #expect(open.stages[1].outgoingTestLinks?.map { $0.id } == [Self.linkID])
+        var later = open
+        var newer = link(.building); newer.id = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
+        _ = later.recordTestLink(newer, now: noon.addingTimeInterval(72 * 3600 + 1))
+        #expect(!(later.stages[1].outgoingTestLinks ?? []).contains { $0.id == Self.linkID })
+        // The other ways a link reaches deleted keep the time too.
+        var marked = deliverable(link(.deleting), decided: .approved)
+        _ = marked.markTestLinkDeleted(id: Self.linkID, now: noon)
+        #expect(marked.stages[1].testLink?.deletedAt == noon)
+    }
 }
+
