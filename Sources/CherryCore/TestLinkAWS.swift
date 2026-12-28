@@ -338,12 +338,12 @@ public struct TestLinkCloud: Sendable {
     /// expiry just read, with no lease on it.
     func takeExtendLease(_ aws: TestLinkAWS, id: String, old: Any, to: Date, request: String, now: Date) throws {
         let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
-                               "--update-expression", "SET extendTo = :to, extendFrom = :old, extendRequest = :req, extendHolder = :req, extendLeaseUntil = :until",
+                               "--update-expression", "SET extendTo = :to, extendFrom = :old, extendRequest = :req, extendHolder = :req, extendLeaseUntil = :until, extendTokens = :tokens",
                                "--condition-expression",
                                "expiresAt = :old AND #status = :ready AND attribute_not_exists(deleteRun) AND attribute_not_exists(extendTo)",
                                "--expression-attribute-names", jsonText(["#status": "status"]),
                                "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":old": old, ":req": ["S": request],
-                                                                          ":ready": ["S": "ready"],
+                                                                          ":ready": ["S": "ready"], ":tokens": ["SS": [request]],
                                                                           ":until": ["N": epochText(now.addingTimeInterval(Self.extendLeaseSeconds))]])])
         guard result.status == 0 else {
             if result.err.contains("ConditionalCheckFailed") {
@@ -357,12 +357,12 @@ public struct TestLinkCloud: Sendable {
     /// extendRequest stays), always for the date already on it, on a ready item the reaper has not claimed. Losing it stops the run before that write.
     func holdExtendLease(_ aws: TestLinkAWS, id: String, to: Date, request: String, now: Date) throws {
         let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
-                               "--update-expression", "SET extendHolder = :me, extendLeaseUntil = :until",
+                               "--update-expression", "SET extendHolder = :me, extendLeaseUntil = :until ADD extendTokens :tokens",
                                "--condition-expression",
                                "extendTo = :to AND #status = :ready AND attribute_not_exists(deleteRun) AND (extendHolder = :me OR extendLeaseUntil < :now)",
                                "--expression-attribute-names", jsonText(["#status": "status"]),
                                "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":me": ["S": request], ":ready": ["S": "ready"],
-                                                                          ":now": ["N": epochText(now)],
+                                                                          ":now": ["N": epochText(now)], ":tokens": ["SS": [request]],
                                                                           ":until": ["N": epochText(now.addingTimeInterval(Self.extendLeaseSeconds))]])])
         guard result.status == 0 else {
             if result.err.contains("ConditionalCheckFailed") {
@@ -382,13 +382,17 @@ public struct TestLinkCloud: Sendable {
     /// expiresAt last, only while this run holds the lease; the lease goes, and both the request that fixed the date
     /// and this run's token join the extendDone set.
     func finishExtend(_ aws: TestLinkAWS, id: String, old: Any, to: Date, request: String, origin: String) throws {
+        // Every token that ever held this lease (extendTokens) joins extendDone, so any of them asked again gets the date
+        // back with nothing written. Read while this run holds the lease: a token is added only by a hold, which also
+        // makes it the holder, so the condition below fails if one was added since.
+        let tokens = try readItem(aws, id: id).map { SandboxItem(raw: $0).texts("extendTokens") } ?? []
         let result = aws.call(["dynamodb", "update-item", "--table-name", environment.sandboxesTable, "--key", jsonText(["id": ["S": id]]),
                                "--update-expression",
-                               "SET expiresAt = :to REMOVE extendTo, extendFrom, extendRequest, extendHolder, extendLeaseUntil ADD extendDone :done",
+                               "SET expiresAt = :to REMOVE extendTo, extendFrom, extendRequest, extendHolder, extendLeaseUntil, extendTokens ADD extendDone :done",
                                "--condition-expression", "extendHolder = :me AND expiresAt = :old AND #status = :ready AND attribute_not_exists(deleteRun)",
                                "--expression-attribute-names", jsonText(["#status": "status"]),
                                "--expression-attribute-values", jsonText([":to": ["N": epochText(to)], ":old": old, ":me": ["S": request],
-                                                                          ":done": ["SS": Array(Set([origin, request])).sorted()],
+                                                                          ":done": ["SS": Set(tokens + [origin, request]).sorted()],
                                                                           ":ready": ["S": "ready"]])])
         if result.status == 0 { return }
         // Another run finishing the same lease got there first: the date stands.
@@ -486,9 +490,9 @@ public struct TestLinkCloud: Sendable {
             guard var entry = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else {
                 throw TestLinkError("The access KeyValueStore entry of \(id) is not a JSON object, so it was left as it is.")
             }
-            // exp only as an exact whole number (a JSON number, Int(exactly:)); anything else is refused and left as it is.
-            struct Exp: Decodable { var exp: Double }
-            guard let read = try? JSONDecoder().decode(Exp.self, from: Data(text.utf8)), let current = Int(exactly: read.exp) else {
+            // exp only as an exact whole number, read from the JSON text as written (never through a Double, which rounds);
+            // a fraction, any other type, a duplicate or a value outside Int is refused and the entry left as it is.
+            guard let current = exactJSONInteger(topLevelJSONValue(text, key: "exp")) else {
                 throw TestLinkError("The access KeyValueStore entry of \(id) has no whole-number exp, so it was left as it is.")
             }
             if current > Int(to.timeIntervalSince1970) {
@@ -632,6 +636,70 @@ public struct TestLinkCloud: Sendable {
     }
 
     func checkID(_ id: String) throws { guard validTestLinkID(id) else { throw notFound(id) } }
+}
+
+/// The raw text of `key`'s value in a top-level JSON object, as written; nil when absent, repeated or unreadable.
+/// Strings (with their escapes) and nested values are skipped whole, so a key's name inside a string never matches.
+func topLevelJSONValue(_ text: String, key: String) -> String? {
+    let b = Array(text.utf8)
+    var i = 0
+    func skipSpace() { while i < b.count, [0x20, 0x09, 0x0A, 0x0D].contains(b[i]) { i += 1 } }
+    /// Moves past one JSON string starting at `i` (a quote); returns its raw bytes, quotes included.
+    func string() -> ArraySlice<UInt8>? {
+        guard i < b.count, b[i] == 0x22 else { return nil }
+        let start = i
+        i += 1
+        while i < b.count, b[i] != 0x22 { i += b[i] == 0x5C ? 2 : 1 }
+        guard i < b.count else { return nil }
+        i += 1
+        return b[start..<i]
+    }
+    skipSpace()
+    guard i < b.count, b[i] == 0x7B else { return nil }
+    i += 1
+    var found: String?
+    while true {
+        skipSpace()
+        if i < b.count, b[i] == 0x7D { return found }
+        guard let rawKey = string(), let name = (try? JSONSerialization.jsonObject(with: Data([0x5B] + rawKey + [0x5D]))) as? [String],
+              name.count == 1 else { return nil }
+        skipSpace()
+        guard i < b.count, b[i] == 0x3A else { return nil }
+        i += 1
+        skipSpace()
+        let start = i
+        var depth = 0
+        while i < b.count {
+            let c = b[i]
+            if c == 0x22 { guard string() != nil else { return nil }; continue }
+            if c == 0x7B || c == 0x5B { depth += 1 } else if c == 0x7D || c == 0x5D {
+                if depth == 0 { break }
+                depth -= 1
+            } else if c == 0x2C, depth == 0 { break }
+            i += 1
+        }
+        guard i < b.count else { return nil }
+        let raw = String(decoding: b[start..<i], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if name[0] == key {
+            guard found == nil else { return nil }
+            found = raw
+        }
+        if b[i] == 0x2C { i += 1 }
+    }
+}
+
+/// The whole number a JSON number literal spells exactly (`1796904000`, `1796904000.0`, `1.796904e9`), or nil for a
+/// fraction, anything that is not a number literal, or a value outside Int. Exact: digits are compared, never rounded.
+func exactJSONInteger(_ literal: String?) -> Int? {
+    guard let literal, let m = literal.wholeMatch(of: #/(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?/#) else { return nil }
+    var digits = Array(String(m.2) + String(m.3 ?? ""))
+    guard let written = Int(m.4.map(String.init) ?? "0") ?? nil, abs(written) < 100_000 else { return nil }
+    var exponent = written - (m.3?.count ?? 0)
+    while digits.count > 1, digits.last == "0" { digits.removeLast(); exponent += 1 }
+    while digits.count > 1, digits.first == "0" { digits.removeFirst() }
+    if digits == ["0"] { return 0 }
+    guard exponent >= 0, digits.count + exponent <= 19 else { return nil }
+    return Int(String(m.1) + String(digits) + String(repeating: "0", count: exponent))
 }
 
 /// A run that lost the race to a later extend: nothing is moved back.
