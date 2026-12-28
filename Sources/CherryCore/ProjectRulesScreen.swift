@@ -16,6 +16,8 @@ public struct ProjectRulesScreen: Sendable {
     public var autoMergeFeature = false
     public var refactor = false
     public var lint = false
+    /// CF-642: the Operator answers technical decisions on this project's cards; off until turned on here.
+    public var `operator` = false
     public var text = ""
     /// What went wrong with the last save, for the screen.
     public private(set) var problem: String?
@@ -47,6 +49,7 @@ public struct ProjectRulesScreen: Sendable {
         autoMergeFeature = rules?.autoMergeFeature ?? false
         refactor = rules?.refactor ?? false
         lint = rules?.lint ?? false
+        `operator` = rules?.operator ?? false
         text = rules?.text ?? ""
     }
 
@@ -62,7 +65,8 @@ public struct ProjectRulesScreen: Sendable {
     public var canSave: Bool {
         let base = saved ?? ProjectRules()
         return blocking.isEmpty && (release != base.release || autoMerge != base.autoMerge || refactor != base.refactor
-            || autoMergeFeature != base.autoMergeFeature || lint != base.lint || text != base.text)
+            || autoMergeFeature != base.autoMergeFeature || lint != base.lint
+            || `operator` != base.operator || text != base.text)
     }
 
     /// Writes this project's rules only; other projects in the file are read again and kept. A rule turned on stamps its
@@ -72,14 +76,22 @@ public struct ProjectRulesScreen: Sendable {
         var written: ProjectRules?
         do {
             try changeProjectRules(url: url, missingFile: .create) { book in
-                var rules = book[project] ?? ProjectRules()
+                let before = book[project]
+                var rules = before ?? ProjectRules()
                 rules.setRelease(release, now: now)
                 rules.setAutoMerge(autoMerge, now: now)
                 rules.setAutoMergeFeature(autoMergeFeature, now: now)
                 rules.setRefactor(refactor, now: now)
                 rules.setLint(lint, now: now)
+                rules.setOperator(`operator`, now: now)
                 rules.text = text
-                book[project] = rules
+                if rules.isEmpty, before?.operator == true {
+                    // CF-642 F1: turning the Operator off is written as `operator: false`, even when nothing else is left,
+                    // so the dispatcher reads it off instead of finding the project gone.
+                    book.rules[project] = rules
+                } else {
+                    book[project] = rules
+                }
                 written = book[project]
             }
         } catch {

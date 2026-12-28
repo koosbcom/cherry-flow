@@ -62,6 +62,23 @@
         }
       }
     },
+    "Answers technical questions on cards with evidence. Decisions that are yours come to Decisions with a recommendation." : {
+      "comment" : "Rules… sheet: what the Operator switch does.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Answers technical questions on cards with evidence. Decisions that are yours come to Decisions with a recommendation."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Responde as perguntas técnicas dos cards com provas. As decisões que são suas chegam em Decisões com recomendação."
+          }
+        }
+      }
+    },
     "Auto-merge" : {
       "comment" : "Rules… sheet: switch for the auto-merge rule.",
       "localizations" : {
@@ -268,6 +285,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sem release: %@"
+          }
+        }
+      }
+    },
+    "Operator answers technical decisions" : {
+      "comment" : "Rules… sheet: switch for letting the Operator answer technical decisions on the project's cards.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Operator answers technical decisions"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Operator responde decisões técnicas"
           }
         }
       }
