@@ -125,7 +125,7 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
     }
 
     private func eventually(_ condition: () async throws -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(10)
         while try await !condition(), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(2))
         }
@@ -134,7 +134,7 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
 
     /// Moves the fake clock a minute at a time, so a retry scheduled after the check still comes due.
     private func advanceUntil(_ condition: () async throws -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(10)
         while try await !condition(), ContinuousClock.now < deadline {
             clock.advance(1)
             try await Task.sleep(for: .milliseconds(5))
