@@ -65,7 +65,7 @@ public struct ProcessRunner: CommandRunner {
         p.standardOutput = out
         p.standardError = stderr.map { $0 as Any } ?? err
         p.standardInput = stdin
-        do { try p.run() } catch { return CommandResult(status: 127, out: "", err: "\(error)") }
+        do { try launch(p) } catch { return CommandResult(status: 127, out: "", err: "\(error)") }
         let o = out.fileHandleForReading.readDataToEndOfFile()
         let e: Data
         if let stderr {

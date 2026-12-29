@@ -735,13 +735,8 @@ private final class FakeMac: CommandRunner, ToolDownloader, ConnectivityProbe, S
         if FileManager.default.isExecutableFile(atPath: args[0]) { return real.run(args, in: dir) }
         let folder = "gh_2.63.0_macOS_arm64"
         if args[0] == "/usr/bin/zipinfo" { return CommandResult(status: 0, out: "\(folder)/\n\(folder)/bin/\n\(folder)/bin/gh\n", err: "") }
-        let into = URL(fileURLWithPath: args[args.count - 1]).appendingPathComponent(folder)
-        do {
-            try FileManager.default.copyItem(at: fixtures.appendingPathComponent(folder), to: into)
-            return Self.ok
-        } catch {
-            return CommandResult(status: 1, out: "", err: "")
-        }
+        // `cp`, not `copyItem`: on Linux that one fails when it cannot keep the group of the checked-out files.
+        return real.run(["/bin/cp", "-R", fixtures.appendingPathComponent(folder).path, args[args.count - 1]], in: dir)
     }
 
     /// `-p` fails until the person finishes Apple's window, which takes one check after `--install`.

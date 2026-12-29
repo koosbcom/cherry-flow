@@ -276,12 +276,8 @@ private final class TestModeMac: ToolDownloader, ConnectivityProbe, Sendable {
             if FileManager.default.isExecutableFile(atPath: program) { return real.run(args, in: dir) }
             let folder = "gh_2.63.0_macOS_arm64"
             if program == "/usr/bin/zipinfo" { return CommandResult(status: 0, out: "\(folder)/\n\(folder)/bin/\n\(folder)/bin/gh\n", err: "") }
-            do {
-                try FileManager.default.copyItem(at: fixtures.appendingPathComponent(folder), to: URL(fileURLWithPath: args[args.count - 1]).appendingPathComponent(folder))
-                return Self.ok
-            } catch {
-                return CommandResult(status: 1, out: "", err: "")
-            }
+            // `cp`, not `copyItem`: on Linux that one fails when it cannot keep the group of the checked-out files.
+            return real.run(["/bin/cp", "-R", fixtures.appendingPathComponent(folder).path, args[args.count - 1]], in: dir)
         case "/usr/bin/codesign": return Self.ok
         case "/usr/bin/xattr": return rest.first == "-p" ? CommandResult(status: 1, out: "", err: "") : Self.ok
         case "/usr/bin/xcode-select":
@@ -794,7 +790,8 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac, windows: Windows = Wi
         let box = try Sandbox()
         defer { box.remove() }
         try box.mode.create()
-        try FileManager.default.removeItem(at: box.mode.home)
+        // Moved aside, not deleted: Linux gives a deleted folder's inode to the next one.
+        try FileManager.default.moveItem(at: box.mode.home, to: box.base.appendingPathComponent("first-run", isDirectory: true))
         try FileManager.default.createDirectory(at: box.mode.home, withIntermediateDirectories: false)
         try Data("other".utf8).write(to: box.mode.home.appendingPathComponent("other.txt"))
         #expect(throws: (any Error).self) { try box.mode.deleteTestData() }

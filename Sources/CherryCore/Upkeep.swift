@@ -101,7 +101,7 @@ public func runTool(_ executable: String, _ arguments: [String], timeout: TimeIn
     }
     let o = Read(), e = Read(), oh = out.fileHandleForReading, eh = err.fileHandleForReading
     o.follow(oh); e.follow(eh)
-    do { try p.run() } catch { o.stop(oh); e.stop(eh); return CommandResult(status: 127, out: "", err: "") }
+    do { try launch(p) } catch { o.stop(oh); e.stop(eh); return CommandResult(status: 127, out: "", err: "") }
     let pid = p.processIdentifier
     func signal(_ sig: Int32) { _ = getpgid(pid) == pid ? kill(-pid, sig) : kill(pid, sig) }
     let deadline = DispatchTime.now() + timeout

@@ -195,7 +195,7 @@ public struct ProcessJudgeRunner: JudgeRunner {
         p.standardError = err
         let done = DispatchSemaphore(value: 0)
         p.terminationHandler = { _ in done.signal() }
-        do { try p.run() } catch {
+        do { try launch(p) } catch {
             return .finished(CommandResult(status: 127, out: "", err: "could not start the judge: \(error.localizedDescription)"))
         }
         let box = Box(), readers = DispatchGroup()

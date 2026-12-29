@@ -497,8 +497,7 @@ public final class LiveLoginProcess: LoginProcess {
         process.standardError = output
         process.standardInput = input
         let buffer = Mutex(Data())
-        output.fileHandleForReading.readabilityHandler = { handle in
-            let chunk = handle.availableData
+        let take: @Sendable (Data) -> Void = { chunk in
             let lines: [String] = buffer.withLock { pending in
                 if chunk.isEmpty {
                     defer { pending.removeAll() }
@@ -513,11 +512,17 @@ public final class LiveLoginProcess: LoginProcess {
                 return found
             }
             for line in lines where !line.isEmpty { continuation.yield(line) }
+        }
+        #if canImport(Darwin)
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            take(chunk)
             if chunk.isEmpty {
                 handle.readabilityHandler = nil
                 continuation.finish()
             }
         }
+        #endif
         process.terminationHandler = { [weak self] ended in
             self?.state.withLock { $0.exit = ended.terminationStatus }
         }
@@ -532,7 +537,7 @@ public final class LiveLoginProcess: LoginProcess {
                 $0.process = process
                 $0.input = input.fileHandleForWriting
             }
-            try process.run()
+            try launch(process)
         } catch {
             output.fileHandleForReading.readabilityHandler = nil
             state.withLock { $0.exit = 127 }
@@ -542,6 +547,18 @@ public final class LiveLoginProcess: LoginProcess {
         // and a write fails cleanly once it closes its input.
         try? output.fileHandleForWriting.close()
         try? input.fileHandleForReading.close()
+        #if !canImport(Darwin)
+        // On Linux a readability handler can miss the end of output while other processes start, and the stream never ends.
+        let reader = output.fileHandleForReading
+        Thread.detachNewThread {
+            while true {
+                let chunk = reader.availableData
+                take(chunk)
+                if chunk.isEmpty { break }
+            }
+            continuation.finish()
+        }
+        #endif
         return stream
     }
 
