@@ -58,7 +58,8 @@ public struct AgentTranscript: Sendable {
         if joinsText, case .message(let current)? = lines.last?.content {
             lines[lines.count - 1].content = .message(current + text)
         } else {
-            lines.append(Line(id: seq, content: .message(text)))
+            // The blank line between two messages is not shown when a tool call already separates them.
+            lines.append(Line(id: seq, content: .message(String(text.drop { $0.isNewline }))))
         }
         joinsText = true
     }

@@ -25,6 +25,24 @@ import Testing
         #expect(transcript.cursor == 5)
     }
 
+    @Test("the blank line between two messages shows as a paragraph, and never at the top of a line after a tool")
+    func messagesOfOneTurn() {
+        var transcript = AgentTranscript()
+        transcript.append([
+            event(1, "text", "Reading."),
+            event(2, "text", "\n\nStill reading."),
+            event(3, "tool", "Read the manifest", #"{"name":"Read"}"#),
+            event(4, "text", "\n\nF1: FIXED"),
+            event(5, "turnEnded", "Reading.\n\nStill reading.\n\nF1: FIXED", #"{"isError":false}"#)
+        ])
+        #expect(transcript.lines.map(\.content) == [
+            .message("Reading.\n\nStill reading."),
+            .tool(name: "Read", summary: "Read the manifest"),
+            .message("F1: FIXED"),
+            .turnEnded(nil)
+        ])
+    }
+
     @Test("S3 only a pending request enables answering and only active states allow stopping",
           arguments: ["running", "waiting", "idle", "error"], [true, false])
     func controls(state: String, hasPending: Bool) {

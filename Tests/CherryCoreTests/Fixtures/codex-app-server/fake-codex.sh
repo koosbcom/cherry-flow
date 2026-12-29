@@ -76,6 +76,12 @@ while IFS= read -r line; do
                     ;;
                 quota*) finish failed '{"message":"Usage limit reached","codexErrorInfo":"usageLimitExceeded"}' ;;
                 interrupt | signal) notify item/agentMessage/delta ;;
+                two-messages)
+                    delta 's/Working/Checks done./'
+                    delta 's/Working/F1: /; s/sample-message/new-message/'
+                    delta 's/Working/FIXED/; s/sample-message/new-message/'
+                    finish
+                    ;;
                 *)
                     if [[ "$scenario" == marker* && $turns == 1 ]]; then
                         delta 's/Working/Pick a shape.\\nQUES/'
