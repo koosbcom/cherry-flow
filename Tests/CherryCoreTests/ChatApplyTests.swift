@@ -540,7 +540,7 @@ import Testing
 
     @Test("State transitions persist to ChatProposalStore when configured across multiple turns")
     func stateTransitionsPersistToStoreAcrossTurns() throws {
-        let support = FileManager.default.temporaryDirectory
+        let support = testTemp
             .appendingPathComponent("cherry-chat-apply-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: support) }

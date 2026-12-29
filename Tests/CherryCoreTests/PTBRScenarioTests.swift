@@ -460,7 +460,7 @@ private func fixture(_ path: String) throws -> String {
         // Its vault notes: the new ones in pt-BR, the English ones already there untouched.
         let saved = draft.createdDeliverable(rollout: ids["D4"], stageCards: [:], settings: nil, at: noon)
         #expect(saved.language == .ptBR)
-        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("cf229-\(UUID().uuidString)", isDirectory: true)
+        let vault = testTemp.appendingPathComponent("cf229-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: vault) }
         let fs = LocalVaultFiles()
         for folder in ["Features", "Cards"] { try fs.createFolder(vault.appendingPathComponent(folder, isDirectory: true)) }

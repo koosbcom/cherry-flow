@@ -16,7 +16,7 @@ private final class Runner: CommandRunner, @unchecked Sendable {
 }
 
 private func temp(_ n: String) throws -> URL {
-    let u = FileManager.default.temporaryDirectory.appendingPathComponent("atk-\(n)-\(UUID().uuidString)", isDirectory: true)
+    let u = testTemp.appendingPathComponent("atk-\(n)-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u
 }
 @discardableResult private func git(_ args: String..., in dir: URL) -> CommandResult { ProcessRunner().run(["git"] + args, in: dir) }

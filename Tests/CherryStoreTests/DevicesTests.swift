@@ -14,7 +14,7 @@ import CryptoKit
 // Per-device bearer tokens for CherryAgent (spec: specs/step-3b-agent.md). Every sample is invented.
 
 private func tempFolder() throws -> URL {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-dev-\(UUID().uuidString.prefix(8))")
+    let dir = testTemp.appendingPathComponent("cf-dev-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
 }

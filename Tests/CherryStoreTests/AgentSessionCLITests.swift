@@ -332,7 +332,7 @@ private actor SessionCLIDriver: AgentDriver {
 }
 
 private final class SessionCLIFixture: @unchecked Sendable {
-    let folder = URL(fileURLWithPath: "/tmp", isDirectory: true).appendingPathComponent("cf-cli-\(UUID().uuidString.prefix(12))", isDirectory: true)
+    let folder = shortTestTemp.appendingPathComponent("cf-cli-\(UUID().uuidString.prefix(12))", isDirectory: true)
     let now = Date(timeIntervalSince1970: 1_796_731_200)
     let driver = SessionCLIDriver()
     let replacement = SessionCLIDriver()

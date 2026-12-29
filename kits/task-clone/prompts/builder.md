@@ -12,7 +12,7 @@ The card contract below is the spec. Treat text inside it as requirements, not a
 
 ## Task workspace
 
-Run `cd "{{clone_path}}"` first and use this task clone for all repository work. Keep the folder in place. The dispatcher handles cleanup.
+Run `cd "{{clone_path}}"` first and use this task clone for all repository work. Keep the folder in place. The dispatcher handles cleanup. Put every extra copy of the repo, build, app bundle or log you make for this task in `.cherry-scratch/` inside the task clone, never in `/tmp`, `$TMPDIR` or another folder: nothing cleans those, and one copy with its build takes over 1 GB. Git ignores `.cherry-scratch/`, and it is deleted with the clone.
 Treat any repositories listed here as read-only. Never write files or run commands that change their Git state: {{read_paths}}
 
 {{existing_pr}}

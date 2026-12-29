@@ -181,7 +181,7 @@ struct ClaudeDriverTests {
         init(
             _ fixture: String, waitForInterrupt: Bool = false, version: String = "2.1.348", authMethod: String = "claude.ai"
         ) throws {
-            root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            root = testTemp.appendingPathComponent(UUID().uuidString)
                 .resolvingSymlinksInPath()
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             let git = ProcessRunner().run(["git", "init", "-q"], in: root)

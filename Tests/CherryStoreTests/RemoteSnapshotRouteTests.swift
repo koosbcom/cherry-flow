@@ -16,7 +16,7 @@ private func ms(_ minutesAgo: Double) -> Int { Int((noon.timeIntervalSince1970 -
 
 /// Short, so the socket path stays under the 104 bytes a Unix socket allows.
 private func tempFolder() throws -> URL {
-    let dir = URL(fileURLWithPath: "/tmp").appendingPathComponent("cf-rs-\(UUID().uuidString.prefix(8))")
+    let dir = shortTestTemp.appendingPathComponent("cf-rs-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
 }

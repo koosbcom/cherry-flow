@@ -70,7 +70,7 @@ private struct Setup {
     let claude: URL
 
     init(riskComment: Bool? = nil, language: RiskLanguage? = nil) throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cf328-\(UUID().uuidString)")
+        let root = testTemp.appendingPathComponent("cf328-\(UUID().uuidString)")
         dir = root.appendingPathComponent("dispatcher")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try #"{"repos":{"acme/orchard-web":{"autoMerge":true}}}"#.write(to: dir.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)

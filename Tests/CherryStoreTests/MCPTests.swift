@@ -122,7 +122,7 @@ private func text(_ reply: [String: Any]?) -> (String, Bool) {
     }
 
     @Test("M6 agentRequest talks HTTP on the socket") func socket() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-\(UUID().uuidString.prefix(8))")
+        let dir = testTemp.appendingPathComponent("cf-\(UUID().uuidString.prefix(8))")
         let path = dir.appendingPathComponent("a.sock").path
         let (store, _) = try agent()
         let server = try AgentServer(socket: path, router: Router(store: store, dispatcher: { nil }))

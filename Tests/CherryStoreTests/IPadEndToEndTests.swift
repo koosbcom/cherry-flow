@@ -50,7 +50,7 @@ private final class Hub: @unchecked Sendable {
     /// Starts `cherry-agent serve` on T, reads its port, imports the fixture board and pairs `e2e-ipad`.
     init() throws {
         // Short, so the socket path stays under the 104 bytes a Unix socket allows.
-        home = URL(fileURLWithPath: "/tmp").appendingPathComponent("cf-e2e-\(UUID().uuidString.prefix(8))")
+        home = shortTestTemp.appendingPathComponent("cf-e2e-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         try configure(served, ["serve", "--db", db, "--socket", home.appendingPathComponent("agent.sock").path,
                                "--remote-port", "0", "--dispatcher", fixtures.path])

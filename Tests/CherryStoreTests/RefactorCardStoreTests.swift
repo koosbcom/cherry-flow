@@ -8,7 +8,7 @@ import CherryCore
 
 @Suite struct RefactorCardStoreTests {
     @Test("S3 the refactor card is created in To Do with the project rules block and reads as a refactor card") func created() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cf470-\(UUID().uuidString)")
+        let folder = testTemp.appendingPathComponent("cf470-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let rulesURL = projectRulesURL(home: folder)
         var book = ProjectRulesBook()

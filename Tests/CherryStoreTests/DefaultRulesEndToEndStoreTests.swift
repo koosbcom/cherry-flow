@@ -32,7 +32,7 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
 
 /// A store in a temporary folder with To Do, Verifying and Done, the rules the screen saved, and the router in front of it.
 private struct Agent {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cf475-\(UUID().uuidString)")
+    let folder = testTemp.appendingPathComponent("cf475-\(UUID().uuidString)")
     let clock = Clock()
     let store: Store
     let router: Router

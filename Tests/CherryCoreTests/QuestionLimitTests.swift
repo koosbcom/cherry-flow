@@ -60,7 +60,7 @@ import Testing
     }
 
     @Test("CF-479 the limit is saved with the draft and read back after a restart") func persisted() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cf479-\(UUID().uuidString)")
+        let folder = testTemp.appendingPathComponent("cf479-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = featureDraftsFile(folder: folder, board: "Garden")
         var book = FeatureDrafts()

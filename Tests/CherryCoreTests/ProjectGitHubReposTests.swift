@@ -6,7 +6,7 @@ import Testing
     @Test("S2 migration copies the legacy project repos without changing its folder")
     func migratesLegacyProject() throws {
         let fm = FileManager.default
-        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = testTemp.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: folder) }
         let file = folder.appendingPathComponent("notes.txt")

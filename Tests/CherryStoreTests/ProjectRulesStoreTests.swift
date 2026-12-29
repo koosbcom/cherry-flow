@@ -9,7 +9,7 @@ private struct Rules {
     let store: Store, url: URL
 
     init() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cf407-\(UUID().uuidString)")
+        let folder = testTemp.appendingPathComponent("cf407-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         url = projectRulesURL(home: folder)
         store = try Store(path: ":memory:", projectRules: url)

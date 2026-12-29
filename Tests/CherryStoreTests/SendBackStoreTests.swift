@@ -59,7 +59,7 @@ private func list(_ s: Store) throws -> String? {
 
     @Test("CF-287 F12 the iPad hides an approval the Mac sent back, held or followed, and shows a newer ask") func remoteSentBack() throws {
         let s = try board()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-sb-\(UUID().uuidString.prefix(8))")
+        let dir = testTemp.appendingPathComponent("cf-sb-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let state = CardState(shortLink: "Aaaa1111", repo: "acme/garden", phase: .approval, builder: "thread-build-7", pr: pr, head: head)
@@ -120,7 +120,7 @@ private func list(_ s: Store) throws -> String? {
 
     @Test("CF-287 F4 a send-back's move depends on the clicked approval: a newer dispatcher ask refuses it and stays in Needs you") func moveDependsOnApproval() throws {
         let s = try board()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-sb-move-\(UUID().uuidString.prefix(8))")
+        let dir = testTemp.appendingPathComponent("cf-sb-move-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let state = CardState(shortLink: "Aaaa1111", repo: "acme/garden", phase: .approval, builder: "thread-build-7", pr: pr, head: "0a1b2c3d4e5f60718293a4b5c6d7e8f90112233")

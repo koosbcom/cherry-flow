@@ -12,7 +12,7 @@ import Darwin
 
 /// Short, so the socket path fits in sun_path.
 private func shortFolder() throws -> URL {
-    let dir = URL(fileURLWithPath: "/tmp").appendingPathComponent("cf-dm-\(UUID().uuidString.prefix(8))")
+    let dir = shortTestTemp.appendingPathComponent("cf-dm-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
 }

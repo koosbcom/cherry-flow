@@ -150,7 +150,7 @@ private let noReleases: ([String], CommandResult) = (["gh", "release", "list"], 
 
     @Test("S2 the ledger reads a missing file as empty and keeps what it saves")
     func ledgerFile() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("ledger-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("release-merges.json")
         #expect(ReleaseMergeLedger.load(url: url).entries.isEmpty)
@@ -284,7 +284,7 @@ private let noReleases: ([String], CommandResult) = (["gh", "release", "list"], 
         let gh = MergeGitHub()
         let prURL = URL(string: "https://github.com/acme/garden-app/pull/7")!
         gh.merge(7, shaA, ago(10))
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("ledger-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("release-merges.json")
         let job = ReleaseJob(card: "c1", shortLink: "s-c1", project: "Garden", repo: "acme/garden-app", pr: prURL, releaseSince: since)

@@ -22,7 +22,7 @@ private func fail(_ err: String) -> CommandResult { CommandResult(status: 1, out
 
 /// A temporary home with its own rules file and release locks, removed at the end of the test.
 private struct Home {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("cf415-\(UUID().uuidString)")
+    let root = testTemp.appendingPathComponent("cf415-\(UUID().uuidString)")
     var rules: URL { projectRulesURL(home: root) }
     var locks: URL { root.appendingPathComponent("release-locks") }
     func remove() { try? FileManager.default.removeItem(at: root) }

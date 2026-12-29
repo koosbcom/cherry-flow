@@ -42,6 +42,9 @@ const backup = (name) => name + ".before-task-clone";
 // The review prompts as the kit installed them before environment failures stopped counting as findings.
 const earlierReview = Object.fromEntries(["builder.md", "verifier.md", "verifierRecheck.md"].map((name) =>
   [name, readFileSync(new URL("fixtures/prompts-revision-1/" + name, import.meta.url), "utf8")]));
+// All four as the kit installed them before copies had a folder inside the task clone.
+const beforeScratch = Object.fromEntries(["builder.md", "verifier.md", "verifierRecheck.md", "stage.md"].map((name) =>
+  [name, readFileSync(new URL("fixtures/prompts-revision-2/" + name, import.meta.url), "utf8")]));
 // stage.md as the kit installed it before CF-566.
 const earlierStage = readFileSync(new URL("fixtures/stage-kit-revision-3.md", import.meta.url), "utf8");
 
@@ -132,19 +135,27 @@ test("apply upgrades the stage prompt an earlier kit installed and keeps the ori
   assert.equal(after[backup("stage.md")].text, originals["stage.md"]);
 });
 
-test("apply upgrades the review prompts an earlier kit installed and keeps the original backups", (t) => {
+for (const [label, earlier] of Object.entries({ "review prompts an earlier kit": earlierReview, "prompts the kit before .cherry-scratch": beforeScratch })) {
+test("apply upgrades the " + label + " installed and keeps the original backups", (t) => {
   const folder = fixture(t);
   assert.equal(install("apply", folder).status, 0);
-  for (const [name, source] of Object.entries(earlierReview)) writeFileSync(join(folder, name), source);
+  for (const [name, source] of Object.entries(earlier)) writeFileSync(join(folder, name), source);
 
   const applied = install("apply", folder);
   assert.equal(applied.status, 0, applied.stderr);
   const after = snapshot(folder);
-  for (const name of Object.keys(earlierReview)) {
+  for (const name of Object.keys(earlier)) {
     assert.equal(after[name].text, prompt(name));
     assert.equal(after[backup(name)].text, originals[name]);
   }
 });
+}
+
+for (const name of Object.keys(beforeScratch)) {
+  test(name + " keeps extra copies and builds inside the task clone", () => {
+    assert.match(prompt(name), /extra copy of the repo, build.* in `\.cherry-scratch\/` inside the task clone, never in `\/tmp`, `\$TMPDIR`/);
+  });
+}
 
 for (const name of ["verifier.md", "verifierRecheck.md"]) {
   test(name + " needs a cause and the builder's proof before a failing test stops being a finding", () => {

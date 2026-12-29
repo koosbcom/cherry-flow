@@ -23,6 +23,9 @@ public enum CloneKind: Equatable, Sendable {
     }
 }
 
+/// Where an agent puts extra copies of the repo and their builds. Git ignores it, so it goes with the clone and never counts as unsent work.
+let cloneScratchFolder = ".cherry-scratch"
+
 public var defaultCloneRoot: URL {
     defaultHome.appendingPathComponent("Library/Application Support/Cherry Flow/clones", isDirectory: true)
 }
@@ -208,6 +211,11 @@ public func createClone(kind: CloneKind, repo: String, root: URL = defaultCloneR
     guard result.status == 0, isRequestedClone(staged, repo: repo, tools: tools, runner: runner) else {
         return .failed(coreText("Could not clone %@. Check repository access, your network connection, and available disk space.", table: "TaskClone", repo))
     }
+
+    // Without this line the folder only looks like unsent work, so a failure to write it stops nothing.
+    let exclude = staged.appendingPathComponent(".git/info/exclude")
+    let patterns = (try? String(contentsOf: exclude, encoding: .utf8)) ?? ""
+    try? (patterns + "\n/\(cloneScratchFolder)/\n").write(to: exclude, atomically: true, encoding: .utf8)
 
     do {
         try files.moveItem(at: staged, to: path)

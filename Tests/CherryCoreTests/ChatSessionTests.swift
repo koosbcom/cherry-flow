@@ -91,7 +91,7 @@ private func echoReply(_ replyText: String, isError: Bool = false) -> @Sendable 
 }
 
 private func makeTempSupport() throws -> URL {
-    let base = FileManager.default.temporaryDirectory
+    let base = testTemp
         .appendingPathComponent("cherry-chat-session-tests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
     return base
