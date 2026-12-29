@@ -149,7 +149,7 @@ public final class LineProcess: Sendable {
         pthread_sigmask(SIG_SETMASK, &none, &before)
         defer { pthread_sigmask(SIG_SETMASK, &before, nil) }
         #endif
-        try process.run()
+        try launch(process)
     }
 
     public func writeLine(_ line: String) throws {

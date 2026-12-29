@@ -66,11 +66,11 @@ extension AppModel {
         changeProjectDraft { d in if let i = d.steps.firstIndex(where: { $0.id == id }) { d.steps[i].state = state } }
     }
 
-    /// GUI apps get a short PATH: git, gh, t3 and node live in Homebrew's folders, ~/.local/bin or the dispatcher's node folder.
+    /// GUI apps get a short PATH: git, gh, t3 and node are looked for in `toolSearchRoots` (app tools folder, ~/.local/bin, Homebrew).
     var setupRunner: ProcessRunner {
         var env = ProcessInfo.processInfo.environment
-        let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin").path
-        env["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", home, env["PATH"] ?? "/usr/bin:/bin"].joined(separator: ":")
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        env["PATH"] = toolSearchRoots(home: home, path: env["PATH"] ?? "/usr/bin:/bin", includeNpmGlobal: false).joined(separator: ":")
         return ProcessRunner(environment: env)
     }
 

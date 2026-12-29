@@ -73,8 +73,23 @@ import Testing
         }
         let issues = clonePreflight(kind: task, tools: tools, runner: runner)
         #expect(issues == [.notLoggedIn])
-        #expect(issues.first?.message.contains("gh auth login") == true)
+        #expect(issues.first?.message.contains("Provider setup") == true)
         #expect(issues.first?.message.contains("discard this output") == false)
+    }
+
+    @Test("CF-574 avisos sem comandos") func plainPreflightMessages() throws {
+        let issues: [ClonePreflightIssue] = [.missingGH, .missingGit, .notLoggedIn, .missingHelper, .gitVersionUnavailable, .oldGit("2.47.1")]
+        let commands = ["gh auth login", "gh auth setup-git", "brew install", "git --version"]
+        for language in ["en", "pt-BR"] {
+            let hook = try catalogHook(language)
+            for issue in issues {
+                let message = withCoreText(hook) { issue.message }
+                #expect(technicalWords(in: message) == [], "\(issue) \(language): \(message)")
+                #expect(!commands.contains { message.contains($0) }, "\(issue) \(language): \(message)")
+                #expect(message.contains(language == "en" ? "Provider setup" : "configuração dos provedores"), "\(issue) \(language): \(message)")
+            }
+        }
+        #expect(withCoreText(try catalogHook("pt-BR")) { ClonePreflightIssue.oldGit("2.47.1").message }.contains("2.47.1"))
     }
 
     @Test func helperIsRequiredOnlyForWritesAndOldGitOnlyWarns() throws {
@@ -95,7 +110,7 @@ import Testing
         #expect(clonePreflight(kind: .read(card: "C-1"), tools: tools, runner: runner) == [warning])
         #expect(clonePreflight(kind: .session(kind: .planner, id: "s-1"), tools: tools, runner: runner) == [warning])
         #expect(!warning.blocksClone)
-        #expect(warning.message.contains("2.50.1"))
+        #expect(warning.message.contains("2.49.0"))
     }
 
     @Test func timeoutLeavesRoomToRetryAndUnexpectedFolderIsPreserved() throws {

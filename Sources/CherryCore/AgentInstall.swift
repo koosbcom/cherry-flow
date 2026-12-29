@@ -84,7 +84,7 @@ public func installPlan(uid: Int, home: URL, appAgent: String, running: Installe
         .copy(from: appAgent, to: copy),
         .makeFolder((plist as NSString).deletingLastPathComponent),
         .makeFolder(logs),
-        .writePlist(path: plist, contents: agentPlist(label: label, program: copy, logs: logs)),
+        .writePlist(path: plist, contents: agentPlist(label: label, program: copy, logs: logs, home: home.path)),
         .bootstrap(domain: domain, plist: plist),
         .kickstart("\(domain)/\(label)"),
     ]
@@ -109,7 +109,7 @@ public func isLaunchdLabel(_ s: String) -> Bool {
 
 /// The LaunchAgent. PATH is the agent's own (CF-363), because launchd gives a job only /usr/bin:/bin:/usr/sbin:/sbin.
 /// --remote-port 47821 is where `tailscale serve` points for the iPad; it listens on 127.0.0.1 only.
-public func agentPlist(label: String, program: String, logs: String) -> String {
+public func agentPlist(label: String, program: String, logs: String, home: String) -> String {
     func s(_ v: String) -> String { "<string>\(xmlEscaped(v))</string>" }
     let log = (logs as NSString).appendingPathComponent("agent.log")
     return """
@@ -135,7 +135,7 @@ public func agentPlist(label: String, program: String, logs: String) -> String {
     \t<key>EnvironmentVariables</key>
     \t<dict>
     \t\t<key>PATH</key>
-    \t\t\(s(ToolPaths.agentPath))
+    \t\t\(s(ToolPaths.agentPath(home: home)))
     \t</dict>
     \t<key>StandardOutPath</key>
     \t\(s(log))
@@ -153,10 +153,10 @@ func xmlEscaped(_ s: String) -> String {
 }
 
 extension ToolPaths {
-    /// The PATH the agent runs with, from the standard roots alone (no lookups), so the plist is the same on every Mac.
-    public static var agentPath: String {
+    /// The PATH the agent runs with: `toolSearchRoots` without the shell's PATH (no lookups), then /bin.
+    public static func agentPath(home: String) -> String {
         var seen = Set<String>()
-        return (standardRoots + ["/bin"]).filter { seen.insert($0).inserted }.joined(separator: ":")
+        return (toolSearchRoots(home: home, path: "", includeNpmGlobal: false) + ["/bin"]).filter { seen.insert($0).inserted }.joined(separator: ":")
     }
 }
 

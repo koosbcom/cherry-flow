@@ -1,0 +1,3 @@
+#!/bin/sh
+# Invented Codex for the simple onboarding tests. The tests answer its commands; it is never run.
+echo "codex-cli 0.180.0"
