@@ -116,8 +116,8 @@ for file in dispatcher.mjs lib/engine.mjs lib/providers.mjs lib/overrides.mjs; d
 done
 ```
 
-The restored dispatcher does not import `lib/agents.mjs`. Keep the backups for
-another installation.
+The restored dispatcher does not import `lib/agents.mjs` or `lib/operator.mjs`.
+Keep the backups for another installation.
 
 ## Operator
 
@@ -257,6 +257,61 @@ While the Operator works on a question, the dispatcher keeps it quiet: the
 card's state holds `s.operator.until`, an absolute ISO 8601 time 60 minutes
 after the run started. A restart never extends it. After that time the question
 reaches the owner as before.
+
+### In the dispatcher
+
+The kit installs `operator.mjs` as `lib/operator.mjs`, as it installs
+`lib/agents.mjs`, and refuses to replace a `lib/operator.mjs` with other
+contents. The engine changes only where a question goes to the decider:
+
+- `decide()` reads the rule on every new question (`operatorOn` with the
+  card's repo and project). With the rule on, the decider's session starts with
+  `operatorPrompt` in place of the decider's prompt, and the card's state gets
+  `s.operator = { until, startedAt }`, saved together with the `deciding` phase,
+  so a restart from that checkpoint lands in `deciding` with its deadline.
+  Everything else is the decider's: `providers.pick("decider", …)`, the quota
+  wait, the `maxDecisions` and `maxRulings` caps (a question past the cap
+  reaches the owner without the Operator) and the session swap. The same
+  question started again, after a session swap or a quota retry, keeps its
+  window and does not count as a second decision.
+- The deadline holds on every path: the `deciding` step checks it first, a
+  quota retry of the same question checks it before starting a replacement,
+  and a reply is checked again after it is read. Past `until` (or with an
+  unreadable `until`), the session stops, any quota wait for the question ends,
+  and the question reaches Decisions as the plain question, as it does today.
+- When the session is idle, `parseOperator` reads its output. An answer is
+  posted as the `Operator answer:` comment (`formatAnswer`) and goes to the
+  waiting agent as a decider's `DECISION:` does (`Answer from the Operator:
+  <answer>`), so nothing is asked and the app notifies nothing. An escalation
+  goes to Decisions through the usual ask, whose text is the `formatEscalation`
+  block; the agent is not resumed. On Trello, an answer comment or an ask longer
+  than a comment has its longest fields cut (and, past that, its last evidence
+  items and options dropped), keeping every section in order; with CherryAgent
+  it goes whole. The run line keeps every field whole.
+- The end of a run is safe to replay. Its outcome is saved before anything is
+  posted, and each step (settle, comment, answer to the agent, ask) is saved as
+  it is done, so a restart finishes what is left and never reads the reply
+  again. A post that fails leaves the card in `deciding` to try again. The
+  answer to a native (`cf-`) agent is sent with the run id as its delivery ID
+  (`cherry-flow agent send --delivery ID`, through `t3.withDelivery` in
+  `lib/agents.mjs`). CherryAgent keeps the ID in the user event it saves
+  before delivery, and when that session already has a user event with the ID
+  it answers ok and sends nothing. So the dispatcher sends again after a
+  restart or a lost reply, and the card moves on only after an ok. Threads
+  that are not `cf-` are sent as before, without the ID.
+- Every run that ends writes one line to `operator/runs.jsonl` with `appendRun`,
+  never two with the same `id`: `answered`, `escalated`, `timedOut`, or `failed`
+  when the session fails or the question leaves the Operator another way (a
+  replacement interrupted by a restart, an override), which is recorded in the
+  same step. A session swap is not an end, so a swapped run writes one line.
+  The line carries `board`, the card's `idBoard`, when the card has one. A
+  write that fails is logged and never stops the card.
+- Each tick runs `pruneRuns`, which works at most once per local day.
+
+With the rule off, none of this runs: the same question gives the same
+comments, state and agent calls as the engine without the Operator. The engine
+reads the rule and the runs under `~/Library/Application Support/Cherry Flow`;
+tests set `cfg.supportDir` instead.
 
 ## Tests
 
