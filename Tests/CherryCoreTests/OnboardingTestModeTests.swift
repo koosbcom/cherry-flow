@@ -938,6 +938,22 @@ private func fullFakeRun(_ box: Sandbox, mac: TestModeMac, windows: Windows = Wi
         #expect(FileManager.default.fileExists(atPath: decoyRun.appendingPathComponent("keep.txt").path))
     }
 
+    @Test("CF-650 F1 a run replaced by another folder after the identity check is never removed in its place")
+    func runReplacedAfterCheck() throws {
+        let box = try Sandbox()
+        defer { box.remove() }
+        var mode = box.mode
+        try mode.create()
+        let home = mode.home, aside = box.base.appendingPathComponent("aside-run", isDirectory: true)
+        // The checked run moves away and an empty folder takes its name.
+        mode.racing = {
+            try? FileManager.default.moveItem(at: home, to: aside)
+            try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+        }
+        #expect(throws: (any Error).self) { try mode.deleteTestData() }
+        #expect(FileManager.default.fileExists(atPath: home.path))
+    }
+
     #if os(macOS) || os(Linux)
     /// A real sign-in command that, once stopped, takes a moment to exit and writes into the test home on its way out.
     /// Perl sets its own handler: a shell cannot trap SIGTERM when the test runner starts it with the signal ignored.
