@@ -547,4 +547,40 @@ import Testing
         _ = marked.markTestLinkDeleted(id: Self.linkID, now: noon)
         #expect(marked.stages[1].testLink?.deletedAt == noon)
     }
+
+    // MARK: round 6
+
+    @Test("CF-632 F1 dev approved while a deploy runs: the late link's delete fails and the approved dev stage shows the reason and Try again")
+    func lateDeployDeleteFailsAfterApproval() throws {
+        // The deploy is still running: no link on the dev stage yet when he approves.
+        var (book, id) = bookAwaitingDev(link(.ready))
+        book.change(id) { $0.stages[1].testLink = nil }
+        #expect(book.deliverables[0].awaiting?.kind == .dev)
+        // As AppModel.approveStage does it, in one change: pick the link (none yet), then record the approval.
+        let picked = book.deliverables[0].awaiting.flatMap(testLinkToDeleteOnApproval)
+        book.approveStage(id, pins: Self.pins, link: nil, now: noon)
+        #expect(picked == nil)
+        #expect(book.deliverables[0].stages[1].decided == .approved)
+        // The deploy finishes: recordDeployed keeps it on the stage as deleting and hands it to tearDownTestLink.
+        var late = link(.building); late.id = Self.otherID
+        var kept = true
+        book.change(id) { kept = $0.recordTestLink(late, now: noon.addingTimeInterval(60)) }
+        #expect(!kept)
+        // runTestLinkDelete: the account refuses the delete.
+        var failed = false
+        book.change(id) { failed = $0.markTestLinkDeleteFailed(id: Self.otherID, reason: "The reaper could not be started.", now: noon.addingTimeInterval(61)) }
+        #expect(failed)
+        let stage = book.deliverables[0].stages[1]
+        #expect(stage.decided == .approved)
+        let s = try #require(testLinkScreen(stage, currentPins: Self.pins, hasEnvironment: true, now: noon.addingTimeInterval(62)))
+        // The panel draws each previous link that is not deleting with its reason and a Try again button.
+        #expect(s.previous == [TestLinkScreen.Previous(id: Self.otherID, deleting: false, failure: "The reaper could not be started.")])
+        #expect(s.isError)
+        // Try again (deleteTestLink with that link's id) starts the delete again.
+        var again = false
+        book.change(id) { again = $0.startTestLinkDelete(id: Self.otherID, now: noon.addingTimeInterval(120)) }
+        #expect(again)
+        #expect(book.deliverables[0].stages[1].outgoingTestLinks?.first?.state == .deleting)
+    }
 }
+
