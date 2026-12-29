@@ -14,6 +14,9 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
   const cardRc = () => cfg.repo;
   const rcOf = () => cfg.repo;
   const decisionsOf = async () => "none";
+  // Like the real engine's fill(prompts.decider, { kind, ask, findings, decisions }): the decider is given the question.
+  const deciderPrompt = ({ kind, ask, findings, decisions }) =>
+    `A card's agent asked a question (${kind}):\n${ask}\n\nReview findings:\n${findings || "none"}\n\nDecisions already made:\n${decisions}`;
   const enter = (s, phase) => { log({ card: s.shortLink, from: s.phase, to: phase }); s.phase = phase; s.phaseAt = now(); };
   const pi34Scoped = (s) => s.pi34 === true;
   async function removeTaskClone(card, s) { if (s.clone) s.removedClones = [...(s.removedClones || []), s.clone]; delete s.clone; }
@@ -69,7 +72,7 @@ export function makeEngine({ cfg, state, t3, trello, now = Date.now, log = () =>
     const decisions = await decisionsOf(card);
     const tid = await act(`start decider ${s.shortLink}`, () => t3.start({
       project: rc.t3Project, title: `DSP ${s.shortLink} decide`, provider: who.provider,
-      prompt: decisions,
+      prompt: deciderPrompt({ kind, ask, findings, decisions }),
     }));
     if (!tid) return; // dry-run
     if (ruling) s.rulings = (s.rulings || 0) + 1; else s.decisions = (s.decisions || 0) + 1;

@@ -201,6 +201,8 @@ const operatorFixtures = here("../../Tests/CherryCoreTests/Fixtures/operator/");
 const BOARD = "5f00000000000000000000a1";
 const T0 = Date.parse("2026-12-28T10:00:00.000Z");
 const MINUTE = 60 * 1000;
+// HOME as the process started with it; every Operator case must find it again, never a case's deleted fixture.
+const processHome = process.env.HOME;
 
 function matchesFixture(name, actual) {
   const path = join(operatorFixtures, name);
@@ -211,6 +213,7 @@ function matchesFixture(name, actual) {
 // A fake CherryAgent CLI: each call is logged with the text of its prompt file. `new` opens cf-decider-<n>; a thread is
 // idle once the test gives it a reply; a send whose delivery ID the thread already has sends nothing, as CherryAgent does.
 async function operatorSetup(t, { rules } = {}) {
+  assert.equal(process.env.HOME, processHome, "an earlier case left HOME pointing at its fixture");
   const dir = mkdtempSync(join(tmpdir(), "cf-operator-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   cpSync(here("fixtures/"), dir, { recursive: true });
@@ -334,7 +337,8 @@ test("S4 decider ends with DECISION or ESCALATE", async (t) => {
     ["ESCALATE", "Basil needs a new seed vendor, which costs money.\nESCALATE: a paid vendor; I recommend thyme."],
     ["neither word", "I could not run gh pr diff."],
   ];
-  for (const [name, reply] of replies) {
+  // Each case is its own subtest, so its fixture and HOME are cleaned up before the next one starts.
+  for (const [name, reply] of replies) await t.test(name, async (t) => {
     const f = await operatorSetup(t);
     const { card, s } = f.card("CF-9100");
     await f.engine.decide(card, s, "Builder asks: thyme or basil?", { to: "building" });
@@ -344,6 +348,7 @@ test("S4 decider ends with DECISION or ESCALATE", async (t) => {
     assert.ok(start.args.includes("--role=decider") && start.args.includes("--card=CF-9100"), name);
     assert.equal(start.args[start.args.indexOf("--cwd") + 1], f.dir, `${name}: in the card's task clone`);
     assert.ok(!start.prompt.includes("You are the Operator."), `${name}: the decider's own prompt without the rule`);
+    assert.ok(start.prompt.includes("Builder asks: thyme or basil?"), `${name}: the decider is given the builder's question before it answers`);
     assert.ok(f.comments.includes("Decider started on: Builder asks: thyme or basil? (T3 thread cf-decider-1)."), name);
 
     await f.engine.step(card, s, {});
@@ -368,7 +373,7 @@ test("S4 decider ends with DECISION or ESCALATE", async (t) => {
       assert.deepEqual(sends, [], `${name}: the builder waits for the owner`);
     }
     assert.equal(f.runsText(), "", `${name}: no Operator run without the rule`);
-  }
+  });
 });
 
 test("S1 technical question answered without notification", async (t) => {
@@ -412,25 +417,28 @@ Evidence:
 test("S1 with the rule off, a technical question takes today's decider path", async (t) => {
   for (const rules of [undefined, JSON.stringify({ "Garden Office": { ...JSON.parse(rulesOn())["Garden Office"], operator: false } })]) {
     const name = rules ? "rule off" : "no rules file";
-    const f = await operatorSetup(t, { rules });
-    const { card, s } = f.card("CF-9101");
-    await f.engine.decide(card, s, technical, { to: "building" });
-    assert.equal(s.operator, undefined, name);
-    const [start] = f.calls().filter(({ cmd }) => cmd === "new");
-    assert.ok(!start.prompt.includes("You are the Operator."), name);
-    assert.ok(f.comments.includes(`Decider started on: ${technical} (T3 thread cf-decider-1).`), name);
-    // Past what would be the Operator's window: nothing times out without the rule.
-    f.time = T0 + 90 * MINUTE;
-    await f.engine.step(card, s, {});
-    assert.equal(s.phase, "deciding", name);
-    // The Operator's own form is no verdict for the decider: its last line is evidence, so it escalates as today.
-    f.reply("cf-decider-1", operatorDecision);
-    await f.engine.step(card, s, {});
-    assert.equal(s.phase, "asking", name);
-    assert.equal(s.ask, `${technical}\nDecider escalated: ${operatorDecision.trim()}`, name);
-    assert.ok(!f.comments.some((text) => text.startsWith("Operator answer:")), name);
-    assert.deepEqual(f.calls().filter(({ cmd }) => cmd === "send"), [], name);
-    assert.equal(f.runsText(), "", `${name}: no run line`);
+    await t.test(name, async (t) => {
+      const f = await operatorSetup(t, { rules });
+      const { card, s } = f.card("CF-9101");
+      await f.engine.decide(card, s, technical, { to: "building" });
+      assert.equal(s.operator, undefined, name);
+      const [start] = f.calls().filter(({ cmd }) => cmd === "new");
+      assert.ok(!start.prompt.includes("You are the Operator."), name);
+      assert.ok(start.prompt.includes(technical), `${name}: the decider is given the question`);
+      assert.ok(f.comments.includes(`Decider started on: ${technical} (T3 thread cf-decider-1).`), name);
+      // Past what would be the Operator's window: nothing times out without the rule.
+      f.time = T0 + 90 * MINUTE;
+      await f.engine.step(card, s, {});
+      assert.equal(s.phase, "deciding", name);
+      // The Operator's own form is no verdict for the decider: its last line is evidence, so it escalates as today.
+      f.reply("cf-decider-1", operatorDecision);
+      await f.engine.step(card, s, {});
+      assert.equal(s.phase, "asking", name);
+      assert.equal(s.ask, `${technical}\nDecider escalated: ${operatorDecision.trim()}`, name);
+      assert.ok(!f.comments.some((text) => text.startsWith("Operator answer:")), name);
+      assert.deepEqual(f.calls().filter(({ cmd }) => cmd === "send"), [], name);
+      assert.equal(f.runsText(), "", `${name}: no run line`);
+    });
   }
 });
 
@@ -439,6 +447,8 @@ test("S3 an Operator escalation with SPLIT is recorded as the ask the app reads"
   const { card, s } = f.card("CF-9102");
   f.time = T0 + 60 * MINUTE;
   await f.engine.decide(card, s, "Builder asks: should the export include billing?", { to: "building" });
+  const [start] = f.calls().filter(({ cmd }) => cmd === "new");
+  assert.ok(start.prompt.includes("Builder asks: should the export include billing?"), "the Operator is given the question");
   f.time = T0 + 66 * MINUTE;
   f.reply("cf-decider-1", operatorEscalation);
   await f.engine.step(card, s, {});
