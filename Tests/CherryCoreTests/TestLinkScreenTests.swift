@@ -583,4 +583,3 @@ import Testing
         #expect(book.deliverables[0].stages[1].outgoingTestLinks?.first?.state == .deleting)
     }
 }
-
