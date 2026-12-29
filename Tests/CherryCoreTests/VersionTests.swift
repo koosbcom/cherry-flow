@@ -16,7 +16,7 @@ func versionFile() throws -> String {
     }
 
     @Test("T43 stamp-version.sh writes the checked-in file, byte for byte") func stampIsStable() throws {
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("cf365-\(UUID().uuidString).swift")
+        let out = testTemp.appendingPathComponent("cf365-\(UUID().uuidString).swift")
         defer { try? FileManager.default.removeItem(at: out) }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")

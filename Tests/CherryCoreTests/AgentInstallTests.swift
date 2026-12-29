@@ -76,7 +76,7 @@ private let freshSteps: [InstallStep] = [
 
 /// A home under the temporary folder, with the app's agent and, if asked, an old LaunchAgent.
 private func tempHome(oldLabel: String? = nil) throws -> (home: URL, app: URL) {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("agent-install-\(UUID().uuidString)")
+    let root = testTemp.appendingPathComponent("agent-install-\(UUID().uuidString)")
     let h = root.appendingPathComponent("home")
     let app = root.appendingPathComponent("Cherry Flow.app/Contents/MacOS/cherry-agent")
     try FileManager.default.createDirectory(at: app.deletingLastPathComponent(), withIntermediateDirectories: true)

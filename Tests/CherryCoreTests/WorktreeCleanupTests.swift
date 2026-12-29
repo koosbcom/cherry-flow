@@ -5,7 +5,7 @@ import Testing
 // CF-288: a Done card's worktree goes through `git worktree remove`. Real git in temporary folders; every name is invented.
 
 private func temp() throws -> URL {
-    let u = FileManager.default.temporaryDirectory.appendingPathComponent("wtc-\(UUID().uuidString)", isDirectory: true)
+    let u = testTemp.appendingPathComponent("wtc-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
     return u
 }

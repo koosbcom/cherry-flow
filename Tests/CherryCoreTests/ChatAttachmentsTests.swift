@@ -3,7 +3,7 @@ import Testing
 @testable import CherryCore
 
 private func makeAttachmentTempDir() throws -> URL {
-    let dir = FileManager.default.temporaryDirectory
+    let dir = testTemp
         .appendingPathComponent("cherry-chat-attach-\(UUID().uuidString.lowercased())", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir

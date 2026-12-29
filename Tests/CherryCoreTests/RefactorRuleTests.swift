@@ -138,7 +138,7 @@ private func dispatcher(prodDone: Date?) -> DispatcherData {
     }
 
     @Test("S3 the ledger survives a save and a load, and a missing file is empty") func ledgerFile() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("refactor-\(UUID().uuidString)/refactor-cards.json")
+        let url = testTemp.appendingPathComponent("refactor-\(UUID().uuidString)/refactor-cards.json")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         #expect(RefactorLedger.load(url: url) == RefactorLedger())
         var ledger = RefactorLedger()

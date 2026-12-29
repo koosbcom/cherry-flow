@@ -193,7 +193,7 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
     }
 
     @Test("CF-391 round 3 F11 the file ledger says when it cannot write") func fileMarkFails() throws {
-        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("cf391-blocker-\(UUID().uuidString)")
+        let blocker = testTemp.appendingPathComponent("cf391-blocker-\(UUID().uuidString)")
         try Data().write(to: blocker)
         defer { try? FileManager.default.removeItem(at: blocker) }
         // The folder path is a file, so nothing can be written under it.
@@ -254,7 +254,7 @@ private func run(_ fake: FakeGh, singlePR: Bool = true, base: String? = nil, exp
     }
 
     @Test("CF-391 round 2 F9 the file ledger keeps an attempt across runs and forgets it when cleared") func fileLedger() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf391-ledger-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("cf391-ledger-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let a = FileAutomergeLedger(folder: dir)
         #expect(a.mark(repo: repo, number: 7, head: head))

@@ -9,7 +9,7 @@ import CherryCore
 
 @Suite struct ProjectRulesEndToEndStoreTests {
     @Test("S5 free-text rule reaches the card agent and the chat") func freeTextRule() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("cf415-\(UUID().uuidString)")
+        let home = testTemp.appendingPathComponent("cf415-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: home) }
         let url = projectRulesURL(home: home)
         var screen = ProjectRulesScreen(project: "Garden", url: url)

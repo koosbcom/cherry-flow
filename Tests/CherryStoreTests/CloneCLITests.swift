@@ -131,7 +131,7 @@ private struct CloneCLIFixture {
     let tools: ToolPaths
 
     init() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        folder = testTemp.appendingPathComponent(UUID().uuidString)
         root = folder.appendingPathComponent("clone root")
         let bin = folder.appendingPathComponent("bin")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)

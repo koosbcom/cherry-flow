@@ -7,7 +7,7 @@ import Testing
 
 private let noon = Date(timeIntervalSince1970: 1_796_731_200)
 private func temp() throws -> URL {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-\(UUID().uuidString.prefix(8))")
+    let dir = testTemp.appendingPathComponent("cf-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
 }

@@ -19,7 +19,7 @@ import Testing
     }
 
     private func tempHome() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("credentials-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("credentials-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

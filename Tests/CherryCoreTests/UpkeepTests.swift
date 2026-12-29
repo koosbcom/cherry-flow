@@ -6,7 +6,7 @@ import Testing
 
 private let day: TimeInterval = 86_400
 private func temp(_ n: String) throws -> URL {
-    let u = FileManager.default.temporaryDirectory.appendingPathComponent("\(n)-\(UUID().uuidString)", isDirectory: true)
+    let u = testTemp.appendingPathComponent("\(n)-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u
 }
 private func draft(_ id: String, phase: FeaturePhase = .deliverable, touched: Date, archived: Date? = nil) -> FeatureDraft {

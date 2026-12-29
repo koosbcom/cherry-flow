@@ -31,7 +31,7 @@ private final class Lines: @unchecked Sendable {
 }
 
 private func temp(_ n: String) throws -> URL {
-    let u = FileManager.default.temporaryDirectory.appendingPathComponent("\(n)-\(UUID().uuidString)", isDirectory: true)
+    let u = testTemp.appendingPathComponent("\(n)-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u
 }
 

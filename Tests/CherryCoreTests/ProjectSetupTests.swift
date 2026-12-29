@@ -33,7 +33,7 @@ private func repo(_ folder: String, _ github: String, create: Bool = false) -> S
 
     @Test("S5 a new project prepares its local workspace without running T3")
     func newProjectUsesLocalWorkspace() throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let home = testTemp.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
         let support = home.appendingPathComponent("Library/Application Support/Cherry Flow")
         let runner = FakeRunner([(["gh", "repo", "view"], ok("PRIVATE")),
@@ -345,7 +345,7 @@ private func repo(_ folder: String, _ github: String, create: Bool = false) -> S
     }
 
     @Test func starterNoteIsWrittenOnce() throws {
-        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("starter-\(UUID().uuidString)")
+        let vault = testTemp.appendingPathComponent("starter-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
         let e = starterNoteEvent(project: "Garden", text: "# Project Overview\n\nFirst.\n", at: noon)
         _ = try applyVaultEvent(e, vault: vault, fs: LocalVaultFiles(), on: noon)
@@ -413,7 +413,7 @@ private func repo(_ folder: String, _ github: String, create: Bool = false) -> S
     }
 
     @Test func aNotePathCannotLeaveTheVault() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noteesc-\(UUID().uuidString)"), vault = root.appendingPathComponent("Garden")
+        let root = testTemp.appendingPathComponent("noteesc-\(UUID().uuidString)"), vault = root.appendingPathComponent("Garden")
         try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
         for path in ["../outside.md", "/tmp/abs-\(UUID().uuidString).md", "a/../../outside2.md"] {
             let e = VaultEvent(id: path, project: "Garden", message: "m", changes: [.note(path: path, text: "x\n")], at: noon)
@@ -565,7 +565,7 @@ private func repo(_ folder: String, _ github: String, create: Bool = false) -> S
     }
 
     @Test func historyIsCheckedBeforeTheFirstPush() throws {
-        let w = FileManager.default.temporaryDirectory.appendingPathComponent("hist-\(UUID().uuidString)")
+        let w = testTemp.appendingPathComponent("hist-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: w.appendingPathComponent("scripts"), withIntermediateDirectories: true)
         func sh(_ c: String) -> CommandResult { ProcessRunner().run(["bash", "-c", c], in: w) }
         try FileManager.default.copyItem(atPath: FileManager.default.currentDirectoryPath + "/scripts/check-private.sh", toPath: w.appendingPathComponent("scripts/check-private.sh").path)
@@ -594,7 +594,7 @@ private func repo(_ folder: String, _ github: String, create: Bool = false) -> S
     }
 
     @Test func untrackedFilesAreNotDirty() throws {
-        let w = FileManager.default.temporaryDirectory.appendingPathComponent("dirty-\(UUID().uuidString)")
+        let w = testTemp.appendingPathComponent("dirty-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: w, withIntermediateDirectories: true)
         _ = ProcessRunner().run(["bash", "-c", "git init -q -b main && git config user.email a@b && git config user.name a && echo a > a && git add a && git commit -qm one && echo b > untracked"], in: w)
         #expect(detectFolder(w, runner: ProcessRunner()).dirty == false)

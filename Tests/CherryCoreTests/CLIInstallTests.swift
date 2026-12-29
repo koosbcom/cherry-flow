@@ -5,7 +5,7 @@ import Testing
 // CF-302: the CLI sits at a fixed path in Cherry Flow's data folder, a link to the copy inside the app.
 @Suite struct CLIInstallTests {
     func tempHome() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("cli-install-\(UUID().uuidString)")
+        let url = testTemp.appendingPathComponent("cli-install-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

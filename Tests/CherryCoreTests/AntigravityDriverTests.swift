@@ -182,7 +182,7 @@ private final class FakeAgy {
 
     init(_ scenario: String) throws {
         self.scenario = scenario
-        cwd = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        cwd = testTemp.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
     }
 
