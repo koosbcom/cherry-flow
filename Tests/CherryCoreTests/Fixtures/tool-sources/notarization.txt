@@ -1,0 +1,31 @@
+# codesign --verify -vv -R='notarized' <binary>, then codesign -dv for the team. macOS 27.0.1 arm64, 2026-12-25.
+== codex
+codex: valid on disk
+codex: satisfies its Designated Requirement
+codex: explicit requirement satisfied
+codex: exit 0
+codex: TeamIdentifier=2DC432GLL2
+== gh
+gh: valid on disk
+gh: satisfies its Designated Requirement
+gh: explicit requirement satisfied
+gh: exit 0
+gh: TeamIdentifier=VEKTX9H2N7
+== agy
+agy: valid on disk
+agy: satisfies its Designated Requirement
+agy: explicit requirement satisfied
+agy: exit 0
+agy: TeamIdentifier=EQHXZ8M8AV
+== claude
+claude: valid on disk
+claude: satisfies its Designated Requirement
+claude: explicit requirement satisfied
+claude: exit 0
+claude: TeamIdentifier=Q6L2SF6YDW
+== control-adhoc
+control-adhoc: valid on disk
+control-adhoc: satisfies its Designated Requirement
+control-adhoc: code failed to satisfy specified code requirement(s)
+control-adhoc: exit 3
+control-adhoc: TeamIdentifier=not set

@@ -1,0 +1,10 @@
+# CF-576: GitHubSetup.swift log lines, in English. They name outcomes only, never git, xcode-select or gh output.
+github setup: apple tools already installed # log line: xcode-select --install said the Command Line Tools are already there
+github setup: apple tools install requested # log line: Apple's install window was asked for; the app now waits
+github setup: apple tools ready # log line: xcode-select -p and /usr/bin/git --version exited 0 within 45 minutes
+github setup: gh missing or too old, installing # log line: gh --version failed, was unreadable or below 2.40.0
+github setup: gh not found, installing # log line: no gh in the tools folders, the official release is installed
+gh auth setup-git: gh not found # log line: login setup could not start, no gh
+gh auth setup-git: git not ready # log line: login setup could not start, no git passed the readiness check
+gh auth setup-git: failed (exit %lld) # log line: gh auth setup-git exited non-zero; only the exit code is kept
+gh auth setup-git: done # log line: git now uses the gh login for github.com

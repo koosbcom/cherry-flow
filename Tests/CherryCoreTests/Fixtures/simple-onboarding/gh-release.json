@@ -1,0 +1,7 @@
+{
+  "tag_name": "v2.63.0",
+  "assets": [
+    {"name": "gh_2.63.0_macOS_arm64.zip", "browser_download_url": "https://github.com/cli/cli/releases/download/v2.63.0/gh_2.63.0_macOS_arm64.zip"},
+    {"name": "gh_2.63.0_checksums.txt", "browser_download_url": "https://github.com/cli/cli/releases/download/v2.63.0/gh_2.63.0_checksums.txt"}
+  ]
+}

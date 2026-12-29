@@ -5,3 +5,14 @@ logged in using api key # Codex status prefix for API-key authentication
 logged in using amazon bedrock api key # Codex status prefix for Bedrock API-key authentication
 logged in using chatgpt # Codex status line for a ChatGPT subscription
 not logged in # Codex status line when signed out
+# OnboardingProblem.logLine: fixed English codes for the error log; the log never holds command output.
+onboarding problem: offline # error log code for OnboardingProblem.offline
+onboarding problem: loginCancelled # error log code for OnboardingProblem.loginCancelled
+onboarding problem: loginTimedOut # error log code for OnboardingProblem.loginTimedOut
+onboarding problem: loginFailed # error log code for OnboardingProblem.loginFailed
+onboarding problem: serviceBusy # error log code for OnboardingProblem.serviceBusy
+onboarding problem: downloadDamaged # error log code for OnboardingProblem.downloadDamaged
+onboarding problem: noSpace # error log code for OnboardingProblem.noSpace
+onboarding problem: appleToolsNotInstalled # error log code for OnboardingProblem.appleToolsNotInstalled
+onboarding problem: installFailed # error log code for OnboardingProblem.installFailed
+onboarding problem: configNotSaved # error log code for OnboardingProblem.configNotSaved

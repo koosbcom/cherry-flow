@@ -101,7 +101,7 @@ public func runTool(_ executable: String, _ arguments: [String], timeout: TimeIn
     }
     let o = Read(), e = Read(), oh = out.fileHandleForReading, eh = err.fileHandleForReading
     o.follow(oh); e.follow(eh)
-    do { try p.run() } catch { o.stop(oh); e.stop(eh); return CommandResult(status: 127, out: "", err: "") }
+    do { try launch(p) } catch { o.stop(oh); e.stop(eh); return CommandResult(status: 127, out: "", err: "") }
     let pid = p.processIdentifier
     func signal(_ sig: Int32) { _ = getpgid(pid) == pid ? kill(-pid, sig) : kill(pid, sig) }
     let deadline = DispatchTime.now() + timeout
@@ -159,14 +159,12 @@ public func ghReport(version: CommandResult?, auth: CommandResult?, timeout: Int
     guard let vr = version, vr.status == 0 else { return toolReport("gh", version, timeout: timeout) }
     let v = toolReport("gh", vr, timeout: timeout)
     guard let a = auth else { return "\(v), but gh auth status did not answer" }
-    return a.status == 0 ? v : "\(v), but not signed in: run gh auth login"
+    return a.status == 0 ? v : "\(v), but not signed in: connect GitHub in Provider setup"
 }
 
-/// Where tools are looked for: Homebrew, /usr/local, uv's ~/.local/bin, then PATH. An app opened from Finder has a short PATH.
+/// Where tools are looked for: `toolSearchRoots`, the app's tools folder first. An app opened from Finder has a short PATH.
 public func toolSearchDirs(home: String, path: String?) -> [String] {
-    var dirs = ["/opt/homebrew/bin", "/usr/local/bin", (home as NSString).appendingPathComponent(".local/bin")]
-    for d in (path ?? "").split(separator: ":").map(String.init) where !d.isEmpty && !dirs.contains(d) { dirs.append(d) }
-    return dirs
+    toolSearchRoots(home: home, path: path ?? "", includeNpmGlobal: false)
 }
 
 /// The path set in Settings (`~` expanded), else the first executable `name` in `dirs`.

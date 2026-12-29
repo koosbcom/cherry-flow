@@ -9,6 +9,7 @@ case "$*" in
         cat "$fixtures/agent-cli/codex-subscription.txt"
         exit ;;
     login) touch "$HOME/.signed-in"; exit ;;
+    --version) echo 'codex-cli 0.180.0'; exit ;;
 esac
 wire="$fixtures/codex-app-server/wire-0.180.0.json"
 payload() {

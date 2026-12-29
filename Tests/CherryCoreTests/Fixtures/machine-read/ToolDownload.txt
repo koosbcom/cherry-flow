@@ -1,0 +1,23 @@
+# CF-572: ToolDownload.swift log lines, one per step, in English; %@ is the tool's binary name. They never hold tool output.
+tool download: %@ release found # log line: the latest release and its artifact were found
+tool download: %@ downloaded # log line: artifact (and checksums) are in staging
+tool download: %@ checksum ok # log line: SHA-256 matches the release's checksums file
+tool download: %@ checksum wrong # log line: SHA-256 differs, nothing installed
+tool download: %@ no checksum, refused # log line: unsigned release without a checksum, nothing installed
+tool download: %@ no checksum, checking signature # log line: signed release without a checksum, codesign decides
+tool download: %@ archive refused # log line: an archive entry points outside staging
+tool download: %@ extracted # log line: archive extracted inside staging
+tool download: %@ signature ok # log line: codesign --verify --strict passed
+tool download: %@ signature failed # log line: codesign --verify --strict failed, nothing installed
+tool download: %@ quarantine removed # log line: quarantine flag removed after the checks
+tool download: %@ installed # log line: the checked binary was moved to tools/bin and ran --version
+tool download: %@ previous restored # log line: tools/bin/<name> --version failed after the swap; <name>.previous was moved back and checked
+tool download: %@ rollback failed # log line: moving <name>.previous back failed; the failed binary was removed from tools/bin
+tool download: %@ version failed, new binary removed # log line: --version failed after the swap and there was no previous binary; the new one was removed
+tool download: %@ version failed, nothing changed # log line: the binary did not run --version in staging; tools/bin is untouched
+tool download: %@ tools folder refused # log line: a folder inside tools is a link or not a folder, nothing written
+tool download: %@ failed # log line: a step failed; the OnboardingProblem names the outcome
+# Messages from tar, ditto, cp and mv matched word for word to tell a full disk; never shown.
+No space left on device # strerror(ENOSPC) in a command's output, read to return .noSpace
+Disc quota exceeded # strerror(EDQUOT) on macOS, read to return .noSpace
+Disk quota exceeded # strerror(EDQUOT) on Linux, read to return .noSpace

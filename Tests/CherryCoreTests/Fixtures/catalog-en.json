@@ -1143,38 +1143,38 @@
   }
  },
  "Onboarding": {
-   "A Claude Code session ID is required to resume.": {
-    "-": "A Claude Code session ID is required to resume."
-   },
-   "This Claude Code question is no longer pending.": {
-    "-": "This Claude Code question is no longer pending."
-   },
-   "Claude Code already has an open session or an active turn.": {
-    "-": "Claude Code already has an open session or an active turn."
-   },
-   "Claude Code was not found. Install it to start a session.": {
-    "-": "Claude Code was not found. Install it to start a session."
-   },
-   "Open a Claude Code session before sending a message.": {
-    "-": "Open a Claude Code session before sending a message."
-   },
-   "Claude Code was interrupted.": {
-    "-": "Claude Code was interrupted."
-   },
-   "Claude Code exited without a turn result (exit status %lld).": {
-    "-": "Claude Code exited without a turn result (exit status %lld)."
-   },
-   "Open a valid task directory. Full access requires the root of its Git clone.": {
-    "-": "Open a valid task directory. Full access requires the root of its Git clone."
-   },
-   "Claude Code needs a subscription login with no API key.": {
-    "-": "Claude Code needs a subscription login with no API key."
-   },
+  "No internet connection. Check your Wi‑Fi and click Try again.": {
+   "-": "No internet connection. Check your Wi‑Fi and click Try again."
+  },
+  "Sign-in was cancelled. Click Try again when you want to sign in.": {
+   "-": "Sign-in was cancelled. Click Try again when you want to sign in."
+  },
+  "Sign-in took too long. Click Try again and finish signing in in the window.": {
+   "-": "Sign-in took too long. Click Try again and finish signing in in the window."
+  },
+  "Sign-in did not finish. Click Try again and sign in with your account.": {
+   "-": "Sign-in did not finish. Click Try again and sign in with your account."
+  },
+  "The service did not respond right now. Wait a minute and click Try again.": {
+   "-": "The service did not respond right now. Wait a minute and click Try again."
+  },
+  "The download came out damaged. Click Try again to download it once more.": {
+   "-": "The download came out damaged. Click Try again to download it once more."
+  },
+  "Your Mac is out of space. Free up space and click Try again.": {
+   "-": "Your Mac is out of space. Free up space and click Try again."
+  },
+  "The Apple tools installation did not finish. Click Try again, then Install in the Apple window.": {
+   "-": "The Apple tools installation did not finish. Click Try again, then Install in the Apple window."
+  },
+  "The installation did not finish. Click Try again.": {
+   "-": "The installation did not finish. Click Try again."
+  },
+  "The settings could not be saved. Click Try again.": {
+   "-": "The settings could not be saved. Click Try again."
+  },
   "%@ requires version %@ or later.": {
    "-": "%@ requires version %@ or later."
-  },
-  "API key detected": {
-   "-": "API key detected"
   },
   "Antigravity": {
    "-": "Antigravity"
@@ -1206,32 +1206,17 @@
   "Connected": {
    "-": "Connected"
   },
-  "Could not check the CLI version. Open Terminal to check the installation, then retry.": {
-   "-": "Could not check the CLI version. Open Terminal to check the installation, then retry."
-  },
-  "Could not determine the CLI login method.": {
-   "-": "Could not determine the CLI login method."
-  },
   "Could not read the %@ version. Version %@ or later is required.": {
    "-": "Could not read the %@ version. Version %@ or later is required."
   },
   "Could not save provider setup. Check that the app can write to Application Support, then retry.": {
    "-": "Could not save provider setup. Check that the app can write to Application Support, then retry."
   },
-  "Could not verify sign-in. Check the CLI in Terminal, then retry.": {
-   "-": "Could not verify sign-in. Check the CLI in Terminal, then retry."
-  },
   "Finish": {
    "-": "Finish"
   },
   "Install and sign in": {
    "-": "Install and sign in"
-  },
-  "Install npm or Homebrew in Terminal, then retry.": {
-   "-": "Install npm or Homebrew in Terminal, then retry."
-  },
-  "Installation failed. Install the CLI in Terminal, then retry.": {
-   "-": "Installation failed. Install the CLI in Terminal, then retry."
   },
   "Installing…": {
    "-": "Installing…"
@@ -1245,26 +1230,38 @@
   "Provider setup": {
    "-": "Provider setup"
   },
-  "Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry.": {
-   "-": "Remove any API key or apiKeyHelper from your Claude Code configuration, sign in with your subscription, then retry."
+  "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription.": {
+   "-": "%@ is signed in with a paid key instead of your subscription. Cherry Flow can sign it out so you can sign in with your subscription."
   },
-  "Remove apiKeyHelper from your Claude Code settings to use your subscription.": {
-   "-": "Remove apiKeyHelper from your Claude Code settings to use your subscription."
+  "Antigravity is set to use a paid Gemini key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings.": {
+   "-": "Antigravity is set to use a paid Gemini key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings."
   },
-  "Remove the Gemini model provider from your Antigravity settings to use your subscription.": {
-   "-": "Remove the Gemini model provider from your Antigravity settings to use your subscription."
+  "%@ is using a paid key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings.": {
+   "-": "%@ is using a paid key instead of your subscription. Cherry Flow can fix this and keeps a copy of the current settings."
+  },
+  "There is nothing to fix.": {
+   "-": "There is nothing to fix."
+  },
+  "Fix one provider at a time.": {
+   "-": "Fix one provider at a time."
+  },
+  "Cherry Flow could not sign %@ out. Try again.": {
+   "-": "Cherry Flow could not sign %@ out. Try again."
+  },
+  "Cherry Flow could not read %@, so nothing was changed.": {
+   "-": "Cherry Flow could not read %@, so nothing was changed."
+  },
+  "Cherry Flow could not save a copy of %@, so nothing was changed.": {
+   "-": "Cherry Flow could not save a copy of %@, so nothing was changed."
+  },
+  "Cherry Flow could not change %@.": {
+   "-": "Cherry Flow could not change %@."
+  },
+  "%@ changed while Cherry Flow was fixing it, so nothing was changed.": {
+   "-": "%@ changed while Cherry Flow was fixing it, so nothing was changed."
   },
   "Sign in": {
    "-": "Sign in"
-  },
-  "Sign out of Codex in Terminal, sign back in with ChatGPT, then retry.": {
-   "-": "Sign out of Codex in Terminal, sign back in with ChatGPT, then retry."
-  },
-  "Sign-in did not complete. Retry and finish signing in with your subscription.": {
-   "-": "Sign-in did not complete. Retry and finish signing in with your subscription."
-  },
-  "Sign-in timed out. Finish signing in in your browser, then retry.": {
-   "-": "Sign-in timed out. Finish signing in in your browser, then retry."
   },
   "The %@ session driver is not available yet.": {
    "-": "The %@ session driver is not available yet."
@@ -1272,17 +1269,38 @@
   "Try again": {
    "-": "Try again"
   },
-  "Update Claude Code to 2.1.348 or later in Terminal, then retry.": {
-   "-": "Update Claude Code to 2.1.348 or later in Terminal, then retry."
-  },
-  "Update required": {
-   "-": "Update required"
-  },
-  "Waiting for browser sign-in…": {
-   "-": "Waiting for browser sign-in…"
-  },
   "probe": {
    "-": "English"
+  },
+  "Could not tell how you are signed in.": {
+   "-": "Could not tell how you are signed in."
+  },
+  "Waiting for the Apple tools…": {
+   "-": "Waiting for the Apple tools…"
+  },
+  "Updating…": {
+   "-": "Updating…"
+  },
+  "Waiting for you to sign in…": {
+   "-": "Waiting for you to sign in…"
+  },
+  "Needs a quick fix": {
+   "-": "Needs a quick fix"
+  },
+  "Fixing…": {
+   "-": "Fixing…"
+  },
+  "Fix": {
+   "-": "Fix"
+  },
+  "Not now": {
+   "-": "Not now"
+  },
+  "%@ needs a quick fix": {
+   "-": "%@ needs a quick fix"
+  },
+  "Not available in test mode": {
+   "-": "Not available in test mode"
   }
  },
  "ProjectGitHubRepos": {
@@ -1610,6 +1628,132 @@
   },
   "probe": {
    "-": "English"
+  }
+ },
+ "ClaudeDriver": {
+  "probe": {
+   "-": "English"
+  },
+  "A Claude Code session ID is required to resume.": {
+   "-": "A Claude Code session ID is required to resume."
+  },
+  "This Claude Code question is no longer pending.": {
+   "-": "This Claude Code question is no longer pending."
+  },
+  "Claude Code already has an open session or an active turn.": {
+   "-": "Claude Code already has an open session or an active turn."
+  },
+  "Claude Code was not found. Install it to start a session.": {
+   "-": "Claude Code was not found. Install it to start a session."
+  },
+  "Open a Claude Code session before sending a message.": {
+   "-": "Open a Claude Code session before sending a message."
+  },
+  "Claude Code was interrupted.": {
+   "-": "Claude Code was interrupted."
+  },
+  "Claude Code exited without a turn result (exit status %lld).": {
+   "-": "Claude Code exited without a turn result (exit status %lld)."
+  },
+  "Open a valid task directory. Full access requires the root of its Git clone.": {
+   "-": "Open a valid task directory. Full access requires the root of its Git clone."
+  },
+  "Claude Code needs a subscription login with no API key.": {
+   "-": "Claude Code needs a subscription login with no API key."
+  }
+ },
+ "LoginWindow": {
+  "Copied": {
+   "-": "Copied"
+  },
+  "Copy": {
+   "-": "Copy"
+  },
+  "GitHub code": {
+   "-": "GitHub code"
+  },
+  "Sign in": {
+   "-": "Sign in"
+  },
+  "Type this code on the GitHub page": {
+   "-": "Type this code on the GitHub page"
+  },
+  "probe": {
+   "-": "English"
+  },
+  "Type this code on the sign-in page": {
+   "-": "Type this code on the sign-in page"
+  },
+  "Sign-in code": {
+   "-": "Sign-in code"
+  }
+ },
+ "OnboardingTest": {
+  "Add an invented API key (S3)": {
+   "-": "Add an invented API key (S3)"
+  },
+  "Claude Code from nothing": {
+   "-": "Claude Code from nothing"
+  },
+  "Codex without npm or Homebrew": {
+   "-": "Codex without npm or Homebrew"
+  },
+  "Copied": {
+   "-": "Copied"
+  },
+  "Copy result": {
+   "-": "Copy result"
+  },
+  "Could not add the invented key.": {
+   "-": "Could not add the invented key."
+  },
+  "Delete test data": {
+   "-": "Delete test data"
+  },
+  "Delete test data?": {
+   "-": "Delete test data?"
+  },
+  "Failed": {
+   "-": "Failed"
+  },
+  "Keep test data": {
+   "-": "Keep test data"
+  },
+  "No internet and cancelled sign-in": {
+   "-": "No internet and cancelled sign-in"
+  },
+  "Nothing here touches your real settings. Test home: %@": {
+   "-": "Nothing here touches your real settings. Test home: %@"
+  },
+  "Paid key fixed with a copy": {
+   "-": "Paid key fixed with a copy"
+  },
+  "Passed": {
+   "-": "Passed"
+  },
+  "Scenarios": {
+   "-": "Scenarios"
+  },
+  "Test mode": {
+   "-": "Test mode"
+  },
+  "The test data could not be deleted.": {
+   "-": "The test data could not be deleted."
+  },
+  "The test home could not be made.": {
+   "-": "The test home could not be made."
+  },
+  "This removes only this run's folder: %@": {
+   "-": "This removes only this run's folder: %@"
+  },
+  "probe": {
+   "-": "English"
+  },
+  "GitHub from nothing": {
+   "-": "GitHub from nothing"
+  },
+  "Waiting for the test to stop…": {
+   "-": "Waiting for the test to stop…"
   }
  }
 }

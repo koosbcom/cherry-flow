@@ -174,7 +174,7 @@ private struct ToolChecks: Sendable {
     }
 
     private func gh() -> String {
-        guard let path = findTool("gh", configured: nil, dirs: dirs, home: home) else { return String(localized: "Not installed. Install it with: \("brew install gh")", table: "Alerts", bundle: .cherry) }
+        guard let path = findTool("gh", configured: nil, dirs: dirs, home: home) else { return String(localized: "Not installed. Open Provider setup to install it.", table: "Alerts", bundle: .cherry) }
         let version = run(path, ["--version"])
         guard version?.status == 0 else { return ghReport(version: version, auth: nil) }
         return ghReport(version: version, auth: run(path, ["auth", "status"]))

@@ -58,7 +58,7 @@ actor ClaudeDriver: AgentDriver {
     // Reattach to the transcript. The next send starts a turn with --resume.
     func resume(sessionID: String, cwd: URL, model: String, effort: Effort, access: AgentAccess) async throws -> AsyncStream<AgentEvent> {
         guard !sessionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !sessionID.hasPrefix("-") else {
-            throw ClaudeDriverProblem(message: coreText("A Claude Code session ID is required to resume.", table: "Onboarding"))
+            throw ClaudeDriverProblem(message: coreText("A Claude Code session ID is required to resume.", table: "ClaudeDriver"))
         }
         return try await open(id: sessionID, cwd: cwd, model: model, effort: effort, access: access)
     }
@@ -70,7 +70,7 @@ actor ClaudeDriver: AgentDriver {
     func answer(requestId: String, text: String) async throws {
         // After resume, the caller has the persisted request ID and Claude has the transcript.
         guard let session, session.questionID == requestId || (session.acceptsRestoredAnswer && !requestId.isEmpty) else {
-            throw ClaudeDriverProblem(message: coreText("This Claude Code question is no longer pending.", table: "Onboarding"))
+            throw ClaudeDriverProblem(message: coreText("This Claude Code question is no longer pending.", table: "ClaudeDriver"))
         }
         try await launch(text)
     }
@@ -88,7 +88,7 @@ actor ClaudeDriver: AgentDriver {
         try Self.checkDirectory(cwd, access: access)
         try checkSettings()
         guard let executable = executableOverride ?? locateAgentCLI(Self.provider, home: home, path: environment["PATH"] ?? "") else {
-            throw ClaudeDriverProblem(message: coreText("Claude Code was not found. Install it to start a session.", table: "Onboarding"))
+            throw ClaudeDriverProblem(message: coreText("Claude Code was not found. Install it to start a session.", table: "ClaudeDriver"))
         }
         let version = try await probe(executable, Self.provider.versionArguments, cwd: cwd)
         if let issue = agentVersionIssue(Self.provider, versionOutput: version.status == 0 ? version.output : "") {
@@ -106,7 +106,7 @@ actor ClaudeDriver: AgentDriver {
 
     private func launch(_ prompt: String) async throws {
         guard let current = session else {
-            throw ClaudeDriverProblem(message: coreText("Open a Claude Code session before sending a message.", table: "Onboarding"))
+            throw ClaudeDriverProblem(message: coreText("Open a Claude Code session before sending a message.", table: "ClaudeDriver"))
         }
         guard child == nil, !preparing else { throw ClaudeDriverProblem.busy }
         preparing = true
@@ -164,9 +164,9 @@ actor ClaudeDriver: AgentDriver {
             }
             publish(.turnEnded(isError: result.isError, text: result.isError ? result.result : text))
         } else if interrupted {
-            publish(.turnEnded(isError: true, text: coreText("Claude Code was interrupted.", table: "Onboarding")))
+            publish(.turnEnded(isError: true, text: coreText("Claude Code was interrupted.", table: "ClaudeDriver")))
         } else {
-            publish(.error(coreText("Claude Code exited without a turn result (exit status %lld).", table: "Onboarding", Int64(status))))
+            publish(.error(coreText("Claude Code exited without a turn result (exit status %lld).", table: "ClaudeDriver", Int64(status))))
         }
     }
 
@@ -240,15 +240,15 @@ private struct ClaudeDriverProblem: AgentDriverProblem {
     var errorDescription: String? { message }
 
     static var busy: Self {
-        Self(message: coreText("Claude Code already has an open session or an active turn.", table: "Onboarding"))
+        Self(message: coreText("Claude Code already has an open session or an active turn.", table: "ClaudeDriver"))
     }
 
     static var invalidDirectory: Self {
-        Self(message: coreText("Open a valid task directory. Full access requires the root of its Git clone.", table: "Onboarding"))
+        Self(message: coreText("Open a valid task directory. Full access requires the root of its Git clone.", table: "ClaudeDriver"))
     }
 
     static var subscription: Self {
-        Self(message: coreText("Claude Code needs a subscription login with no API key.", table: "Onboarding"))
+        Self(message: coreText("Claude Code needs a subscription login with no API key.", table: "ClaudeDriver"))
     }
 }
 
