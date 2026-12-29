@@ -603,7 +603,8 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
             d.stages[i].decided = .approved; d.stages[i].pins = pins; d.stages[i].link = link; d.stages[i].at = now
             if let note, isStageNote(note) { d.stages[i].note = note }
             // CF-622: approving dev ends its test link.
-            if kind == .dev { d.markTestLinkDeleting(now: now) }
+            // CF-632: only a live link; one whose delete failed keeps its reason and Try again.
+            if kind == .dev, testLinkToDeleteOnApproval(d.stages[i]) != nil { d.markTestLinkDeleting(now: now) }
             d.announced = false
             if !d.stages[(i + 1)...].contains(where: { $0.decided == nil }) { d.settle(); d.acceptedAt = now }
         }
@@ -634,6 +635,7 @@ public struct DeliverableBook: Codable, Equatable, Sendable {
                 var next = Stage(kind: s.kind, environment: s.environment, defaultEnvironment: s.defaultEnvironment, card: cards[s.kind], round: s.round + 1)
                 // CF-622: the sandbox outlives the round, so its record does too (it shows stale until redeployed).
                 next.testLink = s.testLink
+                next.outgoingTestLinks = s.outgoingTestLinks
                 return next
             }
             if let last = d.stages.last(where: { $0.decided != .skipped })?.card { d.rollout = last }
