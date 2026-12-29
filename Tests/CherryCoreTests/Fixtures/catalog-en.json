@@ -979,76 +979,6 @@
    "-": "English"
   }
  },
- "ClaudeDriver": {
-  "probe": {
-   "-": "English"
-  },
-  "A Claude Code session ID is required to resume.": {
-   "-": "A Claude Code session ID is required to resume."
-  },
-  "This Claude Code question is no longer pending.": {
-   "-": "This Claude Code question is no longer pending."
-  },
-  "Claude Code already has an open session or an active turn.": {
-   "-": "Claude Code already has an open session or an active turn."
-  },
-  "Claude Code was not found. Install it to start a session.": {
-   "-": "Claude Code was not found. Install it to start a session."
-  },
-  "Open a Claude Code session before sending a message.": {
-   "-": "Open a Claude Code session before sending a message."
-  },
-  "Claude Code was interrupted.": {
-   "-": "Claude Code was interrupted."
-  },
-  "Claude Code exited without a turn result (exit status %lld).": {
-   "-": "Claude Code exited without a turn result (exit status %lld)."
-  },
-  "Open a valid task directory. Full access requires the root of its Git clone.": {
-   "-": "Open a valid task directory. Full access requires the root of its Git clone."
-  },
-  "Claude Code needs a subscription login with no API key.": {
-   "-": "Claude Code needs a subscription login with no API key."
-  }
- },
- "CodexDriver": {
-  "Approved by Codex session access.": {
-   "-": "Approved by Codex session access."
-  },
-  "Codex is signed in with an API key. Sign in with your ChatGPT subscription.": {
-   "-": "Codex is signed in with an API key. Sign in with your ChatGPT subscription."
-  },
-  "Codex returned an invalid app-server response.": {
-   "-": "Codex returned an invalid app-server response."
-  },
-  "Denied by Codex session access.": {
-   "-": "Denied by Codex session access."
-  },
-  "Install the Codex CLI to start a session.": {
-   "-": "Install the Codex CLI to start a session."
-  },
-  "Sign in to Codex with your ChatGPT subscription.": {
-   "-": "Sign in to Codex with your ChatGPT subscription."
-  },
-  "The Codex CLI exited (status %lld).": {
-   "-": "The Codex CLI exited (status %lld)."
-  },
-  "The Codex session is already open.": {
-   "-": "The Codex session is already open."
-  },
-  "This Codex question is no longer pending.": {
-   "-": "This Codex question is no longer pending."
-  },
-  "Wait for the Codex session to open.": {
-   "-": "Wait for the Codex session to open."
-  },
-  "Wait for the Codex turn or question to finish.": {
-   "-": "Wait for the Codex turn or question to finish."
-  },
-  "probe": {
-   "-": "English"
-  }
- },
  "Common": {
   "probe": {
    "-": "English"
@@ -1205,32 +1135,6 @@
  "GitHubRepos": {
   "probe": {
    "-": "English"
-  }
- },
- "LoginWindow": {
-  "Copied": {
-   "-": "Copied"
-  },
-  "Copy": {
-   "-": "Copy"
-  },
-  "GitHub code": {
-   "-": "GitHub code"
-  },
-  "Sign in": {
-   "-": "Sign in"
-  },
-  "Type this code on the GitHub page": {
-   "-": "Type this code on the GitHub page"
-  },
-  "probe": {
-   "-": "English"
-  },
-  "Type this code on the sign-in page": {
-   "-": "Type this code on the sign-in page"
-  },
-  "Sign-in code": {
-   "-": "Sign-in code"
   }
  },
  "MarkDelivered": {
@@ -1413,6 +1317,9 @@
   "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up.": {
    "-": "A card is ready only with the repo's lint green. A repo without lint gets a card to set one up."
   },
+  "Answers technical questions on cards with evidence. Decisions that are yours come to Decisions with a recommendation.": {
+   "-": "Answers technical questions on cards with evidence. Decisions that are yours come to Decisions with a recommendation."
+  },
   "Auto-merge": {
    "-": "Auto-merge"
   },
@@ -1430,6 +1337,9 @@
   },
   "Merges PRs with green required checks when the base is outside main and the repo's default branch.": {
    "-": "Merges PRs with green required checks when the base is outside main and the repo's default branch."
+  },
+  "Operator answers technical decisions": {
+   "-": "Operator answers technical decisions"
   },
   "Publish a GitHub release on every merge into the base branch, also merges made outside the app.": {
    "-": "Publish a GitHub release on every merge into the base branch, also merges made outside the app."
@@ -1455,11 +1365,6 @@
    "-": "English"
   }
  },
- "SessionClones": {
-  "probe": {
-   "-": "English"
-  }
- },
  "Settings": {
   "%lld fallbacks": {
    "plural.one": "%lld fallback",
@@ -1469,7 +1374,15 @@
    "-": "English"
   }
  },
+ "SessionClones": {
+  "probe": {
+   "-": "English"
+  }
+ },
  "Shell": {
+  "Operator": {
+   "-": "Operator"
+  },
   "%lld asks to you": {
    "plural.one": "%lld ask to you",
    "plural.other": "%lld asks to you"
@@ -1514,6 +1427,44 @@
   "From %lld finished tasks": {
    "plural.one": "From %lld finished task",
    "plural.other": "From %lld finished tasks"
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "CodexDriver": {
+  "Approved by Codex session access.": {
+   "-": "Approved by Codex session access."
+  },
+  "Codex is signed in with an API key. Sign in with your ChatGPT subscription.": {
+   "-": "Codex is signed in with an API key. Sign in with your ChatGPT subscription."
+  },
+  "Codex returned an invalid app-server response.": {
+   "-": "Codex returned an invalid app-server response."
+  },
+  "Denied by Codex session access.": {
+   "-": "Denied by Codex session access."
+  },
+  "Install the Codex CLI to start a session.": {
+   "-": "Install the Codex CLI to start a session."
+  },
+  "Sign in to Codex with your ChatGPT subscription.": {
+   "-": "Sign in to Codex with your ChatGPT subscription."
+  },
+  "The Codex CLI exited (status %lld).": {
+   "-": "The Codex CLI exited (status %lld)."
+  },
+  "The Codex session is already open.": {
+   "-": "The Codex session is already open."
+  },
+  "This Codex question is no longer pending.": {
+   "-": "This Codex question is no longer pending."
+  },
+  "Wait for the Codex session to open.": {
+   "-": "Wait for the Codex session to open."
+  },
+  "Wait for the Codex turn or question to finish.": {
+   "-": "Wait for the Codex turn or question to finish."
   },
   "probe": {
    "-": "English"
@@ -1594,6 +1545,147 @@
   },
   "probe": {
    "-": "English"
+  }
+ },
+ "Operator": {
+  "This run's card is not on the board that is open now.": {
+   "-": "This run's card is not on the board that is open now."
+  },
+  "%lld answered, %lld brought to you, %lld timed out.": {
+   "-": "%lld answered, %lld brought to you, %lld timed out."
+  },
+  "A comment holds at most 16,384 characters.": {
+   "-": "A comment holds at most 16,384 characters."
+  },
+  "Answer": {
+   "-": "Answer"
+  },
+  "Answered": {
+   "-": "Answered"
+  },
+  "Brought to you": {
+   "-": "Brought to you"
+  },
+  "Change this": {
+   "-": "Change this"
+  },
+  "Evidence": {
+   "-": "Evidence"
+  },
+  "Failed": {
+   "-": "Failed"
+  },
+  "No Operator runs in the last 90 days.": {
+   "-": "No Operator runs in the last 90 days."
+  },
+  "No questions in 14 days": {
+   "-": "No questions in 14 days"
+  },
+  "Operator summary": {
+   "-": "Operator summary"
+  },
+  "Options": {
+   "-": "Options"
+  },
+  "Question": {
+   "-": "Question"
+  },
+  "Reason": {
+   "-": "Reason"
+  },
+  "Recommendation": {
+   "-": "Recommendation"
+  },
+  "Resolved in 14 days: %lld of %lld (%lld%%)": {
+   "-": "Resolved in 14 days: %lld of %lld (%lld%%)"
+  },
+  "Runs in the last 90 days": {
+   "-": "Runs in the last 90 days"
+  },
+  "Send to the builder": {
+   "-": "Send to the builder"
+  },
+  "Sending…": {
+   "-": "Sending…"
+  },
+  "Tell the builder what to change": {
+   "-": "Tell the builder what to change"
+  },
+  "The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar.": {
+   "-": "The dispatcher would take this for a message from an agent, because it starts with a few words and a bar ( | ). Write it without the bar."
+  },
+  "The dispatcher's files could not be read.": {
+   "-": "The dispatcher's files could not be read."
+  },
+  "The runs file could not be read: %@": {
+   "-": "The runs file could not be read: %@"
+  },
+  "Timed out": {
+   "-": "Timed out"
+  },
+  "Write what the builder should change.": {
+   "-": "Write what the builder should change."
+  },
+  "probe": {
+   "-": "English"
+  }
+ },
+ "ClaudeDriver": {
+  "probe": {
+   "-": "English"
+  },
+  "A Claude Code session ID is required to resume.": {
+   "-": "A Claude Code session ID is required to resume."
+  },
+  "This Claude Code question is no longer pending.": {
+   "-": "This Claude Code question is no longer pending."
+  },
+  "Claude Code already has an open session or an active turn.": {
+   "-": "Claude Code already has an open session or an active turn."
+  },
+  "Claude Code was not found. Install it to start a session.": {
+   "-": "Claude Code was not found. Install it to start a session."
+  },
+  "Open a Claude Code session before sending a message.": {
+   "-": "Open a Claude Code session before sending a message."
+  },
+  "Claude Code was interrupted.": {
+   "-": "Claude Code was interrupted."
+  },
+  "Claude Code exited without a turn result (exit status %lld).": {
+   "-": "Claude Code exited without a turn result (exit status %lld)."
+  },
+  "Open a valid task directory. Full access requires the root of its Git clone.": {
+   "-": "Open a valid task directory. Full access requires the root of its Git clone."
+  },
+  "Claude Code needs a subscription login with no API key.": {
+   "-": "Claude Code needs a subscription login with no API key."
+  }
+ },
+ "LoginWindow": {
+  "Copied": {
+   "-": "Copied"
+  },
+  "Copy": {
+   "-": "Copy"
+  },
+  "GitHub code": {
+   "-": "GitHub code"
+  },
+  "Sign in": {
+   "-": "Sign in"
+  },
+  "Type this code on the GitHub page": {
+   "-": "Type this code on the GitHub page"
+  },
+  "probe": {
+   "-": "English"
+  },
+  "Type this code on the sign-in page": {
+   "-": "Type this code on the sign-in page"
+  },
+  "Sign-in code": {
+   "-": "Sign-in code"
   }
  },
  "OnboardingTest": {

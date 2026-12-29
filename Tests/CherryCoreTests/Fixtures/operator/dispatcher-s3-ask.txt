@@ -1,0 +1,9 @@
+Operator escalated: Charge the new export by page or by file?
+Why it is yours: product
+Evidence:
+- Sources/Export/Exporter.swift:40 writes one file per order.
+Recommendation: Charge by file; pages vary too much between customers.
+Options:
+1. Charge by file
+2. Charge by page
+Split: Ship export without billing first, then a card for billing.

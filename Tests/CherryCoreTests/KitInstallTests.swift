@@ -57,8 +57,10 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
                 const both = /(?<![\\p{L}\\p{M}\\p{N}_])DECISION:/u.test(reply) && /(?<![\\p{L}\\p{M}\\p{N}_])ESCALATE:/u.test(reply);
                 characters, cut here. The whole text is in thread
                 const pairHalf = (i, high) => (text.charCodeAt(i) & 0xfc00) === (high ? 0xd800 : 0xdc00);
+                async function operatorDone(card, s, d, text) {
 
                 """,
+                "lib/operator.mjs": "export function operatorOn({ support, repo, business }) {\n",
             ]
             func write(_ files: [String: String]) throws {
                 for (name, text) in files { try text.write(to: dispatcher.appendingPathComponent(name), atomically: true, encoding: .utf8) }
@@ -83,6 +85,46 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
             }
             try write(installed)
             try Data("// the adapter before CF-638\n".utf8).write(to: dispatcher.appendingPathComponent("lib/agents.mjs"))
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
+        }
+    }
+
+    @Test("kitInstallPlan reapplies without the Operator marker")
+    func nativeAgentsPlanReappliesWithoutTheOperatorMarker() throws {
+        try withFixture { fixture in
+            let kit = fixture.kit.deletingLastPathComponent().appendingPathComponent("native-agents")
+            let dispatcher = fixture.dispatcher
+            // A dispatcher with the CF-638 kit, written by hand: the adapter and every marker before the Operator.
+            try Data(contentsOf: kit.appendingPathComponent("agents.mjs")).write(to: dispatcher.appendingPathComponent("lib/agents.mjs"))
+            let earlierEngine = """
+            async function waitForQuota(card, role, until)
+            async function liveSession(card, s, role, thread)
+            card: s.shortLink, role: "decider", provider: who.provider, access: "full", model: who.model,
+            card: c.shortLink, role: "decider", provider: who.provider, access: "full", model: who.model,
+            const both = /(?<![\\p{L}\\p{M}\\p{N}_])DECISION:/u.test(reply) && /(?<![\\p{L}\\p{M}\\p{N}_])ESCALATE:/u.test(reply);
+            characters, cut here. The whole text is in thread
+            const pairHalf = (i, high) => (text.charCodeAt(i) & 0xfc00) === (high ? 0xd800 : 0xdc00);
+
+            """
+            let files = [
+                "dispatcher.mjs": "t3: routedAgents({ native: agentCli(), legacy: t3Cli({ t3ctl: cfg.t3ctl }) })\n",
+                "lib/providers.mjs": "async function refreshLimits()\n",
+                "lib/overrides.mjs": "out.soleProvider = o.connectedProviders[0]\nan added business's WIP must be 1 to 20; ignored\n",
+                "lib/engine.mjs": earlierEngine,
+            ]
+            for (name, text) in files {
+                try text.write(to: dispatcher.appendingPathComponent(name), atomically: true, encoding: .utf8)
+            }
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
+            // The module alone is not enough: the engine needs the Operator's step too.
+            let module = dispatcher.appendingPathComponent("lib/operator.mjs")
+            try "export function operatorOn({ support, repo, business }) {\n".write(to: module, atomically: true, encoding: .utf8)
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
+            let engine = dispatcher.appendingPathComponent("lib/engine.mjs")
+            try (earlierEngine + "async function operatorDone(card, s, d, text) {\n").write(to: engine, atomically: true, encoding: .utf8)
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .alreadyApplied)
+            // Nor the engine without the module.
+            try FileManager.default.removeItem(at: module)
             #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
         }
     }

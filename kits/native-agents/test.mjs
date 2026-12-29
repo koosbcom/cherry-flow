@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -53,8 +53,16 @@ test("apply upgrades the adapter an earlier kit installed and refuses any other"
   runPatch("apply", dir);
   const adapter = join(dir, "lib/agents.mjs");
   const current = readFileSync(adapter, "utf8");
+  // The adapter before CF-645 had no delivery ID.
+  const beforeDelivery = current
+    .replace(/    \/\/ A delivery ID makes a send idempotent[^\n]*\n/, "")
+    .replace("send: (id, prompt, { cwd, delivery } = {}) =>", "send: (id, prompt, { cwd } = {}) =>")
+    .replace(', ...flag("cwd", cwd), ...flag("delivery", delivery))),', ', ...flag("cwd", cwd))),')
+    .replace(/  \/\/ Native threads that get their sends[^\n]*\n  const deliveries = new Map\(\);\n/, "")
+    .replace(/    send: \(id, prompt, options = \{\}\) => id\.startsWith[\s\S]*?finally \{ deliveries\.delete\(thread\); \}\n    \},\n/, "");
+  assert.equal(createHash("sha256").update(beforeDelivery).digest("hex"), "ddc335a064142195a37e329b88e84f8ce7c02365657559665cd03d4ccbcc18db");
   // The adapter before CF-638 made a workspace a Git root for full access, and the one before it made no workspace.
-  const previous = current
+  const previous = beforeDelivery
     .replace("import { mkdir, mkdtemp, realpath, rm,", "import { mkdir, mkdtemp, rm,")
     .replace(/async function gitRoot\(dir\) \{\n(?:.*\n)*?\}\n\n/, "")
     .replace(/      if \(clone == null\) \{\n        (await mkdir\(cwd, \{ recursive: true \}\);)\n(?:        .*\n)*      \}\n/, "      if (clone == null) $1\n");
@@ -62,7 +70,7 @@ test("apply upgrades the adapter an earlier kit installed and refuses any other"
   const earliest = previous
     .replace("import { mkdir, mkdtemp,", "import { mkdtemp,")
     .replace(/      \/\/ A project without task clones[^\n]*\n      if \(clone == null\)[^\n]*\n/, "");
-  for (const earlier of [previous, earliest]) {
+  for (const earlier of [beforeDelivery, previous, earliest]) {
     writeFileSync(adapter, earlier);
     runPatch("check", dir);
     assert.equal(readFileSync(adapter, "utf8"), earlier);
@@ -231,6 +239,19 @@ console.log(cmd === "read" ? "legacy reply" : JSON.stringify({state: "running"})
   const sent = await routed.send("cf-new", "Plant thyme", { cwd: clone.path });
   assert.deepEqual(sent.args.slice(4), [`--cwd=${clone.path}`]);
   assert.equal(readFileSync(join(dir, "legacy.log"), "utf8"), "status\nread\nlimits\n");
+
+  // CF-645: a delivery ID reaches cherry-flow agent send, and withDelivery adds it to native sends to that thread only.
+  assert.deepEqual((await native.send("cf-new", "Plant thyme", { delivery: "op-CF-9-1" })).args.slice(4), ["--delivery=op-CF-9-1"]);
+  const legacySends = [];
+  const delivering = routedAgents({ native, legacy: { ...legacy, send: async (...args) => { legacySends.push(args); } } });
+  const inside = await delivering.withDelivery("cf-new", "op-CF-9-1", async () => [
+    (await delivering.send("cf-new", "Plant thyme", { cwd: clone.path })).args.slice(4),
+    (await delivering.send("cf-other", "Plant thyme")).args.slice(4),
+  ]);
+  assert.deepEqual(inside, [[`--cwd=${clone.path}`, "--delivery=op-CF-9-1"], []]);
+  assert.deepEqual((await delivering.send("cf-new", "Plant thyme")).args.slice(4), [], "only while withDelivery runs");
+  await delivering.withDelivery("legacy-thread", "op-CF-9-1", () => delivering.send("legacy-thread", "Plant thyme", { cwd: clone.path }));
+  assert.deepEqual(legacySends, [["legacy-thread", "Plant thyme", { cwd: clone.path }]], "a legacy thread is sent as today");
 });
 
 // CF-597: CherryAgent lost a session (a power cut before its record was written).
@@ -240,7 +261,8 @@ const claudePick = { provider: "claudeAgent", model: "garden-claude" };
 async function lostSessionEngine(t, { failure = lost, dir = undefined, state = undefined, repo = {} } = {}) {
   if (!dir) { dir = setup(t); runPatch("apply", dir); }
   const { makeEngine } = await import(pathToFileURL(join(dir, "lib/engine.mjs")));
-  const f = { dir, gone: new Set(), starts: [], comments: [], events: [], saved: [], sent: [], settled: [], failStart: null, failComment: null };
+  const f = { dir, gone: new Set(), starts: [], comments: [], events: [], saved: [], sent: [], settled: [], failStart: null, failComment: null,
+    delivered: new Set(), deliveries: new Map() };
   let next = 0;
   f.t3 = {
     start: async (args) => {
@@ -249,16 +271,33 @@ async function lostSessionEngine(t, { failure = lost, dir = undefined, state = u
     },
     status: async (id) => { if (f.gone.has(id)) throw failure(); return { state: f.idle?.has(id) ? "idle" : "running" }; },
     read: async (id) => f.replies?.[id] ?? "VERDICT: PASS",
-    send: async (id, text) => { f.sent.push({ id, text }); },
+    // Like CherryAgent: a native session that already has a message with this delivery ID sends nothing and says ok.
+    send: async (id, text, options = {}) => {
+      const delivery = options.delivery ?? (id.startsWith("cf-") ? f.deliveries.get(id) : undefined);
+      if (delivery && f.delivered.has(`${id} ${delivery}`)) return;
+      if (f.failSend) throw f.failSend;
+      if (delivery) f.delivered.add(`${id} ${delivery}`);
+      f.sent.push({ id, text, ...(delivery ? { delivery } : {}) });
+      if (f.loseReply) throw new Error("the reply was lost");
+    },
+    // Like routedAgents in lib/agents.mjs.
+    withDelivery: async (thread, delivery, work) => {
+      f.deliveries.set(thread, delivery);
+      try { return await work(); } finally { f.deliveries.delete(thread); }
+    },
     settle: async (id) => { f.settled.push(id); },
+    stop: async (id) => { (f.stopped ??= []).push(id); },
     limits: async () => [],
   };
-  f.cfg = { repo: { builder: claudePick, verifier: codexPick, decider: claudePick, ...repo }, configJson: {}, maxDecisions: 2 };
+  // The Operator reads its rule and writes its runs under supportDir, never under the real home folder.
+  f.support = mkdtempSync(join(tmpdir(), "operator-support-"));
+  t.after(() => rmSync(f.support, { recursive: true, force: true }));
+  f.cfg = { repo: { builder: claudePick, verifier: codexPick, decider: claudePick, ...repo }, configJson: {}, maxDecisions: 2, supportDir: f.support };
   f.state = state ?? { cards: { card: { shortLink: "CF-9", repo: "example/garden", head: "abc1234", reviews: 2, decisions: 0 } } };
   // say() passes the text alone; the decider's decision comment passes the card id first, as the real engine does.
   const trello = { comment: async (...args) => { const text = args.at(-1); if (f.failComment?.test(text)) throw new Error("Trello is down"); f.comments.push(text); } };
-  f.make = () => makeEngine({ cfg: f.cfg, state: f.state, t3: f.t3, trello, log: (o) => f.events.push(o),
-    save: () => f.saved.push(JSON.parse(JSON.stringify(f.state))) });
+  f.make = (state = f.state) => makeEngine({ cfg: f.cfg, state, t3: f.t3, trello, log: (o) => f.events.push(o),
+    save: () => f.saved.push(JSON.parse(JSON.stringify(state))), now: () => f.time ?? Date.now() });
   f.engine = f.make();
   f.card = { id: "card", shortLink: "CF-9" };
   f.s = f.state.cards.card;
@@ -648,6 +687,9 @@ test("CF-597 AC6 apply upgrades a dispatcher with today's kit, and applying agai
 
 // CF-638: the decider runs the commands its prompt asks for, and every run ends in DECISION or ESCALATE.
 const earlierKit = (patches, added) => patches.map(([file, edits]) => [file, edits.filter((edit) => !added.includes(edit))]);
+// The kit before CF-638 had neither the decider pairs nor the Operator pairs (CF-645) anchored on them.
+const { deciderEngine: deciderPairs, operatorEngine: operatorPairs } = await import("./patch-dispatcher.mjs");
+const beforeDecider = [...deciderPairs, ...operatorPairs];
 
 test("S4 decider launch carries full access", async (t) => {
   const f = await lostSessionEngine(t);
@@ -664,7 +706,7 @@ test("S4 a dispatcher with the earlier kit gets only the decider pairs, and appl
   const { run, patches, deciderEngine } = await import("./patch-dispatcher.mjs");
   const dir = setup(t);
   const original = snapshot(dir);
-  run(["apply", dir], earlierKit(patches, deciderEngine));
+  run(["apply", dir], earlierKit(patches, beforeDecider));
   const earlier = snapshot(dir);
   const engine = join(dir, "lib/engine.mjs");
   assert.ok(!earlier[engine].includes('access: "full", prompt: decisions'));
@@ -673,7 +715,7 @@ test("S4 a dispatcher with the earlier kit gets only the decider pairs, and appl
   runPatch("apply", dir);
   const upgraded = snapshot(dir);
   const { patch } = await import("./patch-dispatcher.mjs");
-  assert.equal(upgraded[engine], patch(earlier[engine], "lib/engine.mjs", deciderEngine).output, "only the new pairs were applied");
+  assert.equal(upgraded[engine], patch(earlier[engine], "lib/engine.mjs", beforeDecider).output, "only the new pairs were applied");
   assert.equal(upgraded[engine + ".before-native-agents"], original[engine], "the backup keeps the file from before any kit");
   for (const path of Object.keys(earlier)) if (path !== engine) assert.equal(upgraded[path], earlier[path], path);
   runPatch("apply", dir);
@@ -689,7 +731,7 @@ test("S4 an engine that task-clone upgraded after the earlier kit still gets the
   function earlierDispatcher() {
     const dir = setup(t);
     writeFileSync(engineOf(dir), read(engineOf(dir)).replace("  const dry = false;\n", "  const dry = false;\n  // task-clone kit revision 3\n"));
-    run(["apply", dir], earlierKit(patches, deciderEngine));
+    run(["apply", dir], earlierKit(patches, beforeDecider));
     writeFileSync(engineOf(dir), upgrade(read(engineOf(dir))));
     return dir;
   }
@@ -724,7 +766,7 @@ test("S4 an engine that task-clone upgraded after the earlier kit still gets the
 test("S4 check stops on a missing decider anchor", async (t) => {
   const { run, patches, deciderEngine } = await import("./patch-dispatcher.mjs");
   const dir = setup(t);
-  run(["apply", dir], earlierKit(patches, deciderEngine));
+  run(["apply", dir], earlierKit(patches, beforeDecider));
   const engine = join(dir, "lib/engine.mjs");
   writeFileSync(engine, readFileSync(engine, "utf8").replace('card: s.shortLink, role: "decider", provider: who.provider,', 'card: s.shortLink, role: "decider", provider: pick.provider,'));
   const before = snapshot(dir);
@@ -836,7 +878,7 @@ test("S4 a dispatcher with an earlier version of this card's kit is upgraded, an
   for (const [name, earlier] of Object.entries(versions)) {
     const dir = setup(t);
     const original = snapshot(dir);
-    run(["apply", dir], patches.map(([file, edits]) => [file, file === "lib/engine.mjs" ? [...edits.filter((edit) => !deciderEngine.includes(edit)), ...earlier] : edits]));
+    run(["apply", dir], patches.map(([file, edits]) => [file, file === "lib/engine.mjs" ? [...edits.filter((edit) => !beforeDecider.includes(edit)), ...earlier] : edits]));
     const installed = readFileSync(engine(dir), "utf8");
     assert.notEqual(installed, current, name);
     runPatch("check", dir);
@@ -965,4 +1007,769 @@ test("S4 a groomer and a decider without a clone start where the driver's full-a
     t.diagnostic(`${title}: git rev-parse --is-inside-work-tree --show-prefix in ${cwd} -> ${JSON.stringify(check)}`);
     assert.equal(check, "true\n\n");
   }
+});
+
+// ---- Operator module ----
+
+const readme = readFileSync(fileURLToPath(new URL("README.md", import.meta.url)), "utf8");
+const example = (tag) => {
+  const match = new RegExp("```[a-z]+ " + tag + "\\n([\\s\\S]*?)\\n```").exec(readme);
+  assert.ok(match, `README has the ${tag} example`);
+  return match[1];
+};
+const operator = () => import("./operator.mjs");
+const supportDir = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "operator-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+test("operator answer parses with evidence", async () => {
+  const { parseOperator, formatAnswer } = await operator();
+  const parsed = parseOperator("I read the repo.\n\n" + example("operator-agent-decision"), "Retry helper?");
+  assert.deepEqual(parsed, {
+    kind: "answer",
+    answer: "Use the existing retry helper.",
+    evidence: [
+      "Sources/Net/Retry.swift:12 retry(times:delay:) is used by three callers.",
+      "Tests/NetTests/RetryTests.swift covers it.",
+    ],
+  });
+  const comment = formatAnswer(parsed);
+  assert.ok(comment.startsWith("Operator answer:"));
+  assert.ok(comment.includes("\nEvidence:\n"));
+  assert.equal(comment, example("operator-answer"));
+});
+
+test("S3 operator escalation matches the contract", async () => {
+  const { parseOperator, formatEscalation } = await operator();
+  const block = example("operator-escalation");
+  const output = example("operator-agent-escalate");
+  assert.match(output, /\nSPLIT: /);
+  const parsed = parseOperator("I checked the exporter.\n\n" + output);
+  assert.equal(parsed.kind, "escalate");
+  assert.equal(parsed.category, "product");
+  assert.equal(parsed.split, "Ship export without billing first, then a card for billing.");
+  assert.equal(formatEscalation(parsed), block);
+  // F2: an escalation without evidence would lose its buttons in the app, so it is not the Operator's form.
+  const bare = parseOperator(output.replace(/EVIDENCE:\n(- .*\n)+/, ""));
+  assert.deepEqual([bare.category, bare.recommendation], ["unsure", null]);
+});
+
+test("drop findings is only recommended", async () => {
+  const { parseOperator, formatEscalation } = await operator();
+  for (const answer of ["drop F2: the finding is about code this card doesn't touch.", "Fix F1 and DROP  F12."]) {
+    const parsed = parseOperator(`DECISION: ${answer}\nEVIDENCE:\n- Sources/A.swift:3 untouched`, "Can we skip F2?");
+    assert.equal(parsed.kind, "escalate");
+    assert.equal(parsed.category, "review-findings");
+    assert.equal(parsed.recommendation, answer);
+    assert.equal(parsed.question, "Can we skip F2?");
+    assert.deepEqual(parsed.evidence, ["Sources/A.swift:3 untouched"]);
+    assert.ok(formatEscalation(parsed).includes(`Recommendation: ${answer}`));
+  }
+  // "dropF2" or "drop the F2 idea" is not a dropped finding.
+  assert.equal((await operator()).parseOperator("DECISION: Use a dropdown F2 key.\nEVIDENCE:\n- a.swift:1").kind, "answer");
+});
+
+test("unparsable output escalates as unsure", async () => {
+  const { parseOperator, formatEscalation } = await operator();
+  const outputs = [
+    "",
+    "I think we should use the helper.",
+    "DECISION: Use the helper.",
+    "DECISION: Use the helper.\nEVIDENCE:",
+    "DECISION: Use the helper.\nEVIDENCE:\n- a.swift:1\nand some trailing prose",
+    "DECISION:\nEVIDENCE:\n- a.swift:1",
+    "ESCALATE: Which?\nCATEGORY: vibes\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- A",
+    "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:",
+    "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nOPTIONS:\n- A",
+    "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- A\nSPLIT:",
+    "ESCALATE: Which?\nCATEGORY: cost\nRECOMMENDATION: A\nOPTIONS:\n- A",
+    // F1: an escalation followed by a decision, or the reverse, is never read as either.
+    "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- A\n\nDECISION: Use A.\nEVIDENCE:\n- a.swift:1",
+    "DECISION: Use A.\nEVIDENCE:\n- a.swift:1\nDECISION: Use B.\nEVIDENCE:\n- b.swift:1",
+    // F1 round 2: a decorated or loosely written first form still counts as a second form.
+    ...["**ESCALATE:** Which?", "escalate: Which?", "> ESCALATE: Which?", "- ESCALATE: Which?", "ESCALATE : Which?",
+      "`DECISION:` Use B.", "## Decision: Use B."].map((first) => `${first}\nCATEGORY: cost\n\nDECISION: Use A.\nEVIDENCE:\n- a.swift:1`),
+    // A single decorated form is outside the format too.
+    "**DECISION:** Use A.\nEVIDENCE:\n- a.swift:1",
+  ];
+  for (const output of outputs) {
+    const parsed = parseOperator(output, "Which helper?");
+    assert.equal(parsed.kind, "escalate", output);
+    assert.equal(parsed.category, "unsure", output);
+    assert.equal(parsed.recommendation, null, output);
+    assert.deepEqual(parsed.options, [], output);
+    assert.equal(parsed.question, "Which helper?");
+  }
+  // Without a recommendation it is a plain question to the owner, not an ask with buttons.
+  assert.equal(formatEscalation(parseOperator("nope", "Which helper?")),
+    "Operator escalated: Which helper?\nWhy it is yours: unsure");
+});
+
+test("operatorOn reads project-rules.json", async (t) => {
+  const { operatorOn } = await operator();
+  const support = supportDir(t);
+  const rules = join(support, "project-rules.json");
+  writeFileSync(join(support, "projects.json"), JSON.stringify({
+    projects: { Storefront: { step9: { added: { repos: { "acme/web": {} } } } } },
+  }));
+  const on = () => operatorOn({ support, repo: "acme/web", business: "Storefront" });
+  assert.equal(on(), false, "file missing");
+  writeFileSync(rules, JSON.stringify({ Storefront: { lint: true } }));
+  assert.equal(on(), false, "key missing");
+  writeFileSync(rules, JSON.stringify({ Storefront: { operator: "true" } }));
+  assert.equal(on(), false, "not the boolean true");
+  writeFileSync(rules, "{\"Storefront\": {\"operator\": true},");
+  assert.equal(on(), false, "broken JSON");
+  writeFileSync(rules, JSON.stringify({ Storefront: { operator: true } }));
+  assert.equal(on(), true);
+  assert.equal(operatorOn({ support, repo: "acme/other", business: "Elsewhere" }), false, "another project");
+  // Read on every call, and found by business name when the repo was not added in the app.
+  writeFileSync(rules, JSON.stringify({ Storefront: { operator: false }, Garden: { operator: true } }));
+  assert.equal(on(), false);
+  assert.equal(operatorOn({ support, repo: "acme/garden", business: "garden" }), true);
+});
+
+test("operator prompt asks for evidence, lists the owner's categories and fixes the output", async () => {
+  const { operatorPrompt } = await operator();
+  const prompt = operatorPrompt({ ask: "Retry helper?", kind: "question", findings: ["F1 missing test"], decisions: [] });
+  for (const category of readme.match(/^- `([a-z-]+)`:/gm).map((line) => line.slice(3, -2))) {
+    assert.ok(prompt.includes(`- ${category}:`), category);
+  }
+  for (const text of ["Retry helper?", "F1 missing test", "file:line", "In doubt, escalate", "DECISION:", "EVIDENCE:",
+    "ESCALATE:", "CATEGORY:", "RECOMMENDATION:", "OPTIONS:", "SPLIT:"]) assert.ok(prompt.includes(text), text);
+});
+
+test("runs older than 90 days are pruned", async (t) => {
+  const { appendRun, pruneRuns } = await operator();
+  const support = supportDir(t);
+  const file = join(support, "operator", "runs.jsonl");
+  const ids = () => readFileSync(file, "utf8").split("\n").filter(Boolean)
+    .map((line) => { try { return JSON.parse(line).id; } catch { return "(unreadable)"; } });
+  const now = new Date(2026, 11, 28, 12, 0, 0);
+  const at = (ms) => new Date(now.getTime() - ms).toISOString();
+  const day = 24 * 60 * 60 * 1000;
+
+  assert.equal(pruneRuns(support, now), false, "no runs file yet");
+  rmSync(join(support, "operator"), { recursive: true, force: true });
+
+  // appendRun keeps earlier lines, and a half-written last line stays on its own line.
+  appendRun(support, { id: "old", at: at(90 * day + 1000) });
+  appendRun(support, { id: "edge", at: at(90 * day) });
+  assert.deepEqual(ids(), ["old", "edge"]);
+  writeFileSync(file, readFileSync(file, "utf8") + "{\"id\":\"half");
+  appendRun(support, { id: "new", at: at(0) });
+  assert.deepEqual(ids(), ["old", "edge", "(unreadable)", "new"]);
+
+  // Exactly 90 days stays, 90 days and 1 s goes; an unreadable line is kept for readers to skip.
+  assert.equal(pruneRuns(support, now), true);
+  assert.deepEqual(ids(), ["edge", "(unreadable)", "new"]);
+  assert.ok(readFileSync(file, "utf8").endsWith("\n"));
+  assert.deepEqual(readdirSync(join(support, "operator")).sort(), ["runs.jsonl", "runs.pruned"]);
+
+  // Same local day: the file is not rewritten, even with an old line in it.
+  appendRun(support, { id: "stale", at: at(200 * day) });
+  const before = statSync(file);
+  const later = new Date(2026, 11, 28, 23, 59, 59);
+  assert.equal(pruneRuns(support, later), false);
+  assert.deepEqual(ids(), ["edge", "(unreadable)", "new", "stale"]);
+  assert.equal(statSync(file).ino, before.ino);
+
+  // The next local day prunes again.
+  assert.equal(pruneRuns(support, new Date(2026, 11, 29, 0, 0, 1)), true);
+  assert.deepEqual(ids(), ["(unreadable)", "new"]);
+});
+
+test("F3 card texts keep the spacing inside a field", async () => {
+  const { parseOperator, formatAnswer, formatEscalation } = await operator();
+  const answer = parseOperator('DECISION: Search with rg -F "alpha  beta".\nEVIDENCE:\n- rg -F "alpha  beta" Sources → 2 hits\n- a\tb.swift:1');
+  assert.equal(formatAnswer(answer),
+    'Operator answer: Search with rg -F "alpha  beta".\nEvidence:\n- rg -F "alpha  beta" Sources → 2 hits\n- a\tb.swift:1');
+  // A line break inside a field still never starts a new line in the comment.
+  assert.equal(formatAnswer({ answer: "one\ntwo  three", evidence: ["x\r\ny"] }),
+    "Operator answer: one two  three\nEvidence:\n- x y");
+  const ask = formatEscalation({ question: "Keep  `a  b`?", category: "cost", evidence: ["cmd  x"],
+    recommendation: "Run  it", options: ["A  1"], split: "S  2" });
+  for (const text of ["Keep  `a  b`?", "- cmd  x", "Recommendation: Run  it", "1. A  1", "Split: S  2"]) {
+    assert.ok(ask.includes(text), text);
+  }
+});
+
+test("F4 operatorOn reads the key projectFor chose, never a case twin", async (t) => {
+  const { operatorOn } = await operator();
+  const support = supportDir(t);
+  writeFileSync(join(support, "projects.json"), JSON.stringify({
+    projects: { Storefront: { step9: { added: { repos: { "acme/web": {} } } } } },
+  }));
+  const on = () => operatorOn({ support, repo: "acme/web", business: "Storefront" });
+  for (const rules of [{ Storefront: { operator: false }, storefront: { operator: true } },
+    { storefront: { operator: true }, Storefront: { operator: false } },
+    { storefront: { operator: true }, Storefront: { operator: true } }]) {
+    writeFileSync(join(support, "project-rules.json"), JSON.stringify(rules));
+    assert.equal(on(), false, JSON.stringify(rules));
+  }
+  // One key that differs only in case is the project's own entry.
+  writeFileSync(join(support, "project-rules.json"), JSON.stringify({ STOREFRONT: { operator: true } }));
+  assert.equal(on(), true);
+});
+
+test("F5 pruning keeps other rows byte for byte and drops only old rows with a contract time", async (t) => {
+  const { pruneRuns, runTime } = await operator();
+  const support = supportDir(t);
+  const dir = join(support, "operator");
+  const file = join(dir, "runs.jsonl");
+  mkdirSync(dir, { recursive: true });
+  const now = new Date(2026, 11, 28, 12, 0, 0);
+  const old = new Date(now.getTime() - 200 * 24 * 60 * 60 * 1000).toISOString();
+  const row = (fields) => Buffer.from(JSON.stringify({ v: 1, id: "x", ...fields }) + "\n");
+  const badUtf8 = Buffer.concat([Buffer.from(`{"v":1,"id":"bad","at":"${old}","question":"`), Buffer.from([0xff, 0xfe]),
+    Buffer.from('"}\n')]);
+  const kept = [
+    badUtf8,
+    row({ id: "zero", at: 0 }),
+    row({ id: "number", at: Date.parse(old) }),
+    row({ id: "loose", at: old.slice(0, 10) }),
+    row({ id: "impossible", at: "2026-02-30T00:00:00Z" }),
+    Buffer.from("not json at all \u00e9\n"),
+    // F6: a row that starts with a BOM is unreadable for the Swift reader, so it stays as it is, old `at` or not.
+    Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), row({ id: "bom", at: old })]),
+    row({ id: "recent", at: now.toISOString() }),
+  ];
+  const dropped = [row({ id: "old", at: old }), row({ id: "old-offset", at: "2026-01-01T00:00:00.000+01:00" })];
+  writeFileSync(file, Buffer.concat([dropped[0], ...kept.slice(0, 3), dropped[1], ...kept.slice(3)]));
+  assert.equal(pruneRuns(support, now), true);
+  assert.ok(readFileSync(file).equals(Buffer.concat(kept)));
+  assert.equal(runTime("2026-12-27T14:00:00.5+01:00"), Date.parse("2026-12-27T14:00:00.5+01:00"));
+  for (const bad of ["2026-12-27", "2026-12-27T14:00:00", "2026-02-29T00:00:00Z", "2026-12-27T24:00:00Z", 0, null]) {
+    assert.equal(runTime(bad), null, String(bad));
+  }
+});
+
+test("one form header per output: items that look like headers stay items", async () => {
+  const { parseOperator } = await operator();
+  const escalate = "ESCALATE: Which?\nCATEGORY: cost\nEVIDENCE:\n- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- A";
+  const decide = "DECISION: Use A.\nEVIDENCE:\n- a.swift:1";
+  for (const output of [`${escalate}\n\n${decide}`, `${decide}\n**ESCALATE:** Which?`, `${decide}\n> decision : Use B.`]) {
+    const parsed = parseOperator(output, "Q?");
+    assert.deepEqual([parsed.category, parsed.recommendation], ["unsure", null], output);
+  }
+  const options = parseOperator("I looked.\n\nESCALATE: Which?\nCATEGORY: product\nEVIDENCE:\n- ESCALATE: quoted text\n" +
+    "- a.swift:1\nRECOMMENDATION: A\nOPTIONS:\n- Decision: show the chosen action\n- Keep it");
+  assert.equal(options.kind, "escalate");
+  assert.equal(options.category, "product");
+  assert.deepEqual(options.evidence, ["ESCALATE: quoted text", "a.swift:1"]);
+  assert.deepEqual(options.options, ["Decision: show the chosen action", "Keep it"]);
+  // F8: a bare `- ` item keeps the list open, so the next item stays an item even when it looks like a header.
+  assert.deepEqual(parseOperator("EVIDENCE:\n- \n- ESCALATE: quoted text\nDECISION: Use A.\nEVIDENCE:\n- a.swift:1"),
+    { kind: "answer", answer: "Use A.", evidence: ["a.swift:1"] });
+  // The form's own grammar stays strict: a bare `- ` inside the form's list is outside the format.
+  assert.equal(parseOperator("DECISION: Use A.\nEVIDENCE:\n- \n- a.swift:1").category, "unsure");
+  const answer = parseOperator("Some prose first.\nDECISION: Use A.\nEVIDENCE:\n- ESCALATE: quoted text\n- DECISION: old note");
+  assert.deepEqual(answer, { kind: "answer", answer: "Use A.", evidence: ["ESCALATE: quoted text", "DECISION: old note"] });
+});
+
+// ---- Operator in the dispatcher (CF-645) ----
+
+const BOARD = "5f00000000000000000000a1";
+const MINUTE = 60 * 1000;
+const T0 = Date.parse("2026-12-28T10:00:00.000Z");
+
+// A card of the project "Garden Office" (repo example/garden, added in the app) waiting for an answer in Building.
+async function operatorCard(t, { on = true, dir = undefined } = {}) {
+  const f = await lostSessionEngine(t, { dir });
+  writeFileSync(join(f.support, "projects.json"), JSON.stringify({
+    projects: { "Garden Office": { step9: { added: { repos: { "example/garden": {} } } } } },
+  }));
+  writeFileSync(join(f.support, "project-rules.json"), JSON.stringify({ "Garden Office": { operator: on } }));
+  Object.assign(f.s, { business: "Garden Office", builder: "cf-builder" });
+  f.card.idBoard = BOARD;
+  f.time = T0;
+  f.runs = () => {
+    try { return readFileSync(join(f.support, "operator/runs.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)); }
+    catch (error) { if (error.code === "ENOENT") return []; throw error; }
+  };
+  f.asks = () => f.comments.filter((text) => text.startsWith("Sergio ask"));
+  // One tick's step for the card, through the engine's own dispatch (quota retries, phases, the Operator's checks).
+  f.step = (engine = f.engine, s = f.s) => engine.step(f.card, s, {});
+  // The engine a restart makes from the state saved last.
+  f.restart = () => { const state = JSON.parse(JSON.stringify(f.saved.at(-1))); return { engine: f.make(state), s: state.cards.card }; };
+  f.ask = (text = "Builder asks: the existing retry helper or a new one?") => f.engine.decide(f.card, f.s, text, { to: "building" }, "question", "- F1 open");
+  f.finish = async (thread, reply) => {
+    f.idle = new Set([thread]);
+    f.replies = { [thread]: reply };
+    await f.engine.steps.deciding(f.card, f.s);
+  };
+  return f;
+}
+
+test("S1 operator answers a technical question without asking", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  assert.equal(f.s.phase, "deciding");
+  assert.deepEqual(f.s.operator, { until: "2026-12-28T11:00:00.000Z", startedAt: "2026-12-28T10:00:00.000Z" });
+  assert.deepEqual(f.saved.at(-1).cards.card.operator, f.s.operator, "the window is saved with the start");
+  assert.ok(f.starts[0].prompt.startsWith("Card: CF-9\nRepo: example/garden\nPR: none yet\n\nYou are the Operator."), "the Operator's prompt replaces the decider's");
+  assert.ok(f.starts[0].prompt.endsWith("SPLIT: <proposal to split the card, optional line>\n"), "nothing after the output forms");
+  assert.ok(f.starts[0].prompt.includes("Builder asks: the existing retry helper or a new one?"));
+  assert.ok(f.starts[0].prompt.includes("- F1 open"));
+  assert.deepEqual([f.starts[0].role, f.starts[0].access, f.starts[0].provider], ["decider", "full", "claudeAgent"]);
+  assert.equal(f.s.decisions, 1, "the Operator uses the decider's counter");
+
+  f.time = T0 + 4 * MINUTE;
+  await f.finish("cf-session-1", "I read the repo.\n\n" + example("operator-agent-decision"));
+  const answer = f.comments.find((text) => text.startsWith("Operator answer:"));
+  assert.equal(answer, example("operator-answer"));
+  assert.deepEqual(f.asks(), [], "no decision request");
+  assert.equal(f.s.ask, undefined);
+  assert.equal(f.s.phase, "building");
+  assert.deepEqual(f.sent, [{ id: "cf-builder", text: "Answer from the Operator: Use the existing retry helper.", delivery: `op-CF-9-${T0}` }]);
+  assert.deepEqual(f.settled, ["cf-session-1"]);
+  assert.equal(f.s.operator, undefined);
+  assert.deepEqual(f.runs(), [{
+    v: 1, id: `op-CF-9-${T0}`, card: "CF-9", project: "Garden Office", repo: "example/garden",
+    at: "2026-12-28T10:00:00.000Z", endedAt: "2026-12-28T10:04:00.000Z", question: "Builder asks: the existing retry helper or a new one?",
+    outcome: "answered", category: null, reason: null,
+    evidence: ["Sources/Net/Retry.swift:12 retry(times:delay:) is used by three callers.", "Tests/NetTests/RetryTests.swift covers it."],
+    answer: "Use the existing retry helper.", recommendation: null, options: [], split: null, thread: "cf-session-1", board: BOARD,
+  }]);
+});
+
+test("a run carries the card's board only when the card has one", async (t) => {
+  const f = await operatorCard(t);
+  delete f.card.idBoard;
+  await f.ask();
+  await f.finish("cf-session-1", example("operator-agent-decision"));
+  assert.equal(f.runs().length, 1);
+  assert.equal(Object.hasOwn(f.runs()[0], "board"), false);
+});
+
+test("S1 rule off keeps the decider path", async (t) => {
+  const { run, patches } = await import("./patch-dispatcher.mjs");
+  const replies = {
+    decision: "I read the diff.\nDECISION: Plant thyme in the north bed.",
+    escalation: "Basil costs money.\nESCALATE: a new seed vendor.",
+    operatorForm: example("operator-agent-decision"),
+    malformed: "I could not decide.",
+  };
+  const outcome = (f) => ({ comments: f.comments, state: f.state, sent: f.sent, starts: f.starts, settled: f.settled, saved: f.saved, events: f.events });
+  for (const [name, reply] of Object.entries(replies)) {
+    for (const rules of ["off", "missing"]) {
+      const withOperator = await operatorCard(t, { on: false });
+      const dir = setup(t);
+      run(["apply", dir], earlierKit(patches, operatorPairs));
+      assert.ok(!readFileSync(join(dir, "lib/engine.mjs"), "utf8").includes("operator"), "the engine without the Operator");
+      const without = await operatorCard(t, { on: false, dir });
+      if (rules === "missing") rmSync(join(withOperator.support, "project-rules.json"));
+      for (const f of [withOperator, without]) {
+        await f.ask();
+        f.time = T0 + 90 * MINUTE; // past the window: nothing times out without the rule
+        await f.engine.steps.deciding(f.card, f.s);
+        await f.finish("cf-session-1", reply);
+      }
+      assert.deepEqual(outcome(withOperator), outcome(without), `${name}, rule ${rules}`);
+      assert.equal(withOperator.s.operator, undefined);
+      assert.deepEqual(withOperator.runs(), [], `${name}: no run without the rule`);
+    }
+  }
+});
+
+test("S3 operator escalation reaches Decisions in the contract format", async (t) => {
+  const { parseOperator, formatEscalation } = await operator();
+  const f = await operatorCard(t);
+  await f.ask("Builder asks: should export include billing?");
+  const output = "I checked the exporter.\n\n" + example("operator-agent-escalate");
+  assert.match(output, /\nSPLIT: /);
+  f.time = T0 + 7 * MINUTE;
+  await f.finish("cf-session-1", output);
+  const block = formatEscalation(parseOperator(output, "Builder asks: should export include billing?"));
+  assert.equal(block, example("operator-escalation"));
+  assert.equal(f.s.ask, block, "the decision request is exactly the contract block");
+  assert.deepEqual(f.s.resume, { to: "building" });
+  assert.equal(f.s.phase, "asking");
+  assert.deepEqual(f.asks(), [`Sergio ask: ${block}\nReply with a comment on this card; I pass it on and resume.`]);
+  assert.deepEqual(f.sent, [], "the builder is not resumed");
+  assert.ok(!f.comments.some((text) => text.startsWith("Operator answer:")));
+  const [line] = f.runs();
+  assert.equal(f.runs().length, 1);
+  assert.equal(line.outcome, "escalated");
+  assert.equal(line.category, "product");
+  assert.equal(line.split, "Ship export without billing first, then a card for billing.");
+  assert.equal(line.board, BOARD);
+});
+
+test("an Operator reply outside the form and a dropped finding escalate, never answer", async (t) => {
+  for (const [reply, category] of [["I think the helper is fine.", "unsure"],
+    ["DECISION: drop F1, it is out of scope.\nEVIDENCE:\n- Sources/A.swift:3 untouched", "review-findings"]]) {
+    const f = await operatorCard(t);
+    await f.ask();
+    await f.finish("cf-session-1", reply);
+    assert.equal(f.s.phase, "asking", reply);
+    assert.ok(f.s.ask.startsWith("Operator escalated: Builder asks: the existing retry helper or a new one?\nWhy it is yours: " + category), reply);
+    assert.deepEqual(f.sent, []);
+    assert.deepEqual(f.runs().map(({ outcome, category: c }) => [outcome, c]), [["escalated", category]]);
+  }
+});
+
+test("quiet window 59 and 61 minutes, survives restart", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  const saved = f.saved.at(-1);
+  assert.equal(saved.cards.card.operator.until, "2026-12-28T11:00:00.000Z");
+
+  // F1: the checkpoint decide() saves holds the deciding phase with the window.
+  assert.equal(saved.cards.card.phase, "deciding");
+  f.time = T0 + 59 * MINUTE;
+  await f.step();
+  assert.equal(f.s.phase, "deciding");
+  assert.deepEqual(f.asks(), []);
+  assert.deepEqual(f.runs(), []);
+
+  // A dispatcher restarted from that checkpoint keeps the same deadline through its normal dispatch: quiet at 59
+  // minutes, asking at 61.
+  const { engine, s } = f.restart();
+  await f.step(engine, s);
+  assert.equal(s.phase, "deciding");
+  assert.deepEqual(f.asks(), []);
+  f.time = T0 + 61 * MINUTE;
+  await f.step(engine, s);
+  assert.equal(s.phase, "asking");
+  assert.equal(s.ask, "Builder asks: the existing retry helper or a new one?", "the question reaches Decisions as today");
+  assert.deepEqual(s.resume, { to: "building" });
+  assert.equal(f.asks().length, 1);
+  assert.deepEqual(f.stopped, ["cf-session-1"], "the session stops");
+  assert.equal(s.operator, undefined);
+  assert.deepEqual(f.runs().map(({ outcome, endedAt, thread, board }) => ({ outcome, endedAt, thread, board })),
+    [{ outcome: "timedOut", endedAt: "2026-12-28T11:01:00.000Z", thread: "cf-session-1", board: BOARD }]);
+
+  // The first engine, still running on its own state, times out at 61 minutes too.
+  await f.step();
+  assert.equal(f.s.phase, "asking");
+  assert.deepEqual(f.sent, []);
+});
+
+test("a window with an unreadable time ends at once instead of never", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.s.operator.until = "soon";
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.equal(f.s.phase, "asking");
+  assert.deepEqual(f.runs().map(({ outcome }) => outcome), ["timedOut"]);
+});
+
+test("session swap records one run", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  const window = f.s.operator;
+  f.time = T0 + 20 * MINUTE;
+  f.gone.add("cf-session-1");
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.equal(f.starts.length, 2);
+  assert.deepEqual(f.starts[1], f.starts[0], "the same Operator prompt in the new session");
+  assert.equal(f.s.decision.thread, "cf-session-2");
+  assert.deepEqual(f.s.operator, window, "a swap never extends the window");
+  assert.deepEqual(f.runs(), [], "a swap is not the end of the run");
+  f.time = T0 + 25 * MINUTE;
+  await f.finish("cf-session-2", example("operator-agent-decision"));
+  assert.equal(f.s.decisions, 1);
+  assert.equal(f.s.phase, "building");
+  assert.deepEqual(f.runs().map(({ outcome, thread, at }) => ({ outcome, thread, at })),
+    [{ outcome: "answered", thread: "cf-session-2", at: "2026-12-28T10:00:00.000Z" }]);
+  assert.deepEqual(f.asks(), []);
+});
+
+test("an Operator session that fails records one failed run and asks as before", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.t3.status = async () => ({ state: "error", lastError: "boom" });
+  await f.engine.steps.deciding(f.card, f.s);
+  assert.equal(f.s.ask, "Builder asks: the existing retry helper or a new one? (decider could not run: boom)");
+  assert.deepEqual(f.runs().map(({ outcome, reason }) => ({ outcome, reason })), [{ outcome: "failed", reason: "The Operator could not run: boom" }]);
+  assert.equal(f.s.operator, undefined);
+});
+
+test("a window a question left without an end is recorded once, when the next question starts", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask("Builder asks: thyme?");
+  f.s.phase = "building"; // ended outside the Operator's paths, as a restart during a replacement does
+  await f.ask("Builder asks: basil?");
+  assert.deepEqual(f.runs().map(({ outcome, question }) => ({ outcome, question })), [{ outcome: "failed", question: "Builder asks: thyme?" }]);
+  assert.equal(f.s.operator.startedAt, "2026-12-28T10:00:00.000Z");
+  assert.equal(f.s.decision.ask, "Builder asks: basil?");
+});
+
+test("the tick prunes old runs once a day", async (t) => {
+  const f = await operatorCard(t);
+  mkdirSync(join(f.support, "operator"));
+  const old = JSON.stringify({ v: 1, at: "2026-01-01T00:00:00.000Z" }), recent = JSON.stringify({ v: 1, at: "2026-12-27T00:00:00.000Z" });
+  writeFileSync(join(f.support, "operator/runs.jsonl"), `${old}\n${recent}\n`);
+  Object.assign(f.t3, { modelSelection: async () => ({}) });
+  const trello = { ready: [], building: [], done: [] };
+  const { makeEngine } = await import(pathToFileURL(join(f.dir, "lib/engine.mjs")));
+  await makeEngine({ cfg: f.cfg, state: f.state, t3: f.t3, trello, now: () => f.time }).tick();
+  assert.equal(readFileSync(join(f.support, "operator/runs.jsonl"), "utf8"), `${recent}\n`);
+});
+
+test("apply installs lib/operator.mjs whole and refuses a different one", async (t) => {
+  const dir = setup(t);
+  runPatch("apply", dir);
+  const module = join(dir, "lib/operator.mjs");
+  assert.equal(readFileSync(module, "utf8"), readFileSync(new URL("operator.mjs", import.meta.url), "utf8"));
+  const installed = snapshot(dir);
+  runPatch("apply", dir);
+  assert.deepEqual(snapshot(dir), installed);
+  writeFileSync(module, "// someone else's operator\n");
+  const before = snapshot(dir);
+  for (const mode of ["check", "apply"]) {
+    assert.throws(() => runPatch(mode, dir), /lib\/operator\.mjs already exists with different contents/);
+    assert.deepEqual(snapshot(dir), before);
+  }
+});
+
+test("a dispatcher with the CF-638 kit gets only the Operator pairs and module, and applying again changes nothing", async (t) => {
+  const { run, patches, patch: apply } = await import("./patch-dispatcher.mjs");
+  const dir = setup(t);
+  const original = snapshot(dir);
+  run(["apply", dir], earlierKit(patches, operatorPairs));
+  rmSync(join(dir, "lib/operator.mjs"));
+  const earlier = snapshot(dir);
+  const engine = join(dir, "lib/engine.mjs");
+  runPatch("check", dir);
+  assert.deepEqual(snapshot(dir), earlier);
+  runPatch("apply", dir);
+  const upgraded = snapshot(dir);
+  assert.equal(upgraded[engine], apply(earlier[engine], "lib/engine.mjs", operatorPairs).output, "only the Operator pairs were applied");
+  assert.equal(upgraded[engine + ".before-native-agents"], original[engine]);
+  assert.ok(upgraded[join(dir, "lib/operator.mjs")]);
+  for (const path of Object.keys(earlier)) if (path !== engine) assert.equal(upgraded[path], earlier[path], path);
+  runPatch("apply", dir);
+  assert.deepEqual(snapshot(dir), upgraded);
+});
+
+// ---- CF-645 review round 1 ----
+
+test("F2 a lost session waiting for quota still times out at 61 minutes and never starts a replacement", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.time = T0 + 20 * MINUTE;
+  f.state.depleted = { claudeAgent: T0 + 10 * 60 * MINUTE }; // the decider's only provider is out for ten hours
+  f.gone.add("cf-session-1");
+  await f.step();
+  assert.ok(f.s.quotaDecision, "the replacement waits for quota");
+  assert.equal(f.starts.length, 1);
+  f.time = T0 + 59 * MINUTE;
+  await f.step();
+  assert.deepEqual(f.asks(), [], "quiet within the window");
+  f.time = T0 + 61 * MINUTE;
+  await f.step();
+  assert.equal(f.s.phase, "asking");
+  assert.equal(f.s.ask, "Builder asks: the existing retry helper or a new one?");
+  assert.equal(f.s.quotaDecision, undefined, "the quota wait ends with the question");
+  assert.deepEqual(f.runs().map(({ outcome }) => outcome), ["timedOut"]);
+  f.time = T0 + 90 * MINUTE;
+  delete f.state.depleted;
+  await f.step();
+  assert.equal(f.starts.length, 1, "no replacement after the window");
+  assert.equal(f.asks().length, 1);
+});
+
+test("F2 a reply read that ends past the window is a timeout, not an answer", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.time = T0 + 59 * MINUTE;
+  f.idle = new Set(["cf-session-1"]);
+  f.t3.read = async () => { f.time = T0 + 61 * MINUTE; return example("operator-agent-decision"); };
+  await f.step();
+  assert.equal(f.s.phase, "asking");
+  assert.deepEqual(f.sent, [], "the builder gets no answer");
+  assert.ok(!f.comments.some((text) => text.startsWith("Operator answer:")));
+  assert.deepEqual(f.runs().map(({ outcome }) => outcome), ["timedOut"]);
+});
+
+test("F3 a restart from any checkpoint of an answered run sends one answer and writes one line", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.time = T0 + 10 * MINUTE;
+  f.gone.add("cf-session-1");
+  await f.step(); // the replacement
+  assert.equal(f.s.decision.thread, "cf-session-2");
+  const from = f.saved.length;
+  f.idle = new Set(["cf-session-2"]);
+  f.replies = { "cf-session-2": example("operator-agent-decision") };
+  f.time = T0 + 12 * MINUTE;
+  await f.step();
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.runs().length, 1);
+  const checkpoints = f.saved.slice(from - 1);
+  assert.equal(f.saved.at(-1).cards.card.operator, undefined, "the last checkpoint has the run ended");
+  for (const [i, checkpoint] of checkpoints.entries()) {
+    const sent = f.sent.length;
+    const state = JSON.parse(JSON.stringify(checkpoint));
+    await f.step(f.make(state), state.cards.card);
+    assert.equal(f.runs().length, 1, `checkpoint ${i}: one line`);
+    assert.equal(f.runs()[0].outcome, "answered");
+    assert.equal(f.sent.length, sent, `checkpoint ${i}: the builder already has the answer`);
+    assert.equal(state.cards.card.operator, undefined, `checkpoint ${i}: the run ends`);
+    assert.equal(state.cards.card.phase, "building");
+  }
+  // Once the outcome is saved, a replay never reads the reply again: it finishes what the first attempt started.
+  const answered = checkpoints.find((cp) => cp.cards.card.operator?.end && !cp.cards.card.operator.done?.length);
+  assert.ok(answered);
+  const state = JSON.parse(JSON.stringify(answered));
+  f.replies = { "cf-session-2": "ESCALATE: something else entirely" };
+  await f.step(f.make(state), state.cards.card);
+  assert.equal(state.cards.card.phase, "building");
+  assert.equal(f.sent.at(-1).text, "Answer from the Operator: Use the existing retry helper.");
+});
+
+test("F4 an interrupted replacement that asks Sergio ends the run at once", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.time = T0 + 10 * MINUTE;
+  f.gone.add("cf-session-1");
+  f.failStart = new Error("the dispatcher stopped");
+  await assert.rejects(f.step(), /the dispatcher stopped/);
+  assert.equal(f.s.sessionSwaps.decider.starting, true);
+  f.failStart = null;
+  const { engine, s } = f.restart();
+  await f.step(engine, s);
+  assert.equal(s.phase, "asking");
+  assert.match(s.ask, /dispatcher stopped while it started a new one/);
+  assert.equal(s.operator, undefined);
+  assert.deepEqual(f.runs().map(({ outcome, reason, board }) => ({ outcome, reason, board })),
+    [{ outcome: "failed", reason: "The question left the Operator before it finished.", board: BOARD }]);
+  assert.equal(f.saved.at(-1).cards.card.operator, undefined, "saved without the window");
+});
+
+test("F5 an escalation longer than a Trello comment is cut, keeps its sections, and a failed post is retried", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  const evidence = Array.from({ length: 300 }, (_, i) => `- Sources/Export/Part${i}.swift:${i} ${"the exporter writes every row twice ".repeat(3)}`);
+  const output = ["ESCALATE: Should export include billing?", "CATEGORY: product", "EVIDENCE:", ...evidence,
+    "RECOMMENDATION: Ship export without billing first.", "OPTIONS:", "- Without billing", "- With billing",
+    "SPLIT: Export first, then billing."].join("\n");
+  f.idle = new Set(["cf-session-1"]);
+  f.replies = { "cf-session-1": output };
+  f.failComment = { test: () => true }; // Trello is down for the first attempt
+  await assert.rejects(f.step(), /Trello is down/);
+  assert.equal(f.s.phase, "deciding", "a failed post leaves the question to retry");
+  assert.equal(f.s.ask, undefined);
+  assert.deepEqual(f.runs(), []);
+  f.failComment = { test: (text) => `Dispatcher | ${text}`.length > 16_384 }; // Trello's own limit
+  await f.step();
+  assert.equal(f.s.phase, "asking");
+  const [ask] = f.asks();
+  assert.ok(`Dispatcher | ${ask}`.length <= 16_384, `${ask.length}`);
+  const order = ["Operator escalated: Should export include billing?", "\nWhy it is yours: product", "\nEvidence:\n- Sources/Export/Part0",
+    "\nRecommendation: Ship export without billing first.", "\nOptions:\n1. Without billing\n2. With billing", "\nSplit: Export first, then billing."];
+  let at = -1;
+  for (const part of order) { const next = f.s.ask.indexOf(part); assert.ok(next > at, part); at = next; }
+  const [line] = f.runs();
+  assert.equal(f.runs().length, 1);
+  assert.equal(line.evidence.length, 300, "the run keeps every item");
+  // With CherryAgent as the card store, the block goes whole.
+  const g = await operatorCard(t);
+  g.cfg.store = { kind: "cherry" };
+  await g.ask();
+  await g.finish("cf-session-1", output);
+  const { parseOperator, formatEscalation } = await operator();
+  assert.equal(g.s.ask, formatEscalation(parseOperator(output, "Builder asks: the existing retry helper or a new one?")));
+});
+
+// ---- CF-645 review round 2 ----
+
+// Sergio's ruling on F3: the send is idempotent through its delivery ID, the run id; it is sent again after a restart or
+// a lost reply, and the card moves on only after an ok.
+async function answerReady(t) {
+  const f = await operatorCard(t);
+  await f.ask();
+  f.time = T0 + 5 * MINUTE;
+  f.idle = new Set(["cf-session-1"]);
+  f.replies = { "cf-session-1": example("operator-agent-decision") };
+  return f;
+}
+const answerSent = { id: "cf-builder", text: "Answer from the Operator: Use the existing retry helper.", delivery: `op-CF-9-${T0}` };
+
+test("F3 a restart before the send gives one send", async (t) => {
+  const f = await answerReady(t);
+  f.failSend = new Error("the dispatcher stopped");
+  await assert.rejects(f.step(), /the dispatcher stopped/);
+  f.failSend = null;
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.s.phase, "deciding", "no ok, so the card did not move on");
+  const { engine, s } = f.restart();
+  assert.equal(Object.hasOwn(s.operator, "delivering"), false);
+  await f.step(engine, s);
+  assert.deepEqual(f.sent, [answerSent]);
+  assert.equal(s.phase, "building");
+  assert.equal(s.operator, undefined);
+  assert.deepEqual(f.runs().map(({ id, outcome }) => ({ id, outcome })), [{ id: `op-CF-9-${T0}`, outcome: "answered" }]);
+  assert.equal(f.comments.filter((text) => text.startsWith("Operator answer:")).length, 1);
+});
+
+test("F3 an answer the agent accepted but whose reply was lost gives one send", async (t) => {
+  for (const restart of [false, true]) {
+    const f = await answerReady(t);
+    f.loseReply = true;
+    await assert.rejects(f.step(), /the reply was lost/);
+    f.loseReply = false;
+    assert.deepEqual(f.sent, [answerSent], "the agent has it");
+    assert.equal(f.s.phase, "deciding", "no ok, so the card did not move on");
+    const { engine, s } = restart ? f.restart() : { engine: f.engine, s: f.s };
+    await f.step(engine, s); // sent again with the same delivery ID: ok, nothing more reaches the agent
+    assert.deepEqual(f.sent, [answerSent], `restart ${restart}`);
+    assert.equal(s.phase, "building");
+    assert.equal(s.operator, undefined);
+    assert.deepEqual(f.runs().map(({ outcome }) => outcome), ["answered"], `restart ${restart}`);
+  }
+});
+
+test("F3 a legacy builder thread gets the answer without a delivery ID, as today", async (t) => {
+  const f = await answerReady(t);
+  f.s.builder = "t3-builder";
+  await f.step();
+  assert.deepEqual(f.sent, [{ id: "t3-builder", text: "Answer from the Operator: Use the existing retry helper." }]);
+});
+
+test("F6 an answer with more evidence than a Trello comment holds is cut to fit; the run keeps it whole", async (t) => {
+  const f = await operatorCard(t);
+  f.failComment = { test: (text) => `Dispatcher | ${text}`.length > 16_384 };
+  await f.ask();
+  const evidence = Array.from({ length: 300 }, (_, i) => `- Sources/Net/Retry${i}.swift:${i} ${"retry(times:delay:) is used here ".repeat(3)}`);
+  const output = ["DECISION: Use the existing retry helper.", "EVIDENCE:", ...evidence].join("\n");
+  f.idle = new Set(["cf-session-1"]);
+  f.replies = { "cf-session-1": output };
+  f.time = T0 + 30 * MINUTE;
+  await f.step();
+  const [comment] = f.comments.filter((text) => text.startsWith("Operator answer:"));
+  assert.ok(comment, "the answer is posted");
+  assert.ok(`Dispatcher | ${comment}`.length <= 16_384);
+  assert.ok(comment.startsWith("Operator answer: Use the existing retry helper.\nEvidence:\n- Sources/Net/Retry0.swift:0"));
+  assert.deepEqual(f.sent, [{ id: "cf-builder", text: "Answer from the Operator: Use the existing retry helper.", delivery: `op-CF-9-${T0}` }]);
+  assert.deepEqual(f.asks(), []);
+  const [line] = f.runs();
+  assert.equal(f.runs().length, 1);
+  assert.equal(line.outcome, "answered");
+  assert.equal(line.evidence.length, 300, "the run keeps every item whole");
+  assert.equal(line.evidence[299], evidence[299].slice(2).trim());
+  // With CherryAgent as the card store, the comment is whole.
+  const g = await operatorCard(t);
+  g.cfg.store = { kind: "cherry" };
+  await g.ask();
+  await g.finish("cf-session-1", output);
+  const { parseOperator, formatAnswer } = await operator();
+  assert.ok(g.comments.includes(formatAnswer(parseOperator(output))));
+});
+
+test("F1 the checkpoint decide() saves holds the deciding phase with the window, and a restart from it times out", async (t) => {
+  const f = await operatorCard(t);
+  await f.ask();
+  const checkpoints = f.saved.filter((state) => state.cards.card.operator);
+  assert.ok(checkpoints.length >= 1);
+  for (const state of checkpoints) assert.equal(state.cards.card.phase, "deciding", "never a window without the phase");
+  f.time = T0 + 61 * MINUTE;
+  const { engine, s } = f.restart();
+  await f.step(engine, s);
+  assert.equal(s.phase, "asking");
+  assert.deepEqual(f.runs().map(({ outcome }) => outcome), ["timedOut"]);
 });

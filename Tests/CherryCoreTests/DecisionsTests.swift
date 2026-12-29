@@ -73,6 +73,7 @@ private let samples: [Sample] = [
                 case .openPR(let url): #expect(url == pr)
                 case .openCard: break
                 case .openCredentials: Issue.record("only CF-308's credential waits open credentials")
+                case .openChat: Issue.record("only CF-643's Operator escalations open the Chat")
                 }
             }
         }

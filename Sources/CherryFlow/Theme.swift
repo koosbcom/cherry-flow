@@ -65,6 +65,7 @@ struct Backdrop: View {
         case .screen(.deliverables): (CGSize(width: -300, height: -60), CGSize(width: 200, height: -120))
         case .screen(.backlog): (CGSize(width: -420, height: 190), CGSize(width: 120, height: 60))
         case .screen(.discarded): (CGSize(width: 60, height: 220), CGSize(width: 40, height: 90))
+        case .screen(.operator): (CGSize(width: -160, height: 300), CGSize(width: 260, height: 150))
         case .feature(review: false): (CGSize(width: -70, height: -10), CGSize(width: 150, height: -120))
         case .feature(review: true): (CGSize(width: -420, height: 470), CGSize(width: 260, height: 30))
         }

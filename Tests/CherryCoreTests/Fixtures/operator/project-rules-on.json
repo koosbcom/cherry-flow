@@ -1,0 +1,11 @@
+{
+  "Garden Office" : {
+    "autoMerge" : false,
+    "lint" : false,
+    "operator" : true,
+    "operatorSince" : 820141200,
+    "refactor" : false,
+    "release" : false,
+    "text" : ""
+  }
+}

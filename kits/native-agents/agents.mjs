@@ -71,8 +71,9 @@ export function agentCli({ bin = join(support(), "bin/cherry-flow") } = {}) {
       }
       return result.thread;
     },
-    send: (id, prompt, { cwd } = {}) =>
-      withPrompt(prompt, (file) => threadCommand("send", id, "--prompt-file", file, ...flag("cwd", cwd))),
+    // A delivery ID makes a send idempotent: CherryAgent sends nothing when the session already has it (CF-645).
+    send: (id, prompt, { cwd, delivery } = {}) =>
+      withPrompt(prompt, (file) => threadCommand("send", id, "--prompt-file", file, ...flag("cwd", cwd), ...flag("delivery", delivery))),
     status: (id) => threadCommand("status", id),
     read: async (id) => (await threadCommand("read", id))?.text ?? "",
     pending: (id) => threadCommand("pending", id),
@@ -87,10 +88,19 @@ export function agentCli({ bin = join(support(), "bin/cherry-flow") } = {}) {
 
 export function routedAgents({ native, legacy }) {
   const methods = ["send", "status", "read", "pending", "answer", "stop", "settle", "modelSelection", "switchTo"];
+  // Native threads that get their sends with a delivery ID while withDelivery runs; legacy threads never do.
+  const deliveries = new Map();
   return {
     start: (options) => native.start(options),
     ...Object.fromEntries(methods.map((method) => [method, (id, ...args) =>
       (id.startsWith("cf-") ? native : legacy)[method](id, ...args)])),
+    send: (id, prompt, options = {}) => id.startsWith("cf-")
+      ? native.send(id, prompt, deliveries.has(id) ? { ...options, delivery: deliveries.get(id) } : options)
+      : legacy.send(id, prompt, options),
+    async withDelivery(thread, delivery, work) {
+      deliveries.set(thread, delivery);
+      try { return await work(); } finally { deliveries.delete(thread); }
+    },
     async limits() {
       const [current, old] = await Promise.all([
         native.limits(),

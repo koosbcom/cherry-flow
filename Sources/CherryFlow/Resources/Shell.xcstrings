@@ -1902,6 +1902,23 @@
         }
       }
     },
+    "Operator": {
+      "comment": "Sidebar and Go menu name of the Operator screen. Decided 2026-12-27: Operator in both languages.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Operator"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Operator"
+          }
+        }
+      }
+    },
     "Overview": {
       "localizations": {
         "pt-BR": {
