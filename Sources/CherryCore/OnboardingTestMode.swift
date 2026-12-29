@@ -213,10 +213,7 @@ public struct OnboardingTestMode: Sendable {
         guard let made = memory.created.withLock({ $0 }), let rootFolder = openRoot(making: false), rootFolder.identity == Array(made.prefix(2)),
               let runFolder = OpenFolder(in: rootFolder, run), runFolder.identity == Array(made.suffix(2)) else { throw refused }
         racing()
-        try runFolder.removeContents()
-        guard unlinkat(rootFolder.fd, run, AT_REMOVEDIR) == 0 else {
-            throw OnboardingTestError(message: "The test data could not be deleted: \(String(cString: strerror(errno)))")
-        }
+        try rootFolder.remove(runFolder, named: run)
     }
 
     /// The same, once `stop` has returned and every sign-in this run started has ended, its command and status checks
@@ -249,10 +246,7 @@ public func deleteOnboardingTestRun(_ run: URL, root: URL) throws {
           !name.isEmpty, name != ".", name != "..", name != "onboarding-test",
           run.standardizedFileURL.deletingLastPathComponent().path == root.standardizedFileURL.path,
           let rootFolder = OpenFolder(path: root.path, followsLink: false), let runFolder = OpenFolder(in: rootFolder, name) else { throw refused }
-    try runFolder.removeContents()
-    guard unlinkat(rootFolder.fd, name, AT_REMOVEDIR) == 0 else {
-        throw OnboardingTestError(message: "The test data could not be deleted: \(String(cString: strerror(errno)))")
-    }
+    try rootFolder.remove(runFolder, named: name)
 }
 
 /// A folder kept open while it is worked in, so a link put in its place later changes nothing. Closed when released.
@@ -295,6 +289,27 @@ final class OpenFolder {
                 offset += written
             }
             return true
+        }
+    }
+
+    /// Removes `child`, open and already checked, which was found here under `name`. The name is looked up only once more,
+    /// to move what it holds to a name only this call knows; that is removed only when it is `child` itself. A folder put
+    /// under `name` after the checks is moved back and left alone, and the removal is refused.
+    func remove(_ child: OpenFolder, named name: String) throws {
+        let refused = OnboardingTestError(message: "Only this test run's own folder can be deleted.")
+        guard let identity = child.identity else { throw refused }
+        let away = ".deleting-" + UUID().uuidString
+        guard renameat(fd, name, fd, away) == 0 else { throw refused }
+        var moved = stat()
+        guard fstatat(fd, away, &moved, AT_SYMLINK_NOFOLLOW) == 0, [Int(moved.st_dev), Int(moved.st_ino)] == identity else {
+            // Not the checked folder: it goes back under its name, unless something took the name meanwhile.
+            var taken = stat()
+            if fstatat(fd, name, &taken, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT { _ = renameat(fd, away, fd, name) }
+            throw refused
+        }
+        try child.removeContents()
+        guard unlinkat(fd, away, AT_REMOVEDIR) == 0 else {
+            throw OnboardingTestError(message: "The test data could not be deleted: \(String(cString: strerror(errno)))")
         }
     }
 
