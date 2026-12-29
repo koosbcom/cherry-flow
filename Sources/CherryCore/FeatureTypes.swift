@@ -148,17 +148,21 @@ public struct FeaturePlan: Codable, Equatable, Sendable {
     public var objections: [RefuterVerdict.Finding]
     /// The user's path through the feature, or nil when the planner drew none.
     public var userFlow: UserFlow?
+    /// What the delivery adds, changes or removes in the infrastructure, or nil when it touches none or the planner drew none.
+    public var infraDiagram: InfraDiagram?
     public init(cards: [CardDraft] = [], research: [ResearchNote] = [], checkChanges: [String] = [], objections: [RefuterVerdict.Finding] = [],
-                userFlow: UserFlow? = nil) {
+                userFlow: UserFlow? = nil, infraDiagram: InfraDiagram? = nil) {
         self.cards = cards; self.research = research; self.checkChanges = checkChanges; self.objections = objections; self.userFlow = userFlow
+        self.infraDiagram = infraDiagram
     }
-    /// As synthesized, except that plans saved before `objections` or `userFlow` existed load with none.
+    /// As synthesized, except that plans saved before `objections`, `userFlow` or `infraDiagram` existed load with none.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         cards = try c.decode([CardDraft].self, forKey: .cards); research = try c.decode([ResearchNote].self, forKey: .research)
         checkChanges = try c.decode([String].self, forKey: .checkChanges)
         objections = try c.decodeIfPresent([RefuterVerdict.Finding].self, forKey: .objections) ?? []
         userFlow = try c.decodeIfPresent(UserFlow.self, forKey: .userFlow)
+        infraDiagram = try c.decodeIfPresent(InfraDiagram.self, forKey: .infraDiagram)
     }
 }
 

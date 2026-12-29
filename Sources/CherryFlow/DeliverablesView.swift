@@ -120,7 +120,8 @@ private struct DeliverableDetail: View {
                     Text(d.name).font(.system(size: 28, weight: .semibold)).tracking(-0.4).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     if !d.promise.isEmpty { Text(d.promise).font(.system(size: 16)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true).textSelection(.enabled) }
                     // CF-589: the user's path through the feature, when the plan drew one. Old deliverables have none and leave no gap.
-                    if let flow = d.userFlow { UserFlowDiagram(flow: flow) }
+                    // CF-623: and the infra diagram beside it, or under it in a narrow window; either one alone when the other is missing.
+                    if d.userFlow != nil || d.infraDiagram != nil { FlowAndInfra(flow: d.userFlow, infra: d.infraDiagram) }
                     TestPanel(deliverable: d, plan: plan) { id in withAnimation(Motion.a(Motion.move, still)) { proxy.scrollTo(TestPanel.rowID(id), anchor: .top) } }
                         .id(singlePRPanelID)
                     StatusLine(deliverable: d, plan: plan).frame(maxWidth: 420)
@@ -551,6 +552,8 @@ private struct StageRows: View {
                 }
                 .scrollIndicators(.automatic)
             }
+            // CF-632: the optional test link of the dev stage.
+            TestLinkPanel(deliverable: deliverable)
             if showNote, let note = model.stageEvidence(deliverable), !note.isEmpty {
                 Text(note).font(.system(size: 12)).foregroundStyle(Color.soft).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
             }

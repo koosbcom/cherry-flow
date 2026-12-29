@@ -337,8 +337,8 @@ private func isSentence(_ text: String) -> Bool {
 
     @Test("CF-325 the expected tables are all there") func expectedTables() {
         let names = Set(catalogFiles().map { $0.deletingPathExtension().lastPathComponent })
-        let expected: Set<String> = ["AddProject", "Alerts", "AppMessages", "AutoMerge", "Common", "Decisions", "Deliverables", "Feature",
-                                     "ScenarioCards", "SendBack", "Settings", "Shell", "SinglePR", "SinglePRRollout", "SinglePRSync"]
+        let expected: Set<String> = ["AddProject", "Alerts", "AppMessages", "AutoMerge", "Common", "Decisions", "Deliverables", "Feature", "InfraDiagram",
+                                     "ScenarioCards", "SendBack", "Settings", "Shell", "SinglePR", "SinglePRRollout", "SinglePRSync", "TestLink"]
         #expect(expected.subtracting(names).isEmpty, "missing tables: \(expected.subtracting(names).sorted())")
     }
 

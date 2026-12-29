@@ -39,7 +39,7 @@ cp "$BIN/cherry-risk" "$APP/Contents/MacOS/cherry-risk"
 # The string catalogs. Inside Contents/Resources, because a bundle at the .app root breaks codesign; Bundle.cherry looks here.
 cp -R "$BIN/CherryFlow_CherryFlow.bundle" "$APP/Contents/Resources/"
 mkdir -p "$APP/Contents/Resources/kits"
-for kit in task-clone native-agents; do
+for kit in task-clone native-agents test-link; do
   cp -R "kits/$kit" "$APP/Contents/Resources/kits/"
   echo "Bundled kits/$kit"
 done
