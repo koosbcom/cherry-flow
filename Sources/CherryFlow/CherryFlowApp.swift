@@ -127,6 +127,10 @@ enum Launch {
         }
         BoardPerf.prepare()
         Localization.installCoreText()
+        // `--onboarding-test` (CF-650): only the Provider setup, on a test home. The board, kits, agent and CLI link never start.
+        if OnboardingTestMode.requested(arguments) {
+            MainActor.assumeIsolated { OnboardingTestApp.run() }
+        }
         // `--fly-probe-still`: Reduce Motion on for this process only, the way `-reduceMotion YES` does, before AppKit or SwiftUI
         // read it, so every view sees it as with the system setting on. The system setting itself is left alone (CF-335).
         if CommandLine.arguments.contains("--fly-probe"), CommandLine.arguments.contains("--fly-probe-still") {

@@ -11,6 +11,8 @@ import WebKit
 final class LoginWindowController: NSObject {
     private let target: LoginTarget
     private let kind: LoginWindowKind
+    /// `--onboarding-test`: nothing from the sign-in page is kept, and Safari's own sign-ins are not shared.
+    private let ephemeral: Bool
     private weak var anchor: NSWindow?
     /// Stops the sign-in command, which then ends the events with `.loginCancelled`.
     private var cancelLogin: (@Sendable () -> Void)?
@@ -23,8 +25,9 @@ final class LoginWindowController: NSObject {
     /// The sign-in page shown, whose `redirect_uri` is the only loopback page the web view may load.
     private var page: URL?
 
-    init(target: LoginTarget) {
+    init(target: LoginTarget, ephemeral: Bool = false) {
         self.target = target
+        self.ephemeral = ephemeral
         kind = loginWindowKind(for: target)
     }
 
@@ -52,7 +55,7 @@ final class LoginWindowController: NSObject {
         case .show(let url):
             showPage(url)
         case .showCode(let lines, let url):
-            showCode(lines)
+            showCode(deviceCodeLines(code: lines.code, for: target))
             showPage(url)
         case .close(let outcome):
             finish(outcome)
@@ -98,7 +101,7 @@ final class LoginWindowController: NSObject {
         let session = ASWebAuthenticationSession(url: url, callback: .customScheme("cherryflow-login")) { [weak self] _, error in
             Task { @MainActor in self?.sessionEnded(error) }
         }
-        session.prefersEphemeralWebBrowserSession = false
+        session.prefersEphemeralWebBrowserSession = ephemeral
         session.presentationContextProvider = self
         self.session = session
         if !session.start() {
@@ -123,7 +126,7 @@ final class LoginWindowController: NSObject {
 
     private func openWebWindow(_ url: URL) {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .default()
+        configuration.websiteDataStore = ephemeral ? .nonPersistent() : .default()
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 520, height: 680), configuration: configuration)
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -144,7 +147,9 @@ final class LoginWindowController: NSObject {
         guard codePanel == nil, done != nil else { return }
         // No close button: `LoginCapture` sends the code once, so the panel stays until the sign-in ends.
         let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .utilityWindow], backing: .buffered, defer: false)
-        panel.title = String(localized: "GitHub code", table: "LoginWindow", bundle: .cherry)
+        panel.title = target == .github
+            ? String(localized: "GitHub code", table: "LoginWindow", bundle: .cherry)
+            : String(localized: "Sign-in code", table: "LoginWindow", bundle: .cherry)
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false

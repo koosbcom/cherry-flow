@@ -38,6 +38,16 @@ public func deviceCodeLines(code: String) -> DeviceCodeLines {
     )
 }
 
+/// The code panel's lines for `target`: GitHub's page for gh, the provider's sign-in page for an agent (Codex's device
+/// sign-in in `--onboarding-test`).
+public func deviceCodeLines(code: String, for target: LoginTarget) -> DeviceCodeLines {
+    guard target != .github else { return deviceCodeLines(code: code) }
+    return DeviceCodeLines(
+        instruction: coreText("Type this code on the sign-in page", table: "LoginWindow"),
+        code: code.trimmingCharacters(in: .whitespacesAndNewlines)
+    )
+}
+
 /// Connected closes the window; a problem closes it too and hands the problem back.
 public func loginWindowStep(for event: LoginEvent) -> LoginWindowStep {
     switch event {

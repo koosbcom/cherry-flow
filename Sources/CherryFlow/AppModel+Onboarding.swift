@@ -38,13 +38,22 @@ extension AppModel {
     /// Opens the Provider setup window, reusing the one already open so there is only ever one.
     /// Closing the window ends its session, so reopening starts one with no confirmed fixes.
     func showProviderSetup() {
-        let window = ProviderSetupWindow.current ?? OnboardingWindow(model: self) { closed in
+        let window = ProviderSetupWindow.current ?? OnboardingWindow(host: self) { closed in
             if ProviderSetupWindow.current === closed { ProviderSetupWindow.current = nil }
         }
         ProviderSetupWindow.current = window
         window.show()
     }
 }
+
+/// What the Provider setup reads and saves: the app's own settings, or the test home's in `--onboarding-test`.
+@MainActor
+protocol OnboardingHost: AnyObject {
+    var registeredOnboardingProviders: [AgentProvider] { get }
+    func saveOnboarding(connected: [AgentProvider]) throws
+}
+
+extension AppModel: OnboardingHost {}
 
 /// Keeps the Provider setup window alive while it is open; AppModel's extensions cannot hold stored properties.
 @MainActor
@@ -56,26 +65,31 @@ private enum ProviderSetupWindow {
 @Observable
 final class OnboardingSession {
     // One instance per session: the fixes confirmed here are forgotten when the window's session ends.
-    private let onboarding = Onboarding.live()
-    private let model: AppModel
+    private let onboarding: Onboarding
+    private let host: any OnboardingHost
+    /// Set in `--onboarding-test`: every part of the onboarding works on this test home.
+    let testMode: OnboardingTestMode?
     private(set) var states: [OnboardingTarget: OnboardingState] = [:]
+    /// What each provider last ended on, for Copy result in test mode.
+    private var messages = OnboardingTestMessages()
+    var lastMessage: String? { messages.last }
     private(set) var busy: Set<OnboardingTarget> = []
     private(set) var saveFailed = false
     private var allowsAntigravity: Bool
     @ObservationIgnored private var running: [OnboardingTarget: Task<Void, Never>] = [:]
+    /// The checks `refresh` started; they run the CLIs' version and status commands.
+    @ObservationIgnored private var inspections: [Task<Void, Never>] = []
     /// The onboarding window, where each sign-in window is placed.
     @ObservationIgnored weak var window: NSWindow?
     /// The sign-in window open for each target, kept alive until it reports how the sign-in ended.
     @ObservationIgnored private var logins: [OnboardingTarget: LoginWindowController] = [:]
     /// A problem the sign-in window reported itself, which says more than the step's own ending.
     @ObservationIgnored private var windowProblems: [OnboardingTarget: OnboardingProblem] = [:]
-    /// Work from closed sessions that was cancelled but may still be finishing a step that already started.
-    /// A reopened session waits for it, so the two never run at once.
-    private static var unfinished: [Task<Void, Never>] = []
-
-    init(model: AppModel) {
-        self.model = model
-        allowsAntigravity = model.registeredOnboardingProviders.contains(.antigravity)
+    init(host: any OnboardingHost, testMode: OnboardingTestMode? = nil) {
+        self.host = host
+        self.testMode = testMode
+        onboarding = Onboarding.live(testMode: testMode)
+        allowsAntigravity = host.registeredOnboardingProviders.contains(.antigravity)
     }
 
     /// Agents only: GitHub connected never unlocks Finish.
@@ -85,12 +99,15 @@ final class OnboardingSession {
         for target in OnboardingTarget.all where !busy.contains(target) {
             busy.insert(target)
             let onboarding = onboarding, consent = allowsAntigravity
-            Task {
-                states[target] = await Task.detached {
+            let check = Task {
+                let state = await Task.detached {
                     onboarding.inspect(target, allowsAntigravity: consent)
                 }.value
+                states[target] = state
+                note(state, for: target)
                 busy.remove(target)
             }
+            inspections.append(check)
         }
     }
 
@@ -129,10 +146,10 @@ final class OnboardingSession {
         guard busy.insert(target).inserted else { return }
         windowProblems[target] = nil
         let onboarding = onboarding, consent = allowsAntigravity
-        let earlier = Self.unfinished
+        let earlier = OnboardingLeftovers.shared.beforeStep()
         running[target] = Task {
             for task in earlier { await task.value }
-            Self.unfinished.removeAll { earlier.contains($0) }
+            OnboardingLeftovers.shared.waited(for: earlier)
             guard !Task.isCancelled else {
                 busy.remove(target)
                 return
@@ -143,7 +160,9 @@ final class OnboardingSession {
             running[target] = nil
             busy.remove(target)
             guard !Task.isCancelled else { return }
-            states[target] = onboardingState(after: final, windowProblem: windowProblems.removeValue(forKey: target))
+            let settled = onboardingState(after: final, windowProblem: windowProblems.removeValue(forKey: target))
+            states[target] = settled
+            note(settled, for: target)
         }
     }
 
@@ -151,8 +170,20 @@ final class OnboardingSession {
     func end() {
         for task in running.values { task.cancel() }
         // Cancelling each step stops its sign-in, and the sign-in window closes when its events end.
-        Self.unfinished += running.values
+        OnboardingLeftovers.shared.closed(steps: Array(running.values), checks: inspections, keepsChecks: testMode != nil)
         running = [:]
+        inspections = []
+    }
+
+    /// Returns once every step and check started by any closed session has ended, with the commands it ran (a cancelled
+    /// install finishes its current command first). Delete test data waits for this.
+    func stopped() async {
+        await OnboardingLeftovers.shared.untilStopped()
+    }
+
+    /// Keeps the latest sentence the window showed for Copy result.
+    private func note(_ state: OnboardingState, for target: OnboardingTarget) {
+        messages.record(state, for: target)
     }
 
     private func update(_ state: OnboardingState, for target: OnboardingTarget) {
@@ -168,7 +199,7 @@ final class OnboardingSession {
             login.cancel()
             return
         }
-        let controller = LoginWindowController(target: target.loginTarget)
+        let controller = LoginWindowController(target: target.loginTarget, ephemeral: testMode != nil)
         logins[target] = controller
         controller.present(events: login.events, anchor: window, cancel: login.cancel) { [weak self, weak controller] outcome in
             guard let self else { return }
@@ -183,7 +214,7 @@ final class OnboardingSession {
     func finish() -> Bool {
         guard !onboardingNeeded(connected: connected) else { return false }
         do {
-            try model.saveOnboarding(connected: connected)
+            try host.saveOnboarding(connected: connected)
             return true
         } catch {
             saveFailed = true
@@ -207,10 +238,11 @@ final class OnboardingWindow {
     private let window: NSWindow
     private var closeObserver: NSObjectProtocol?
 
-    init(model: AppModel, closed: @escaping @MainActor (OnboardingWindow) -> Void) {
-        session = OnboardingSession(model: model)
+    init(host: any OnboardingHost, testMode: OnboardingTestMode? = nil, closed: @escaping @MainActor (OnboardingWindow) -> Void) {
+        session = OnboardingSession(host: host, testMode: testMode)
         window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = String(localized: "Provider setup", table: "Onboarding", bundle: .cherry)
+        if testMode != nil { window.isRestorable = false }
         window.isReleasedWhenClosed = false
         window.contentViewController = NSHostingController(rootView: OnboardingView(session: session) { [weak window] in
             window?.close()
@@ -227,6 +259,11 @@ final class OnboardingWindow {
                 closed(self)
             }
         }
+    }
+
+    /// Returns once the work of this and every other closed session has ended.
+    func stopped() async {
+        await session.stopped()
     }
 
     func show() {

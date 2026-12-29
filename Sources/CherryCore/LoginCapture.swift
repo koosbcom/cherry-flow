@@ -11,6 +11,12 @@ public protocol LoginProcess: Sendable {
     func terminate()
     /// The exit status once the process has ended; nil while it runs.
     var exitStatus: Int32? { get }
+    /// Stops a command that ignored `terminate`.
+    func forceStop()
+}
+
+extension LoginProcess {
+    public func forceStop() { terminate() }
 }
 
 public enum LoginTarget: Equatable, Sendable {
@@ -41,15 +47,19 @@ public struct LoginTools: Sendable {
     public let path: @Sendable (ManagedTool) -> String?
     public let source: @Sendable (ManagedTool) -> LoginSource?
     public let environment: [String: String]
+    /// Where the `BROWSER` program's folder is made; nil for the system's temporary folder.
+    public let scratch: URL?
 
     public init(
         path: @escaping @Sendable (ManagedTool) -> String?,
         source: @escaping @Sendable (ManagedTool) -> LoginSource? = { toolSource($0).login },
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        scratch: URL? = nil
     ) {
         self.path = path
         self.source = source
         self.environment = environment
+        self.scratch = scratch
     }
 }
 
@@ -107,6 +117,12 @@ public final class LoginCapture: Sendable {
     public func cancel() {
         attempt.withLock { $0 }?.stop(with: .problem(.loginCancelled))
     }
+
+    /// Returns once the sign-in has ended: its status checks have returned and its command has exited. A command still
+    /// running 5 seconds after it was stopped is killed; after 10 seconds this returns anyway.
+    public func ended() async {
+        await attempt.withLock { $0 }?.ended()
+    }
 }
 
 /// The one sign-in of a `LoginCapture`, from `start` to its last event.
@@ -124,6 +140,8 @@ private final class LoginAttempt: Sendable {
     }
 
     private let state: Mutex<State>
+    /// Every task the attempt started, the status checks included; kept after `stop` so `ended` can wait for them.
+    private let work = Mutex<[Task<Void, Never>]>([])
     private let process: any LoginProcess
     private let log: @Sendable (String) -> Void
 
@@ -144,6 +162,7 @@ private final class LoginAttempt: Sendable {
         let main = Task { [self] in
             await run(target, tools: tools, status: status, pause: pause, now: now, deadline: deadline)
         }
+        work.withLock { $0.append(main) }
         let kept = state.withLock { current in
             if !current.finished { current.tasks.append(main) }
             return !current.finished
@@ -179,7 +198,7 @@ private final class LoginAttempt: Sendable {
         }
         var urlFile: URL?
         if case let .browserEnv(name) = source.urlCapture {
-            guard let (dir, script, file) = makeBrowserScript() else { return stop(with: .problem(.loginFailed)) }
+            guard let (dir, script, file) = makeBrowserScript(in: tools.scratch ?? FileManager.default.temporaryDirectory) else { return stop(with: .problem(.loginFailed)) }
             let kept = state.withLock { current in
                 if !current.finished { current.browserDir = dir }
                 return !current.finished
@@ -206,6 +225,7 @@ private final class LoginAttempt: Sendable {
                 handle(line, source: source)
             }
         }
+        work.withLock { $0.append(reader) }
         let kept = state.withLock { current in
             if !current.finished { current.tasks.append(reader) }
             return !current.finished
@@ -260,6 +280,7 @@ private final class LoginAttempt: Sendable {
                     continuation.resume(returning: result)
                 }
                 let work = Task { finish(await operation()) }
+                self.work.withLock { $0.append(work) }
                 let timer = Task {
                     while !Task.isCancelled, now() < deadline {
                         await pause(max(deadline - now(), .zero))
@@ -280,6 +301,8 @@ private final class LoginAttempt: Sendable {
 
     /// One line of output: looked at for the page or the code, then dropped.
     private func handle(_ line: String, source: LoginSource) {
+        // Colours some CLIs print even into a pipe would end up inside the page or the code.
+        let line = line.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
         guard let url = firstAllowedPage(in: line, allowed: source.allowedHosts) else {
             if source.urlCapture == .deviceCode, let code = deviceCode(in: line) {
                 state.withLock { $0.pendingCode = code }
@@ -327,6 +350,33 @@ private final class LoginAttempt: Sendable {
         emitOpen(url, source: source)
     }
 
+    /// Waits for every task the attempt started, then for its command to exit, killing it if it takes too long.
+    func ended() async {
+        while true {
+            let tasks = work.withLock { list -> [Task<Void, Never>] in
+                defer { list = [] }
+                return list
+            }
+            if tasks.isEmpty { break }
+            for task in tasks { await task.value }
+        }
+        guard state.withLock({ $0.launched }) else { return }
+        let start = ContinuousClock.now
+        var killed = false
+        while process.exitStatus == nil {
+            let waited = ContinuousClock.now - start
+            if waited > .seconds(10) { return }
+            if !killed, waited > .seconds(5) {
+                process.forceStop()
+                killed = true
+            }
+            // Never cut short: the wait is what keeps the command from writing after the caller moves on.
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(25)) { done.resume() }
+            }
+        }
+    }
+
     /// Ends the attempt once: stops its command, deletes its temporary folder, then sends the last event (none when the reader left).
     func stop(with event: LoginEvent?) {
         let snapshot: State? = state.withLock { current in
@@ -362,9 +412,9 @@ func firstAllowedPage(in text: String, allowed: [URL]) -> URL? {
     return allowedOrigin ? url : nil
 }
 
-/// GitHub's one-time code, such as `ABCD-1234`.
+/// A one-time code: GitHub's, such as `ABCD-1234`, or Codex's device code, such as `ABC1-2DEF3`.
 func deviceCode(in line: String) -> String? {
-    guard let range = line.range(of: #"(?<![A-Z0-9])[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Z0-9])"#, options: .regularExpression) else { return nil }
+    guard let range = line.range(of: #"(?<![A-Z0-9])[A-Z0-9]{4}-[A-Z0-9]{4,5}(?![A-Z0-9])"#, options: .regularExpression) else { return nil }
     return String(line[range])
 }
 
@@ -411,8 +461,12 @@ public final class LiveLoginProcess: LoginProcess {
     }
 
     private let state = Mutex(State())
+    /// The folder the command runs in; nil keeps the app's own (`--onboarding-test` passes the test home).
+    public let directory: URL?
 
-    public init() {}
+    public init(directory: URL? = nil) {
+        self.directory = directory
+    }
 
     public var exitStatus: Int32? { state.withLock { $0.exit } }
 
@@ -436,6 +490,7 @@ public final class LiveLoginProcess: LoginProcess {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = Array(args.dropFirst())
         process.environment = environment
+        if let directory { process.currentDirectoryURL = directory }
         let output = Pipe()
         let input = Pipe()
         process.standardOutput = output
@@ -503,6 +558,11 @@ public final class LiveLoginProcess: LoginProcess {
     public func terminate() {
         let process = state.withLock { $0.process }
         if let process, process.isRunning { process.terminate() }
+    }
+
+    public func forceStop() {
+        let process = state.withLock { $0.process }
+        if let process, process.isRunning { kill(process.processIdentifier, SIGKILL) }
     }
 }
 #endif

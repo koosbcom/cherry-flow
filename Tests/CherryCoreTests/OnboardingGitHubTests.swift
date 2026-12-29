@@ -188,6 +188,7 @@ private func label(_ state: OnboardingState) -> String {
     case .needsConsent: "needsConsent"
     case .notFound: "notFound"
     case .waitingForAppleTools: "waitingForAppleTools"
+    case .notAvailableInTestMode: "notAvailableInTestMode"
     case .installing: "installing"
     case .updating: "updating"
     case .needsFix: "needsFix"

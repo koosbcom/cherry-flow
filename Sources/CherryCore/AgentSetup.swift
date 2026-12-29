@@ -16,6 +16,8 @@ public struct AgentSetup: Sendable {
     private let home: URL
     private let arch: String
     private let environment: [String: String]
+    /// Where the install script is downloaded before it runs.
+    private let temporary: URL
 
     /// `runner` gets the environment each command runs with (`agentChildEnvironment` for the provider).
     /// `locate` must search the app's tools folder first (`locateAgentCLI` does), so a fresh copy wins over an old one.
@@ -26,7 +28,8 @@ public struct AgentSetup: Sendable {
         locate: (@Sendable (AgentProvider) -> String?)? = nil,
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         arch: String = machineArchitecture(),
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        temporary: URL = FileManager.default.temporaryDirectory
     ) {
         self.runner = runner
         self.downloader = downloader
@@ -35,6 +38,7 @@ public struct AgentSetup: Sendable {
         self.home = home
         self.arch = arch
         self.environment = environment
+        self.temporary = temporary
     }
 
     /// Installs the CLI when it is missing and updates it when it is too old. Returns the path of a CLI at the minimum version.
@@ -75,7 +79,7 @@ public struct AgentSetup: Sendable {
 
     /// Downloads the script, then runs it, as two commands: only curl's own status can mean the Mac is offline.
     private func runScript(_ script: URL, runner: any CommandRunner) async -> Result<Void, OnboardingProblem> {
-        var template = FileManager.default.temporaryDirectory.appendingPathComponent("cherry-install-XXXXXX").path.utf8CString
+        var template = temporary.appendingPathComponent("cherry-install-XXXXXX").path.utf8CString
         let made = template.withUnsafeMutableBufferPointer { buffer in buffer.baseAddress.flatMap { mkdtemp($0) } != nil }
         guard made else { return .failure(.installFailed) }
         let folder = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }

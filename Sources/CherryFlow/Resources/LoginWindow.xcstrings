@@ -65,6 +65,22 @@
         }
       }
     },
+    "Sign-in code" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-in code"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Código de login"
+          }
+        }
+      }
+    },
     "Type this code on the GitHub page" : {
       "localizations" : {
         "en" : {
@@ -77,6 +93,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Digite este código na página do GitHub"
+          }
+        }
+      }
+    },
+    "Type this code on the sign-in page" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Type this code on the sign-in page"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digite este código na página de login"
           }
         }
       }

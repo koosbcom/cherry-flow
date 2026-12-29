@@ -1225,6 +1225,12 @@
   },
   "probe": {
    "-": "English"
+  },
+  "Type this code on the sign-in page": {
+   "-": "Type this code on the sign-in page"
+  },
+  "Sign-in code": {
+   "-": "Sign-in code"
   }
  },
  "MarkDelivered": {
@@ -1388,6 +1394,9 @@
   },
   "%@ needs a quick fix": {
    "-": "%@ needs a quick fix"
+  },
+  "Not available in test mode": {
+   "-": "Not available in test mode"
   }
  },
  "ProjectGitHubRepos": {
@@ -1585,6 +1594,74 @@
   },
   "probe": {
    "-": "English"
+  }
+ },
+ "OnboardingTest": {
+  "Add an invented API key (S3)": {
+   "-": "Add an invented API key (S3)"
+  },
+  "Claude Code from nothing": {
+   "-": "Claude Code from nothing"
+  },
+  "Codex without npm or Homebrew": {
+   "-": "Codex without npm or Homebrew"
+  },
+  "Copied": {
+   "-": "Copied"
+  },
+  "Copy result": {
+   "-": "Copy result"
+  },
+  "Could not add the invented key.": {
+   "-": "Could not add the invented key."
+  },
+  "Delete test data": {
+   "-": "Delete test data"
+  },
+  "Delete test data?": {
+   "-": "Delete test data?"
+  },
+  "Failed": {
+   "-": "Failed"
+  },
+  "Keep test data": {
+   "-": "Keep test data"
+  },
+  "No internet and cancelled sign-in": {
+   "-": "No internet and cancelled sign-in"
+  },
+  "Nothing here touches your real settings. Test home: %@": {
+   "-": "Nothing here touches your real settings. Test home: %@"
+  },
+  "Paid key fixed with a copy": {
+   "-": "Paid key fixed with a copy"
+  },
+  "Passed": {
+   "-": "Passed"
+  },
+  "Scenarios": {
+   "-": "Scenarios"
+  },
+  "Test mode": {
+   "-": "Test mode"
+  },
+  "The test data could not be deleted.": {
+   "-": "The test data could not be deleted."
+  },
+  "The test home could not be made.": {
+   "-": "The test home could not be made."
+  },
+  "This removes only this run's folder: %@": {
+   "-": "This removes only this run's folder: %@"
+  },
+  "probe": {
+   "-": "English"
+  },
+  "GitHub from nothing": {
+   "-": "GitHub from nothing"
+  },
+  "Waiting for the test to stop…": {
+   "-": "Waiting for the test to stop…"
   }
  }
 }
