@@ -7,14 +7,11 @@ import FoundationNetworking
 
 @Suite struct TrelloReaderTests {
     @Test("T5 only builds GET requests") func onlyGet() {
-        let reader = TrelloReader(boardID: "board123", key: "KEYKEY", token: "TOKTOK")
+        let reader = TrelloReader(boardID: "board123")
         for r in [reader.board(), reader.comments(card: "id-1")] {
             #expect(r.httpMethod == "GET" && r.httpBody == nil)
-            #expect(r.url?.scheme == "https" && r.url?.host == "api.trello.com")
-            let auth = r.value(forHTTPHeaderField: "Authorization") ?? ""
-            #expect(auth.contains("KEYKEY") && auth.contains("TOKTOK"))
-            let url = r.url?.absoluteString ?? ""
-            #expect(!url.contains("KEYKEY") && !url.contains("TOKTOK"))
+            #expect(r.url?.scheme == "http" && r.url?.host == "cherry-agent")
+            #expect(r.value(forHTTPHeaderField: "Authorization") == nil)
         }
         #expect(reader.board().url?.path == "/1/boards/board123/lists")
         #expect(reader.comments(card: "id-1").url?.path == "/1/cards/id-1/actions")

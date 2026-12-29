@@ -2571,6 +2571,16 @@
         }
       }
     },
+    "config.json does not name Cherry Flow's card store": {
+      "localizations": {
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O config.json não indica onde o Cherry Flow guarda os cartões"
+          }
+        }
+      }
+    },
     "config.json could not be read": {
       "localizations": {
         "pt-BR": {

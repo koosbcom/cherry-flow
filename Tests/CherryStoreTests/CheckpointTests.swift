@@ -16,7 +16,7 @@ private func walSize(_ db: URL) -> Int {
 
 @Suite struct CheckpointTests {
     @Test("T29 hourly WAL checkpoint") func hourly() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cf-wal-\(UUID().uuidString.prefix(8))")
+        let folder = testTemp.appendingPathComponent("cf-wal-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let db = folder.appendingPathComponent("cards.sqlite")
@@ -41,7 +41,7 @@ private func walSize(_ db: URL) -> Int {
     }
 
     @Test("T29 the start backs up once, then once an hour, as before") func backups() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cf-wal-\(UUID().uuidString.prefix(8))")
+        let folder = testTemp.appendingPathComponent("cf-wal-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = try Store(path: folder.appendingPathComponent("cards.sqlite").path, now: { noon })

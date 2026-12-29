@@ -43,7 +43,7 @@ import Testing
 
         func configure(_ board: String) throws {
             let id = folder.lastPathComponent + board
-            // No `keychain`, as retire-trello leaves the file: Cherry Flow's own store must load without it.
+            // No `keychain`: Cherry Flow's own store must load without it.
             let config = #"{"boardId":"\#(id)","store":{"kind":"cherry","socket":"\#(board)"}}"#
             try Data(config.utf8).write(to: folder.appendingPathComponent("config.json"))
         }
@@ -160,6 +160,21 @@ import Testing
         #expect(model.snapshotStore == .cherry(socket: "harbor"))
         #expect(model.snapshot.decisions.first?.ask?.text == "New question")
         #expect(model.trello.problem == nil)
+    }
+
+    @Test func configWithoutAStoreShowsAnErrorAndSendsNothing() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        try Data(#"{"boardId":"orchard"}"#.utf8).write(to: fixture.folder.appendingPathComponent("config.json"))
+        let model = AppModel(sample: true, dispatcherFolder: fixture.folder.path)
+        model.readFiles()
+        await model.readBoardAndActivity(initial: true, includeT3: false) { request, _ in
+            Issue.record("sent \(request)")
+            return (200, Data())
+        }
+        #expect(model.store == .unavailable)
+        #expect(!model.loaded)
+        #expect(model.trello.problem != nil)
     }
 
     @Test func startIsIdempotentBeforeAndAfterPublication() async throws {

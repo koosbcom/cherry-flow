@@ -14,7 +14,7 @@ import Darwin
     private let secret = "s3cret-value-that-must-not-leak"
 
     private func tempHome() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("credentials-screen-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("credentials-screen-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

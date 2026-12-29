@@ -84,7 +84,7 @@ private struct Setup {
     let claude: URL
 
     init(riskComment: Bool? = nil) throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cf326-\(UUID().uuidString)")
+        let root = testTemp.appendingPathComponent("cf326-\(UUID().uuidString)")
         dir = root.appendingPathComponent("dispatcher")
         worktree = root.appendingPathComponent("worktree")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -3,17 +3,15 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// The only thing in Cherry Flow that can change Trello. It can add a comment, and nothing else.
+/// Builds the comment that carries an answer to CherryAgent. It can add a comment, and nothing else.
 public struct TrelloWriter: Sendable {
-    let key, token: String
-    public init(key: String, token: String) { self.key = key; self.token = token }
+    public init() {}
 
     public func comment(card: String, text: String) -> URLRequest {
         var c = URLComponents()
-        c.scheme = "https"; c.host = "api.trello.com"; c.path = "/1/cards/\(card)/actions/comments"
+        c.scheme = "http"; c.host = agentHost; c.path = "/1/cards/\(card)/actions/comments"
         var r = URLRequest(url: c.url!)
         r.httpMethod = "POST"
-        r.setValue("OAuth oauth_consumer_key=\"\(key)\", oauth_token=\"\(token)\"", forHTTPHeaderField: "Authorization")
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         r.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
         let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")

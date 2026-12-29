@@ -13,7 +13,7 @@ private final class FakeRunner: CommandRunner, @unchecked Sendable {
 
 /// Three folders that stand in for /opt/homebrew/bin, /usr/local/bin and /usr/bin, in that order.
 private func fakeRoots() throws -> (URL, [String]) {
-    let base = FileManager.default.temporaryDirectory.appendingPathComponent("cf-tools-\(UUID().uuidString.prefix(8))")
+    let base = testTemp.appendingPathComponent("cf-tools-\(UUID().uuidString.prefix(8))")
     let roots = ["opt/homebrew/bin", "usr/local/bin", "usr/bin"].map { base.appendingPathComponent($0) }
     for r in roots { try FileManager.default.createDirectory(at: r, withIntermediateDirectories: true) }
     return (base, roots.map(\.path))

@@ -54,7 +54,7 @@ private func ptBR() throws -> CoreTextHook {
     }
 
     @Test("T2 decisão some, read from the index file") func goesFromFile() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cf308-\(UUID().uuidString)")
+        let folder = testTemp.appendingPathComponent("cf308-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let index = CredentialIndex(url: folder.appendingPathComponent("credential-names.json"))
         #expect(credentialWaits(tasks: [(task("CF-1"), desc)], index: index).count == 1) // no file yet: nothing saved
@@ -72,7 +72,7 @@ private func ptBR() throws -> CoreTextHook {
     @Test("T4 sem valores") func noValues() throws {
         let vault = MemoryCredentialVault()
         try vault.save(project: "Storefront", name: "API_OUTRO", value: "s3cr3t-valor-inventado")
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cf308-\(UUID().uuidString)")
+        let folder = testTemp.appendingPathComponent("cf308-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let index = CredentialIndex(url: folder.appendingPathComponent("credential-names.json"))
         try index.sync(project: "Storefront", vault: vault)

@@ -47,7 +47,7 @@ private struct Setup {
     let overrides: URL
 
     init(riskComment: Bool? = nil) throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cf327-\(UUID().uuidString)")
+        let root = testTemp.appendingPathComponent("cf327-\(UUID().uuidString)")
         dir = root.appendingPathComponent("dispatcher")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var o = DispatcherOverrides()

@@ -4,7 +4,7 @@ This kit puts the risk hook (`lib/riskHook.mjs`) into the dispatcher. After it, 
 
 ## What changes
 
-In the dispatcher folder (`DISPATCHER_DIR`, by default `~/OpenBot/scripts/dispatcher`):
+In the dispatcher folder (`DISPATCHER_DIR`, by default `~/Library/Application Support/Cherry Flow/dispatcher`):
 
 - `lib/riskHook.mjs` is copied in from this kit.
 - `lib/engine.mjs` is patched at five exact anchors. Each anchor must appear exactly once, or nothing is written:

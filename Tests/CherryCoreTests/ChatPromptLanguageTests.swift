@@ -65,7 +65,7 @@ private func sampleChatPrompt(_ language: OutputLanguage?) -> String {
 
     @Test("CF-420 R4 the chat turn sends the language it is given: a pt-BR turn sends the pt-BR prompt")
     func sessionPassesLanguage() async throws {
-        let support = FileManager.default.temporaryDirectory.appendingPathComponent("cf420-\(UUID().uuidString)", isDirectory: true)
+        let support = testTemp.appendingPathComponent("cf420-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: support) }
         let material = ChatMaterial(project: "Shop", cards: [], claude: URL(fileURLWithPath: "/usr/local/bin/claude"), support: support)

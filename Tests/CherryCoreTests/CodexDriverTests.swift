@@ -107,6 +107,18 @@ import Testing
         #expect(await events.next() == .text("Working"))
     }
 
+    @Test("a new message in the same turn starts on its own line, so a reviewer's first F line is read")
+    func separatesMessagesOfOneTurn() async throws {
+        let fake = try FakeCodex("two-messages")
+        let driver = fake.driver()
+        var events = try await fake.start(driver).makeAsyncIterator()
+        #expect(await events.next() == .sessionID("sample-thread"))
+        #expect(await events.next() == .text("Checks done."))
+        #expect(await events.next() == .text("\n\nF1: "))
+        #expect(await events.next() == .text("FIXED"))
+        #expect(await events.next() == .turnEnded(isError: false, text: "Checks done.\n\nF1: FIXED"))
+    }
+
     @Test("S3 interrupts the running turn and falls back to SIGINT on timeout", arguments: [false, true])
     func interruptsActiveTurn(signal: Bool) async throws {
         let fake = try FakeCodex(signal ? "signal" : "interrupt")
@@ -201,7 +213,7 @@ private final class FakeCodex {
 
     init(_ scenario: String) throws {
         self.scenario = scenario
-        cwd = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        cwd = testTemp.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
     }
 

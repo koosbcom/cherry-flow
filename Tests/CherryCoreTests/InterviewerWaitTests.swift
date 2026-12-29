@@ -25,7 +25,7 @@ import Testing
 
     @Test("Detection keeps the start of README and AGENTS.md, and the interviewer gets them without opening files")
     func excerptsReachThePrompt() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("excerpts-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("excerpts-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         try "# Orchard\nA board for orchard tasks.".write(to: dir.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)

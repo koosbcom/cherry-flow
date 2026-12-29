@@ -8,7 +8,7 @@
 set -euo pipefail
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
-DISPATCHER_DIR="${DISPATCHER_DIR:-$HOME/OpenBot/scripts/dispatcher}"
+DISPATCHER_DIR="${DISPATCHER_DIR:-$HOME/Library/Application Support/Cherry Flow/dispatcher}"
 CHERRY_RISK_BIN="${CHERRY_RISK_BIN:-$HOME/Applications/Cherry Flow.app/Contents/MacOS/cherry-risk}"
 ENGINE="$DISPATCHER_DIR/lib/engine.mjs"
 CORE="$DISPATCHER_DIR/lib/core.mjs"

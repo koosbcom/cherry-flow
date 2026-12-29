@@ -5,7 +5,7 @@ import Testing
 // CF-288: a Done card's worktree goes through `git worktree remove`. Real git in temporary folders; every name is invented.
 
 private func temp() throws -> URL {
-    let u = FileManager.default.temporaryDirectory.appendingPathComponent("wtc-\(UUID().uuidString)", isDirectory: true)
+    let u = testTemp.appendingPathComponent("wtc-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
     return u
 }
@@ -240,7 +240,7 @@ private let yes: @Sendable () async -> Bool = { true }
         #expect(!cardStillDone(status: 500, data: card("Done"), board: "b1"))
         #expect(!cardStillDone(status: nil, data: Data(), board: "b1"))
         #expect(!cardStillDone(status: 200, data: Data(#"{"closed":false,"list":{"id":"l1","name":"Done"}}"#.utf8), board: "b1"))
-        #expect(TrelloReader(boardID: "b1", key: "", token: "").card("c1").url?.absoluteString.contains("idBoard") == true)
+        #expect(TrelloReader(boardID: "b1").card("c1").url?.absoluteString.contains("idBoard") == true)
     }
 
     @Test("CF-288 F8 a change made while the board answers keeps the worktree") func changedDuringConfirm() async throws {
@@ -339,7 +339,7 @@ private let yes: @Sendable () async -> Bool = { true }
         #expect(boardIdOfLists(Data("[]".utf8)) == nil)
         #expect(boardIdOfLists(Data(#"[{"name":"Done"}]"#.utf8)) == nil)
         #expect(boardIdOfLists(Data(#"[{"name":"A","idBoard":"x"},{"name":"B","idBoard":"y"}]"#.utf8)) == nil)
-        #expect(TrelloReader(boardID: "Ab12Cd34", key: "", token: "").board().url?.absoluteString.contains("idBoard") == true)
+        #expect(TrelloReader(boardID: "Ab12Cd34").board().url?.absoluteString.contains("idBoard") == true)
     }
 
     @Test("CF-288 the card note's English text is listed as machine-read") func machineRead() async throws {

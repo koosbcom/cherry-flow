@@ -142,7 +142,7 @@ private func healWrites(_ db: DB) throws { try db.exec("DROP TRIGGER garden_disk
     }
 
     private func withDatabase(_ body: (String) async throws -> Void) async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let directory = testTemp.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try await body(directory.appendingPathComponent("cards.sqlite").path)

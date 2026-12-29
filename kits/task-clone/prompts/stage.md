@@ -15,7 +15,7 @@ Approved pins:
 
 How to work:
 1. Read the card's Goal, Scenarios and How. Read each repo's AGENTS.md / CLAUDE.md before running anything.
-2. Run `cd "{{clone_path}}"` and do all repository work in this task clone. Keep the folder in place. The dispatcher handles cleanup. Treat any repositories listed here as read-only. Never write files or run commands that change their Git state: {{read_paths}}
+2. Run `cd "{{clone_path}}"` and do all repository work in this task clone. Keep the folder in place. The dispatcher handles cleanup. Put every extra copy of the repo, build, app bundle or log you make for this stage in `.cherry-scratch/` inside the task clone, never in `/tmp`, `$TMPDIR` or another folder: nothing cleans those, and one copy with its build takes over 1 GB. Git ignores `.cherry-scratch/`, and it is deleted with the clone. The folder in step 6 that Sergio's Steps: commands use is the one exception. Treat any repositories listed here as read-only. Never write files or run commands that change their Git state: {{read_paths}}
 3. Do exactly what the stage asks and nothing more: no code changes, no PRs, no merges. Only the prod stage deploys to production, and only the approved pins above.
    Prod only: before deploying, check that the commits you would deploy are exactly the approved pins, one per repo. If any differs, deploy nothing: write one `Would ship: <owner/repo>@<full sha>` line per repo in the CARD NOTE, and end with `RESULT: BLOCKED decision: pins differ`. Sergio then chooses in Cherry Flow.
 4. Never deploy, migrate or apply anything beyond what the card's How allows. A database migration, a Terraform apply, a secret, an IAM change or a feature flag ends with `RESULT: QUESTION`.

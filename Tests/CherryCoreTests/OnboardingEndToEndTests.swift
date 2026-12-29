@@ -88,7 +88,7 @@ private struct OnboardingCLIFixture: Sendable {
 
     init(mode: String) throws {
         self.mode = mode
-        home = FileManager.default.temporaryDirectory.appendingPathComponent("cf-onboarding-\(UUID())")
+        home = testTemp.appendingPathComponent("cf-onboarding-\(UUID())")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
     }
 

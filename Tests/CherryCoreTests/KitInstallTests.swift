@@ -36,6 +36,57 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
         }
     }
 
+    @Test("kitInstallPlan reapplies without the decider marker")
+    func nativeAgentsPlanReappliesWithoutTheDeciderMarker() throws {
+        try withFixture { fixture in
+            let kit = fixture.kit.deletingLastPathComponent().appendingPathComponent("native-agents")
+            let dispatcher = fixture.dispatcher
+            // A dispatcher with today's kit, written by hand so the test needs no Node: the adapter and every marker.
+            try Data(contentsOf: kit.appendingPathComponent("agents.mjs")).write(to: dispatcher.appendingPathComponent("lib/agents.mjs"))
+            let decider = #"card: s.shortLink, role: "decider", provider: who.provider, access: "full","#
+            let groomer = #"card: c.shortLink, role: "decider", provider: who.provider, access: "full","#
+            let installed = [
+                "dispatcher.mjs": "t3: routedAgents({ native: agentCli(), legacy: t3Cli({ t3ctl: cfg.t3ctl }) })\n",
+                "lib/providers.mjs": "async function refreshLimits()\n",
+                "lib/overrides.mjs": "out.soleProvider = o.connectedProviders[0]\nan added business's WIP must be 1 to 20; ignored\n",
+                "lib/engine.mjs": """
+                async function waitForQuota(card, role, until)
+                async function liveSession(card, s, role, thread)
+                \(decider) model: who.model,
+                \(groomer) model: who.model,
+                const both = /(?<![\\p{L}\\p{M}\\p{N}_])DECISION:/u.test(reply) && /(?<![\\p{L}\\p{M}\\p{N}_])ESCALATE:/u.test(reply);
+                characters, cut here. The whole text is in thread
+                const pairHalf = (i, high) => (text.charCodeAt(i) & 0xfc00) === (high ? 0xd800 : 0xdc00);
+
+                """,
+            ]
+            func write(_ files: [String: String]) throws {
+                for (name, text) in files { try text.write(to: dispatcher.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+            }
+            try write(installed)
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .alreadyApplied)
+            let engine = try #require(installed["lib/engine.mjs"])
+            // Each part on its own: only the decider's access, only the groomer's, the verdict, the whole escalation, the emoji-safe cut.
+            let earlier = [
+                engine.replacingOccurrences(of: decider, with: #"card: s.shortLink, role: "decider", provider: who.provider,"#),
+                engine.replacingOccurrences(of: groomer, with: #"card: c.shortLink, role: "decider", provider: who.provider,"#),
+                engine.replacingOccurrences(of: #"const both = /(?<![\p{L}\p{M}\p{N}_])DECISION:/u.test(reply)"#,
+                                            with: #"const both = /(?<![A-Za-z0-9_])DECISION:/.test(reply)"#),
+                engine.replacingOccurrences(of: "characters, cut here. The whole text is in thread",
+                                            with: "characters cut here. The whole reply is in thread"),
+                engine.replacingOccurrences(of: "const pairHalf = (i, high) =>", with: ""),
+            ]
+            for text in earlier {
+                #expect(text != engine)
+                try write(["lib/engine.mjs": text])
+                #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
+            }
+            try write(installed)
+            try Data("// the adapter before CF-638\n".utf8).write(to: dispatcher.appendingPathComponent("lib/agents.mjs"))
+            #expect(kitInstallPlan(dispatcher: dispatcher, kit: kit) == .apply)
+        }
+    }
+
     @Test func missingDispatcherDoesNotRunAnything() throws {
         try withFixture { fixture in
             let runner = FakeRunner()
@@ -159,7 +210,7 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
 
     private func withFixture(_ body: (KitFixture) throws -> Void) throws {
         let files = FileManager.default
-        let folder = files.temporaryDirectory.appendingPathComponent("task clone " + UUID().uuidString)
+        let folder = testTemp.appendingPathComponent("task clone " + UUID().uuidString)
         defer { try? files.removeItem(at: folder) }
         try body(KitFixture(dispatcher: folder))
     }

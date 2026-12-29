@@ -7,7 +7,7 @@ private struct FakeHome {
     let home: URL
     let standard: URL
     init() throws {
-        home = FileManager.default.temporaryDirectory.appendingPathComponent("dispatcher-folder-\(UUID().uuidString)")
+        home = testTemp.appendingPathComponent("dispatcher-folder-\(UUID().uuidString)")
         standard = home.appendingPathComponent("Library/Application Support/Cherry Flow/dispatcher")
         try FileManager.default.createDirectory(at: standard, withIntermediateDirectories: true)
     }

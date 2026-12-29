@@ -22,7 +22,7 @@ private func fail(_ err: String) -> CommandResult { CommandResult(status: 1, out
 
 /// A temporary home with its own rules file and release locks, removed at the end of the test.
 private struct Home {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("cf415-\(UUID().uuidString)")
+    let root = testTemp.appendingPathComponent("cf415-\(UUID().uuidString)")
     var rules: URL { projectRulesURL(home: root) }
     var locks: URL { root.appendingPathComponent("release-locks") }
     func remove() { try? FileManager.default.removeItem(at: root) }
@@ -114,8 +114,8 @@ private final class FakeAgent: @unchecked Sendable {
 private final class FakeTrello: @unchecked Sendable {
     private var stored: [String: [(at: Date, text: String)]] = [:]
     private var clock = noon
-    let writer = TrelloWriter(key: "k-invented", token: "t-invented")
-    let reader = TrelloReader(boardID: "b-invented", key: "k-invented", token: "t-invented")
+    let writer = TrelloWriter()
+    let reader = TrelloReader(boardID: "b-invented")
 
     /// A comment someone else wrote (the dispatcher's `Merged:` lines).
     func seed(_ card: String, _ text: String, at: Date) { stored[card, default: []].append((at, text)) }

@@ -351,7 +351,7 @@ private func isSentence(_ text: String) -> Bool {
     }
 
     @Test("CF-218 catalogs in subfolders are found") func nestedCatalogs() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cf218-\(UUID().uuidString)")
+        let root = testTemp.appendingPathComponent("cf218-\(UUID().uuidString)")
         let nested = root.appendingPathComponent("Screens/Board")
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }

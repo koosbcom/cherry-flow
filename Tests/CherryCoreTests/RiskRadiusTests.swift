@@ -5,7 +5,7 @@ import Testing
 // Invented repos written under the temporary folder. The Swift case needs real git for `git grep`.
 
 private func tempRepo(_ name: String) -> URL {
-    let u = FileManager.default.temporaryDirectory.appendingPathComponent("risk-\(name)-\(UUID().uuidString)", isDirectory: true)
+    let u = testTemp.appendingPathComponent("risk-\(name)-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
     return u
 }

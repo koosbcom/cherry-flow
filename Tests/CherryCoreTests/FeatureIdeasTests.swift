@@ -92,7 +92,7 @@ import Testing
 
     @Test("CF-211 featureDraftIDs reads every board's drafts file, skips files kept aside, and gives no answer when one can't be read")
     func draftIDsAcrossBoards() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-ideas-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("cf-ideas-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         var a = FeatureDrafts(), b = FeatureDrafts()
         a.save(FeatureDraft(id: "one", project: "Storefront", description: "x", at: noon))
@@ -133,7 +133,7 @@ import Testing
 
     @Test("CF-211 the inbox file is written 0600 and read back")
     func fileRoundTrip() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-ideas-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("cf-ideas-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = featureIdeasFile(folder: dir)
         #expect(try loadFeatureIdeas(from: file).ideas.isEmpty)
