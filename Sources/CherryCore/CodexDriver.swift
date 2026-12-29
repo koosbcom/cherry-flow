@@ -399,10 +399,14 @@ public actor CodexDriver: AgentDriver {
     }
 
     private func append(_ text: String, item: String) {
+        // Codex sends a turn as several messages with nothing between them. A new one starts on its own line, or a reader
+        // of line markers misses its first line: "Checks done.F1: FIXED" kept finding F1 open for good.
+        let opensMessage = turn?.messages[item]?.isEmpty ?? true
+        let piece = opensMessage && !text.isEmpty && turn?.text.isEmpty == false ? "\n\n" + text : text
         turn?.messages[item, default: ""] += text
         turn?.lastMessageID = item
-        turn?.text += text
-        if !text.isEmpty { emit(.text(text)) }
+        turn?.text += piece
+        if !text.isEmpty { emit(.text(piece)) }
     }
 
     private func handleServerRequest(_ method: Method?, id: RequestID, params: Object) throws {
