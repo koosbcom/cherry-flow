@@ -53,6 +53,20 @@ private func tasks() -> [SinglePRTask] {
         #expect(gh.bodies == [body])
     }
 
+    @Test("an accented branch reaches gh byte for byte") func accentedBranchIsExact() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("single-pr-gh-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let stub = dir.appendingPathComponent("gh"), seen = dir.appendingPathComponent("seen")
+        try Data("#!/bin/sh\nprintf '%s' \"$6\" > \"$SEEN\"\necho '[]'\n".utf8).write(to: stub)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
+        let accented = "feature/decis\u{F5}es"
+        let live = ProcessRunner(environment: ["PATH": dir.path + ":/usr/bin:/bin", "SEEN": seen.path])
+        #expect(try singlePRFind(repo: repo, branch: accented, runner: live) == nil)
+        // Bytes, not strings: Swift calls the composed and decomposed forms equal.
+        #expect(try Data(contentsOf: seen) == Data(accented.utf8))
+    }
+
     @Test("S2 não abre um segundo PR") func noSecondPR() throws {
         let gh = FakeGh([(["gh", "pr", "list"], ok(openPR))])
         let first = try singlePREnsure(repo: repo, branch: branch, feature: "Saved cart", body: "x", runner: gh)

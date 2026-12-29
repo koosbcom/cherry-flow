@@ -47,10 +47,21 @@ public enum SinglePRError: Error, Equatable, Sendable {
 
 private let here = FileManager.default.temporaryDirectory
 
+/// On the Mac, `Process` decomposes accented arguments, and GitHub then finds no branch named `feature/decisões`.
+/// The live runner's commands go through `ProcessInputRunner`, which passes every argument byte for byte.
+private func runExactly(_ command: [String], _ runner: any CommandRunner) -> CommandResult {
+    #if os(macOS) || os(Linux)
+    if let live = runner as? ProcessRunner {
+        return ProcessInputRunner(environment: live.environment).run(command, input: Data(), in: here)
+    }
+    #endif
+    return runner.run(command, in: here)
+}
+
 /// Runs one `gh` command and returns its standard output, or throws when it exits non-zero.
 private func gh(_ args: [String], _ runner: any CommandRunner) throws -> String {
     let command = ["gh"] + args
-    let r = runner.run(command, in: here)
+    let r = runExactly(command, runner)
     guard r.status == 0 else {
         let message = r.err.trimmingCharacters(in: .whitespacesAndNewlines)
         throw SinglePRError.gh(command: command, status: r.status, message: message.isEmpty ? r.out : message)
