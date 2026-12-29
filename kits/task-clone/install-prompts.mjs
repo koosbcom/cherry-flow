@@ -13,10 +13,14 @@ const originalHashes = {
 
 // Prompts an earlier kit installed. Such a file is upgraded in place; its backup keeps the original.
 const previousKitHashes = {
-  "builder.md": ["fd75a9f4f9651313f294a2dc956caab9d55062c6a33ae3d89c0f4a4df325693c"],
-  "verifier.md": ["567124a7ea2a2caa9a06d8b407ff7e8efb48675a15fe808948448467cf7f7681"],
-  "verifierRecheck.md": ["7ce77fbaa934a1ef826f15242f2b25e5b58a40675a35b725750a20a2425ee343"],
-  "stage.md": ["8e3303704ae1aaac375c34925f5dc8893a5c736d33fd4f0f40f6f65b3613439d"],
+  "builder.md": ["fd75a9f4f9651313f294a2dc956caab9d55062c6a33ae3d89c0f4a4df325693c",
+    "dc2267ab1299de94e14bc1cc7e71ca23f6b310ff481b8d2bb608602ba75f20ff"],
+  "verifier.md": ["567124a7ea2a2caa9a06d8b407ff7e8efb48675a15fe808948448467cf7f7681",
+    "c3440846d615783c05942d4bc9f2b20b9781c7405c7c06587b06f8af2c7c6e35"],
+  "verifierRecheck.md": ["7ce77fbaa934a1ef826f15242f2b25e5b58a40675a35b725750a20a2425ee343",
+    "4f2b0ca787ebfbc65b047a75f9121089b656dccd8c2636cb7e2769597a513213"],
+  "stage.md": ["8e3303704ae1aaac375c34925f5dc8893a5c736d33fd4f0f40f6f65b3613439d",
+    "0ef1761422aa924041e1556eceb1c8222a361062368ef0dfc6a13f0b65db28d7"],
 };
 
 const digest = (contents) => createHash("sha256").update(contents).digest("hex");

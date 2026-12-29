@@ -7,7 +7,7 @@ import Testing
 
 @Suite struct ProjectRulesTests {
     private func tempFile() throws -> URL {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("project-rules-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("project-rules-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("project-rules.json")
     }

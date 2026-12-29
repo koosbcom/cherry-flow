@@ -18,7 +18,7 @@ import Testing
     }
 
     private func tempLog() -> URL {
-        FileManager.default.temporaryDirectory
+        testTemp
             .appendingPathComponent("risk-log-\(UUID().uuidString)", isDirectory: true)
             .appendingPathComponent("risk-log.jsonl")
     }

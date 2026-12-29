@@ -372,7 +372,7 @@ import Testing
 
     @Test("settle saves the change to proposals.json")
     func settleSaves() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("glue-\(UUID().uuidString)", isDirectory: true)
+        let folder = testTemp.appendingPathComponent("glue-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         var s = ChatSession(id: "s", turns: [ChatTurn(question: "q", context: ChatScreenContext(screen: "Decisions"),
                                                        proposals: [answerItem("p1", card: "CF-2", state: .applying)])],

@@ -36,13 +36,25 @@ import Testing
         let unsent = Data("Still being written\n".utf8)
         try unsent.write(to: unsentFile)
 
+        // A worktree with a change of its own, and a log: neither would be left out as an unchanged copy.
+        let scratch = checkout.appendingPathComponent(".cherry-scratch", isDirectory: true)
+        func fillScratch() throws {
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+            try fixture.git(["worktree", "add", "-q", "-f", "--detach", ".cherry-scratch/base", "HEAD"], at: checkout)
+            try Data("probe".utf8).write(to: scratch.appendingPathComponent("base/probe.txt"))
+            try Data("log".utf8).write(to: scratch.appendingPathComponent("review.log"))
+        }
+        try fillScratch()
+
         let kept = try fixture.clone(remove)
         #expect(kept.results == [.init(status: "unsent", path: path)])
         let note = try #require(kept.note)
         #expect(note.contains(path))
         #expect(note.contains("work in progress.txt"))
         #expect(try Data(contentsOf: unsentFile) == unsent)
+        #expect(!FileManager.default.fileExists(atPath: scratch.path), "a kept clone loses its copies and builds")
 
+        try fillScratch()
         try FileManager.default.removeItem(at: unsentFile)
         #expect(try fixture.clone(remove).results == [.init(status: "removed", path: path)])
         let correction = try fixture.clone(create)
@@ -81,7 +93,7 @@ private final class CloneCLIFixture {
         cli = try #require(products.map { $0.appendingPathComponent("cherry-flow") }
             .first { files.isExecutableFile(atPath: $0.path) }, "Run swift build to compile the real cherry-flow CLI")
 
-        root = files.temporaryDirectory.appendingPathComponent("clone-cli-e2e-\(UUID())", isDirectory: true)
+        root = testTemp.appendingPathComponent("clone-cli-e2e-\(UUID())", isDirectory: true)
         try files.createDirectory(at: root, withIntermediateDirectories: false)
         do {
             let gh = root.appendingPathComponent("gh")

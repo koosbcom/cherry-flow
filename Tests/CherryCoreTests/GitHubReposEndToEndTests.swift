@@ -182,7 +182,7 @@ private final class GitHubRepoFixture {
 
     init() throws {
         let files = FileManager.default
-        root = files.temporaryDirectory.appendingPathComponent("repo-e2e-\(UUID())", isDirectory: true)
+        root = testTemp.appendingPathComponent("repo-e2e-\(UUID())", isDirectory: true)
         try files.createDirectory(at: root, withIntermediateDirectories: false)
         do {
             let fake = root.appendingPathComponent("gh")

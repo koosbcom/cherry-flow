@@ -27,7 +27,7 @@ private func notFound(_ message: String) -> CommandResult {
 }
 
 private func temp(_ name: String) throws -> URL {
-    let u = FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
+    let u = testTemp.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
     return u.resolvingSymlinksInPath()
 }

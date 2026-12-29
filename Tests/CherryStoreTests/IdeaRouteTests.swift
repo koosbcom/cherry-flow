@@ -14,7 +14,7 @@ private let noon = Date(timeIntervalSince1970: 1_796_731_200)
 
 /// Short, so the socket path stays under the 104 bytes a Unix socket allows. It stands in for the support folder.
 private func tempFolder() throws -> URL {
-    let dir = URL(fileURLWithPath: "/tmp").appendingPathComponent("cf-ir-\(UUID().uuidString.prefix(8))")
+    let dir = shortTestTemp.appendingPathComponent("cf-ir-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
 }

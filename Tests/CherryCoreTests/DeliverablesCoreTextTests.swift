@@ -127,7 +127,7 @@ private func seen(_ stage: CardStage) -> SeenCard { SeenCard(title: "Task", shor
 
     /// Deliverables.xcstrings compiled by `xcstringstool` (macOS only), so the hook returns the catalog's real plural formats.
     static func compiledCatalog() throws -> URL {
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("cf220-\(UUID().uuidString)")
+        let out = testTemp.appendingPathComponent("cf220-\(UUID().uuidString)")
         let tool = Process()
         tool.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
         tool.arguments = ["xcstringstool", "compile", packageRoot.appendingPathComponent("Sources/CherryFlow/Resources/Deliverables.xcstrings").path,

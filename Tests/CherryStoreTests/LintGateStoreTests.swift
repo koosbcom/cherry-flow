@@ -13,7 +13,7 @@ private struct Gate {
     var lintSince: Date { Date(timeIntervalSince1970: 1_796_731_200) }
 
     init(lint: RepoLint?, rule: Bool = true) throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cf473-\(UUID().uuidString)")
+        let folder = testTemp.appendingPathComponent("cf473-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         rulesURL = projectRulesURL(home: folder)
         bookURL = lintBookURL(home: folder)

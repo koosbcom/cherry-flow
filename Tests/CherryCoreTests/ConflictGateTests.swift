@@ -103,7 +103,7 @@ private func conflictSteps(_ w: ConflictWorld, pr: Result<PRMergeState, SendBack
 /// Creates a real temporary git repo with two conflicting files on a custom base branch.
 private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -> (dir: URL, baseSHA: String, headSHA: String) {
     let fm = FileManager.default
-    let dir = fm.temporaryDirectory.appendingPathComponent("cf494-conflict-\(UUID().uuidString)")
+    let dir = testTemp.appendingPathComponent("cf494-conflict-\(UUID().uuidString)")
     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
     let runner = ShellRunner()
     func git(_ args: String...) -> String {
@@ -462,7 +462,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
     @Test("CF-494 F3 without a local clone, temporary bare-repo inspection resolves rename/rename conflicts with both sides' intents and ignores clean files")
     func remoteConflictInspectionIdentifiesOnlyRealConflictsWithRealIntents() async throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("cf494-rename-\(UUID().uuidString)")
+        let root = testTemp.appendingPathComponent("cf494-rename-\(UUID().uuidString)")
         let bare = root.appendingPathComponent("origin.git")
         let work = root.appendingPathComponent("work")
         defer { try? fm.removeItem(at: root) }
@@ -814,7 +814,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
     @Test("CF-494 F9 real git conflict with bare remote: normal push, base ancestry, zero published conflict markers, and preserved intents")
     func realGitConflictResolvedOrEscalated() throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("cf494-remote-\(UUID().uuidString)")
+        let root = testTemp.appendingPathComponent("cf494-remote-\(UUID().uuidString)")
         let bare = root.appendingPathComponent("origin.git")
         let (dir, baseSHA, headSHA) = try makeConflictingGitRepo(baseBranch: "main")
         defer {
@@ -878,7 +878,7 @@ private func makeConflictingGitRepo(baseBranch: String = "release/2.0") throws -
     @Test("CF-494 F10 conflict inspection never attributes a newer fetched PR head or base commit to the originally queried SHA")
     func conflictInspectionRequiresQueriedSHAsOrRetries() async throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("cf494-f10-\(UUID().uuidString)")
+        let root = testTemp.appendingPathComponent("cf494-f10-\(UUID().uuidString)")
         let bare = root.appendingPathComponent("origin.git")
         let work = root.appendingPathComponent("work")
         defer { try? fm.removeItem(at: root) }

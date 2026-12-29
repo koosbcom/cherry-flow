@@ -210,7 +210,7 @@ private let realNode = ToolPaths.locate("node", in: ToolPaths.standardRoots)
 
     private func withFixture(_ body: (KitFixture) throws -> Void) throws {
         let files = FileManager.default
-        let folder = files.temporaryDirectory.appendingPathComponent("task clone " + UUID().uuidString)
+        let folder = testTemp.appendingPathComponent("task clone " + UUID().uuidString)
         defer { try? files.removeItem(at: folder) }
         try body(KitFixture(dispatcher: folder))
     }

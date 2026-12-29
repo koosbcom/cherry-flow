@@ -5,7 +5,7 @@ import Testing
 // Step 8, Part B (R142–R144): writing an event's changes into a vault folder, safely.
 
 private func tempVault() throws -> URL {
-    let u = FileManager.default.temporaryDirectory.appendingPathComponent("vault-\(UUID().uuidString)", isDirectory: true)
+    let u = testTemp.appendingPathComponent("vault-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
     return u
 }

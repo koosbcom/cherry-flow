@@ -13,7 +13,7 @@ public let taskClonePrefixes = ["cf-task-", "cf-read-"]
 /// Shallow clones an agent only reads.
 private let readOnlyClonePrefixes = sessionClonePrefixes + ["cf-read-"]
 /// Folders a build or an install makes again. They go from a kept clone only when git ignores them too.
-private let buildOutputNames: Set<String> = [".build", "DerivedData", "node_modules", "target", "build", "dist", ".gradle", ".next", ".turbo", ".venv"]
+private let buildOutputNames: Set<String> = [cloneScratchFolder, ".build", "DerivedData", "node_modules", "target", "build", "dist", ".gradle", ".next", ".turbo", ".venv"]
 
 #if os(macOS) || os(Linux)
 /// Runs the cleanup's git commands with a limit: a `git fetch` that never ended once held up every card.

@@ -224,7 +224,7 @@ private func approval(_ id: String, ask text: String = ask, at: Date = ago(5)) -
         l.held["CF-2"] = HeldSendBack(note: "line one\nline two", ask: clicked)
         l.handled["CF-9"] = clicked
         // F4: what a restart reads back is what was saved, followed and held alike.
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sendback-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("sendback-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = sendBackLedgerFile(folder: dir)

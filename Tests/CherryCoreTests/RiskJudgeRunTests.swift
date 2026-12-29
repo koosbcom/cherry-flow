@@ -33,7 +33,7 @@ private func envelope(_ result: String) -> String {
 
 /// A fake `claude` script on disk, so `CHERRY_RISK_CLAUDE` points at something executable.
 private func fakeClaude() throws -> URL {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf324-bin-\(UUID().uuidString)")
+    let dir = testTemp.appendingPathComponent("cf324-bin-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let file = dir.appendingPathComponent("claude")
     try "#!/bin/sh\necho '{}'\n".write(to: file, atomically: true, encoding: .utf8)
@@ -42,7 +42,7 @@ private func fakeClaude() throws -> URL {
 }
 
 private func makeDir() throws -> URL {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf324-judge-\(UUID().uuidString)")
+    let dir = testTemp.appendingPathComponent("cf324-judge-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
 }

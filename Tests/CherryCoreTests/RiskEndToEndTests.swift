@@ -146,7 +146,7 @@ private struct World {
 
     init(settings: AppSettings, locks: AutoMergeLocks? = nil) throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("cf332-\(UUID().uuidString)")
+        let root = testTemp.appendingPathComponent("cf332-\(UUID().uuidString)")
         dir = root.appendingPathComponent("dispatcher")
         worktree = root.appendingPathComponent("web-dsp-e2e1")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)

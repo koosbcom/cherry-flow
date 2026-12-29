@@ -321,7 +321,7 @@ private func evaluateProbeArgumentsInBash(from script: String, repo: String, ses
 
         // Real filesystem default predicate: a directory named `claude` must be skipped in favor of a regular executable.
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("find-claude-\(UUID().uuidString)")
+        let root = testTemp.appendingPathComponent("find-claude-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: root) }
         let fakeHome = root.appendingPathComponent("home")
         let dirNamedClaude = fakeHome.appendingPathComponent(".local/bin/claude")

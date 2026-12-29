@@ -30,7 +30,7 @@ final class RecordingSpawner: MaskedSpawner, @unchecked Sendable {
     }
 
     private func index(_ names: [String: [String]]) throws -> CredentialIndex {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf305-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("cf305-\(UUID().uuidString)")
         let index = CredentialIndex(url: credentialIndexURL(home: dir))
         for (project, list) in names { try index.save(project: project, names: list) }
         return index

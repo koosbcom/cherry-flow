@@ -43,7 +43,7 @@ import CherryCore
     }
 
     @Test func realGitClonesAndSweepsOnlyClosedReadOnlySessions() async throws {
-        let workspace = FileManager.default.temporaryDirectory.appendingPathComponent("session-clones-\(UUID())", isDirectory: true)
+        let workspace = testTemp.appendingPathComponent("session-clones-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: workspace) }
         let tools = try prepareRemote(in: workspace)
