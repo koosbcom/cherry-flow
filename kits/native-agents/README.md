@@ -317,4 +317,16 @@ tests set `cfg.supportDir` instead.
 
 ```sh
 node kits/native-agents/test.mjs
+node kits/native-agents/e2e.test.mjs
 ```
+
+`e2e.test.mjs` applies the kit to a copy of the fixture dispatcher and runs it
+against a fake `cherry-flow agent`. Its Operator scenarios (S1, S3, S4) write
+the run lines, the S1 comments and the S3 ask into
+`Tests/CherryCoreTests/Fixtures/operator/dispatcher-*` and fail when they
+differ; CherryCore's `OperatorEndToEndTests` and CherryStore's
+`OperatorRemoteTests` read those same files. S1 feeds the kit
+`project-rules-on.json`, which `OperatorEndToEndTests` checks is what the app
+writes with the Operator on. After a deliberate change to what the dispatcher
+writes, run `UPDATE_OPERATOR_FIXTURES=1 node kits/native-agents/e2e.test.mjs`
+and review the fixture diff.

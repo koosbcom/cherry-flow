@@ -1,0 +1,4 @@
+[
+  "Dispatcher | Decider started on: Builder asks: use the existing retry helper or add a new one? (T3 thread cf-decider-1).",
+  "Dispatcher | Operator answer: Use the existing retry helper.\nEvidence:\n- Sources/Net/Retry.swift:12 retry(times:delay:) is used by three callers.\n- Tests/NetTests/RetryTests.swift covers it."
+]
