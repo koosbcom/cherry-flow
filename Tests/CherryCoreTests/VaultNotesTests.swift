@@ -186,7 +186,7 @@ private func facts(reviews: [VaultReviewLine] = [], decisions: [String] = [], ph
     }
 
     @Test("CF-228 the vault writer keeps an English feature note English") func writerKeepsLanguage() throws {
-        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("cf228-\(UUID().uuidString)", isDirectory: true)
+        let vault = testTemp.appendingPathComponent("cf228-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: vault) }
         let fs = LocalVaultFiles()
         try fs.createFolder(vault.appendingPathComponent("Features", isDirectory: true))
@@ -223,7 +223,7 @@ private func facts(reviews: [VaultReviewLine] = [], decisions: [String] = [], ph
     }
 
     @Test("CF-228 F3 a new card note with no known language takes the lang of the feature note in the vault it is written to") func writerFallback() throws {
-        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("cf228-\(UUID().uuidString)", isDirectory: true)
+        let vault = testTemp.appendingPathComponent("cf228-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: vault) }
         let fs = LocalVaultFiles()
         try fs.createFolder(vault.appendingPathComponent("Features", isDirectory: true))

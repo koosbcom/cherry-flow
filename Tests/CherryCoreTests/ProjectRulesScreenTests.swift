@@ -4,7 +4,7 @@ import Testing
 
 /// A fresh folder per test; the rules file sits inside it and is not written yet.
 private func rulesFile() -> URL {
-    FileManager.default.temporaryDirectory
+    testTemp
         .appendingPathComponent("rules-screen-\(UUID().uuidString)")
         .appendingPathComponent("project-rules.json")
 }

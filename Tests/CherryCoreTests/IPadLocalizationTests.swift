@@ -61,7 +61,7 @@ import Testing
 
     @Test("CF-251 an unreadable feature ideas inbox is told in the app's language")
     func inboxErrors() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cf251-\(UUID().uuidString)")
+        let folder = testTemp.appendingPathComponent("cf251-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("feature-ideas.json")

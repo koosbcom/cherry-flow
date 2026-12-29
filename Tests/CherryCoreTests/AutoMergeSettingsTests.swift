@@ -59,7 +59,7 @@ import Testing
     }
 
     @Test("lock comes from the locks file") func lockFromFile() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-locks-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("cf-locks-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         #expect(readAutoMergeLocks(dir: dir) == nil) // no file yet

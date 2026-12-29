@@ -28,7 +28,7 @@ private final class Calls: @unchecked Sendable {
     private let value = "cli-s3cr3t-55"
 
     private func index() throws -> CredentialIndex {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf305-cli-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("cf305-cli-\(UUID().uuidString)")
         let index = CredentialIndex(url: credentialIndexURL(home: dir))
         try index.save(project: "Orchard", names: ["API_TESTE", "OUTRA"])
         return index
@@ -106,8 +106,8 @@ private final class Calls: @unchecked Sendable {
     }
 
     @Test("CF-309 F1 com CHERRY_FLOW_SOCKET os nomes do índice da conta saem do ambiente") func accountNamesLeave() throws {
-        let owner = FileManager.default.temporaryDirectory.appendingPathComponent("cf309-owner-\(UUID().uuidString)")
-        let caller = FileManager.default.temporaryDirectory.appendingPathComponent("cf309-caller-\(UUID().uuidString)")
+        let owner = testTemp.appendingPathComponent("cf309-owner-\(UUID().uuidString)")
+        let caller = testTemp.appendingPathComponent("cf309-caller-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: owner); try? FileManager.default.removeItem(at: caller) }
         try CredentialIndex(url: credentialIndexURL(home: owner)).save(project: "Orchard", names: ["API_TESTE"])
         // The caller's index leaves API_TESTE out; the account's index still takes it out of the environment.

@@ -16,7 +16,7 @@ private func isoText(_ d: Date) -> String { ISO8601DateFormatter().string(from: 
 
 /// A temporary home: the rules file and every ledger the app keeps next to it. Removed at the end of each test.
 private struct Home {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("cf475-\(UUID().uuidString)")
+    let root = testTemp.appendingPathComponent("cf475-\(UUID().uuidString)")
     var rules: URL { projectRulesURL(home: root) }
     func remove() { try? FileManager.default.removeItem(at: root) }
 

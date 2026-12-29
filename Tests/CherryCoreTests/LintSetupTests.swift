@@ -62,7 +62,7 @@ private func entry(_ lint: RepoLint, readAt: Date = ago(60), card: String? = nil
     }
 
     @Test("S4 the book round-trips through its file, and a missing file is an empty book") func file() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lint-book-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("lint-book-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("lint-repos.json")
         #expect(LintBook.load(url: url) == LintBook())

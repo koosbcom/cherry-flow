@@ -67,7 +67,7 @@ private final class DraftHub: @unchecked Sendable {
 
     init() throws {
         // Short path under /tmp so the Unix socket path stays well below the 104-byte limit.
-        home = URL(fileURLWithPath: "/tmp").appendingPathComponent("cf-draft-\(UUID().uuidString.prefix(8))")
+        home = shortTestTemp.appendingPathComponent("cf-draft-\(UUID().uuidString.prefix(8))")
         let dispatcher = home.appendingPathComponent("dispatcher")
         var setupComplete = false
         defer { if !setupComplete { stop() } }
@@ -199,7 +199,7 @@ private struct DraftDisk {
     var file: URL { featureDraftsFile(folder: support, board: boardName) }
 
     init() throws {
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("cf-draft-e2e-\(UUID().uuidString)")
+        support = testTemp.appendingPathComponent("cf-draft-e2e-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
     }
 

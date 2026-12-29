@@ -6,7 +6,7 @@ import Testing
 // file the step-8 kit writes, so no real path or name is in the code.
 
 private func temp(_ n: String) throws -> URL {
-    let u = FileManager.default.temporaryDirectory.appendingPathComponent("\(n)-\(UUID().uuidString)", isDirectory: true)
+    let u = testTemp.appendingPathComponent("\(n)-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
     return u
 }

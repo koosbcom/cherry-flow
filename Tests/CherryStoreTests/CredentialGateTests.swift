@@ -9,7 +9,7 @@ private struct Gate {
     let store: Store, router: Router, index: CredentialIndex, folder: URL
 
     init(importing extra: String = "") throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent("cf304-\(UUID().uuidString)")
+        folder = testTemp.appendingPathComponent("cf304-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = credentialIndexURL(home: folder)
         index = CredentialIndex(url: url)

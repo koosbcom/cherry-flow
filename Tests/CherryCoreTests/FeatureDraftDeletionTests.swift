@@ -397,7 +397,7 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
     @Test("S1 active and archived drafts without cards")
     @MainActor
     func activeAndArchivedDraftsRemovedFromDisk() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf254-drafts-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("cf254-drafts-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = featureDraftsFile(folder: dir, board: "TestBoard")
@@ -523,7 +523,7 @@ private func makeBoard(_ stages: [(String, CardStage)]) -> [FeatureCard] {
     @Test("S2 deleteFeatureFileFolder removes the folder")
     func deleteFeatureFileFolderRemovesFolder() throws {
         let fm = FileManager.default
-        let base = fm.temporaryDirectory.appendingPathComponent("cf254-files-\(UUID().uuidString)")
+        let base = testTemp.appendingPathComponent("cf254-files-\(UUID().uuidString)")
         defer {
             try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: base.appendingPathComponent("feature-files").path)
             try? fm.removeItem(at: base)

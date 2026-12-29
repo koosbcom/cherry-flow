@@ -133,7 +133,7 @@ import Testing
 @Suite struct ProjectRulesKeyTests {
     /// A fresh rules file holding `rules`, in its own temporary folder.
     private func file(_ rules: [String: String]) throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rules-keys-\(UUID().uuidString)/project-rules.json")
+        let url = testTemp.appendingPathComponent("rules-keys-\(UUID().uuidString)/project-rules.json")
         try ProjectRulesBook(rules: rules.mapValues { ProjectRules(text: $0) }).save(url: url)
         return url
     }

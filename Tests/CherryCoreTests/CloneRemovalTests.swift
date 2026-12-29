@@ -435,7 +435,7 @@ import Testing
 }
 
 private func withClones(_ body: (CloneFixture) throws -> Void) throws {
-    let temp = FileManager.default.temporaryDirectory.appendingPathComponent("clone-removal-\(UUID().uuidString)")
+    let temp = testTemp.appendingPathComponent("clone-removal-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: temp) }
     try body(CloneFixture(temp: temp))

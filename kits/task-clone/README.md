@@ -45,6 +45,11 @@ A clone with unsent work always stays. Commits found in a pull request on GitHub
 count as sent, also after its branch is deleted. A kept clone loses only the
 build folders Git ignores, such as `.build` and `node_modules`.
 
+The prompts tell agents to put extra copies of the repo and builds in
+`.cherry-scratch/` inside the clone, not in `/tmp`, where nothing deletes them.
+`clone create` adds that folder to `.git/info/exclude`, so it never counts as
+unsent work and goes with the clone, or alone when the clone is kept.
+
 A reviewer often copies the repo into its clone to compare or build it. Such a
 copy (a worktree, a clone or only the files) is no work when all it holds is in
 commits already sent. A changed copy keeps the clone, and its build folders go.

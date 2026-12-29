@@ -29,7 +29,7 @@ private final class Hub: @unchecked Sendable {
 
     init() throws {
         // Short path under /tmp so the socket path stays well below the 104-byte limit.
-        home = URL(fileURLWithPath: "/tmp").appendingPathComponent("cf309-\(UUID().uuidString.prefix(8))")
+        home = shortTestTemp.appendingPathComponent("cf309-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         let indexURL = credentialIndexURL(home: home)
         index = CredentialIndex(url: indexURL)

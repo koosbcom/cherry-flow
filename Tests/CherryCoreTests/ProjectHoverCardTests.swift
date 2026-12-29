@@ -36,7 +36,7 @@ import Testing
     }
 
     @Test("S2 a saved release rule shows as on in the card after reload") func reload() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hover-card-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("hover-card-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let url = dir.appendingPathComponent("project-rules.json")
         var rules = ProjectRules()

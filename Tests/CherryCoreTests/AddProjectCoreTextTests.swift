@@ -141,7 +141,7 @@ import Testing
     }
 
     @Test("CF-223 what pushing the base branch says goes through coreText") func push() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf223-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("cf223-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         try "secretword\n".write(to: dir.appendingPathComponent(".private-words"), atomically: true, encoding: .utf8)
@@ -174,7 +174,7 @@ import Testing
     }
 
     @Test("Workspace setup messages go through coreText") func workspace() {
-        let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let support = testTemp.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: support) }
         let shown = withCoreText(Self.pt) {
             [Self.said { try createProjectWorkspace("Garden", support: support) },
@@ -291,7 +291,7 @@ import Testing
             for (form, unit) in forms { value[form] = ((unit as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] }
             dict[key] = ["NSStringLocalizedFormatKey": "%#@value@", "value": value]
         }
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cf223-\(language)-\(UUID().uuidString).bundle")
+        let root = testTemp.appendingPathComponent("cf223-\(language)-\(UUID().uuidString).bundle")
         let lproj = root.appendingPathComponent("en.lproj")
         try FileManager.default.createDirectory(at: lproj, withIntermediateDirectories: true)
         try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0).write(to: lproj.appendingPathComponent("AddProject.stringsdict"))

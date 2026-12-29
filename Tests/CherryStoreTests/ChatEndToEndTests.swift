@@ -72,7 +72,7 @@ private final class ChatHub: @unchecked Sendable {
 
     init() throws {
         // Short path under /tmp so the Unix socket path stays well below the 104-byte limit.
-        home = URL(fileURLWithPath: "/tmp").appendingPathComponent("cf-chat-\(UUID().uuidString.prefix(8))")
+        home = shortTestTemp.appendingPathComponent("cf-chat-\(UUID().uuidString.prefix(8))")
         dispatcher = home.appendingPathComponent("dispatcher")
         logFile = home.appendingPathComponent("fake-claude.log")
 

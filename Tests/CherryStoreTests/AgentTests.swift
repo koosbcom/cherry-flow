@@ -121,7 +121,7 @@ private func array(_ r: HTTPResponse) -> [[String: Any]]? { try? JSONSerializati
     }
 
     @Test("A5 the socket is private, replaces a stale file and refuses a second agent") func socket() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-\(UUID().uuidString.prefix(8))")
+        let dir = testTemp.appendingPathComponent("cf-\(UUID().uuidString.prefix(8))")
         let path = dir.appendingPathComponent("agent.sock").path
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         _ = FileManager.default.createFile(atPath: path, contents: Data("stale".utf8)) // left over from a crash
@@ -141,7 +141,7 @@ private func array(_ r: HTTPResponse) -> [[String: Any]]? { try? JSONSerializati
     }
 
     @Test("A6 one backup a day, the newest 14 kept") func backups() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf-\(UUID().uuidString.prefix(8))")
+        let dir = testTemp.appendingPathComponent("cf-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let s = try Store(path: dir.appendingPathComponent("cards.sqlite").path, now: { noon })
         let folder = dir.appendingPathComponent("backups")

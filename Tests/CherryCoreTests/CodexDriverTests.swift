@@ -213,7 +213,7 @@ private final class FakeCodex {
 
     init(_ scenario: String) throws {
         self.scenario = scenario
-        cwd = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        cwd = testTemp.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
     }
 

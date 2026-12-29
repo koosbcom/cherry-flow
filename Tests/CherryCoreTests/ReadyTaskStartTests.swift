@@ -5,7 +5,7 @@ import Testing
 @Suite struct ReadyTaskStartTests {
     @Test("Start sends a request for the selected board and returns the dispatcher result")
     func dispatcherReply() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let directory = testTemp.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let inbox = directory.appendingPathComponent("start-requests", isDirectory: true)
         let socket = "/tmp/sample-board.sock"

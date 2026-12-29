@@ -219,7 +219,7 @@ import Testing
     }
 
     private func temporaryFolder() throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("task-clone-\(UUID())")
+        let folder = testTemp.appendingPathComponent("task-clone-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         return folder
     }

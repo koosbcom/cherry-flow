@@ -24,7 +24,7 @@ private func fullProposal(feature: String = "Background upload", defaulted: Set<
 }
 
 private func temporaryFolder() throws -> URL {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drafts-\(UUID().uuidString)")
+    let folder = testTemp.appendingPathComponent("drafts-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     return folder
 }

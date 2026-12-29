@@ -48,7 +48,7 @@ import Testing
     }
 
     @Test("S1 a locked repo is on in Settings, and the overrides never write autoMerge for it") func lockedRepo() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cf466-\(UUID().uuidString)")
+        let dir = testTemp.appendingPathComponent("cf466-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         try Data(#"{"acme/api":"Owner keeps this repo manual."}"#.utf8).write(to: dir.appendingPathComponent("auto-merge-locks.json"))

@@ -69,7 +69,7 @@ import CherryCore
     }
 
     @Test func concurrentDeletesGiveOneZeroAndOneThree() throws {
-        let lock = FileManager.default.temporaryDirectory.appendingPathComponent("cf-credentials-\(UUID().uuidString).lock").path
+        let lock = testTemp.appendingPathComponent("cf-credentials-\(UUID().uuidString).lock").path
         defer { try? FileManager.default.removeItem(atPath: lock) }
         for _ in 0..<50 {
             let vault = SlowDeleteVault()

@@ -56,7 +56,7 @@ private final class Output: @unchecked Sendable {
 
     @Test("T43 a real agent answers /health with the VERSION file's version") func realAgent() throws {
         // Short path under /tmp so the Unix socket path stays below the 104-byte limit.
-        let home = URL(fileURLWithPath: "/tmp").appendingPathComponent("cf-ver-\(UUID().uuidString.prefix(8))")
+        let home = shortTestTemp.appendingPathComponent("cf-ver-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         let socket = home.appendingPathComponent("agent.sock").path
