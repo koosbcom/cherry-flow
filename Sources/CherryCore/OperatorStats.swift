@@ -51,7 +51,7 @@ public func operatorLatestRuns(_ runs: [OperatorRun]) -> [OperatorRun] {
 public func operatorShare(_ runs: [OperatorRun], now: Date) -> OperatorShare {
     let from = now.addingTimeInterval(-Double(operatorShareDays) * day)
     let window = operatorLatestRuns(runs).filter { $0.at >= from && $0.at <= now }
-    return OperatorShare(answered: window.filter { $0.outcome == .answered }.count, received: window.count)
+    return OperatorShare(answered: window.count(where: { $0.outcome == .answered }), received: window.count)
 }
 
 /// The runs the screen shows: `at >= now - 90 days`, newest first. Superseded lines are left out.
@@ -106,6 +106,6 @@ public struct OperatorDigest: Equatable, Sendable {
 public func operatorDigest(_ runs: [OperatorRun], since: Date, now: Date) -> OperatorDigest? {
     let window = operatorLatestRuns(runs).filter { $0.at > since && $0.at <= now }
     guard !window.isEmpty else { return nil }
-    func count(_ outcome: OperatorOutcome) -> Int { window.filter { $0.outcome == outcome }.count }
+    func count(_ outcome: OperatorOutcome) -> Int { window.count(where: { $0.outcome == outcome }) }
     return OperatorDigest(answered: count(.answered), escalated: count(.escalated), timedOut: count(.timedOut))
 }
