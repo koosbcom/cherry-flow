@@ -341,7 +341,7 @@ private func draft(_ id: String, _ description: String, created: [String: String
     return d
 }
 
-@Suite struct DraftDeleteEndToEndTests {
+@Suite(.ownThreads) struct DraftDeleteEndToEndTests {
     @Test("S1 trash removes an active and an archived draft for good")
     @MainActor
     func trashRemovesActiveAndArchived() async throws {

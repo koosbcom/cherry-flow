@@ -373,7 +373,7 @@ private func commentAuthor(_ obj: [String: Any]) -> String? {
     (obj["memberCreator"] as? [String: Any])?["username"] as? String
 }
 
-@Suite(.serialized) struct ChatEndToEndTests {
+@Suite(.serialized, .ownThreads) struct ChatEndToEndTests {
 
     @Test("S1 on Board with CF-1 selected: read-only launch, prompt, card files, and grounded answer")
     func s1BoardSelectedCardReadOnlyAnswer() async throws {

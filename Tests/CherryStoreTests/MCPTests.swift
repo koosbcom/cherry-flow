@@ -39,7 +39,7 @@ private func text(_ reply: [String: Any]?) -> (String, Bool) {
     return (content, result?["isError"] as? Bool ?? false)
 }
 
-@Suite struct MCPTests {
+@Suite(.ownThreads) struct MCPTests {
     @Test("M1 speaks MCP over JSON-RPC") func protocolBasics() throws {
         let server = MCPServer(call: { _, _, _ in nil })
         let hello = try rpc(server, #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"1"}}}"#)

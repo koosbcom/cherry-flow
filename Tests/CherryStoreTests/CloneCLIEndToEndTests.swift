@@ -2,7 +2,7 @@ import CherryCore
 import Foundation
 import Testing
 
-@Suite struct CloneCLIEndToEndTests {
+@Suite(.ownThreads) struct CloneCLIEndToEndTests {
     @Test("S3 a CLI clona por tarefa, apaga após push e preserva trabalho não enviado")
     func taskCloneLifecycle() throws {
         let fixture = try CloneCLIFixture()

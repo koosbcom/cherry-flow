@@ -143,7 +143,7 @@ private func withoutToken(_ route: AgentRequest, port: Int) async throws -> Int?
     return (response as? HTTPURLResponse)?.statusCode
 }
 
-@Suite(.serialized) struct IPadEndToEndTests {
+@Suite(.serialized, .ownThreads) struct IPadEndToEndTests {
     @Test("S1 the iPad reads the board, moves a card from Building (Doing) to Backlog and comments, as the user") func moveAndComment() async throws {
         let hub = try Hub()
         defer { hub.stop() }

@@ -3,7 +3,7 @@ import Testing
 import CherryCore
 @testable import CherryStore
 
-@Suite struct CredentialCLITests {
+@Suite(.ownThreads) struct CredentialCLITests {
     @Test("T5 subcomando set") func set() throws {
         let vault = MemoryCredentialVault()
         let r = runCredentialsCommand(["credentials", "set", "P", "API_TESTE"], stdin: Data("a b \"c\"\n".utf8), vault: vault)
