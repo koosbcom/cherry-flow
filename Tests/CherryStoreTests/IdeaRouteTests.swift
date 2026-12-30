@@ -94,7 +94,7 @@ private func mode(_ url: URL) throws -> Int {
     try #require((FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue)
 }
 
-@Suite(.serialized) struct IdeaRouteTests {
+@Suite(.serialized, .ownThreads) struct IdeaRouteTests {
     @Test("CF-211 the idea is kept 0600 under the token's device, whatever device the client claims")
     func keepsIdea() throws {
         let agent = try Running()

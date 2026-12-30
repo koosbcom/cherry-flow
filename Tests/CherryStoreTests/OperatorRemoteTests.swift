@@ -115,7 +115,7 @@ private func tcp(_ port: Int, _ bytes: Data) throws -> (Int, String) {
     return (status, String(decoding: out[split.upperBound...], as: UTF8.self))
 }
 
-@Suite(.serialized) struct OperatorRemoteTests {
+@Suite(.serialized, .ownThreads) struct OperatorRemoteTests {
     @Test("a paired iPad token does not reach operator/runs") func runsClosed() throws {
         let agent = try Running(store: try filled(ask: try recordedAsk()))
         defer { agent.stop() }

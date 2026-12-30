@@ -157,7 +157,7 @@ private func shell(_ script: String, env: [String: String]) throws -> (code: Int
 
 private func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-@Suite struct CredentialsEndToEndTests {
+@Suite(.ownThreads) struct CredentialsEndToEndTests {
     @Test("S1 cadastrar API_TESTE") func register() throws {
         let hub = try Hub(); defer { hub.stop() }
         let vault = MemoryCredentialVault()

@@ -90,13 +90,29 @@ public func runTool(_ executable: String, _ arguments: [String], timeout: TimeIn
         let lock = NSLock(), ended = DispatchSemaphore(value: 0)
         var data = Data()
         func follow(_ h: FileHandle) {
+            #if os(Linux)
+            // A readability handler can miss the end of output on Linux, and the caller then waits until its timeout.
+            Thread.detachNewThread { [self] in
+                while true {
+                    let d = h.availableData
+                    lock.withLock { data.append(d) }
+                    if d.isEmpty { break }
+                }
+                ended.signal()
+            }
+            #else
             h.readabilityHandler = { [self] h in
                 let d = h.availableData
                 lock.withLock { data.append(d) }
                 if d.isEmpty { h.readabilityHandler = nil; ended.signal() }
             }
+            #endif
         }
-        func stop(_ h: FileHandle) { h.readabilityHandler = nil; try? h.close() }
+        func stop(_ h: FileHandle) {
+            #if !os(Linux) // There the thread may still be reading; the handle closes when it is done.
+            h.readabilityHandler = nil; try? h.close()
+            #endif
+        }
         var text: String { lock.withLock { String(decoding: data, as: UTF8.self) } }
     }
     let o = Read(), e = Read(), oh = out.fileHandleForReading, eh = err.fileHandleForReading

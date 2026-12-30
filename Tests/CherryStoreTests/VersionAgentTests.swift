@@ -31,7 +31,7 @@ private final class Output: @unchecked Sendable {
     var text: String { lock.lock(); defer { lock.unlock() }; return String(decoding: data, as: UTF8.self) }
 }
 
-@Suite struct VersionAgentTests {
+@Suite(.ownThreads) struct VersionAgentTests {
     @Test("T43 GET /health carries the version") func healthRoute() throws {
         let r = Router(store: try Store(path: ":memory:"), dispatcher: { nil })
         let reply = r.handle(HTTPRequest(method: "GET", path: "/health"))

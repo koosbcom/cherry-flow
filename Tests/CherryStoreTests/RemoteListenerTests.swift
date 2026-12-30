@@ -190,7 +190,7 @@ private final class Served {
 
 private func bearer(_ token: String) -> [String: String] { ["Authorization": "Bearer \(token)"] }
 
-@Suite(.serialized) struct RemoteListenerTests {
+@Suite(.serialized, .ownThreads) struct RemoteListenerTests {
     @Test("R1 the binary prints its loopback port and that port answers; in process remotePort is set") func port() throws {
         let home = try tempFolder()
         let served = try Served(home: home, db: home.appendingPathComponent("cards.sqlite").path)

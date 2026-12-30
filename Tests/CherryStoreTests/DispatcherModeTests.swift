@@ -74,7 +74,7 @@ private func runAgent(_ home: URL, _ args: [String]) throws -> (Int32, String) {
 
 private func mtime(_ path: String) -> Date? { (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date }
 
-@Suite(.serialized) struct DispatcherModeTests {
+@Suite(.serialized, .ownThreads) struct DispatcherModeTests {
     @Test("T25 a second agent refuses to start") func secondAgent() throws {
         let home = try shortFolder()
         defer { try? FileManager.default.removeItem(at: home) }

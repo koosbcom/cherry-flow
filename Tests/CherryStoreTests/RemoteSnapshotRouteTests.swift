@@ -140,7 +140,7 @@ private func card(_ snapshot: [String: Any], _ id: String) -> [String: Any]? { c
 /// The shared example of the route's JSON, which the iPad's tests decode too.
 private let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/remote-snapshot.json")
 
-@Suite(.serialized) struct RemoteSnapshotRouteTests {
+@Suite(.serialized, .ownThreads) struct RemoteSnapshotRouteTests {
     @Test("S1 a card waiting for an answer comes back in decisions over the listener") func decision() throws {
         let agent = try Running(withState: true)
         defer { agent.stop() }
