@@ -122,15 +122,19 @@ public struct AgentSetup: Sendable {
 
     private func needsUpdate(_ provider: AgentProvider, cli: String, runner: any CommandRunner) async -> Bool {
         guard provider.minimumVersion != nil else { return false }
-        let version = await run([cli] + provider.versionArguments, runner: runner)
-        return agentNeedsUpdate(provider, versionOutput: version.status == 0 ? version.out + "\n" + version.err : "")
+        return agentNeedsUpdate(provider, versionOutput: await versionOutput(provider, cli: cli, runner: runner) ?? "")
     }
 
     /// The CLI answers `--version`, and at the minimum version when the provider has one.
     private func runs(_ provider: AgentProvider, cli: String, runner: any CommandRunner) async -> Bool {
+        guard let output = await versionOutput(provider, cli: cli, runner: runner) else { return false }
+        return !agentNeedsUpdate(provider, versionOutput: output)
+    }
+
+    /// What the CLI's version command printed, both streams; nil when it failed.
+    private func versionOutput(_ provider: AgentProvider, cli: String, runner: any CommandRunner) async -> String? {
         let version = await run([cli] + provider.versionArguments, runner: runner)
-        guard version.status == 0 else { return false }
-        return !agentNeedsUpdate(provider, versionOutput: version.out + "\n" + version.err)
+        return version.status == 0 ? version.out + "\n" + version.err : nil
     }
 
     private func run(_ arguments: [String], runner: any CommandRunner) async -> CommandResult {
